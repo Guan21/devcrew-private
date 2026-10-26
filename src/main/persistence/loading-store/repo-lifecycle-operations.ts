@@ -48,8 +48,10 @@ export class RepoLifecycleOperations {
   }
 
   addRepo(repo: Repo): void {
-    bumpLocalWorktreeScanGeneration(repo.id)
-    getRepoOrderOperations(this).addRepo(structuredClone(repo))
+    mutateBeforePublication(this[repoLifecycleOperationsContext].scheduling, () => {
+      bumpLocalWorktreeScanGeneration(repo.id)
+      getRepoOrderOperations(this).addRepo(structuredClone(repo))
+    })
   }
 
   reorderRepos(orderedIds: string[]): boolean {
