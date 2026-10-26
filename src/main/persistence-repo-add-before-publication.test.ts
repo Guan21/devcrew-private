@@ -2,12 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  createStore,
-  getLocalWorktreeScanGeneration,
-  makeRepo,
-  testState
-} from './persistence-test-harness'
+import { createStore, makeRepo, testState } from './persistence-test-harness'
+import { getLocalWorktreeScanGeneration } from './local-worktree-scan-generation'
 
 vi.mock('electron', () => ({
   app: { getPath: () => testState.dir },
