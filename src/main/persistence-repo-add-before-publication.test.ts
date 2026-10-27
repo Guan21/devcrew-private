@@ -25,7 +25,7 @@ describe('G2-C6 addRepo before-publication fence (feature-off)', () => {
 
   it('notifies before new identity appears, then publishes inside the same mutation', async () => {
     const store = await createStore()
-    const events: Array<{ stage: string; exists: boolean; mutating: boolean }> = []
+    const events: { stage: string; exists: boolean; mutating: boolean }[] = []
     const before = store.subscribeBeforeMutations(() => {
       events.push({
         stage: 'before',
@@ -84,7 +84,7 @@ describe('G2-C6 addRepo before-publication fence (feature-off)', () => {
     store.addRepo(makeRepo({ id: repoId, path: '/old-source' }))
     store.removeProject(repoId)
 
-    const observed: Array<{ stage: string; path: string | undefined }> = []
+    const observed: { stage: string; path: string | undefined }[] = []
     const before = store.subscribeBeforeMutations(() => {
       observed.push({ stage: 'before', path: store.getRepo(repoId)?.path })
     })
