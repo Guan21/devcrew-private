@@ -7,7 +7,7 @@ Tracker: [Private #8](https://github.com/Guan21/devcrew-private/issues/8). Migra
 ## Snapshot checked 2026-10-29
 
 - Repository Actions globally **disabled**: Owner's last reported read-only GitHub API result was `{"enabled":false}`; this must be checked again immediately before any state change. The connector cannot independently read this administration endpoint.
-- Source files: **63** `.github/workflows/*.yml|*.yaml` at `main`, **64** at `company-work`; this branch is based on `company-work`.
+- Source files: **63** `.github/workflows/*.yml|*.yaml` at `main`, **64** at `company-work`; the single `company-work`-only file is `corporate-vm-egress.yml`. This branch is based on `company-work`.
 - The `main` workflow definitions were read individually through the GitHub connector for this inventory. Filename/event declarations and basic static token/secret references were inspected; job graph, transitive third-party behavior, remote status and effective access **have not** been exhaustively validated.
 - GitHub Private repo rulesets read returned HTTP 403 with an upgrade/plan notice. Branch protection read returned 403 due to integration permissions. Do **not** assume branch protection or required status checks are enforceable here.
 
