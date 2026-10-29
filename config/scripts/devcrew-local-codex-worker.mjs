@@ -142,6 +142,9 @@ function runTask(root, task, publish) {
       .split('\n').filter(Boolean)
     const tests = paths.filter((path) => /\.(?:test|spec)\.(?:ts|tsx|mjs)$/.test(path))
     const sources = paths.filter((path) => /\.(?:ts|tsx|mjs)$/.test(path))
+    if (paths.some((path) => !/^[a-zA-Z0-9_./-]+$/.test(path))) {
+      throw new Error('Unsafe filename characters for Windows CLI argument handoff')
+    }
     let ok = true
     if (tests.length > 0) {
       ok = execute('vitest', 'corepack',
