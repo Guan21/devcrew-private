@@ -1,7 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
-import { fileURLToPath } from 'node:url'
 import YAML from 'yaml'
 
 const INTERACTIVE_ONLY = new Set(['workflow_dispatch', 'workflow_call'])
@@ -62,11 +61,11 @@ function selfHostedRunner(value) {
 export function inspectPrivateWorkflow(file, source) {
   const parsed = asObject(YAML.parse(source, { uniqueKeys: true }))
   if (!parsed) {
-    throw new Error('Workflow is not a YAML mapping: ' + file)
+    throw new Error(`Workflow is not a YAML mapping: ${file}`)
   }
   const events = triggerNames(parsed.on).sort()
   if (events.length === 0) {
-    throw new Error('Workflow trigger is missing or unsupported: ' + file)
+    throw new Error(`Workflow trigger is missing or unsupported: ${file}`)
   }
   const jobs = Object.values(asObject(parsed.jobs) ?? {}).filter((job) => asObject(job))
   const writeScopes = [
@@ -141,11 +140,11 @@ function runCli() {
   )
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   try {
     runCli()
   } catch (error) {
-    console.error('[private-actions-inventory] ' + String(error))
+    console.error(`[private-actions-inventory] ${String(error)}`)
     process.exitCode = 1
   }
 }
