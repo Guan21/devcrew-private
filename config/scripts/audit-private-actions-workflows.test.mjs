@@ -22,10 +22,7 @@ describe('private GitHub Actions source inventory (offline only)', () => {
       'pull_request',
       'workflow_dispatch'
     ])
-    expect(triggerNames(['push', 'workflow_dispatch'])).toEqual([
-      'push',
-      'workflow_dispatch'
-    ])
+    expect(triggerNames(['push', 'workflow_dispatch'])).toEqual(['push', 'workflow_dispatch'])
     expect(triggerNames('workflow_dispatch')).toEqual(['workflow_dispatch'])
     expect(triggerNames(null)).toEqual([])
   })
@@ -105,9 +102,7 @@ describe('private GitHub Actions source inventory (offline only)', () => {
   })
 
   it('fails closed on missing triggers or malformed YAML', () => {
-    expect(() => inspectPrivateWorkflow('broken.yml', 'jobs: {}')).toThrow(
-      'trigger is missing'
-    )
+    expect(() => inspectPrivateWorkflow('broken.yml', 'jobs: {}')).toThrow('trigger is missing')
     expect(() => inspectPrivateWorkflow('malformed.yml', 'on: [')).toThrow()
   })
 
