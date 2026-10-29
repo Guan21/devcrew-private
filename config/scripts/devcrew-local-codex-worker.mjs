@@ -81,7 +81,7 @@ function run(binary, args, cwd, input) {
 function comments() {
   const all = []
   for (let page = 1; page <= 10; page++) {
-    const rows = JSON.parse(gh('api', \`repos/\${REPO}/issues/\${ISSUE}/comments?per_page=100&page=\${page}\`))
+    const rows = JSON.parse(gh('api', `repos/${REPO}/issues/${ISSUE}/comments?per_page=100&page=${page}`))
     if (!Array.isArray(rows)) {
       throw new Error('Invalid GitHub queue response')
     }
@@ -104,7 +104,7 @@ function runTask(root, task, publish) {
     throw new Error('Unrecorded existing worktree: ' + task.id)
   }
   git('fetch', 'origin', '--no-tags',
-    \`refs/heads/\${task.branch}:refs/remotes/origin/\${task.branch}\`)
+    `refs/heads/${task.branch}:refs/remotes/origin/${task.branch}`)
   if (git('rev-parse', 'refs/remotes/origin/' + task.branch) !== task.sha) {
     throw new Error('Remote branch HEAD differs from pinned task SHA')
   }
@@ -175,7 +175,7 @@ function runTask(root, task, publish) {
       'Local logs and edits stay in ignored .context; no auto-commit or merge.'
     ].join('\n')
     try {
-      gh('api', '--method', 'POST', \`repos/\${REPO}/issues/\${ISSUE}/comments\`,
+      gh('api', '--method', 'POST', `repos/${REPO}/issues/${ISSUE}/comments`,
         '-f', 'body=' + body)
     } catch (error) {
       console.error('[devcrew-worker] Posting sanitized status failed: ' + String(error))
