@@ -138,8 +138,11 @@ function runTask(root, task, publish) {
       '--ask-for-approval', 'never', '-'], prompt)) {
       throw new Error('Codex returned nonzero')
     }
-    const paths = git('-C', worktree, 'diff', '--name-only', BASE, task.sha, '--')
+    const pinnedPaths = git('-C', worktree, 'diff', '--name-only', BASE, task.sha, '--')
       .split('\n').filter(Boolean)
+    const changedPaths = git('-C', worktree, 'ls-files', '-m', '-o', '--exclude-standard')
+      .split('\n').filter(Boolean)
+    const paths = [...new Set([...pinnedPaths, ...changedPaths])]
     const tests = paths.filter((path) => /\.(?:test|spec)\.(?:ts|tsx|mjs)$/.test(path))
     const sources = paths.filter((path) => /\.(?:ts|tsx|mjs)$/.test(path))
     if (paths.some((path) => !/^[a-zA-Z0-9_./-]+$/.test(path))) {
