@@ -155,8 +155,8 @@ describe('#116 G2-B offline selected-PR GraphQL adapter', () => {
     'STARTUP_FAILURE'
   ])('preserves GraphQL conclusion %s and keeps Task unknown', (value) => {
     const raw = fixture()
-    const run = raw.data.node.pullRequest.commits.nodes[0].commit.checkSuites.nodes[0].checkRuns
-      .nodes[0]
+    const run =
+      raw.data.node.pullRequest.commits.nodes[0].commit.checkSuites.nodes[0].checkRuns.nodes[0]
     run.status = 'COMPLETED'
     run.conclusion = value
     const result = project(raw)
@@ -171,8 +171,8 @@ describe('#116 G2-B offline selected-PR GraphQL adapter', () => {
 
   it('rejects premature SUCCESS, unsupported enums and missing check IDs', () => {
     const raw = fixture()
-    const run = raw.data.node.pullRequest.commits.nodes[0].commit.checkSuites.nodes[0].checkRuns
-      .nodes[0]
+    const run =
+      raw.data.node.pullRequest.commits.nodes[0].commit.checkSuites.nodes[0].checkRuns.nodes[0]
     run.conclusion = 'SUCCESS'
     expect(project(raw)).toEqual({ status: 'invalid' })
     run.conclusion = null
@@ -216,8 +216,7 @@ describe('#116 G2-B offline selected-PR GraphQL adapter', () => {
     raw.data.node.pullRequest.headRepository.databaseId = 8
     expect(project(raw)).toEqual({ status: 'invalid' })
     raw.data.node.pullRequest.headRepository.databaseId = 321
-    raw.data.node.pullRequest.commits.nodes[0].commit.checkSuites.nodes[0].checkRuns.nodes[0].repository.databaseId =
-      8
+    raw.data.node.pullRequest.commits.nodes[0].commit.checkSuites.nodes[0].checkRuns.nodes[0].repository.databaseId = 8
     expect(project(raw)).toEqual({ status: 'invalid' })
   })
 
@@ -244,7 +243,13 @@ describe('#116 G2-B offline selected-PR GraphQL adapter', () => {
     })
     const raw = fixture()
     const suites = raw.data.node.pullRequest.commits.nodes[0].commit.checkSuites
-    expect(project({ data: { node: { ...raw.data.node, pullRequest: { ...raw.data.node.pullRequest, commits: null } } } })).toEqual({
+    expect(
+      project({
+        data: {
+          node: { ...raw.data.node, pullRequest: { ...raw.data.node.pullRequest, commits: null } }
+        }
+      })
+    ).toEqual({
       status: 'invalid'
     })
     suites.nodes[0].checkRuns.pageInfo.hasNextPage = true

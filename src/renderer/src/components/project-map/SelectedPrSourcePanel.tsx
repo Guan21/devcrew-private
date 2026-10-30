@@ -111,7 +111,10 @@ export function SelectedPrSourcePanel({ state }: Props): React.JSX.Element {
             </span>
           </div>
           <div
-            aria-label={translate('auto.components.projectMap.githubPrChecksAria', 'Observed PR checks')}
+            aria-label={translate(
+              'auto.components.projectMap.githubPrChecksAria',
+              'Observed PR checks'
+            )}
             className="space-y-1"
           >
             <h3 className="font-medium">
@@ -127,7 +130,10 @@ export function SelectedPrSourcePanel({ state }: Props): React.JSX.Element {
                     {translate('auto.components.projectMap.githubPrCheck', 'Check')} #{check.id}:{' '}
                     {check.status} ·{' '}
                     {check.conclusion ??
-                      translate('auto.components.projectMap.githubPrConclusionUnknown', 'conclusion unknown')}
+                      translate(
+                        'auto.components.projectMap.githubPrConclusionUnknown',
+                        'conclusion unknown'
+                      )}
                   </li>
                 ))}
               </ul>

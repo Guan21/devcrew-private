@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { installSelectedPrPreloadReceiver } from '../../preload/project-source-fact-receiver'
 import type { MainSelectedPrFactPacket } from './project-source-main-pr-evidence-delivery'
-import { MainSelectedPrRendererFactSink, PROJECT_SOURCE_CLEAR_CHANNEL, PROJECT_SOURCE_FACT_CHANNEL } from './project-source-main-renderer-sink'
+import {
+  MainSelectedPrRendererFactSink,
+  PROJECT_SOURCE_CLEAR_CHANNEL,
+  PROJECT_SOURCE_FACT_CHANNEL
+} from './project-source-main-renderer-sink'
 
 const mocks = vi.hoisted(() => ({ fromWebContents: vi.fn(), packaged: { isPackaged: true } }))
 vi.mock('electron', () => ({
@@ -58,9 +62,15 @@ function create(enabled = true) {
     subscribeRetirement,
     unsub,
     change: () => change(),
-    setAuthorized: (value: boolean) => { authorized = value },
-    setProfile: (value: 'personal' | 'corporate' | 'development') => { profile = value },
-    setHead: (value: ReturnType<typeof pinnedHead> | null) => { head = value }
+    setAuthorized: (value: boolean) => {
+      authorized = value
+    },
+    setProfile: (value: 'personal' | 'corporate' | 'development') => {
+      profile = value
+    },
+    setHead: (value: ReturnType<typeof pinnedHead> | null) => {
+      head = value
+    }
   }
 }
 
@@ -153,7 +163,10 @@ describe('G2-C2 private Main -> Renderer sink (inert, offline)', () => {
     expect(f.send).toHaveBeenCalledTimes(1)
     const [channel, payload] = f.send.mock.calls[0]
     expect(channel).toBe(PROJECT_SOURCE_FACT_CHANNEL)
-    expect(payload).toMatchObject({ revision: 1, packet: { projectId: 'p', prNumber: 42, headSha: HEAD } })
+    expect(payload).toMatchObject({
+      revision: 1,
+      packet: { projectId: 'p', prNumber: 42, headSha: HEAD }
+    })
     expect(payload.packet.snapshot.agentExecution).toBe('unknown')
     f.sink.dispose()
   })
@@ -164,7 +177,10 @@ describe('G2-C2 private Main -> Renderer sink (inert, offline)', () => {
     ['wrong HEAD', { headSha: 'b'.repeat(40) }],
     ['wrong binding', { snapshot: { ...packet().snapshot, bindingRevision: 99 } }],
     ['false completion', { snapshot: { ...packet().snapshot, taskCompletion: 'completed' } }],
-    ['malicious fact', { snapshot: { ...packet().snapshot, facts: [{ kind: 'prompt', secret: 'no' }] } }]
+    [
+      'malicious fact',
+      { snapshot: { ...packet().snapshot, facts: [{ kind: 'prompt', secret: 'no' }] } }
+    ]
   ])('denies %s without emitting facts', (_name, change) => {
     const f = create()
     expect(f.sink.publish({ ...packet(), ...change } as MainSelectedPrFactPacket)).toBe(false)
@@ -235,10 +251,13 @@ describe('G2-C2 private Main -> Renderer sink (inert, offline)', () => {
     f.setAuthorized(false)
     f.change()
     // A stale event with the same revision as the preceding FACT cannot revive it.
-    listeners.get(PROJECT_SOURCE_FACT_CHANNEL)?.({}, {
-      revision: 1,
-      packet: packet()
-    })
+    listeners.get(PROJECT_SOURCE_FACT_CHANNEL)?.(
+      {},
+      {
+        revision: 1,
+        packet: packet()
+      }
+    )
     f.setAuthorized(true)
     expect(f.sink.publish(packet())).toBe(true)
     expect(facts).toEqual([1, 3])
@@ -322,7 +341,9 @@ describe('G2-C2 private Main -> Renderer sink (inert, offline)', () => {
     const broken = new MainSelectedPrRendererFactSink({
       ...f.options,
       enabled: true,
-      subscribeRetirement: () => { throw new Error('no event source') }
+      subscribeRetirement: () => {
+        throw new Error('no event source')
+      }
     })
     expect(broken.publish(packet())).toBe(false)
     sync.dispose()

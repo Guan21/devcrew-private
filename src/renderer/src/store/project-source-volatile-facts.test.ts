@@ -9,17 +9,29 @@ function packet(revision = 0) {
   const event = {
     revision,
     packet: {
-      version: 1, projectId: 'p', prNumber: 42, headSha: SHA,
+      version: 1,
+      projectId: 'p',
+      prNumber: 42,
+      headSha: SHA,
       snapshot: {
-        version: 1, projectId: 'p', bindingRevision: 7,
+        version: 1,
+        projectId: 'p',
+        bindingRevision: 7,
         repository: { host: 'github.com', id: 23, owner: 'Acme', name: 'Demo' },
         fetchedAt: new Date(NOW - 1000).toISOString(),
         facts: [
-          { kind: 'pull_request', number: 42, headSha: SHA, state: 'open', updatedAt: new Date(NOW - 2000).toISOString() },
+          {
+            kind: 'pull_request',
+            number: 42,
+            headSha: SHA,
+            state: 'open',
+            updatedAt: new Date(NOW - 2000).toISOString()
+          },
           { kind: 'commit', sha: SHA }
         ],
         attestation: 'not_verified_by_projection',
-        agentExecution: 'unknown', taskCompletion: 'unknown'
+        agentExecution: 'unknown',
+        taskCompletion: 'unknown'
       }
     }
   }

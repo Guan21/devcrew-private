@@ -46,8 +46,16 @@ export function installSelectedPrPreloadReceiver(ipc: IpcEvents, options: Option
     }
   }
   const remove = (): void => {
-    try { ipc.removeListener(FACT_CHANNEL, onFacts) } catch { /* fail closed */ }
-    try { ipc.removeListener(CLEAR_CHANNEL, onClear) } catch { /* fail closed */ }
+    try {
+      ipc.removeListener(FACT_CHANNEL, onFacts)
+    } catch {
+      /* fail closed */
+    }
+    try {
+      ipc.removeListener(CLEAR_CHANNEL, onClear)
+    } catch {
+      /* fail closed */
+    }
   }
   const retire = (): void => {
     if (retired) {
