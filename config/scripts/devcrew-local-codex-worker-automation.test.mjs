@@ -6,8 +6,10 @@ import { parseOptions, parseTrustedTask, runTask } from './devcrew-local-codex-w
 import {
   acquireWorkerLock,
   createCommandRunner,
-  publishReport
+  publishReport,
+  workerLockDirectory
 } from './devcrew-local-codex-runtime.mjs'
+import { createCodexContext, requireCodexEvidence } from './devcrew-local-codex-execution.mjs'
 import { publishDraft, sourceFingerprint } from './devcrew-local-codex-publication.mjs'
 import { verifyBootstrap } from './devcrew-local-codex-bootstrap.mjs'
 
@@ -22,6 +24,25 @@ const task = {
 }
 const paths = ['src/main/example.test.ts', 'src/main/example.ts']
 const options = { publish: false, drafts: false }
+function evidence({ command = true, status = 'completed', sha = SHA } = {}) {
+  return [
+    ...(command
+      ? [
+          {
+            type: 'item.completed',
+            item: { type: 'command_execution', status: 'completed', exit_code: 0 }
+          }
+        ]
+      : []),
+    {
+      type: 'item.completed',
+      item: { type: 'agent_message', text: JSON.stringify({ status, headSha: sha }) }
+    },
+    { type: 'turn.completed' }
+  ]
+    .map((event) => JSON.stringify(event))
+    .join('\n')
+}
 function directory() {
   const root = mkdtempSync(join(tmpdir(), 'devcrew-worker-'))
   roots.push(root)
@@ -39,8 +60,8 @@ function fixture(overrides = {}) {
   const worktree = join(root, '.context', 'devcrew-local-codex', 'worktrees', task.id)
   const calls = []
   const state = { dirty: false, changed: [], pages: [[]], ...overrides }
-  const command = async (bin, args, cwd, input) => {
-    calls.push({ bin, args, cwd, input })
+  const command = async (bin, args, cwd, input, timeout, env) => {
+    calls.push({ bin, args, cwd, input, timeout, env })
     if (state.intercept) {
       const response = await state.intercept(bin, args, cwd, input)
       if (response !== undefined) {
@@ -81,6 +102,7 @@ function fixture(overrides = {}) {
     }
     if (bin === 'codex') {
       await state.edit?.(worktree)
+      return state.codexOutput ?? evidence()
     }
     if (bin === 'node' && args[0] === state.failCheck) {
       throw new Error('Offline regression')
@@ -138,10 +160,16 @@ describe('worker execution and delivery boundaries', () => {
       '--ask-for-approval',
       'never',
       'exec',
+      '--json',
+      '--output-schema',
+      join(f.root, '.context', 'devcrew-local-codex', 'runtime', task.id, 'result-schema.json'),
       '--sandbox',
       'read-only',
       '-'
     ])
+    expect(f.calls.find((call) => call.bin === 'codex').env.OMX_ROOT).toBe(
+      join(f.root, '.context', 'devcrew-local-codex', 'runtime', task.id)
+    )
     expect(
       f.calls.find((call) => call.args.includes('node_modules/vitest/vitest.mjs')).args
     ).toContain('--maxWorkers=2')
@@ -157,6 +185,20 @@ describe('worker execution and delivery boundaries', () => {
     expect(result.passed).toBe(false)
     expect(result.steps[0]).toMatchObject({ name: 'setup', passed: false })
     expect(f.calls.some((call) => call.bin === 'codex')).toBe(false)
+  })
+
+  it('refuses a zero-exit blocked Codex run before deterministic QA', async () => {
+    const f = fixture({ codexOutput: evidence({ command: false, status: 'blocked', sha: '' }) })
+    const result = await runTask(f.root, task, options, f.command)
+    expect(result.passed).toBe(false)
+    expect(result.steps.at(-1)).toMatchObject({ name: 'codex-evidence', passed: false })
+    expect(result.steps.some((step) => step.name === 'vitest')).toBe(false)
+  })
+
+  it('continues to reject OMX files generated inside the QA worktree', async () => {
+    const f = fixture({ dirty: true, changed: ['.omx/state/session.json'] })
+    const result = await runTask(f.root, task, options, f.command)
+    expect(result.steps.at(-1)).toMatchObject({ name: 'source-integrity', passed: false })
   })
 
   it('runs later scanner checks after a test failure and retains FAIL', async () => {
@@ -207,6 +249,19 @@ describe('worker execution and delivery boundaries', () => {
     ).rejects.toThrow('cannot be reused')
   })
 
+  it('refuses a cached legacy PASS without successful command evidence', async () => {
+    const f = fixture()
+    const result = await runTask(f.root, task, options, f.command)
+    delete result.codex
+    writeFileSync(
+      join(f.root, '.context', 'devcrew-local-codex', `${task.id}.json`),
+      JSON.stringify(result)
+    )
+    await expect(runTask(f.root, task, options, f.command)).rejects.toThrow(
+      'lacks command evidence'
+    )
+  })
+
   it('fails before worktree creation when publication was not enabled locally', async () => {
     const f = fixture()
     const result = await runTask(
@@ -237,6 +292,62 @@ describe('worker execution and delivery boundaries', () => {
     expect(f.state.posted).toContain('Failed steps: setup')
     expect(f.state.posted).toContain('Result: FAIL')
   })
+})
+
+describe('Codex invocation evidence and per-task runtime state', () => {
+  it('accepts a completed turn with successful command evidence and the expected HEAD', () => {
+    expect(requireCodexEvidence(evidence(), SHA)).toEqual({ successfulCommands: 1, headSha: SHA })
+  })
+  it.each([
+    '',
+    'BLOCKED: ShellExecuteExW 1223',
+    '{}',
+    evidence({ command: false }),
+    evidence({ status: 'blocked' }),
+    evidence({ sha: 'a'.repeat(40) }),
+    `${evidence()}\n${JSON.stringify({ type: 'turn.failed' })}`,
+    `${evidence()}\n${JSON.stringify({ type: 'error' })}`
+  ])('rejects absent, malformed, blocked or failed execution evidence %#', (output) => {
+    expect(() => requireCodexEvidence(output, SHA)).toThrow()
+  })
+  it('creates distinct OMX roots outside task worktrees without changing process environment', () => {
+    const root = directory()
+    const prior = process.env.OMX_ROOT
+    const first = createCodexContext(root, 'first-task')
+    const second = createCodexContext(root, 'second-task')
+    expect(first.env.OMX_ROOT).not.toBe(second.env.OMX_ROOT)
+    expect(first.env.OMX_ROOT).not.toContain('worktrees')
+    expect(first.env.OMX_TEAM_STATE_ROOT).toBeUndefined()
+    expect(process.env.OMX_ROOT).toBe(prior)
+  })
+})
+
+it('shares one worker lock between real linked Git worktrees', async () => {
+  const root = directory()
+  const repository = join(root, 'repository')
+  const linked = join(root, 'linked')
+  const command = await createCommandRunner(resolve(import.meta.dirname, '../..'))
+  await command('git', ['init', repository])
+  writeFileSync(join(repository, 'source.txt'), 'fixture\n')
+  await command('git', ['-C', repository, 'add', '--', 'source.txt'])
+  await command('git', [
+    '-C',
+    repository,
+    '-c',
+    'user.name=Worker test',
+    '-c',
+    'user.email=worker@example.invalid',
+    'commit',
+    '--no-gpg-sign',
+    '-m',
+    'Lock fixture'
+  ])
+  await command('git', ['-C', repository, 'worktree', 'add', '--detach', linked, 'HEAD'])
+  const primaryLock = await workerLockDirectory(repository, command)
+  const linkedLock = await workerLockDirectory(linked, command)
+  expect(primaryLock).toBe(linkedLock)
+  acquireWorkerLock(primaryLock)
+  expect(() => acquireWorkerLock(linkedLock)).toThrow()
 })
 
 describe('explicit Draft publication contract', () => {

@@ -6,6 +6,7 @@ import {
   createCommandRunner,
   publishReport,
   readReport,
+  workerLockDirectory,
   writeReport
 } from './devcrew-local-codex-runtime.mjs'
 import {
@@ -14,6 +15,7 @@ import {
   publishDraft,
   sourceFingerprint
 } from './devcrew-local-codex-publication.mjs'
+import { createCodexContext, requireCodexEvidence } from './devcrew-local-codex-execution.mjs'
 
 const PREFIX = 'DEVCREW_LOCAL_CODEX_TASK_V1\n'
 const BASE = '01ee74928a24a14d787ed65ed191134bddc7f368'
@@ -122,6 +124,9 @@ export async function runTask(root, task, options, command) {
     if (previous.version !== 2 || previous.task !== JSON.stringify(task)) {
       throw new Error('Recorded task ID cannot be reused or edited')
     }
+    if (previous.passed && !previous.codex) {
+      throw new Error('Recorded PASS lacks command evidence; use a fresh task ID')
+    }
     if (options.publish) {
       await publishReport(previous, reportFile, command)
     }
@@ -140,10 +145,10 @@ export async function runTask(root, task, options, command) {
   }
   const worktree = join(home, 'worktrees', task.id)
   let active = 'setup'
-  const step = async (name, binary, args, input, timeout = 70 * 60_000) => {
+  const step = async (name, binary, args, input, timeout = 70 * 60_000, env) => {
     active = name
     try {
-      const stdout = await command(binary, args, worktree, input, timeout)
+      const stdout = await command(binary, args, worktree, input, timeout, env)
       report.steps.push({ name, passed: true, output: stdout.slice(-2500) })
       return stdout
     } catch (error) {
@@ -190,21 +195,31 @@ export async function runTask(root, task, options, command) {
         : 'Repair only the task scope. Do not weaken tests or change checker configuration.',
       task.files ? `Allowed edits: ${task.files.join(', ')}` : '',
       'The parent worker runs deterministic checks and handles permitted publication.',
+      'Use your command tool to read git HEAD and inspect this worktree inventory.',
+      'Return status completed with the observed headSha only after successful inspection; otherwise return blocked with an empty headSha.',
       `Goal: ${task.goal}`
     ].join('\n\n')
-    await step(
+    const context = createCodexContext(home, task.id)
+    const output = await step(
       'codex',
       'codex',
       [
         '--ask-for-approval',
         'never',
         'exec',
+        '--json',
+        '--output-schema',
+        context.schema,
         '--sandbox',
         task.mode === 'qa' ? 'read-only' : 'workspace-write',
         '-'
       ],
-      prompt
+      prompt,
+      undefined,
+      context.env
     )
+    active = 'codex-evidence'
+    report.codex = requireCodexEvidence(output, task.sha)
     active = 'source-integrity'
     if ((await git('rev-parse', 'HEAD')).trim() !== task.sha) {
       throw new Error('Agent changed HEAD')
@@ -302,7 +317,7 @@ async function main() {
   if (resolve((await command('git', ['rev-parse', '--show-toplevel'])).trim()) !== root) {
     throw new Error('Start in the primary repository root')
   }
-  const lock = acquireWorkerLock(join(root, '.context', 'devcrew-local-codex'))
+  const lock = acquireWorkerLock(await workerLockDirectory(root, command))
   writeFileSync(join(lock, 'pid.json'), JSON.stringify({ pid: process.pid }))
   const release = () => rmSync(lock, { recursive: true, force: true })
   process.once('exit', release)

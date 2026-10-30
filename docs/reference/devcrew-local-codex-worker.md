@@ -6,18 +6,18 @@ The GitHub connector prepares pinned tasks; a worker started on the execution ho
 
 Give the local Codex session this complete task once:
 
-> Use E:\\github\\devcrew-private-work as the primary repository. Preserve any unrelated local work. Fetch Private PR #21 and use its chore/20-local-codex-worker-pilot branch in a clean dedicated worktree; do not alter PR #22 or company-work. Read AGENTS.md and this document. Restore the frozen dependencies if needed, then run node config/scripts/devcrew-local-codex-bootstrap.mjs. The bootstrap checks worker tests/lint/format and starts a hidden local worker with status reporting and explicitly scoped Draft publication enabled. Wait for the queued g2-post-format-20261031 task result on Private Issue #20. If a local bootstrap problem is repairable within PR #21, diagnose and fix it, run the checks, commit/push only that branch and retry with a fresh task ID when needed. Write the actual outcome directly to Issue #20; do not ask the Owner to carry logs or links back. Do not merge, enable Actions/live Source, deploy or bypass host permissions. If login or OS permission truly requires the Owner, record the exact remaining step and stop there.
+> The current Windows host is blocked on native sandbox setup. Complete the Owner step in the Recovery section below, then give the local Codex agent that section's continuation task. Do not launch a background retry before OS setup succeeds.
 
 Prerequisites: Node 24, Git, authenticated gh for the private repository, authenticated Codex CLI, and frozen project dependencies including esbuild. Ordinary local execution privileges are sufficient; the bootstrap does not install a service, scheduled task or autostart entry.
 
 On Windows, worker Git commands set `core.longpaths=true` for that invocation only so deeply nested task worktrees can be checked out. No repository or global Git configuration is changed.
 
-The bootstrap runs the repository's focused worker tests, Oxlint and Oxfmt, verifies a clean worktree, and starts the watcher through the existing spawnProcess implementation. It waits for the child to acknowledge ownership of the worker lock. The worker remains active while that local Node process is running; reboot or stopping the process ends polling. Its PID and log stay under ignored .context/devcrew-local-codex/. A stale lock is deliberately not stolen: inspect local process/worktree state before removing it.
+The bootstrap runs the repository's focused worker tests, Oxlint and Oxfmt, verifies a clean worktree, and starts the watcher through the existing spawnProcess implementation. It waits for the child to acknowledge ownership of a lock under the repository's shared Git directory (resolved using git rev-parse --git-common-dir). Linked worktrees therefore use the same lock. The lock/PID marker is Git metadata; local session files and logs stay under ignored .context/devcrew-local-codex/. Reboot or stopping the process ends polling. A stale lock is deliberately not stolen: inspect local process/worktree state before removing it.
 
 Manual foreground equivalents, for diagnosis:
 
 ```text
-node config/scripts/devcrew-local-codex-worker.mjs --once --publish-status --task-id g2-post-format-20261031
+node config/scripts/devcrew-local-codex-worker.mjs --once --publish-status --task-id g2-sandbox-recovery-20261031-v1
 node config/scripts/devcrew-local-codex-worker.mjs --watch --publish-status --publish-drafts
 ```
 
@@ -38,6 +38,10 @@ Only owner-authored comments on Private Issue #20 with the exact DEVCREW_LOCAL_C
 Branch names must be approved feature/fix/review/chore refs and the SHA must match the remote branch exactly. ID reuse or editing a completed task is refused. A global repository lock prevents two workers from running tasks concurrently. Every task gets a detached worktree, which is the Codex primary directory. No source checkout is switched in the Owner's working tree.
 
 Codex receives the goal via stdin with global approval policy never and the requested read-only/workspace-write sandbox. This is not a general permission bypass. The wrapper uses the repository's existing runProcess/spawnProcess and Windows shim resolver, bundled in memory with the existing esbuild dependency. It does not use shell:true or add another child-process implementation.
+
+CLI exit zero is not successful inspection. The worker requests JSONL events plus a final status/headSha schema. Admission requires a completed turn, at least one successful command execution, and a completed structured result with the exact pinned HEAD. Absent tools, blocked results, wrong HEAD, malformed output or error/failed events fail the codex-evidence step. This establishes execution evidence, not independent security approval of the model's conclusions. See the [official non-interactive-mode documentation](https://learn.chatgpt.com/docs/non-interactive-mode).
+
+Only the Codex child receives per-task OMX_ROOT and OMX_STATE_ROOT overrides targeting .context/devcrew-local-codex/runtime/<task-id>, outside the source worktree; the inherited OMX_TEAM_STATE_ROOT is cleared. Authentication, CODEX_HOME and sandbox selection are unchanged. The upstream [OMX path resolver](https://github.com/Yeachan-Heo/oh-my-codex/blob/main/src/utils/paths.ts) supports these root overrides, but compatibility with the installed OMX version/hooks is not established by unit tests. Any remaining .omx/ state in the source worktree still fails QA integrity. No ignore rule, cleanup of existing state or file-integrity exemption is added.
 
 The parent installs frozen dependencies with prefer-offline and ignore-scripts (no dependency lifecycle/native rebuild), then runs affected tests with maxWorkers=2, the Node and config/tsconfig.tc.web.json Web typechecks, changed-code Oxlint/Oxfmt and the corporate scanner. Missing native prerequisites produce a real failed check. Later checks, including the scanner, still run after a test/lint failure. QA source edits, changed HEAD, deleted/unsafe validation paths or source drift during checks fail the task.
 
@@ -76,8 +80,20 @@ A failed task returns a nonzero --once exit. Missing reports, failed setup and u
 
 2026-10-31 changes address the old shell:true path, generic spawn failure output, wrong Web config, default test parallelism, failed-task exit handling, replay/delivery loss and worktree scope ambiguity. New contract tests cover execution, failure, replay, source drift, Draft boundaries and the bootstrap; a real Linux Node child verifies literal argv/stdin through the reused transport. Existing Windows command-line/shim tests are also exercised on Linux; Windows-only cases remain skipped and require the actual local pilot.
 
-Observed focused verification on Linux/Node 24.22.1: 4 test files, 99 PASS / 19 Windows-only SKIP (118 total); Vitest 4.1.11, Oxlint 1.80.0 and Oxfmt 0.65.0. Oxlint and scoped Oxfmt PASS. The test harness used the fetched source files and an isolated Vitest configuration, not the full repository setup; no full-project typecheck or native Windows pilot was performed here.
+Latest focused verification on Linux/Node 24.22.1: 4 test files, 113 PASS / 20 Windows-only SKIP (133 total); Vitest 4.1.11, Oxlint 1.80.0 and Oxfmt 0.65.0. Oxlint and scoped Oxfmt PASS. The test harness used the fetched source files and an isolated Vitest configuration, not the full repository setup; no fresh full-project typecheck or native Windows pilot was performed here for the recovery edits.
 
-These are focused bridge checks, not a full repository integration run. G2 PR #22 already records its own exact-content offline QA. The new post-format task is queued on its d1001c9 head; no local execution is claimed until an actual worker report arrives.
+These are focused bridge checks, not a full repository integration run. G2 PR #22 already records its own exact-content offline QA. The earlier d1001c9 source tasks failed at setup/admission as recorded below. Their receipts remain failures; the next recovery task is prepared but not queued while OS initialization is blocked.
 
 Keep integration #12, private CI isolation #8, source authorization #151, native E2E #153 and V1/release #148 separate. No GitHub Actions enablement, live Source, merge, deploy or production-readiness claim is implied.
+
+## Recovery after the observed Windows sandbox block
+
+The Windows pilot at 4b9c070 recorded 148 passing Worker tests, typechecks, lint/format and scanner checks. Its actual source task remained BLOCKED/FAIL: elevated sandbox initialization reported orchestrator_helper_launch_canceled / ShellExecuteExW 1223, and .omx/ was generated in the QA worktree. Checkout, Codex invocation and automatic result delivery were observed; target-source deterministic QA was not exercised. The watcher was stopped and exit verified in Issue #20. Do not relabel that run PASS.
+
+The next Owner step is interactive native Windows sandbox initialization. Open the installed Codex locally and complete the setup shown there, approving the administrator/UAC request if permitted. Keep the ordinary Codex session and its requested sandbox policy; do not run the whole Worker elevated, switch to danger-full-access, or silently downgrade the sandbox. The installed 0.163.0 CLI was observed not to expose sandbox setup; do not prescribe that newer command. If machine policy blocks provisioning, an administrator must resolve it. This action cannot be granted through the GitHub task queue or a chat reply. See the [official Windows sandbox troubleshooting guide](https://learn.chatgpt.com/docs/windows/windows-sandbox).
+
+After that actual OS setup, give the local Codex agent the continuation below. No log or link relay is required:
+
+> Fetch the latest PR #21 head and run from a clean dedicated primary worktree, preserving existing work and failed reports. Follow this Recovery section. First verify an ordinary sandboxed read-only command works interactively. Then run the focused bridge checks, verify the new shared lock and per-task OMX state isolation without ignoring .omx/, and post a new exact-schema owner QA task to Issue #20 with ID g2-sandbox-recovery-20261031-v1, branch fix/116-g2-format-only-integration, SHA d1001c90481ae4dc877f8852512d91220a4b9dbf, and a goal to inspect the pinned HEAD/inventory and report the structured completed/blocked outcome. Do not reuse either failed ID or launch older queue entries. Run bootstrap, inspect the matching new automatic receipt here directly, and diagnose repairable PR #21 problems in this session. Post actual verification and the Worker SHA to Issue #20. Stop again if OS permission is still blocked. No merge, Actions/Source activation, deployment or sandbox bypass.
+
+This recovery task is preparation, not an executable queue entry. The watcher remains stopped until the Owner's OS setup is complete. Source PR #22 remains unchanged. New JSONL/schema and OMX integration need a fresh Windows field run; the previous 148-test result does not validate these later edits.

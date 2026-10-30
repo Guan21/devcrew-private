@@ -1,5 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
-import { delimiter, isAbsolute, join } from 'node:path'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
+import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import process from 'node:process'
 
 export function resolveProgram(name, env = process.env, platform = process.platform) {
@@ -36,7 +44,7 @@ export async function loadProcessTransport(root) {
 
 export async function createCommandRunner(root) {
   const { runProcess } = await loadProcessTransport(root)
-  return async (name, args, cwd = root, input, timeoutMs = 120_000) => {
+  return async (name, args, cwd = root, input, timeoutMs = 120_000, env = {}) => {
     const result = await runProcess({
       program: name === 'node' ? process.execPath : resolveProgram(name),
       args:
@@ -45,7 +53,7 @@ export async function createCommandRunner(root) {
           : args,
       cwd,
       input,
-      env: { ...process.env, ORCA_BACKGROUND_LAUNCH: '1' },
+      env: { ...process.env, ...env, ORCA_BACKGROUND_LAUNCH: '1' },
       timeoutMs,
       maxOutputBytes: 5 * 1024 * 1024,
       terminationBarrier: true
@@ -124,4 +132,12 @@ export function acquireWorkerLock(home) {
   const lock = join(home, 'worker.lock')
   mkdirSync(lock)
   return lock
+}
+
+export async function workerLockDirectory(root, command) {
+  const common = (await command('git', ['rev-parse', '--git-common-dir'], root)).trim()
+  if (!common) {
+    throw new Error('Shared Git directory unavailable')
+  }
+  return join(realpathSync(resolve(root, common)), 'devcrew-local-codex')
 }

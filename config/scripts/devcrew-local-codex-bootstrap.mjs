@@ -1,12 +1,17 @@
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
-import { createCommandRunner, loadProcessTransport } from './devcrew-local-codex-runtime.mjs'
+import {
+  createCommandRunner,
+  loadProcessTransport,
+  workerLockDirectory
+} from './devcrew-local-codex-runtime.mjs'
 
 const CHECK_FILES = [
   'devcrew-local-codex-worker.mjs',
   'devcrew-local-codex-runtime.mjs',
   'devcrew-local-codex-publication.mjs',
+  'devcrew-local-codex-execution.mjs',
   'devcrew-local-codex-bootstrap.mjs',
   'devcrew-local-codex-worker.test.mjs',
   'devcrew-local-codex-worker-automation.test.mjs'
@@ -54,7 +59,8 @@ async function main() {
   const home = join(root, '.context', 'devcrew-local-codex')
   const command = await createCommandRunner(root)
   await verifyBootstrap(root, command)
-  if (existsSync(join(home, 'worker.lock'))) {
+  const sharedHome = await workerLockDirectory(root, command)
+  if (existsSync(join(sharedHome, 'worker.lock'))) {
     throw new Error('A worker lock already exists')
   }
   mkdirSync(home, { recursive: true })
@@ -80,7 +86,7 @@ async function main() {
     })
     child.unref()
     for (let attempt = 0; attempt < 100; attempt++) {
-      const marker = join(home, 'worker.lock', 'pid.json')
+      const marker = join(sharedHome, 'worker.lock', 'pid.json')
       if (existsSync(marker) && JSON.parse(readFileSync(marker, 'utf8')).pid === child.pid) {
         writeFileSync(join(home, 'worker-session.json'), JSON.stringify({ pid: child.pid }))
         console.log('Worker started; task results are posted automatically to Private Issue #20.')
