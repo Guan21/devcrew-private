@@ -13,7 +13,7 @@ function ownerComment(fields = task, options = {}) {
   return {
     user: { login: 'Guan21' },
     author_association: 'OWNER',
-    body: 'DEVCREW_LOCAL_CODEX_TASK_V1\n' + JSON.stringify(fields),
+    body: `DEVCREW_LOCAL_CODEX_TASK_V1\n${JSON.stringify(fields)}`,
     ...options
   }
 }
@@ -42,23 +42,32 @@ describe('local Codex worker task boundaries', () => {
     ]) {
       expect(() => parseTrustedTask(ownerComment({ ...task, ...change }))).toThrow()
     }
-    expect(() => parseTrustedTask(ownerComment(task, {
-      body: 'DEVCREW_LOCAL_CODEX_TASK_V1\n{'
-    }))).toThrow()
+    expect(() =>
+      parseTrustedTask(
+        ownerComment(task, {
+          body: 'DEVCREW_LOCAL_CODEX_TASK_V1\n{'
+        })
+      )
+    ).toThrow()
   })
 
   it('deduplicates task IDs and avoids replay after a recorded result', () => {
     const duplicate = ownerComment(task)
     const another = ownerComment({ ...task, id: 'second-pilot-task' })
-    expect(selectPendingTasks([duplicate, duplicate, another], new Set())
-      .map((value) => value.id)).toEqual([task.id, 'second-pilot-task'])
-    expect(selectPendingTasks([duplicate, another], new Set([task.id]))
-      .map((value) => value.id)).toEqual(['second-pilot-task'])
+    expect(
+      selectPendingTasks([duplicate, duplicate, another], new Set()).map((value) => value.id)
+    ).toEqual([task.id, 'second-pilot-task'])
+    expect(
+      selectPendingTasks([duplicate, another], new Set([task.id])).map((value) => value.id)
+    ).toEqual(['second-pilot-task'])
   })
 
   it('rejects excessively long task text and missing source SHA', () => {
     expect(() => parseTrustedTask(ownerComment({ ...task, sha: '' }))).toThrow()
-    expect(() => parseTrustedTask(ownerComment(task, { body: 'DEVCREW_LOCAL_CODEX_TASK_V1\n' +
-      ' '.repeat(7100) }))).toThrow()
+    expect(() =>
+      parseTrustedTask(
+        ownerComment(task, { body: `DEVCREW_LOCAL_CODEX_TASK_V1\n${' '.repeat(7100)}` })
+      )
+    ).toThrow()
   })
 })
