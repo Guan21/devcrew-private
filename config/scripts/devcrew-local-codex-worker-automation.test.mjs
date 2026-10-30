@@ -381,3 +381,33 @@ it('uses the existing process runner for literal argv and stdin without a shell'
   )
   expect(JSON.parse(output)).toEqual([literal, 'multi\nline input'])
 })
+
+it.runIf(process.platform === 'win32')(
+  'checks out Windows task paths beyond MAX_PATH',
+  async () => {
+    const root = directory()
+    const repository = join(root, 'repository')
+    const worktree = join(root, 'worktrees', 'nested-worktree-'.repeat(8))
+    const source = join('nested', ...Array(14).fill('segment'), 'file.ts')
+    const command = await createCommandRunner(resolve(import.meta.dirname, '../..'))
+    await command('git', ['init', repository])
+    mkdirSync(join(repository, 'nested', ...Array(14).fill('segment')), { recursive: true })
+    writeFileSync(join(repository, source), 'export const value = 1\n')
+    await command('git', ['-C', repository, 'add', '--', source])
+    await command('git', [
+      '-C',
+      repository,
+      '-c',
+      'user.name=Worker test',
+      '-c',
+      'user.email=worker@example.invalid',
+      'commit',
+      '--no-gpg-sign',
+      '-m',
+      'Exercise native task checkout'
+    ])
+    expect(join(worktree, source).length).toBeGreaterThan(260)
+    await command('git', ['-C', repository, 'worktree', 'add', '--detach', worktree, 'HEAD'])
+    expect(await command('git', ['-C', worktree, 'status', '--porcelain'])).toBe('')
+  }
+)

@@ -39,7 +39,10 @@ export async function createCommandRunner(root) {
   return async (name, args, cwd = root, input, timeoutMs = 120_000) => {
     const result = await runProcess({
       program: name === 'node' ? process.execPath : resolveProgram(name),
-      args,
+      args:
+        name === 'git' && process.platform === 'win32'
+          ? ['-c', 'core.longpaths=true', ...args]
+          : args,
       cwd,
       input,
       env: { ...process.env, ORCA_BACKGROUND_LAUNCH: '1' },

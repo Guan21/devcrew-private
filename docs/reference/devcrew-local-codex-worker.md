@@ -10,6 +10,8 @@ Give the local Codex session this complete task once:
 
 Prerequisites: Node 24, Git, authenticated gh for the private repository, authenticated Codex CLI, and frozen project dependencies including esbuild. Ordinary local execution privileges are sufficient; the bootstrap does not install a service, scheduled task or autostart entry.
 
+On Windows, worker Git commands set `core.longpaths=true` for that invocation only so deeply nested task worktrees can be checked out. No repository or global Git configuration is changed.
+
 The bootstrap runs the repository's focused worker tests, Oxlint and Oxfmt, verifies a clean worktree, and starts the watcher through the existing spawnProcess implementation. It waits for the child to acknowledge ownership of the worker lock. The worker remains active while that local Node process is running; reboot or stopping the process ends polling. Its PID and log stay under ignored .context/devcrew-local-codex/. A stale lock is deliberately not stolen: inspect local process/worktree state before removing it.
 
 Manual foreground equivalents, for diagnosis:
