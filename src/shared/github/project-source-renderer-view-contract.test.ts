@@ -22,7 +22,13 @@ export function validViewEvent(revision = 0) {
         repository: { host: 'github.com', id: 23, owner: 'Acme', name: 'Demo' },
         fetchedAt: new Date(NOW - 1000).toISOString(),
         facts: [
-          { kind: 'pull_request', number: 42, headSha: SHA, state: 'open', updatedAt: new Date(NOW - 2000).toISOString() },
+          {
+            kind: 'pull_request',
+            number: 42,
+            headSha: SHA,
+            state: 'open',
+            updatedAt: new Date(NOW - 2000).toISOString()
+          },
           { kind: 'commit', sha: SHA },
           { kind: 'check_run', id: 12, headSha: SHA, status: 'completed', conclusion: 'success' }
         ],
@@ -37,17 +43,56 @@ export function validViewEvent(revision = 0) {
 describe('G2-C3 v1 Renderer event projection — data, not authorization', () => {
   it('accepts and normalizes one bounded selected PR packet', () => {
     const parsed = readSelectedPrViewFacts(validViewEvent(), NOW)
-    expect(parsed).toMatchObject({ revision: 0, packet: { projectId: 'p', prNumber: 42, headSha: SHA } })
+    expect(parsed).toMatchObject({
+      revision: 0,
+      packet: { projectId: 'p', prNumber: 42, headSha: SHA }
+    })
     expect(parsed?.packet.snapshot.taskCompletion).toBe('unknown')
   })
 
   it.each([
     ['unknown top-level key', { ...validViewEvent(), token: 'never' }],
-    ['extra packet field', { ...validViewEvent(), packet: { ...validViewEvent().packet, credential: 'never' } }],
+    [
+      'extra packet field',
+      { ...validViewEvent(), packet: { ...validViewEvent().packet, credential: 'never' } }
+    ],
     ['wrong PR', { ...validViewEvent(), packet: { ...validViewEvent().packet, prNumber: 99 } }],
-    ['wrong HEAD', { ...validViewEvent(), packet: { ...validViewEvent().packet, headSha: 'b'.repeat(40) } }],
-    ['injected task claim', { ...validViewEvent(), packet: { ...validViewEvent().packet, snapshot: { ...validViewEvent().packet.snapshot, taskCompletion: 'completed' } } }],
-    ['invalid check', { ...validViewEvent(), packet: { ...validViewEvent().packet, snapshot: { ...validViewEvent().packet.snapshot, facts: [{ kind: 'check_run', id: 12, headSha: SHA, status: 'completed', conclusion: 'success', secret: 'never' }] } } }],
+    [
+      'wrong HEAD',
+      { ...validViewEvent(), packet: { ...validViewEvent().packet, headSha: 'b'.repeat(40) } }
+    ],
+    [
+      'injected task claim',
+      {
+        ...validViewEvent(),
+        packet: {
+          ...validViewEvent().packet,
+          snapshot: { ...validViewEvent().packet.snapshot, taskCompletion: 'completed' }
+        }
+      }
+    ],
+    [
+      'invalid check',
+      {
+        ...validViewEvent(),
+        packet: {
+          ...validViewEvent().packet,
+          snapshot: {
+            ...validViewEvent().packet.snapshot,
+            facts: [
+              {
+                kind: 'check_run',
+                id: 12,
+                headSha: SHA,
+                status: 'completed',
+                conclusion: 'success',
+                secret: 'never'
+              }
+            ]
+          }
+        }
+      }
+    ],
     ['stale age', validViewEvent(-1)]
   ])('rejects %s without forwarding', (_title, candidate) => {
     expect(readSelectedPrViewFacts(candidate, NOW)).toBeNull()
@@ -55,7 +100,17 @@ describe('G2-C3 v1 Renderer event projection — data, not authorization', () =>
 
   it('rejects expired, malformed, and accessor-backed envelopes', () => {
     expect(readSelectedPrViewFacts(validViewEvent(), NOW + 6 * 60_000)).toBeNull()
-    expect(readSelectedPrViewFacts({ get revision() { throw new Error('side effect') }, packet: validViewEvent().packet }, NOW)).toBeNull()
+    expect(
+      readSelectedPrViewFacts(
+        {
+          get revision() {
+            throw new Error('side effect')
+          },
+          packet: validViewEvent().packet
+        },
+        NOW
+      )
+    ).toBeNull()
     expect(readSelectedPrViewFacts({ revision: 1, packet: null }, NOW)).toBeNull()
   })
 

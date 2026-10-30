@@ -1,6 +1,9 @@
 import type { BrowserWindow, WebContents } from 'electron'
 import { projectGitHubFacts } from '../../shared/github/project-facts-read-model'
-import { MAX_SELECTED_PR_HEAD_AGE_MS, validMainSelectedPrHead } from './project-source-main-pr-head-contract'
+import {
+  MAX_SELECTED_PR_HEAD_AGE_MS,
+  validMainSelectedPrHead
+} from './project-source-main-pr-head-contract'
 import type { MainPinnedSelectedPrHead } from './project-source-main-pr-head-contract'
 import type { MainSelectedPrFactPacket } from './project-source-main-pr-evidence-delivery'
 import { verifyProjectSourceWindowDocument } from './project-source-window-document'
@@ -177,7 +180,9 @@ export class MainSelectedPrRendererFactSink {
         prs[0].headSha !== head.headSha.toLowerCase() ||
         commits.length !== 1 ||
         commits[0].sha !== head.headSha.toLowerCase() ||
-        facts.some((fact) => fact.kind === 'check_run' && fact.headSha !== head.headSha.toLowerCase()) ||
+        facts.some(
+          (fact) => fact.kind === 'check_run' && fact.headSha !== head.headSha.toLowerCase()
+        ) ||
         !this.current(epoch) ||
         JSON.stringify(this.readCurrent()) !== JSON.stringify(head) ||
         !this.current(epoch)

@@ -9,18 +9,30 @@ function packet(revision = 0) {
   return {
     revision,
     packet: {
-      version: 1, projectId: 'p', prNumber: 42, headSha: SHA,
+      version: 1,
+      projectId: 'p',
+      prNumber: 42,
+      headSha: SHA,
       snapshot: {
-        version: 1, projectId: 'p', bindingRevision: 7,
+        version: 1,
+        projectId: 'p',
+        bindingRevision: 7,
         repository: { host: 'github.com', id: 23, owner: 'Acme', name: 'Demo' },
         fetchedAt: new Date(NOW - 1000).toISOString(),
         facts: [
-          { kind: 'pull_request', number: 42, headSha: SHA, state: 'open', updatedAt: new Date(NOW - 2000).toISOString() },
+          {
+            kind: 'pull_request',
+            number: 42,
+            headSha: SHA,
+            state: 'open',
+            updatedAt: new Date(NOW - 2000).toISOString()
+          },
           { kind: 'commit', sha: SHA },
           { kind: 'check_run', id: 12, headSha: SHA, status: 'completed', conclusion: 'success' }
         ],
         attestation: 'not_verified_by_projection',
-        agentExecution: 'unknown', taskCompletion: 'unknown'
+        agentExecution: 'unknown',
+        taskCompletion: 'unknown'
       }
     }
   }
@@ -31,7 +43,9 @@ function fixture() {
     on: vi.fn((name: string, callback: (_event: unknown, payload: unknown) => void) => {
       listeners.set(name, callback)
     }),
-    removeListener: vi.fn((name: string) => { listeners.delete(name) })
+    removeListener: vi.fn((name: string) => {
+      listeners.delete(name)
+    })
   }
   const received = vi.fn()
   const cleared = vi.fn()
@@ -43,7 +57,9 @@ describe('G2-C3 Preload receiver remains opt-in and default-off', () => {
   it('installs zero IPC listeners when disabled', () => {
     const f = fixture()
     const stop = installSelectedPrPreloadReceiver(f.ipc, {
-      onFacts: f.received, onClear: f.cleared, nowMs: () => NOW
+      onFacts: f.received,
+      onClear: f.cleared,
+      nowMs: () => NOW
     })
     f.emit(FACT, packet())
     expect(f.ipc.on).not.toHaveBeenCalled()
@@ -54,7 +70,10 @@ describe('G2-C3 Preload receiver remains opt-in and default-off', () => {
   it('accepts one clean fact, clears on higher revision and rejects old replay', () => {
     const f = fixture()
     const stop = installSelectedPrPreloadReceiver(f.ipc, {
-      enabled: true, onFacts: f.received, onClear: f.cleared, nowMs: () => NOW
+      enabled: true,
+      onFacts: f.received,
+      onClear: f.cleared,
+      nowMs: () => NOW
     })
     f.emit(FACT, packet(0))
     f.emit(FACT, packet(0))
@@ -70,7 +89,10 @@ describe('G2-C3 Preload receiver remains opt-in and default-off', () => {
   it('refuses a stale clear after a more recent packet', () => {
     const f = fixture()
     const stop = installSelectedPrPreloadReceiver(f.ipc, {
-      enabled: true, onFacts: f.received, onClear: f.cleared, nowMs: () => NOW
+      enabled: true,
+      onFacts: f.received,
+      onClear: f.cleared,
+      nowMs: () => NOW
     })
     f.emit(FACT, packet(3))
     f.emit(CLEAR, { revision: 2 })
@@ -81,7 +103,10 @@ describe('G2-C3 Preload receiver remains opt-in and default-off', () => {
   it('permanently retires on unexpected payload and clears protected view', () => {
     const f = fixture()
     const stop = installSelectedPrPreloadReceiver(f.ipc, {
-      enabled: true, onFacts: f.received, onClear: f.cleared, nowMs: () => NOW
+      enabled: true,
+      onFacts: f.received,
+      onClear: f.cleared,
+      nowMs: () => NOW
     })
     f.emit(FACT, packet())
     f.emit(FACT, { ...packet(1), unexpected: 'sensitive' })
@@ -97,7 +122,10 @@ describe('G2-C3 Preload receiver remains opt-in and default-off', () => {
     let stop: () => void = () => undefined
     const onFacts = vi.fn(() => stop())
     stop = installSelectedPrPreloadReceiver(f.ipc, {
-      enabled: true, onFacts, onClear: f.cleared, nowMs: () => NOW
+      enabled: true,
+      onFacts,
+      onClear: f.cleared,
+      nowMs: () => NOW
     })
     f.emit(FACT, packet())
     expect(onFacts).toHaveBeenCalledOnce()

@@ -31,8 +31,8 @@ function fields(value: unknown, keys: readonly string[]): value is Record<string
     return false
   }
   const properties = Object.getOwnPropertyDescriptors(value)
-  return Object.keys(properties).every((key) =>
-    keys.includes(key) && Object.hasOwn(properties[key], 'value')
+  return Object.keys(properties).every(
+    (key) => keys.includes(key) && Object.hasOwn(properties[key], 'value')
   )
 }
 
@@ -48,10 +48,7 @@ export function readSelectedPrViewClear(input: unknown): SelectedPrViewClear | n
 }
 
 /** Re-project a private v1 packet to an allowlisted G1 fact set, never raw API text. */
-export function readSelectedPrViewFacts(
-  input: unknown,
-  nowMs: number
-): SelectedPrViewFacts | null {
+export function readSelectedPrViewFacts(input: unknown, nowMs: number): SelectedPrViewFacts | null {
   try {
     if (
       !fields(input, ['revision', 'packet']) ||
@@ -67,8 +64,15 @@ export function readSelectedPrViewFacts(
       !positive(packet.prNumber) ||
       !hex(packet.headSha) ||
       !fields(packet.snapshot, [
-        'version', 'projectId', 'bindingRevision', 'repository', 'fetchedAt',
-        'facts', 'attestation', 'agentExecution', 'taskCompletion'
+        'version',
+        'projectId',
+        'bindingRevision',
+        'repository',
+        'fetchedAt',
+        'facts',
+        'attestation',
+        'agentExecution',
+        'taskCompletion'
       ])
     ) {
       return null

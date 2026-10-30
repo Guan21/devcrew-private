@@ -132,9 +132,9 @@ describe('B5b selected PR presentation boundary', () => {
   })
 
   it('rejects stale, empty, malformed and partial PR/commit evidence', () => {
-    expect(
-      selectedPrFactsView(delivered(snapshot(), { nowMs: NOW + 6 * 60_000 }))
-    ).toEqual({ status: 'stale' })
+    expect(selectedPrFactsView(delivered(snapshot(), { nowMs: NOW + 6 * 60_000 }))).toEqual({
+      status: 'stale'
+    })
     expect(selectedPrFactsView(delivered(snapshot([])))).toEqual({ status: 'incomplete' })
     expect(
       selectedPrFactsView(

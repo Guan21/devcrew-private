@@ -19,9 +19,12 @@ const validScope = (s: SelectedPrViewScope | null): s is SelectedPrViewScope =>
   !!s &&
   typeof s.projectId === 'string' &&
   s.projectId.length > 0 &&
-  Number.isSafeInteger(s.repositoryId) && s.repositoryId > 0 &&
-  Number.isSafeInteger(s.prNumber) && s.prNumber > 0 &&
-  Number.isSafeInteger(s.bindingRevision) && s.bindingRevision >= 0
+  Number.isSafeInteger(s.repositoryId) &&
+  s.repositoryId > 0 &&
+  Number.isSafeInteger(s.prNumber) &&
+  s.prNumber > 0 &&
+  Number.isSafeInteger(s.bindingRevision) &&
+  s.bindingRevision >= 0
 
 export function createVolatileSelectedPrView(nowMs: () => number = Date.now) {
   let scope: SelectedPrViewScope | null = null
@@ -32,7 +35,11 @@ export function createVolatileSelectedPrView(nowMs: () => number = Date.now) {
 
   const notify = (): void => {
     for (const observer of observers) {
-      try { observer() } catch { /* continue releasing independent listeners */ }
+      try {
+        observer()
+      } catch {
+        /* continue releasing independent listeners */
+      }
     }
   }
   const clear = (): void => {
@@ -91,7 +98,9 @@ export function createVolatileSelectedPrView(nowMs: () => number = Date.now) {
         return () => undefined
       }
       observers.add(listener)
-      return () => { observers.delete(listener) }
+      return () => {
+        observers.delete(listener)
+      }
     },
     dispose(): void {
       if (disposed) {
