@@ -1,6 +1,96 @@
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync
+} from 'node:fs'
 import { join, sep } from 'node:path'
+import { requireExternalOmxState } from './devcrew-local-codex-execution.mjs'
+
+function internalDirectory(parent, name, create = false) {
+  const path = join(parent, name)
+  const state = lstatSync(path, { throwIfNoEntry: false })
+  if (state && (!state.isDirectory() || state.isSymbolicLink())) {
+    throw new Error('Publication runtime directory is not an owned regular directory')
+  }
+  if (!state && create) {
+    mkdirSync(path)
+  }
+  return path
+}
+
+export async function preparePublicationHooks(worktree, command) {
+  if (process.env.HUSKY === '0') {
+    throw new Error('Publication refuses disabled Husky hooks')
+  }
+  const packageJson = JSON.parse(readFileSync(join(worktree, 'package.json'), 'utf8'))
+  if (
+    packageJson.scripts?.prepare !== 'husky' ||
+    packageJson.scripts.preprepare ||
+    packageJson.scripts.postprepare
+  ) {
+    throw new Error('Publication requires the reviewed Husky-only prepare script')
+  }
+  const readHooksPath = async () =>
+    (await command('git', ['-C', worktree, 'config', '--get', 'core.hooksPath'])).trim()
+  if ((await readHooksPath()) !== '.husky/_') {
+    throw new Error('Unsupported hook configuration; existing hook policy was not changed')
+  }
+  const hooks = internalDirectory(worktree, '.husky')
+  internalDirectory(hooks, '_')
+  const state = internalDirectory(worktree, '.context', true)
+  const home = internalDirectory(state, 'devcrew-local-codex-publication', true)
+  const config = join(home, 'prepare.config')
+  writeFileSync(config, '', { flag: 'wx', mode: 0o600 })
+  // Husky writes its generated wrappers, while its git-config write stays task-local.
+  await command('corepack', ['pnpm', 'run', 'prepare'], worktree, undefined, 120_000, {
+    GIT_CONFIG: config
+  })
+  if ((await readHooksPath()) !== '.husky/_') {
+    throw new Error('Hook policy changed during prepare')
+  }
+  for (const path of ['.husky/pre-commit', '.husky/_/pre-commit', '.husky/_/h']) {
+    const file = join(worktree, path)
+    if (
+      !lstatSync(file, { throwIfNoEntry: false })?.isFile() ||
+      !realpathSync(file).startsWith(`${realpathSync(worktree)}${sep}`)
+    ) {
+      throw new Error('Original pre-commit hook runtime is missing or unsafe')
+    }
+  }
+  return home
+}
+
+export function requirePreCommitTrace(path) {
+  if (lstatSync(path).size > 5 * 1024 * 1024) {
+    throw new Error('Commit trace exceeds evidence bound')
+  }
+  const events = readFileSync(path, 'utf8')
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+  const starts = events.filter(
+    (event) =>
+      event.event === 'child_start' &&
+      event.child_class === 'hook' &&
+      event.hook_name === 'pre-commit'
+  )
+  if (
+    starts.length !== 1 ||
+    !events.some(
+      (event) =>
+        event.event === 'child_exit' &&
+        event.sid === starts[0].sid &&
+        event.child_id === starts[0].child_id &&
+        event.code === 0
+    )
+  ) {
+    throw new Error('Successful pre-commit hook execution was not observed')
+  }
+}
 
 export function parsePaths(output) {
   return output.split('\0').filter(Boolean)
@@ -66,9 +156,30 @@ export async function publishDraft(task, worktree, command, verifiedFingerprint,
   ) {
     throw new Error('Source changed after successful validation')
   }
+  const home = await preparePublicationHooks(worktree, command)
+  requireExternalOmxState(worktree)
   await git('add', '--', ...paths)
   const tree = (await git('write-tree')).trim()
-  await git('commit', '-m', `fix(local-codex): ${task.id}`)
+  const trace = join(home, 'commit-trace.jsonl')
+  writeFileSync(trace, '', { flag: 'wx', mode: 0o600 })
+  const message = [
+    `fix(local-codex): ${task.id}`,
+    '',
+    `Owner task ${task.id}; validated parent ${task.sha}.`,
+    '',
+    'Constraint: Commit only the explicit Owner file allowlist',
+    'Confidence: Scoped offline checks passed; Draft review remains required',
+    'Scope-risk: Bounded task changes; no activation or deployment',
+    'Directive: Preserve the validated tree and original commit hooks',
+    'Tested: Worker deterministic tests, typechecks, lint, format and scanner',
+    'Not-tested: Installed native E2E or production readiness',
+    'Related: https://github.com/Guan21/devcrew-private/issues/20'
+  ].join('\n')
+  await command('git', ['-C', worktree, 'commit', '-m', message], worktree, undefined, 120_000, {
+    GIT_TRACE2_EVENT: trace
+  })
+  requirePreCommitTrace(trace)
+  requireExternalOmxState(worktree)
   if (
     (await git('rev-parse', 'HEAD^{tree}')).trim() !== tree ||
     (await git('rev-parse', 'HEAD^')).trim() !== task.sha ||
@@ -87,6 +198,7 @@ export async function publishDraft(task, worktree, command, verifiedFingerprint,
   if (existing && existing.split(/\s/)[0] !== sha) {
     throw new Error('Publication branch already exists')
   }
+  requireExternalOmxState(worktree)
   await git('push', 'origin', `${sha}:refs/heads/${branch}`)
   const body = [
     `Owner task: ${task.id}; pinned parent: ${task.sha}.`,

@@ -2,11 +2,13 @@
 
 The GitHub connector prepares pinned tasks; a worker started on the execution host invokes the installed Codex CLI, checks its result and posts a compact status to Private Issue #20. The connector cannot start programs on the Owner's PC. Once this worker is running, the Owner does not need to copy task logs or PR links between conversations.
 
+Current acceptance: the bounded read-only Windows pipeline passed at d54a235d7 on 2026-11-01 (Issue #20, comment 6549830781). Native tools worked without new UAC/setup. The next active task is the [bounded publication acceptance in Issue #23](https://github.com/Guan21/devcrew-private/issues/23); its real repair/push/Draft outcome is pending. The watcher was stopped after the previous bounded run.
+
 ## One-time local Codex bootstrap
 
 Give the local Codex session this complete task once:
 
-> The current Windows host is blocked on native sandbox setup. Complete the Owner step in the Recovery section below, then give the local Codex agent that section's continuation task. Do not launch a background retry before OS setup succeeds.
+> Execute the complete local takeover task in private Issue #23 using the latest PR #21 Worker head and its one-file format fixture. Run and verify the real Worker publication path, post actual results directly to #20/#23, and handle repairable Worker issues in that same session. Preserve original work/reports/policy. Do not manually publish the fixture to simulate success, merge, deploy or enable Actions/live Source. Do not repeat UAC setup when actual native tools already work.
 
 Prerequisites: Node 24, Git, authenticated gh for the private repository, authenticated Codex CLI, and frozen project dependencies including esbuild. Ordinary local execution privileges are sufficient; the bootstrap does not install a service, scheduled task or autostart entry.
 
@@ -17,7 +19,7 @@ The bootstrap runs the repository's focused worker tests, Oxlint and Oxfmt, veri
 Manual foreground equivalents, for diagnosis:
 
 ```text
-node config/scripts/devcrew-local-codex-worker.mjs --once --publish-status --task-id g2-sandbox-recovery-20261031-v1
+node config/scripts/devcrew-local-codex-worker.mjs --once --publish-status --publish-drafts --task-id g2-format-autodraft-20261101-v1
 node config/scripts/devcrew-local-codex-worker.mjs --watch --publish-status --publish-drafts
 ```
 
@@ -82,20 +84,32 @@ A failed task returns a nonzero --once exit. Missing reports, failed setup and u
 
 2026-10-31 changes address the old shell:true path, generic spawn failure output, wrong Web config, default test parallelism, failed-task exit handling, replay/delivery loss and worktree scope ambiguity. New contract tests cover execution, failure, replay, source drift, Draft boundaries and the bootstrap; a real Linux Node child verifies literal argv/stdin through the reused transport. Existing Windows command-line/shim tests are also exercised on Linux; Windows-only cases remain skipped and require the actual local pilot.
 
-Latest focused verification on Linux/Node 24.22.1: 4 test files, 113 PASS / 20 Windows-only SKIP (133 total); Vitest 4.1.11, Oxlint 1.80.0 and Oxfmt 0.65.0. Oxlint and scoped Oxfmt PASS. The test harness used the fetched source files and an isolated Vitest configuration, not the full repository setup; no fresh full-project typecheck or native Windows pilot was performed here for the recovery edits.
+Historical recovery-edit verification on Linux/Node 24.22.1: 4 test files, 113 PASS / 20 Windows-only SKIP (133 total); Vitest 4.1.11, Oxlint 1.80.0 and Oxfmt 0.65.0. Oxlint and scoped Oxfmt PASS. The test harness used the fetched source files and an isolated Vitest configuration, not the full repository setup; no fresh full-project typecheck or native Windows pilot was performed here for the recovery edits.
 
-These are focused bridge checks, not a full repository integration run. G2 PR #22 already records its own exact-content offline QA. The earlier d1001c9 source tasks failed at setup/admission as recorded below. Their receipts remain failures; the next recovery task is prepared but not queued while OS initialization is blocked.
+These are focused bridge checks, not a full repository integration run. G2 PR #22 already records its own exact-content offline QA. The earlier d1001c9 source tasks failed at setup/admission as recorded below. Their receipts remain failures. Later d54a235d7 Windows recovery and the fresh 2026-11-01 read-only revalidation passed; those results do not certify subsequent publication edits.
 
 Keep integration #12, private CI isolation #8, source authorization #151, native E2E #153 and V1/release #148 separate. No GitHub Actions enablement, live Source, merge, deploy or production-readiness claim is implied.
 
-## Recovery after the observed Windows sandbox block
+## Historical recovery after the observed Windows sandbox block
 
 The Windows pilot at 4b9c070 recorded 148 passing Worker tests, typechecks, lint/format and scanner checks. Its actual source task remained BLOCKED/FAIL: elevated sandbox initialization reported orchestrator_helper_launch_canceled / ShellExecuteExW 1223, and .omx/ was generated in the QA worktree. Checkout, Codex invocation and automatic result delivery were observed; target-source deterministic QA was not exercised. The watcher was stopped and exit verified in Issue #20. Do not relabel that run PASS.
 
-The next Owner step is interactive native Windows sandbox initialization. Open the installed Codex locally and complete the setup shown there, approving the administrator/UAC request if permitted. Keep the ordinary Codex session and its requested sandbox policy; do not run the whole Worker elevated, switch to danger-full-access, or silently downgrade the sandbox. The installed 0.163.0 CLI was observed not to expose sandbox setup; do not prescribe that newer command. If machine policy blocks provisioning, an administrator must resolve it. This action cannot be granted through the GitHub task queue or a chat reply. See the [official Windows sandbox troubleshooting guide](https://learn.chatgpt.com/docs/windows/windows-sandbox).
+The original Owner gate was interactive native Windows sandbox initialization; it is not an active gate after the successful 2026-11-01 tool probe. If native tooling fails again, use the local interactive setup flow. Open the installed Codex locally and complete the setup shown there, approving the administrator/UAC request if permitted. Keep the ordinary Codex session and its requested sandbox policy; do not run the whole Worker elevated, switch to danger-full-access, or silently downgrade the sandbox. The installed 0.163.0 CLI was observed not to expose sandbox setup; do not prescribe that newer command. If machine policy blocks provisioning, an administrator must resolve it. This action cannot be granted through the GitHub task queue or a chat reply. See the [official Windows sandbox troubleshooting guide](https://learn.chatgpt.com/docs/windows/windows-sandbox).
 
-After that actual OS setup, give the local Codex agent the continuation below. No log or link relay is required:
+The following is an archived recovery task, not a current execution instruction. Its IDs have completed and must never be replayed. Use Issue #23 for the active continuation:
 
 > Fetch the latest PR #21 head and run from a clean dedicated primary worktree, preserving existing work and failed reports. Follow this Recovery section. First verify an ordinary sandboxed read-only command works interactively. Then run the focused bridge checks, verify the new shared lock and per-task OMX state isolation without ignoring .omx/, and post a new exact-schema owner QA task to Issue #20 with ID g2-sandbox-recovery-20261031-v1, branch fix/116-g2-format-only-integration, SHA d1001c90481ae4dc877f8852512d91220a4b9dbf, and a goal to inspect the pinned HEAD/inventory and report the structured completed/blocked outcome. Do not reuse either failed ID or launch older queue entries. Run bootstrap, inspect the matching new automatic receipt here directly, and diagnose repairable PR #21 problems in this session. Post actual verification and the Worker SHA to Issue #20. Stop again if OS permission is still blocked. No merge, Actions/Source activation, deployment or sandbox bypass.
 
-This recovery task is preparation, not an executable queue entry. The watcher remains stopped until the Owner's OS setup is complete. Source PR #22 remains unchanged. New JSONL/schema and OMX integration need a fresh Windows field run; the previous 148-test result does not validate these later edits.
+This archived task is not executable. Source PR #22 remains unchanged. Current publication acceptance uses a new ID and separate fixture branch as described below.
+
+## Bounded automatic publication acceptance (Issue #23)
+
+The current task is g2-format-autodraft-20261101-v1: mode repair, publish true, one allowlisted path src/shared/github/selected-pr-graphql-projection.ts. Its fixture branch review/20-auto-draft-acceptance-20261101 is pinned at 965dbb1b354798f8be7ce2eda7f42897853c062c, a child of accepted source d1001c9. Only historical formatting was restored; Babel AST/comments are equal and Oxfmt reproduces the accepted file exactly. This fixture must never be merged.
+
+Codex must make the actual repair and the parent must perform the actual commit/push/Draft creation. The expected output branch is fix/local-codex-g2-format-autodraft-20261101-v1, targeted only at the fixture branch. The repair commit must have the seed as parent, change exactly one file, and restore the entire Git tree to aef49d6ed90ecdecb4b569575570d2fea35f24b5. Full criteria and the single local takeover task are in [Issue #23](https://github.com/Guan21/devcrew-private/issues/23). Queueing alone is not execution.
+
+Publication now prepares the original Husky wrappers because frozen install intentionally skips prepare. It accepts only the reviewed Husky-only prepare script and existing core.hooksPath=.husky/_. Custom/disabled hooks or unsafe runtime directories fail closed; the Worker does not replace user hook policy. The normal prepare script is run with its Git configuration writes redirected to a task-local GIT_CONFIG file, leaving shared repository configuration unchanged. Generated original hook wrappers stay in their normal .husky/_ location; no source .omx ignore/exemption is introduced.
+
+The commit gets a private, bounded native Git Trace2 file. Publication requires a matching pre-commit hook child_start/child_exit with code zero (Git session and child ID matched), in addition to the unchanged checked tree/bytes and post-commit physical OMX fence. Hook execution failure, missing evidence, hook/source drift or ignored source .omx prevents push. The trace records Git hook-entry execution; it is not a certification of arbitrary user hook internals. Raw trace stays local. This uses [Git's existing Trace2 interface](https://git-scm.com/docs/api-trace2/2.22.1), available before the repository's Git 2.25 baseline.
+
+Latest focused publication verification on Linux/Node 24.22.1: 5 files, 133 PASS / 20 Windows-only SKIP (153 total), scoped Oxlint/Oxfmt and syntax PASS. Real local Git commits/hooks exercised success, failure, source drift, ignored OMX, missing runtime and shared-config preservation; Corepack/Husky installation and remote GitHub writes were controlled test adapters. No fresh Windows publication or authenticated push/Draft PASS is claimed for these changes. The previous Windows 168-test/read-only PASS remains historical evidence for d54a235d7.

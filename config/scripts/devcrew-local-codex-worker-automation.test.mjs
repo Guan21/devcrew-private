@@ -464,9 +464,14 @@ describe('explicit Draft publication contract', () => {
     const root = directory()
     mkdirSync(join(root, 'src/main'), { recursive: true })
     writeFileSync(join(root, paths[1]), 'export const value = 1\n')
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: { prepare: 'husky' } }))
+    mkdirSync(join(root, '.husky/_'), { recursive: true })
+    for (const path of ['.husky/pre-commit', '.husky/_/pre-commit', '.husky/_/h']) {
+      writeFileSync(join(root, path), 'fixture hook\n')
+    }
     const calls = []
     let committed = false
-    const command = async (bin, args) => {
+    const command = async (bin, args, cwd, input, timeout, env) => {
       calls.push({ bin, args })
       if (bin === 'gh') {
         return args[0] === 'pr'
@@ -474,6 +479,9 @@ describe('explicit Draft publication contract', () => {
           : JSON.stringify({ full_name: 'Guan21/devcrew-private', private: privateRepo })
       }
       const op = args[2]
+      if (op === 'config') {
+        return '.husky/_\n'
+      }
       if (op === 'diff') {
         return `${extra ? 'config/package.json' : paths[1]}\0`
       }
@@ -484,6 +492,21 @@ describe('explicit Draft publication contract', () => {
         return 'validated-tree'
       }
       if (op === 'commit') {
+        writeFileSync(
+          env.GIT_TRACE2_EVENT,
+          [
+            {
+              event: 'child_start',
+              sid: 'fixture',
+              child_id: 0,
+              child_class: 'hook',
+              hook_name: 'pre-commit'
+            },
+            { event: 'child_exit', sid: 'fixture', child_id: 0, code: 0 }
+          ]
+            .map((event) => JSON.stringify(event))
+            .join('\n')
+        )
         committed = true
         if (tamper) {
           writeFileSync(join(root, paths[1]), 'changed by hook')

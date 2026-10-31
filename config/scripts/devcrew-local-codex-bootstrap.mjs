@@ -15,7 +15,8 @@ const CHECK_FILES = [
   'devcrew-local-codex-execution.mjs',
   'devcrew-local-codex-bootstrap.mjs',
   'devcrew-local-codex-worker.test.mjs',
-  'devcrew-local-codex-worker-automation.test.mjs'
+  'devcrew-local-codex-worker-automation.test.mjs',
+  'devcrew-local-codex-publication.test.mjs'
 ].map((file) => `config/scripts/${file}`)
 
 export async function verifyBootstrap(root, command) {
@@ -40,7 +41,8 @@ export async function verifyBootstrap(root, command) {
       'config/vitest.config.ts',
       '--maxWorkers=2',
       'config/scripts/devcrew-local-codex-worker.test.mjs',
-      'config/scripts/devcrew-local-codex-worker-automation.test.mjs'
+      'config/scripts/devcrew-local-codex-worker-automation.test.mjs',
+      'config/scripts/devcrew-local-codex-publication.test.mjs'
     ],
     root,
     undefined,
