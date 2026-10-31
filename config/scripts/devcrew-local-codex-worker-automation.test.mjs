@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -199,6 +199,74 @@ describe('worker execution and delivery boundaries', () => {
     const f = fixture({ dirty: true, changed: ['.omx/state/session.json'] })
     const result = await runTask(f.root, task, options, f.command)
     expect(result.steps.at(-1)).toMatchObject({ name: 'source-integrity', passed: false })
+  })
+
+  it.each(['directory', 'file', 'dangling-link'])(
+    'rejects ignored OMX %s state despite a clean Git status',
+    async (kind) => {
+      const f = fixture({
+        edit(worktree) {
+          const path = join(worktree, '.omx')
+          if (kind === 'directory') {
+            mkdirSync(path)
+          } else if (kind === 'file') {
+            writeFileSync(path, 'state')
+          } else {
+            symlinkSync(join(worktree, 'missing-state'), path, 'junction')
+          }
+        }
+      })
+      const result = await runTask(f.root, task, options, f.command)
+      expect(result.passed).toBe(false)
+      expect(result.steps.at(-1)).toMatchObject({ name: 'source-integrity', passed: false })
+      expect(result.steps.some((step) => step.name === 'vitest')).toBe(false)
+    }
+  )
+
+  it('rejects ignored OMX state created during deterministic checks', async () => {
+    const f = fixture()
+    f.state.intercept = (bin, args) => {
+      if (bin === 'node' && args[0].includes('corporate-forbidden')) {
+        mkdirSync(join(f.worktree, '.omx'))
+      }
+    }
+    const result = await runTask(f.root, task, options, f.command)
+    expect(result.passed).toBe(false)
+    expect(result.steps.at(-1)).toMatchObject({ name: 'final-integrity', passed: false })
+  })
+
+  it('refuses bootstrap OMX state even when Git reports a clean worktree', async () => {
+    const root = directory()
+    mkdirSync(join(root, '.omx'))
+    await expect(
+      verifyBootstrap(root, async (bin, args) => {
+        if (args.includes('--show-toplevel')) {
+          return root
+        }
+        if (bin === 'gh') {
+          return '{"private":true}'
+        }
+        return ''
+      })
+    ).rejects.toThrow('OMX state')
+  })
+
+  it('refuses ignored OMX state created during bootstrap checks', async () => {
+    const root = directory()
+    await expect(
+      verifyBootstrap(root, async (bin, args) => {
+        if (args.includes('--show-toplevel')) {
+          return root
+        }
+        if (bin === 'gh') {
+          return '{"private":true}'
+        }
+        if (args.includes('node_modules/oxfmt/bin/oxfmt')) {
+          mkdirSync(join(root, '.omx'))
+        }
+        return ''
+      })
+    ).rejects.toThrow('OMX state')
   })
 
   it('runs later scanner checks after a test failure and retains FAIL', async () => {

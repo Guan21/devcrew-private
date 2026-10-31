@@ -1,6 +1,7 @@
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
+import { requireExternalOmxState } from './devcrew-local-codex-execution.mjs'
 import {
   createCommandRunner,
   loadProcessTransport,
@@ -21,6 +22,7 @@ export async function verifyBootstrap(root, command) {
   if (resolve((await command('git', ['rev-parse', '--show-toplevel'])).trim()) !== root) {
     throw new Error('Start from the primary repository root')
   }
+  requireExternalOmxState(root)
   if ((await command('git', ['status', '--porcelain'])).trim()) {
     throw new Error('Bootstrap requires a clean dedicated worktree')
   }
@@ -46,6 +48,7 @@ export async function verifyBootstrap(root, command) {
   )
   await command('node', ['node_modules/oxlint/bin/oxlint', ...CHECK_FILES])
   await command('node', ['node_modules/oxfmt/bin/oxfmt', '--check', ...CHECK_FILES])
+  requireExternalOmxState(root)
   if ((await command('git', ['status', '--porcelain'])).trim()) {
     throw new Error('Bootstrap checks changed the worktree')
   }

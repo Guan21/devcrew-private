@@ -1,5 +1,11 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+
+export function requireExternalOmxState(worktree) {
+  if (lstatSync(join(worktree, '.omx'), { throwIfNoEntry: false })) {
+    throw new Error('OMX state must stay outside the source worktree')
+  }
+}
 
 export function createCodexContext(home, id) {
   const runtime = join(home, 'runtime', id)

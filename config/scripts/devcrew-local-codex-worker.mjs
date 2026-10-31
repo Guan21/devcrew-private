@@ -15,7 +15,11 @@ import {
   publishDraft,
   sourceFingerprint
 } from './devcrew-local-codex-publication.mjs'
-import { createCodexContext, requireCodexEvidence } from './devcrew-local-codex-execution.mjs'
+import {
+  createCodexContext,
+  requireCodexEvidence,
+  requireExternalOmxState
+} from './devcrew-local-codex-execution.mjs'
 
 const PREFIX = 'DEVCREW_LOCAL_CODEX_TASK_V1\n'
 const BASE = '01ee74928a24a14d787ed65ed191134bddc7f368'
@@ -221,6 +225,7 @@ export async function runTask(root, task, options, command) {
     active = 'codex-evidence'
     report.codex = requireCodexEvidence(output, task.sha)
     active = 'source-integrity'
+    requireExternalOmxState(worktree)
     if ((await git('rev-parse', 'HEAD')).trim() !== task.sha) {
       throw new Error('Agent changed HEAD')
     }
@@ -281,6 +286,7 @@ export async function runTask(root, task, options, command) {
       }
     }
     active = 'final-integrity'
+    requireExternalOmxState(worktree)
     if (
       (await sourceFingerprint(worktree, paths)) !== fingerprint ||
       (await git('rev-parse', 'HEAD')).trim() !== task.sha ||
