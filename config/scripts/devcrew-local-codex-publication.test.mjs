@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -10,7 +11,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createCommandRunner } from './devcrew-local-codex-runtime.mjs'
 import {
   preparePublicationHooks,
@@ -27,6 +28,7 @@ function temporary() {
   return path
 }
 afterEach(() => {
+  vi.unstubAllEnvs()
   for (const path of directories.splice(0)) {
     rmSync(path, { recursive: true, force: true })
   }
@@ -34,6 +36,7 @@ afterEach(() => {
 
 async function fixture(kind = 'success') {
   const root = temporary()
+  vi.stubEnv('XDG_CONFIG_HOME', join(temporary(), 'hook-config'))
   const command = await createCommandRunner(resolve(import.meta.dirname, '../..'))
   await command('git', ['init', root])
   for (const [key, value] of [
@@ -199,6 +202,37 @@ describe('native Git commit publication gates (remote writes stubbed)', () => {
       }
     }
   })
+  it('refuses a host startup script that can disable the original hook', async () => {
+    const f = await fixture()
+    const config = join(process.env.XDG_CONFIG_HOME, 'husky')
+    mkdirSync(config, { recursive: true })
+    writeFileSync(join(config, 'init.sh'), 'HUSKY=0\n')
+    await expect(preparePublicationHooks(f.root, f.adapter)).rejects.toThrow('startup')
+    expect(f.calls.some((call) => call.bin === 'corepack')).toBe(false)
+  })
+  it.each(['h', 'pre-commit'])(
+    'refuses an existing generated %s alias before prepare can overwrite its target',
+    async (name) => {
+      const f = await fixture()
+      const external = join(temporary(), 'owner-file')
+      writeFileSync(external, 'owner bytes\n')
+      mkdirSync(join(f.root, '.husky/_'))
+      linkSync(external, join(f.root, '.husky/_', name))
+      await expect(preparePublicationHooks(f.root, f.adapter)).rejects.toThrow('fresh')
+      expect(f.calls.some((call) => call.bin === 'corepack')).toBe(false)
+      expect(readFileSync(external, 'utf8')).toBe('owner bytes\n')
+    }
+  )
+  it('uses a Lore intent and bounded decision trailers for the generated commit', async () => {
+    const f = await fixture()
+    await publishDraft(f.task, f.root, f.adapter, await sourceFingerprint(f.root, [source]), [
+      source
+    ])
+    const message = f.calls.find((call) => call.args[2] === 'commit').args[4]
+    expect(message.split('\n')[0]).toMatch(/^Preserve the validated Owner repair/)
+    expect(message).toContain('Confidence: high')
+    expect(message).toContain('Scope-risk: narrow')
+  })
   it.each(['.context', '.husky/_'])(
     'refuses redirected runtime directory %s before installation',
     async (path) => {
@@ -228,5 +262,26 @@ it.each([
 ])('rejects absent/incomplete/failed/mismatched native hook evidence %#', (...events) => {
   const trace = join(temporary(), 'trace.jsonl')
   writeFileSync(trace, events.map((event) => JSON.stringify(event)).join('\n'))
+  expect(() => requirePreCommitTrace(trace)).toThrow()
+})
+
+it('rejects a successful hook trace from a different configured wrapper', () => {
+  const trace = join(temporary(), 'wrong-hook.jsonl')
+  writeFileSync(
+    trace,
+    [
+      {
+        event: 'child_start',
+        sid: 'a',
+        child_id: 0,
+        child_class: 'hook',
+        hook_name: 'pre-commit',
+        argv: ['owner-hooks/pre-commit']
+      },
+      { event: 'child_exit', sid: 'a', child_id: 0, code: 0 }
+    ]
+      .map((event) => JSON.stringify(event))
+      .join('\n')
+  )
   expect(() => requirePreCommitTrace(trace)).toThrow()
 })

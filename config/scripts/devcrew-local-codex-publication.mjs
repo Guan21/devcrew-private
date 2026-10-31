@@ -7,7 +7,8 @@ import {
   realpathSync,
   writeFileSync
 } from 'node:fs'
-import { join, sep } from 'node:path'
+import { homedir } from 'node:os'
+import { isAbsolute, join, sep } from 'node:path'
 import { requireExternalOmxState } from './devcrew-local-codex-execution.mjs'
 
 function internalDirectory(parent, name, create = false) {
@@ -22,10 +23,33 @@ function internalDirectory(parent, name, create = false) {
   return path
 }
 
-export async function preparePublicationHooks(worktree, command) {
+function requireEnabledHuskyStartup() {
   if (process.env.HUSKY === '0') {
     throw new Error('Publication refuses disabled Husky hooks')
   }
+  const config = process.env.XDG_CONFIG_HOME || join(process.env.HOME ?? homedir(), '.config')
+  if (
+    !isAbsolute(config) ||
+    (process.platform === 'win32' && !/^(?:[a-z]:[\\/]|[\\/]{2})/i.test(config))
+  ) {
+    throw new Error('Unsupported Husky startup location; existing policy was not changed')
+  }
+  // A host startup script can skip the original hook while its wrapper exits zero.
+  if (lstatSync(join(config, 'husky', 'init.sh'), { throwIfNoEntry: false })) {
+    throw new Error('Custom Husky startup script blocks automatic publication')
+  }
+}
+
+async function requireOriginalHookPolicy(worktree, command) {
+  requireEnabledHuskyStartup()
+  const path = (await command('git', ['-C', worktree, 'config', '--get', 'core.hooksPath'])).trim()
+  if (path !== '.husky/_') {
+    throw new Error('Unsupported hook configuration; existing hook policy was not changed')
+  }
+}
+
+export async function preparePublicationHooks(worktree, command) {
+  requireEnabledHuskyStartup()
   const packageJson = JSON.parse(readFileSync(join(worktree, 'package.json'), 'utf8'))
   if (
     packageJson.scripts?.prepare !== 'husky' ||
@@ -34,13 +58,13 @@ export async function preparePublicationHooks(worktree, command) {
   ) {
     throw new Error('Publication requires the reviewed Husky-only prepare script')
   }
-  const readHooksPath = async () =>
-    (await command('git', ['-C', worktree, 'config', '--get', 'core.hooksPath'])).trim()
-  if ((await readHooksPath()) !== '.husky/_') {
-    throw new Error('Unsupported hook configuration; existing hook policy was not changed')
-  }
+  await requireOriginalHookPolicy(worktree, command)
   const hooks = internalDirectory(worktree, '.husky')
-  internalDirectory(hooks, '_')
+  const runtime = internalDirectory(hooks, '_')
+  if (lstatSync(runtime, { throwIfNoEntry: false })) {
+    throw new Error('Publication requires a fresh generated hook runtime')
+  }
+  mkdirSync(runtime, { mode: 0o700 })
   const state = internalDirectory(worktree, '.context', true)
   const home = internalDirectory(state, 'devcrew-local-codex-publication', true)
   const config = join(home, 'prepare.config')
@@ -49,9 +73,7 @@ export async function preparePublicationHooks(worktree, command) {
   await command('corepack', ['pnpm', 'run', 'prepare'], worktree, undefined, 120_000, {
     GIT_CONFIG: config
   })
-  if ((await readHooksPath()) !== '.husky/_') {
-    throw new Error('Hook policy changed during prepare')
-  }
+  await requireOriginalHookPolicy(worktree, command)
   for (const path of ['.husky/pre-commit', '.husky/_/pre-commit', '.husky/_/h']) {
     const file = join(worktree, path)
     if (
@@ -80,6 +102,7 @@ export function requirePreCommitTrace(path) {
   )
   if (
     starts.length !== 1 ||
+    starts[0].argv?.[0]?.replaceAll('\\', '/') !== '.husky/_/pre-commit' ||
     !events.some(
       (event) =>
         event.event === 'child_exit' &&
@@ -163,22 +186,24 @@ export async function publishDraft(task, worktree, command, verifiedFingerprint,
   const trace = join(home, 'commit-trace.jsonl')
   writeFileSync(trace, '', { flag: 'wx', mode: 0o600 })
   const message = [
-    `fix(local-codex): ${task.id}`,
+    `Preserve the validated Owner repair for ${task.id}`,
     '',
     `Owner task ${task.id}; validated parent ${task.sha}.`,
     '',
     'Constraint: Commit only the explicit Owner file allowlist',
-    'Confidence: Scoped offline checks passed; Draft review remains required',
-    'Scope-risk: Bounded task changes; no activation or deployment',
+    'Confidence: high',
+    'Scope-risk: narrow',
     'Directive: Preserve the validated tree and original commit hooks',
     'Tested: Worker deterministic tests, typechecks, lint, format and scanner',
     'Not-tested: Installed native E2E or production readiness',
     'Related: https://github.com/Guan21/devcrew-private/issues/20'
   ].join('\n')
+  await requireOriginalHookPolicy(worktree, command)
   await command('git', ['-C', worktree, 'commit', '-m', message], worktree, undefined, 120_000, {
     GIT_TRACE2_EVENT: trace
   })
   requirePreCommitTrace(trace)
+  await requireOriginalHookPolicy(worktree, command)
   requireExternalOmxState(worktree)
   if (
     (await git('rev-parse', 'HEAD^{tree}')).trim() !== tree ||

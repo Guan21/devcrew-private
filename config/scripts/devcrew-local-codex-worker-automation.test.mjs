@@ -1,7 +1,7 @@
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseOptions, parseTrustedTask, runTask } from './devcrew-local-codex-worker.mjs'
 import {
   acquireWorkerLock,
@@ -112,6 +112,7 @@ function fixture(overrides = {}) {
   return { root, worktree, calls, command, state }
 }
 afterEach(() => {
+  vi.unstubAllEnvs()
   for (const root of roots.splice(0)) {
     rmSync(root, { recursive: true, force: true })
   }
@@ -462,17 +463,22 @@ describe('explicit Draft publication contract', () => {
 
   function publisher({ tamper = false, privateRepo = true, extra = false } = {}) {
     const root = directory()
+    vi.stubEnv('XDG_CONFIG_HOME', join(root, '.context', 'hook-config'))
     mkdirSync(join(root, 'src/main'), { recursive: true })
     writeFileSync(join(root, paths[1]), 'export const value = 1\n')
     writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: { prepare: 'husky' } }))
-    mkdirSync(join(root, '.husky/_'), { recursive: true })
-    for (const path of ['.husky/pre-commit', '.husky/_/pre-commit', '.husky/_/h']) {
-      writeFileSync(join(root, path), 'fixture hook\n')
-    }
+    mkdirSync(join(root, '.husky'), { recursive: true })
+    writeFileSync(join(root, '.husky/pre-commit'), 'fixture hook\n')
     const calls = []
     let committed = false
     const command = async (bin, args, cwd, input, timeout, env) => {
       calls.push({ bin, args })
+      if (bin === 'corepack') {
+        for (const path of ['.husky/_/pre-commit', '.husky/_/h']) {
+          writeFileSync(join(root, path), 'fixture hook\n')
+        }
+        return ''
+      }
       if (bin === 'gh') {
         return args[0] === 'pr'
           ? 'https://github.com/Guan21/devcrew-private/pull/123\n'
@@ -500,7 +506,8 @@ describe('explicit Draft publication contract', () => {
               sid: 'fixture',
               child_id: 0,
               child_class: 'hook',
-              hook_name: 'pre-commit'
+              hook_name: 'pre-commit',
+              argv: ['.husky/_/pre-commit']
             },
             { event: 'child_exit', sid: 'fixture', child_id: 0, code: 0 }
           ]
