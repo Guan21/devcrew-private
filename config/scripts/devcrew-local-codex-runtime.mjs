@@ -1,12 +1,16 @@
 import {
+  closeSync,
   existsSync,
+  fsyncSync,
   mkdirSync,
+  openSync,
   readFileSync,
   realpathSync,
   renameSync,
   statSync,
   writeFileSync
 } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import process from 'node:process'
 
@@ -68,8 +72,14 @@ export async function createCommandRunner(root) {
 }
 
 export function writeReport(path, report) {
-  const temporary = `${path}.tmp`
-  writeFileSync(temporary, JSON.stringify(report, null, 2))
+  const temporary = `${path}.${randomUUID()}.tmp`
+  const fd = openSync(temporary, 'wx', 0o600)
+  try {
+    writeFileSync(fd, JSON.stringify(report, null, 2))
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
+  }
   renameSync(temporary, path)
 }
 
