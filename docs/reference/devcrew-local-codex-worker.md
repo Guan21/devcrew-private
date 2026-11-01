@@ -18,26 +18,26 @@ Node 24, Git, authenticated private-repository gh, authenticated local Codex and
 
 The existing checked bootstrap remains available:
 
-~~~text
+```text
 node config/scripts/devcrew-local-codex-bootstrap.mjs
-~~~
+```
 
 It checks root/cleanliness, physical .omx absence, private repository access, Codex availability, focused Worker tests and scoped lint/format before detached launch. It waits for a matching shared lock PID. Direct diagnostic equivalents are:
 
-~~~text
+```text
 node config/scripts/devcrew-local-codex-worker.mjs --once --publish-status --publish-drafts --task-id UNIQUE-ID
 node config/scripts/devcrew-local-codex-worker.mjs --watch --publish-status --publish-drafts
-~~~
+```
 
 --once processes at most one pending task. --watch polls every 90 seconds and refreshes controls before each task. Idle polling and status delivery recover from temporary network failures without rerunning completed work. Authentication, native permission and ambiguous source/publication failures are never hidden as PASS.
 
 For ordinary-user Windows logon supervision, local Codex follows the complete native takeover in Issue #25 and invokes the reviewed installer:
 
-~~~text
+```text
 node config/scripts/devcrew-local-codex-startup.mjs --install
-~~~
+```
 
-The installer verifies the clean Worker, builds a SID-scoped Task Scheduler logon definition and registers a deterministic DevCrew-Local-Codex-* task. Its action directly launches Node and the existing bootstrap with --foreground --expected-sha FULL-SHA. It uses InteractiveToken, LeastPrivilege, no stored password, no service and no administrator run level. It never replaces an existing task (/F is absent), preserves the UTF-16 XML under shared Git metadata and verifies critical identity/action fields by readback. A differing existing installation blocks and is preserved for explicit upgrade.
+The installer verifies the clean Worker, builds a SID-scoped Task Scheduler logon definition and registers a deterministic DevCrew-Local-Codex-* task. Its action uses the Windows subsystem wscript.exe with a fixed batch-mode launcher to start Node hidden and wait for the existing bootstrap with --foreground --expected-sha FULL-SHA. The launcher returns the bootstrap exit code to the scheduler; it does not introduce another executor. Script Host denial blocks startup without a fallback to a visible console. It uses InteractiveToken, LeastPrivilege, no stored password, no service and no administrator run level. It never replaces an existing task (/F is absent), preserves the UTF-16 XML under shared Git metadata and verifies critical identity/action fields by readback. A differing existing installation blocks and is preserved for explicit upgrade.
 
 The supervisor waits for its Worker child instead of detaching and reporting successful startup while the child fails. Scheduler policy requests three one-minute failure restarts, no default execution-time expiry, no battery termination and no overlapping instances. Those are configured policies, not observed native behavior. The mechanism follows Microsoft's [logon XML example](https://learn.microsoft.com/en-us/windows/win32/taskschd/logon-trigger-example--xml-) and [scheduler schema](https://learn.microsoft.com/en-us/windows/win32/taskschd/task-scheduler-schema).
 
@@ -61,10 +61,10 @@ Local raw task logs/state remain under ignored .context/devcrew-local-codex; sha
 
 Only comments on private Issue #20 authored by Guan21 with OWNER association are accepted. Use a new comment with the exact prefix and exactly two fields:
 
-~~~text
+```text
 DEVCREW_LOCAL_CODEX_CONTROL_V1
 {"action":"pause","workerSha":"REPLACE_WITH_ACTUAL_FULL_40_CHARACTER_WORKER_SHA"}
-~~~
+```
 
 Actions are pause, resume or stop. The Worker SHA must match the running revision. Only a newer GitHub comment ID can change stored control state; editing/deleting an old command does not undo it. Never substitute a mutable branch name for the SHA.
 

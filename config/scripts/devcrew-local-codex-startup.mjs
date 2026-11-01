@@ -12,42 +12,59 @@ const xml = (value) =>
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&apos;')
 
-export function startupDefinition({ root, node, sha, sid }) {
+export function startupDefinition({
+  root,
+  node,
+  sha,
+  sid,
+  systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
+}) {
+  const host = win32.join(systemRoot, 'System32', 'wscript.exe')
   if (
     !/^[0-9a-f]{40}$/.test(sha) ||
     !/^S-1-(?:\d+-)+\d+$/.test(sid) ||
-    [root, node].some(
+    [root, node, host].some(
       (path) =>
         typeof path !== 'string' ||
         !/^(?:[a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/i.test(path) ||
         !win32.isAbsolute(path) ||
-        [...path].some((char) => char === '"' || char.charCodeAt(0) < 32) ||
+        [...path].some((char) => char === '"' || char === '%' || char.charCodeAt(0) < 32) ||
         /[\\/]$/.test(path)
     )
   ) {
     throw new Error('Invalid pinned Windows startup identity')
   }
   const name = `DevCrew-Local-Codex-${createHash('sha256').update(root.toLowerCase()).digest('hex').slice(0, 16)}`
-  const args = `"${win32.join(root, 'config/scripts/devcrew-local-codex-bootstrap.mjs')}" --foreground --expected-sha ${sha}`
+  const args = `//B //NoLogo //E:VBScript "${win32.join(root, 'config/scripts/devcrew-local-codex-startup.vbs')}" "${node}" "${win32.join(root, 'config/scripts/devcrew-local-codex-bootstrap.mjs')}" "${sha}"`
   const document = `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo><Description>DevCrew Owner-authorized local queue; pinned ${sha}; no merge or deployment</Description></RegistrationInfo>
   <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>${xml(sid)}</UserId><Delay>PT30S</Delay></LogonTrigger></Triggers>
   <Principals><Principal id="Owner"><UserId>${xml(sid)}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
   <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><AllowHardTerminate>false</AllowHardTerminate><StartWhenAvailable>true</StartWhenAvailable><AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure></Settings>
-  <Actions Context="Owner"><Exec><Command>${xml(node)}</Command><Arguments>${xml(args)}</Arguments><WorkingDirectory>${xml(root)}</WorkingDirectory></Exec></Actions>
+  <Actions Context="Owner"><Exec><Command>${xml(host)}</Command><Arguments>${xml(args)}</Arguments><WorkingDirectory>${xml(root)}</WorkingDirectory></Exec></Actions>
 </Task>
 `
-  return { name, document, node, root, args, sid }
+  return { name, document, node, host, root, args, sid }
 }
 
 export function verifyStartupReadback(document, expected) {
   for (const [tag, value] of [
-    ['Command', expected.node],
+    ['Command', expected.host],
     ['Arguments', expected.args],
     ['WorkingDirectory', expected.root],
     ['LogonType', 'InteractiveToken'],
-    ['RunLevel', 'LeastPrivilege']
+    ['RunLevel', 'LeastPrivilege'],
+    ['MultipleInstancesPolicy', 'IgnoreNew'],
+    ['ExecutionTimeLimit', 'PT0S'],
+    ['Count', '3'],
+    ['Interval', 'PT1M'],
+    ['AllowHardTerminate', 'false'],
+    ['DisallowStartIfOnBatteries', 'false'],
+    ['StopIfGoingOnBatteries', 'false'],
+    ['StartWhenAvailable', 'true'],
+    ['AllowStartOnDemand', 'true'],
+    ['Delay', 'PT30S']
   ]) {
     const matches = [...document.matchAll(new RegExp(`<${tag}>([^<]*)</${tag}>`, 'g'))]
     if (matches.length !== 1 || matches[0][1] !== xml(value)) {
@@ -55,7 +72,10 @@ export function verifyStartupReadback(document, expected) {
     }
   }
   const users = [...document.matchAll(/<UserId>([^<]*)<\/UserId>/g)]
+  const enabled = [...document.matchAll(/<Enabled>([^<]*)<\/Enabled>/g)]
   if (
+    enabled.length !== 2 ||
+    enabled.some((match) => match[1] !== 'true') ||
     users.length !== 2 ||
     users.some((match) => match[1] !== expected.sid) ||
     [...document.matchAll(/<Exec(?:\s|>)/g)].length !== 1 ||

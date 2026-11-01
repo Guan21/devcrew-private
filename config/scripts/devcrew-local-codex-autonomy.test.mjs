@@ -1,6 +1,14 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir, hostname } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   executeJournaledTask,
@@ -10,7 +18,7 @@ import {
 } from './devcrew-local-codex-journal.mjs'
 import { latestControl, pollWorker, updateHeartbeat } from './devcrew-local-codex-watch.mjs'
 import { parseTrustedTask, selectPendingTasks } from './devcrew-local-codex-worker.mjs'
-import { readReport, writeReport } from './devcrew-local-codex-runtime.mjs'
+import { loadProcessTransport, readReport, writeReport } from './devcrew-local-codex-runtime.mjs'
 import {
   startupDefinition,
   verifyStartupReadback,
@@ -370,6 +378,39 @@ const startup = {
   sid: 'S-1-5-21-123-456-789-1001'
 }
 describe('ordinary-user pinned Windows startup', () => {
+  it.skipIf(process.platform !== 'win32')(
+    'waits for the hidden native bootstrap and returns its failure to the scheduler',
+    async () => {
+      const root = temporary()
+      const probe = join(root, 'bootstrap & probe.mjs')
+      const output = join(root, 'observed.json')
+      writeFileSync(
+        probe,
+        `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(output)}, JSON.stringify(process.argv.slice(2))); setTimeout(() => process.exit(17), 250)`
+      )
+      const { runProcess } = await loadProcessTransport(process.cwd())
+      const result = await runProcess({
+        program: join(process.env.SystemRoot, 'System32', 'wscript.exe'),
+        args: [
+          '//B',
+          '//NoLogo',
+          '//E:VBScript',
+          resolve('config/scripts/devcrew-local-codex-startup.vbs'),
+          process.execPath,
+          probe,
+          workerSha
+        ],
+        cwd: root,
+        timeoutMs: 10_000
+      })
+      expect(result.code).toBe(17)
+      expect(JSON.parse(readFileSync(output, 'utf8'))).toEqual([
+        '--foreground',
+        '--expected-sha',
+        workerSha
+      ])
+    }
+  )
   it('requires an exact SHA for the supervised bootstrap and keeps legacy detached startup', () => {
     expect(parseBootstrapOptions([])).toEqual({ foreground: false, expectedSha: null })
     expect(parseBootstrapOptions(['--foreground', '--expected-sha', workerSha])).toEqual({
@@ -384,11 +425,21 @@ describe('ordinary-user pinned Windows startup', () => {
       expect(() => parseBootstrapOptions(args)).toThrow()
     }
   })
-  it('uses a SID-scoped logon, LeastPrivilege, immutable SHA, direct Node and no stored password', () => {
+  it('uses a hidden supervised logon with LeastPrivilege, immutable SHA and no stored password', () => {
     const definition = startupDefinition(startup)
+    expect(definition.document).toContain('wscript.exe</Command>')
+    expect(definition.args).toContain('//B //NoLogo')
+    expect(definition.args).toContain('devcrew-local-codex-startup.vbs')
+    const launcher = readFileSync(
+      new URL('./devcrew-local-codex-startup.vbs', import.meta.url),
+      'utf8'
+    )
+    expect(launcher).toContain('shell.Run(command, 0, True)')
+    expect(launcher).toContain('WScript.Quit status')
     expect(definition.document).toContain('<RunLevel>LeastPrivilege</RunLevel>')
     expect(definition.document).toContain('<LogonType>InteractiveToken</LogonType>')
-    expect(definition.document).toContain('--foreground --expected-sha')
+    expect(launcher).toContain('--foreground --expected-sha')
+    expect(definition.args).toContain(workerSha)
     expect(definition.document).not.toMatch(/HighestAvailable|<Password>|powershell|cmd.exe/)
     expect(() => verifyStartupReadback(definition.document, definition)).not.toThrow()
     expect(() =>
@@ -399,8 +450,29 @@ describe('ordinary-user pinned Windows startup', () => {
     ).toThrow()
   })
   it.each([
+    ['MultipleInstancesPolicy', 'Parallel'],
+    ['ExecutionTimeLimit', 'PT1H'],
+    ['Count', '0'],
+    ['Interval', 'PT10M'],
+    ['AllowHardTerminate', 'true'],
+    ['StopIfGoingOnBatteries', 'true'],
+    ['DisallowStartIfOnBatteries', 'true'],
+    ['StartWhenAvailable', 'false'],
+    ['AllowStartOnDemand', 'false'],
+    ['Delay', 'PT1H'],
+    ['Enabled', 'false']
+  ])('rejects altered scheduler policy %s', (tag, value) => {
+    const definition = startupDefinition(startup)
+    const changed = definition.document.replace(
+      new RegExp(`<${tag}>[^<]*</${tag}>`),
+      `<${tag}>${value}</${tag}>`
+    )
+    expect(() => verifyStartupReadback(changed, definition)).toThrow()
+  })
+  it.each([
     { root: 'relative' },
     { root: 'E:\\bad"path' },
+    { root: 'E:\\bad%PATH%path' },
     { node: 'node.exe' },
     { sha: 'HEAD' },
     { sid: 'other-user' }
