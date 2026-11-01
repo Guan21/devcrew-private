@@ -20,6 +20,8 @@ const CHECK_FILES = [
   'devcrew-local-codex-watch.mjs',
   'devcrew-local-codex-startup.mjs',
   'devcrew-local-codex-autonomy.test.mjs',
+  'devcrew-local-codex-supervision.test.mjs',
+  'devcrew-local-codex-toolchain.test.mjs',
   'devcrew-local-codex-worker.test.mjs',
   'devcrew-local-codex-worker-automation.test.mjs',
   'devcrew-local-codex-publication.test.mjs'
@@ -49,7 +51,9 @@ export async function verifyBootstrap(root, command) {
       'config/scripts/devcrew-local-codex-worker.test.mjs',
       'config/scripts/devcrew-local-codex-worker-automation.test.mjs',
       'config/scripts/devcrew-local-codex-publication.test.mjs',
-      'config/scripts/devcrew-local-codex-autonomy.test.mjs'
+      'config/scripts/devcrew-local-codex-autonomy.test.mjs',
+      'config/scripts/devcrew-local-codex-supervision.test.mjs',
+      'config/scripts/devcrew-local-codex-toolchain.test.mjs'
     ],
     root,
     undefined,
@@ -75,6 +79,62 @@ export function parseBootstrapOptions(args) {
   return { foreground, expectedSha: foreground ? args[2] : null }
 }
 
+function waitForRestart(ms, signal) {
+  return new Promise((done) => {
+    const finish = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', finish)
+      done()
+    }
+    const timer = setTimeout(finish, ms)
+    signal.addEventListener('abort', finish, { once: true })
+    if (signal.aborted) {
+      finish()
+    }
+  })
+}
+
+export async function superviseForeground({
+  launch,
+  verify,
+  signals = process,
+  wait = waitForRestart
+}) {
+  const stop = new AbortController()
+  let active
+  const drain = () => {
+    if (stop.signal.aborted) {
+      return
+    }
+    stop.abort()
+    active?.drain()
+  }
+  signals.on('SIGINT', drain)
+  signals.on('SIGTERM', drain)
+  try {
+    for (let attempt = 0; attempt <= 3; attempt++) {
+      if (stop.signal.aborted) {
+        return 0
+      }
+      await verify()
+      if (stop.signal.aborted) {
+        return 0
+      }
+      active = launch()
+      const code = await active.exit
+      active = undefined
+      if (code === 0 || stop.signal.aborted || attempt === 3) {
+        return code
+      }
+      await wait(60_000, stop.signal)
+    }
+  } finally {
+    stop.abort()
+    signals.removeListener('SIGINT', drain)
+    signals.removeListener('SIGTERM', drain)
+  }
+}
+
 async function main() {
   const { foreground, expectedSha } = parseBootstrapOptions(process.argv.slice(2))
   const root = resolve(process.cwd())
@@ -91,44 +151,56 @@ async function main() {
   mkdirSync(home, { recursive: true })
   const { spawnProcess } = await loadProcessTransport(root)
   const output = openSync(join(home, 'worker.log'), 'a')
-  const drainToken = randomUUID()
   try {
-    const child = spawnProcess({
-      program: process.execPath,
-      args: [
-        join(root, 'config/scripts/devcrew-local-codex-worker.mjs'),
-        '--watch',
-        '--publish-status',
-        '--publish-drafts'
-      ],
-      cwd: root,
-      detached: !foreground,
-      env: { ...process.env, ORCA_BACKGROUND_LAUNCH: '1', DEVCREW_DRAIN_TOKEN: drainToken },
-      stdio: ['ignore', output, output]
-    })
+    const spawnWorker = (drainToken) =>
+      spawnProcess({
+        program: process.execPath,
+        args: [
+          join(root, 'config/scripts/devcrew-local-codex-worker.mjs'),
+          '--watch',
+          '--publish-status',
+          '--publish-drafts'
+        ],
+        cwd: root,
+        detached: !foreground,
+        env: { ...process.env, ORCA_BACKGROUND_LAUNCH: '1', DEVCREW_DRAIN_TOKEN: drainToken },
+        stdio: ['ignore', output, output]
+      })
+    if (foreground) {
+      process.exitCode = await superviseForeground({
+        verify: async () => {
+          requireExternalOmxState(root)
+          if (
+            (await command('git', ['rev-parse', 'HEAD'])).trim() !== expectedSha ||
+            (await command('git', ['status', '--porcelain'])).trim()
+          ) {
+            throw new Error('Startup Worker drift blocks restart')
+          }
+          requireExternalOmxState(root)
+        },
+        launch: () => {
+          const drainToken = randomUUID()
+          const child = spawnWorker(drainToken)
+          return {
+            exit: new Promise((done) => {
+              child.once('error', () => done(1))
+              child.once('exit', (code) => done(code ?? 1))
+            }),
+            drain: () =>
+              writeReport(join(sharedHome, 'drain.json'), {
+                token: drainToken,
+                workerSha: expectedSha
+              })
+          }
+        }
+      })
+      return
+    }
+    const child = spawnWorker(randomUUID())
     await new Promise((ready, reject) => {
       child.once('spawn', ready)
       child.once('error', reject)
     })
-    if (foreground) {
-      const requestDrain = () =>
-        writeReport(join(sharedHome, 'drain.json'), {
-          token: drainToken,
-          workerSha: expectedSha
-        })
-      process.once('SIGINT', requestDrain)
-      process.once('SIGTERM', requestDrain)
-      try {
-        process.exitCode = await new Promise((done, reject) => {
-          child.once('error', reject)
-          child.once('exit', (code) => done(code ?? 1))
-        })
-      } finally {
-        process.removeListener('SIGINT', requestDrain)
-        process.removeListener('SIGTERM', requestDrain)
-      }
-      return
-    }
     child.unref()
     for (let attempt = 0; attempt < 100; attempt++) {
       const marker = join(sharedHome, 'worker.lock', 'pid.json')
