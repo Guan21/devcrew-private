@@ -12,11 +12,18 @@ const xml = (value) =>
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&apos;')
 
+const xmlText = (value) =>
+  value.replace(
+    /&(amp|lt|gt|quot|apos);/g,
+    (_, entity) => ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" })[entity]
+  )
+
 export function startupDefinition({
   root,
   node,
   sha,
   sid,
+  user,
   systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
 }) {
   const host = win32.join(systemRoot, 'System32', 'wscript.exe')
@@ -45,10 +52,12 @@ export function startupDefinition({
   <Actions Context="Owner"><Exec><Command>${xml(host)}</Command><Arguments>${xml(args)}</Arguments><WorkingDirectory>${xml(root)}</WorkingDirectory></Exec></Actions>
 </Task>
 `
-  return { name, document, node, host, root, args, sid }
+  return { name, document, node, host, root, args, sid, user }
 }
 
 export function verifyStartupReadback(document, expected) {
+  // Native exports omit these schema defaults rather than echoing the submitted XML.
+  const defaults = new Set(['RunLevel', 'AllowStartOnDemand'])
   for (const [tag, value] of [
     ['Command', expected.host],
     ['Arguments', expected.args],
@@ -67,17 +76,25 @@ export function verifyStartupReadback(document, expected) {
     ['Delay', 'PT30S']
   ]) {
     const matches = [...document.matchAll(new RegExp(`<${tag}>([^<]*)</${tag}>`, 'g'))]
-    if (matches.length !== 1 || matches[0][1] !== xml(value)) {
+    if (!matches.length && defaults.has(tag)) {
+      continue
+    }
+    if (matches.length !== 1 || xmlText(matches[0][1]) !== value) {
       throw new Error('Startup readback mismatch')
     }
   }
   const users = [...document.matchAll(/<UserId>([^<]*)<\/UserId>/g)]
   const enabled = [...document.matchAll(/<Enabled>([^<]*)<\/Enabled>/g)]
   if (
-    enabled.length !== 2 ||
+    enabled.length > 2 ||
     enabled.some((match) => match[1] !== 'true') ||
     users.length !== 2 ||
-    users.some((match) => match[1] !== expected.sid) ||
+    users.some(
+      (match) =>
+        xmlText(match[1]) !== expected.sid &&
+        (typeof expected.user !== 'string' ||
+          xmlText(match[1]).toLowerCase() !== expected.user.toLowerCase())
+    ) ||
     [...document.matchAll(/<Exec(?:\s|>)/g)].length !== 1 ||
     [...document.matchAll(/<LogonTrigger(?:\s|>)/g)].length !== 1
   ) {
@@ -95,8 +112,12 @@ export async function installStartup(root, command, platform = process.platform)
   }
   // Resolve the executing user's SID without PowerShell, elevation or a stored password.
   const identity = await command('whoami', ['/user', '/fo', 'csv', '/nh'])
-  const sid = identity.match(/S-1-(?:\d+-)+\d+/)?.[0]
-  const definition = startupDefinition({ root, node: process.execPath, sha, sid })
+  const account = identity.trim().match(/^"([^"]+)","(S-1-(?:\d+-)+\d+)"$/)
+  if (!account) {
+    throw new Error('Executing user identity unavailable')
+  }
+  const [, user, sid] = account
+  const definition = startupDefinition({ root, node: process.execPath, sha, sid, user })
   const home = await workerLockDirectory(root, command)
   return registerStartup(home, definition, command)
 }

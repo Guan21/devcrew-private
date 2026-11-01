@@ -375,9 +375,20 @@ const startup = {
   root: 'E:\\github\\DevCrew & private',
   node: 'C:\\Program Files\\nodejs\\node.exe',
   sha: workerSha,
-  sid: 'S-1-5-21-123-456-789-1001'
+  sid: 'S-1-5-21-123-456-789-1001',
+  user: 'HOST\\owner'
 }
 describe('ordinary-user pinned Windows startup', () => {
+  it('accepts native readback with omitted schema defaults and the resolved trigger account', () => {
+    const definition = startupDefinition(startup)
+    const canonical = definition.document
+      .replaceAll('&quot;', '"')
+      .replace('<RunLevel>LeastPrivilege</RunLevel>', '')
+      .replaceAll('<Enabled>true</Enabled>', '')
+      .replace('<AllowStartOnDemand>true</AllowStartOnDemand>', '')
+      .replace(`<UserId>${startup.sid}</UserId>`, `<UserId>${startup.user.toUpperCase()}</UserId>`)
+    expect(() => verifyStartupReadback(canonical, definition)).not.toThrow()
+  })
   it.skipIf(process.platform !== 'win32')(
     'waits for the hidden native bootstrap and returns its failure to the scheduler',
     async () => {
