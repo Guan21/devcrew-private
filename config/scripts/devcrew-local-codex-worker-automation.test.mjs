@@ -101,6 +101,9 @@ function fixture(overrides = {}) {
       return JSON.stringify(state.pages)
     }
     if (bin === 'codex') {
+      if (args[0] === 'sandbox') {
+        return SHA
+      }
       await state.edit?.(worktree)
       return state.codexOutput ?? evidence()
     }
@@ -155,9 +158,10 @@ describe('worker execution and delivery boundaries', () => {
   it('executes pinned QA, low-concurrency tests and the real Web checker without publication', async () => {
     const f = fixture()
     const result = await runTask(f.root, task, options, f.command)
+    const { args, env } = f.calls.find((call) => call.bin === 'codex' && call.args.includes('exec'))
     expect(result.passed).toBe(true)
     expect(result.counts).toEqual({ paths: 2, tests: 1, sources: 2 })
-    expect(f.calls.find((call) => call.bin === 'codex').args).toEqual([
+    expect(args).toEqual([
       '--ask-for-approval',
       'never',
       'exec',
@@ -168,9 +172,7 @@ describe('worker execution and delivery boundaries', () => {
       'read-only',
       '-'
     ])
-    expect(f.calls.find((call) => call.bin === 'codex').env.OMX_ROOT).toBe(
-      join(f.root, '.context', 'devcrew-local-codex', 'runtime', task.id)
-    )
+    expect(env.OMX_ROOT).toBe(join(f.root, '.context', 'devcrew-local-codex', 'runtime', task.id))
     expect(
       f.calls.find((call) => call.args.includes('node_modules/vitest/vitest.mjs')).args
     ).toContain('--maxWorkers=2')

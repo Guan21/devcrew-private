@@ -22,6 +22,7 @@ const CHECK_FILES = [
   'devcrew-local-codex-autonomy.test.mjs',
   'devcrew-local-codex-supervision.test.mjs',
   'devcrew-local-codex-toolchain.test.mjs',
+  'devcrew-local-codex-sandbox.test.mjs',
   'devcrew-local-codex-worker.test.mjs',
   'devcrew-local-codex-worker-automation.test.mjs',
   'devcrew-local-codex-publication.test.mjs'
@@ -53,7 +54,8 @@ export async function verifyBootstrap(root, command) {
       'config/scripts/devcrew-local-codex-publication.test.mjs',
       'config/scripts/devcrew-local-codex-autonomy.test.mjs',
       'config/scripts/devcrew-local-codex-supervision.test.mjs',
-      'config/scripts/devcrew-local-codex-toolchain.test.mjs'
+      'config/scripts/devcrew-local-codex-toolchain.test.mjs',
+      'config/scripts/devcrew-local-codex-sandbox.test.mjs'
     ],
     root,
     undefined,

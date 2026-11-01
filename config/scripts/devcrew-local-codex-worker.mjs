@@ -198,6 +198,33 @@ export async function runTask(root, task, options, command) {
       '--prefer-offline',
       '--ignore-scripts'
     ])
+    const context = createCodexContext(home, task.id)
+    if (process.platform === 'win32') {
+      const head = await step(
+        'sandbox-preflight',
+        'codex',
+        [
+          'sandbox',
+          '--permission-profile',
+          task.mode === 'qa' ? ':read-only' : ':workspace',
+          '--include-managed-config',
+          '--cd',
+          worktree,
+          '--',
+          'git',
+          '-c',
+          'core.longpaths=true',
+          'rev-parse',
+          'HEAD'
+        ],
+        undefined,
+        undefined,
+        context.env
+      )
+      if (head.trim() !== task.sha) {
+        throw new Error('Sandbox preflight HEAD differs from pinned source')
+      }
+    }
     const prompt = [
       'Follow AGENTS.md. This detached worktree is your primary working directory.',
       'Do not read/edit another worktree or production credentials. Keep apps hidden.',
@@ -209,10 +236,10 @@ export async function runTask(root, task, options, command) {
       task.files ? `Allowed edits: ${task.files.join(', ')}` : '',
       'The parent worker runs deterministic checks and handles permitted publication.',
       'Use your command tool to read git HEAD and inspect this worktree inventory.',
+      'Run one command at a time and wait for its actual completion, including any required wait-tool calls, before starting another command.',
       'Return status completed with the observed headSha only after successful inspection; otherwise return blocked with an empty headSha.',
       `Goal: ${task.goal}`
     ].join('\n\n')
-    const context = createCodexContext(home, task.id)
     const output = await step(
       'codex',
       'codex',
