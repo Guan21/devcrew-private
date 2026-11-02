@@ -1,14 +1,15 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
 import {
-  acquireWorkerLock,
   createCommandRunner,
   publishReport,
   readReport,
   workerLockDirectory,
   writeReport
 } from './devcrew-local-codex-runtime.mjs'
+import { acquireSessionLock } from './devcrew-local-codex-journal.mjs'
+import { pollWorker } from './devcrew-local-codex-watch.mjs'
 import {
   changedPaths,
   parsePaths,
@@ -41,7 +42,10 @@ export function parseTrustedTask(comment) {
   if (!task || Array.isArray(task) || typeof task !== 'object') {
     throw new Error('Invalid task')
   }
-  const keys = Object.keys(task).sort().join(',')
+  const keys = Object.keys(task)
+    .filter((key) => key !== 'workerSha')
+    .sort()
+    .join(',')
   const publishing = keys === 'branch,files,goal,id,mode,publish,sha'
   if (
     (!publishing && keys !== 'branch,goal,id,mode,sha') ||
@@ -53,6 +57,8 @@ export function parseTrustedTask(comment) {
     task.branch.split('/').some((part) => part.endsWith('.lock')) ||
     typeof task.sha !== 'string' ||
     !SHA.test(task.sha) ||
+    (Object.hasOwn(task, 'workerSha') &&
+      (typeof task.workerSha !== 'string' || !SHA.test(task.workerSha))) ||
     typeof task.id !== 'string' ||
     !ID.test(task.id) ||
     !['qa', 'repair'].includes(task.mode) ||
@@ -151,17 +157,33 @@ export async function runTask(root, task, options, command) {
   let active = 'setup'
   const step = async (name, binary, args, input, timeout = 70 * 60_000, env) => {
     active = name
+    const startedAt = new Date().toISOString()
+    const started = performance.now()
+    const timing = () => ({
+      startedAt,
+      endedAt: new Date().toISOString(),
+      elapsedMs: Math.round(performance.now() - started)
+    })
     try {
       const stdout = await command(binary, args, worktree, input, timeout, env)
-      report.steps.push({ name, passed: true, output: stdout.slice(-2500) })
+      report.steps.push({ name, passed: true, output: stdout.slice(-2500), ...timing() })
       return stdout
     } catch (error) {
-      report.steps.push({ name, passed: false, output: error.localOutput ?? String(error) })
+      report.steps.push({
+        name,
+        passed: false,
+        output: error.localOutput ?? String(error),
+        ...timing(),
+        ...(error.localProcess ? { process: error.localProcess } : {})
+      })
       throw error
     }
   }
   const git = (...args) => command('git', ['-C', worktree, ...args])
   try {
+    if (task.workerSha && task.workerSha !== options.workerSha) {
+      throw new Error('Task requires a different immutable Worker revision')
+    }
     if (task.publish && !options.drafts) {
       throw new Error('Start with --publish-drafts for this task')
     }
@@ -189,6 +211,33 @@ export async function runTask(root, task, options, command) {
       '--prefer-offline',
       '--ignore-scripts'
     ])
+    const context = createCodexContext(home, task.id)
+    if (process.platform === 'win32') {
+      const head = await step(
+        'sandbox-preflight',
+        'codex',
+        [
+          'sandbox',
+          '--permission-profile',
+          task.mode === 'qa' ? ':read-only' : ':workspace',
+          '--include-managed-config',
+          '--cd',
+          worktree,
+          '--',
+          'git',
+          '-c',
+          'core.longpaths=true',
+          'rev-parse',
+          'HEAD'
+        ],
+        undefined,
+        undefined,
+        context.env
+      )
+      if (head.trim() !== task.sha) {
+        throw new Error('Sandbox preflight HEAD differs from pinned source')
+      }
+    }
     const prompt = [
       'Follow AGENTS.md. This detached worktree is your primary working directory.',
       'Do not read/edit another worktree or production credentials. Keep apps hidden.',
@@ -200,10 +249,10 @@ export async function runTask(root, task, options, command) {
       task.files ? `Allowed edits: ${task.files.join(', ')}` : '',
       'The parent worker runs deterministic checks and handles permitted publication.',
       'Use your command tool to read git HEAD and inspect this worktree inventory.',
+      'Run one command at a time and wait for its actual completion, including any required wait-tool calls, before starting another command.',
       'Return status completed with the observed headSha only after successful inspection; otherwise return blocked with an empty headSha.',
       `Goal: ${task.goal}`
     ].join('\n\n')
-    const context = createCodexContext(home, task.id)
     const output = await step(
       'codex',
       'codex',
@@ -305,7 +354,12 @@ export async function runTask(root, task, options, command) {
     report.passed = passed
   } catch (error) {
     if (!report.steps.some((item) => item.name === active && !item.passed)) {
-      report.steps.push({ name: active, passed: false, output: error.localOutput ?? String(error) })
+      report.steps.push({
+        name: active,
+        passed: false,
+        output: error.localOutput ?? String(error),
+        ...(error.localProcess ? { process: error.localProcess } : {})
+      })
     }
   }
   writeReport(reportFile, report)
@@ -323,42 +377,42 @@ async function main() {
   if (resolve((await command('git', ['rev-parse', '--show-toplevel'])).trim()) !== root) {
     throw new Error('Start in the primary repository root')
   }
-  const lock = acquireWorkerLock(await workerLockDirectory(root, command))
-  writeFileSync(join(lock, 'pid.json'), JSON.stringify({ pid: process.pid }))
-  const release = () => rmSync(lock, { recursive: true, force: true })
+  const home = await workerLockDirectory(root, command)
+  const release = acquireSessionLock(home)
+  let stopping = false
+  let wake = () => {}
+  const stop = () => {
+    stopping = true
+    wake()
+  }
   process.once('exit', release)
-  process.once('SIGINT', () => process.exit(130))
-  process.once('SIGTERM', () => process.exit(143))
+  process.once('SIGINT', stop)
+  process.once('SIGTERM', stop)
   try {
     do {
+      const drain = readReport(join(home, 'drain.json'))
+      if (
+        process.env.DEVCREW_DRAIN_TOKEN &&
+        drain?.token === process.env.DEVCREW_DRAIN_TOKEN &&
+        drain.workerSha === options.workerSha
+      ) {
+        break
+      }
       try {
-        const pages = JSON.parse(
-          await command('gh', [
-            'api',
-            'repos/Guan21/devcrew-private/issues/20/comments?per_page=100',
-            '--paginate',
-            '--slurp'
-          ])
-        )
-        const tasks = selectPendingTasks(pages.flat(), new Set()).filter(
-          (task) => !options.taskId || options.taskId === task.id
-        )
-        if (options.taskId && tasks.length !== 1) {
-          throw new Error('Requested task not found')
+        const result = await pollWorker({
+          root,
+          home,
+          options,
+          command,
+          parseTask: parseTrustedTask,
+          selectTasks: selectPendingTasks,
+          runTask
+        })
+        if (result.stop) {
+          break
         }
-        for (const task of tasks) {
-          try {
-            const result = await runTask(root, task, options, command)
-            console.log(`[devcrew-worker] ${task.id}: ${result.passed ? 'PASS' : 'FAIL'}`)
-            if (!result.passed && options.mode === '--once') {
-              process.exitCode = 1
-            }
-          } catch (error) {
-            console.error(`[devcrew-worker] ${task.id}: ${String(error)}`)
-            if (options.mode === '--once') {
-              process.exitCode = 1
-            }
-          }
+        if ((result.blocked || result.report?.passed === false) && options.mode === '--once') {
+          process.exitCode = 1
         }
       } catch (error) {
         console.error(`[devcrew-worker] ${String(error)}`)
@@ -369,9 +423,20 @@ async function main() {
       if (options.mode === '--once') {
         break
       }
-      await new Promise((done) => setTimeout(done, 90_000))
-    } while (options.mode === '--watch')
+      if (!stopping) {
+        await new Promise((done) => {
+          const timer = setTimeout(done, 90_000)
+          wake = () => {
+            clearTimeout(timer)
+            done()
+          }
+        })
+      }
+    } while (options.mode === '--watch' && !stopping)
   } finally {
+    process.removeListener('exit', release)
+    process.removeListener('SIGINT', stop)
+    process.removeListener('SIGTERM', stop)
     release()
   }
 }

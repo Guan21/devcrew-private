@@ -1,12 +1,18 @@
 import {
+  closeSync,
   existsSync,
+  fsyncSync,
+  lstatSync,
+  mkdtempSync,
   mkdirSync,
+  openSync,
   readFileSync,
   realpathSync,
   renameSync,
   statSync,
   writeFileSync
 } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import process from 'node:process'
 
@@ -42,25 +48,90 @@ export async function loadProcessTransport(root) {
   )
 }
 
-export async function createCommandRunner(root) {
+export async function prepareHookEnvironment(root, runProcess, env = process.env) {
+  if (process.platform !== 'win32') {
+    return { ...env }
+  }
+  let home = root
+  for (const name of ['.context', 'devcrew-local-codex']) {
+    home = join(home, name)
+    const state = lstatSync(home, { throwIfNoEntry: false })
+    if (state && (!state.isDirectory() || state.isSymbolicLink())) {
+      throw new Error('Hook toolchain requires owned regular metadata directories')
+    }
+    if (!state) {
+      mkdirSync(home, { mode: 0o700 })
+    }
+  }
+  const bin = mkdtempSync(join(home, 'corepack-'))
+  const result = await runProcess({
+    program: resolveProgram('corepack', env),
+    args: ['enable', '--install-directory', bin, 'pnpm'],
+    cwd: root,
+    env: { ...env, ORCA_BACKGROUND_LAUNCH: '1' },
+    timeoutMs: 120_000,
+    maxOutputBytes: 1024 * 1024,
+    terminationBarrier: true
+  })
+  if (result.timedOut || result.outputTruncated || result.code !== 0) {
+    const error = new Error('Corepack hook toolchain preparation failed')
+    error.localOutput = `${result.stdout}\n${result.stderr}`.slice(-4000)
+    throw error
+  }
+  for (const name of ['pnpm', 'pnpm.cmd']) {
+    const state = lstatSync(join(bin, name), { throwIfNoEntry: false })
+    if (!state?.isFile() || state.isSymbolicLink()) {
+      throw new Error('Corepack did not produce regular pnpm shims')
+    }
+  }
+  return {
+    ...Object.fromEntries(Object.entries(env).filter(([key]) => key.toLowerCase() !== 'path')),
+    PATH: `${bin}${delimiter}${env.PATH ?? env.Path ?? ''}`
+  }
+}
+
+export async function createCommandRunner(root, baseEnv = process.env) {
   const { runProcess } = await loadProcessTransport(root)
+  const commandEnv = await prepareHookEnvironment(root, runProcess, baseEnv)
   return async (name, args, cwd = root, input, timeoutMs = 120_000, env = {}) => {
-    const result = await runProcess({
-      program: name === 'node' ? process.execPath : resolveProgram(name),
-      args:
-        name === 'git' && process.platform === 'win32'
-          ? ['-c', 'core.longpaths=true', ...args]
-          : args,
-      cwd,
-      input,
-      env: { ...process.env, ...env, ORCA_BACKGROUND_LAUNCH: '1' },
-      timeoutMs,
-      maxOutputBytes: 5 * 1024 * 1024,
-      terminationBarrier: true
-    })
+    const started = performance.now()
+    let result
+    try {
+      result = await runProcess({
+        program: name === 'node' ? process.execPath : resolveProgram(name, commandEnv),
+        args:
+          name === 'git' && process.platform === 'win32'
+            ? ['-c', 'core.longpaths=true', ...args]
+            : args,
+        cwd,
+        input,
+        env: { ...commandEnv, ...env, ORCA_BACKGROUND_LAUNCH: '1' },
+        timeoutMs,
+        maxOutputBytes: 5 * 1024 * 1024,
+        terminationBarrier: true
+      })
+    } catch (error) {
+      error.localProcess = {
+        exitCode: null,
+        signal: null,
+        timedOut: null,
+        outputTruncated: null,
+        elapsedMs: Math.round(performance.now() - started),
+        spawnErrorCode: error.code ?? null
+      }
+      throw error
+    }
     if (result.timedOut || result.outputTruncated || result.code !== 0) {
       const error = new Error(`Command failed: ${name}`)
       error.localOutput = `${result.stdout}\n${result.stderr}`.slice(-4000)
+      error.localProcess = {
+        exitCode: result.code,
+        signal: result.signal,
+        timedOut: result.timedOut,
+        outputTruncated: result.outputTruncated ?? false,
+        elapsedMs: Math.round(performance.now() - started),
+        spawnErrorCode: null
+      }
       throw error
     }
     return result.stdout
@@ -68,8 +139,14 @@ export async function createCommandRunner(root) {
 }
 
 export function writeReport(path, report) {
-  const temporary = `${path}.tmp`
-  writeFileSync(temporary, JSON.stringify(report, null, 2))
+  const temporary = `${path}.${randomUUID()}.tmp`
+  const fd = openSync(temporary, 'wx', 0o600)
+  try {
+    writeFileSync(fd, JSON.stringify(report, null, 2))
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
+  }
   renameSync(temporary, path)
 }
 
