@@ -29,14 +29,7 @@ type CheckFact = Extract<GitHubFact, { kind: 'check_run' }>
 type CheckStatus = CheckFact['status']
 type CheckConclusion = CheckFact['conclusion']
 
-const STATUSES = [
-  'WAITING',
-  'REQUESTED',
-  'PENDING',
-  'QUEUED',
-  'IN_PROGRESS',
-  'COMPLETED'
-] as const
+const STATUSES = ['WAITING', 'REQUESTED', 'PENDING', 'QUEUED', 'IN_PROGRESS', 'COMPLETED'] as const
 const CONCLUSIONS = [
   'SUCCESS',
   'FAILURE',
@@ -160,7 +153,7 @@ export function projectSelectedGitHubPrResponse(
     repository.databaseId !== scope.repository.id ||
     typeof repository.nameWithOwner !== 'string' ||
     repository.nameWithOwner.toLowerCase() !==
-      (`${scope.repository.owner}/${scope.repository.name}`).toLowerCase()
+      `${scope.repository.owner}/${scope.repository.name}`.toLowerCase()
   ) {
     return { status: 'scope_mismatch' }
   }
