@@ -63,7 +63,10 @@ describe('bounded in-task recovery', () => {
         if (bin === 'git' && args.includes('status') && drift && models > 0) {
           return ' M src/changed.ts'
         }
-        if (bin === 'codex') {
+        if (bin === 'codex' && args[0] === 'sandbox') {
+          return sha
+        }
+        if (bin === 'codex' && args.includes('exec')) {
           models++
           if (models === 1) {
             throw failure()
@@ -251,6 +254,23 @@ describe('parent-only diagnosis', () => {
     await executeJournaledTask(shared, sourceTask, workerSha, async () => report)
     return { root, shared }
   }
+  it.each([undefined, null, 'invalid', 'task-mismatch'])(
+    'rejects missing, malformed or conflicting historical Worker identity (%s)',
+    async (identity) => {
+      const { shared } = await fixture()
+      for (const kind of ['claims', 'reports']) {
+        const path = join(shared, kind, `${sourceTask.id}.json`)
+        const value = JSON.parse(readFileSync(path, 'utf8'))
+        if (identity === 'task-mismatch') {
+          value.task = JSON.stringify({ ...sourceTask, workerSha: 'c'.repeat(40) })
+        } else {
+          value.workerSha = identity
+        }
+        writeFileSync(path, JSON.stringify(value))
+      }
+      expect(() => diagnoseCompletedTask(shared, sourceTask.id, sha)).toThrow()
+    }
+  )
   it('diagnoses an immutable failed report without running Codex, install or source commands', async () => {
     const { root, shared } = await fixture()
     const before = readFileSync(join(shared, 'reports/failed-product.json'), 'utf8')

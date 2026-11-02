@@ -106,7 +106,6 @@ The local takeover must validate the final immutable candidate, all focused nati
 
 Results go directly to Issue #20 and Issue #25. Healthy ordinary operation should remain running; bounded test watchers are stopped or drained before changing ownership. G2 integration #12, CI isolation #8, source authorization, installed-app native E2E and release gates remain open. No merge, deployment, Actions enablement, live Source or production-readiness claim is implied.
 
-
 ## Failure recovery and product audit contract (candidate; native acceptance required)
 
 This extends the existing executor and journal, not its permissions or merge authority.
@@ -127,13 +126,13 @@ sandbox/model/account and same parent QA/hooks/publication; never retry a termin
 Attempt transitions are written locally before another attempt; a crash still leaves an
 incomplete shared claim that blocks execution until explicit reconciliation.
 
-| Failure | Automatic disposition |
-| --- | --- |
-| Capacity / rate-limit / network, before any tools | Bounded backoff, identity checks, at most two additional model calls |
-| Quota / authentication | Preserve failure, report category; no account/model/permission switch |
-| Timeout / output cap / started tools / unknown | Preserve evidence and report; no blind replay |
-| Tests / typecheck / integrity / hooks | Existing failure gate; never weaken checks or publish failed source |
-| Publication response lost | Existing shared outbox/body dedup; never repeat source repair |
+| Failure                                           | Automatic disposition                                                 |
+| ------------------------------------------------- | --------------------------------------------------------------------- |
+| Capacity / rate-limit / network, before any tools | Bounded backoff, identity checks, at most two additional model calls  |
+| Quota / authentication                            | Preserve failure, report category; no account/model/permission switch |
+| Timeout / output cap / started tools / unknown    | Preserve evidence and report; no blind replay                         |
+| Tests / typecheck / integrity / hooks             | Existing failure gate; never weaken checks or publish failed source   |
+| Publication response lost                         | Existing shared outbox/body dedup; never repeat source repair         |
 
 ### Parent-only diagnostic tasks
 

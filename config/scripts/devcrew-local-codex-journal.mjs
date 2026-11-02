@@ -94,7 +94,10 @@ export function readCompletedTask(home, id) {
     claim.id !== id ||
     report.id !== id ||
     claim.task !== report.task ||
+    typeof claim.workerSha !== 'string' ||
+    !/^[0-9a-f]{40}$/.test(claim.workerSha) ||
     claim.workerSha !== report.workerSha ||
+    (Object.hasOwn(task ?? {}, 'workerSha') && task.workerSha !== claim.workerSha) ||
     task?.id !== id ||
     task?.sha !== report.sha
   ) {
