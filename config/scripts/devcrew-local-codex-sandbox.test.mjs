@@ -1,8 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runTask } from './devcrew-local-codex-worker.mjs'
+import { publishReport } from './devcrew-local-codex-runtime.mjs'
 
 const roots = []
 const sha = 'a'.repeat(40)
@@ -44,6 +45,64 @@ function fixture(mode, preflight = async () => `${sha}\n`) {
 }
 
 describe.runIf(process.platform === 'win32')('parent-owned native sandbox preparation', () => {
+  it('also preserves transport metadata from setup commands outside timed steps', async () => {
+    const f = fixture('qa')
+    const localProcess = { exitCode: 128, timedOut: false, outputTruncated: false }
+    const report = await runTask(f.root, f.task, options, async () => {
+      throw Object.assign(new Error('Command failed: git'), { localProcess })
+    })
+    expect(report.steps).toEqual([
+      expect.objectContaining({ name: 'setup', passed: false, process: localProcess })
+    ])
+  })
+  it('persists failure metadata and timings locally without replay or raw publication', async () => {
+    const f = fixture('qa')
+    const localProcess = {
+      exitCode: 1,
+      signal: null,
+      timedOut: false,
+      outputTruncated: false,
+      elapsedMs: 12,
+      spawnErrorCode: null
+    }
+    let calls = 0
+    const command = async (bin, args, ...rest) => {
+      calls++
+      if (bin === 'codex' && args.includes('exec')) {
+        throw Object.assign(new Error('Command failed: codex'), {
+          localOutput: 'private failure output',
+          localProcess
+        })
+      }
+      return f.command(bin, args, ...rest)
+    }
+    const report = await runTask(f.root, f.task, options, command)
+    expect(report.passed).toBe(false)
+    expect(report.steps.at(-1)).toMatchObject({
+      name: 'codex',
+      passed: false,
+      process: localProcess
+    })
+    for (const step of report.steps) {
+      expect(Date.parse(step.endedAt)).toBeGreaterThanOrEqual(Date.parse(step.startedAt))
+      expect(step.elapsedMs).toBeGreaterThanOrEqual(0)
+    }
+    const file = join(f.root, '.context/devcrew-local-codex', `${f.task.id}.json`)
+    expect(JSON.parse(readFileSync(file, 'utf8')).steps.at(-1).process).toEqual(localProcess)
+    const before = calls
+    await runTask(f.root, f.task, options, command)
+    expect(calls).toBe(before)
+    let posted
+    await publishReport(report, file, async (_bin, args, _cwd, input) => {
+      if (args.includes('POST')) {
+        posted = JSON.parse(input).body
+      }
+      return '[[]]'
+    })
+    expect(posted).toContain('Failed steps: codex')
+    expect(posted).not.toContain('private failure output')
+    expect(posted).not.toContain('spawnErrorCode')
+  })
   it.each([
     ['qa', ':read-only'],
     ['repair', ':workspace']

@@ -157,12 +157,25 @@ export async function runTask(root, task, options, command) {
   let active = 'setup'
   const step = async (name, binary, args, input, timeout = 70 * 60_000, env) => {
     active = name
+    const startedAt = new Date().toISOString()
+    const started = performance.now()
+    const timing = () => ({
+      startedAt,
+      endedAt: new Date().toISOString(),
+      elapsedMs: Math.round(performance.now() - started)
+    })
     try {
       const stdout = await command(binary, args, worktree, input, timeout, env)
-      report.steps.push({ name, passed: true, output: stdout.slice(-2500) })
+      report.steps.push({ name, passed: true, output: stdout.slice(-2500), ...timing() })
       return stdout
     } catch (error) {
-      report.steps.push({ name, passed: false, output: error.localOutput ?? String(error) })
+      report.steps.push({
+        name,
+        passed: false,
+        output: error.localOutput ?? String(error),
+        ...timing(),
+        ...(error.localProcess ? { process: error.localProcess } : {})
+      })
       throw error
     }
   }
@@ -341,7 +354,12 @@ export async function runTask(root, task, options, command) {
     report.passed = passed
   } catch (error) {
     if (!report.steps.some((item) => item.name === active && !item.passed)) {
-      report.steps.push({ name: active, passed: false, output: error.localOutput ?? String(error) })
+      report.steps.push({
+        name: active,
+        passed: false,
+        output: error.localOutput ?? String(error),
+        ...(error.localProcess ? { process: error.localProcess } : {})
+      })
     }
   }
   writeReport(reportFile, report)

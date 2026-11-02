@@ -94,22 +94,44 @@ export async function createCommandRunner(root, baseEnv = process.env) {
   const { runProcess } = await loadProcessTransport(root)
   const commandEnv = await prepareHookEnvironment(root, runProcess, baseEnv)
   return async (name, args, cwd = root, input, timeoutMs = 120_000, env = {}) => {
-    const result = await runProcess({
-      program: name === 'node' ? process.execPath : resolveProgram(name, commandEnv),
-      args:
-        name === 'git' && process.platform === 'win32'
-          ? ['-c', 'core.longpaths=true', ...args]
-          : args,
-      cwd,
-      input,
-      env: { ...commandEnv, ...env, ORCA_BACKGROUND_LAUNCH: '1' },
-      timeoutMs,
-      maxOutputBytes: 5 * 1024 * 1024,
-      terminationBarrier: true
-    })
+    const started = performance.now()
+    let result
+    try {
+      result = await runProcess({
+        program: name === 'node' ? process.execPath : resolveProgram(name, commandEnv),
+        args:
+          name === 'git' && process.platform === 'win32'
+            ? ['-c', 'core.longpaths=true', ...args]
+            : args,
+        cwd,
+        input,
+        env: { ...commandEnv, ...env, ORCA_BACKGROUND_LAUNCH: '1' },
+        timeoutMs,
+        maxOutputBytes: 5 * 1024 * 1024,
+        terminationBarrier: true
+      })
+    } catch (error) {
+      error.localProcess = {
+        exitCode: null,
+        signal: null,
+        timedOut: null,
+        outputTruncated: null,
+        elapsedMs: Math.round(performance.now() - started),
+        spawnErrorCode: error.code ?? null
+      }
+      throw error
+    }
     if (result.timedOut || result.outputTruncated || result.code !== 0) {
       const error = new Error(`Command failed: ${name}`)
       error.localOutput = `${result.stdout}\n${result.stderr}`.slice(-4000)
+      error.localProcess = {
+        exitCode: result.code,
+        signal: result.signal,
+        timedOut: result.timedOut,
+        outputTruncated: result.outputTruncated ?? false,
+        elapsedMs: Math.round(performance.now() - started),
+        spawnErrorCode: null
+      }
       throw error
     }
     return result.stdout

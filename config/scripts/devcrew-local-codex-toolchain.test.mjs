@@ -16,6 +16,43 @@ afterEach(() => {
   }
 })
 
+it.each([
+  ['exit', ['-e', 'process.exit(7)'], 10_000, { exitCode: 7, timedOut: false }],
+  ['timeout', ['-e', 'setTimeout(() => {}, 30000)'], 100, { timedOut: true }],
+  [
+    'output',
+    ['-e', 'process.stdout.write("x".repeat(6 * 1024 * 1024))'],
+    10_000,
+    { exitCode: 0, outputTruncated: true }
+  ]
+])(
+  'retains actual %s failure metadata from the shared transport',
+  async (_, args, timeout, expected) => {
+    const command = await createCommandRunner(resolve(import.meta.dirname, '../..'))
+    const error = await command('node', args, undefined, undefined, timeout).catch((value) => value)
+    expect(error).toBeInstanceOf(Error)
+    expect(error.localProcess).toMatchObject({ ...expected, spawnErrorCode: null })
+    expect(error.localProcess.elapsedMs).toBeGreaterThanOrEqual(0)
+    expect(error.localProcess).toHaveProperty('signal')
+    expect(error.localOutput.length).toBeLessThanOrEqual(4000)
+  }
+)
+
+it('retains spawn failure without inventing an exit or timeout observation', async () => {
+  const command = await createCommandRunner(resolve(import.meta.dirname, '../..'))
+  const error = await command('node', ['-e', ''], join(directory(), 'absent')).catch(
+    (value) => value
+  )
+  expect(error.localProcess).toMatchObject({
+    exitCode: null,
+    signal: null,
+    timedOut: null,
+    outputTruncated: null,
+    spawnErrorCode: 'ENOENT'
+  })
+  expect(error.localProcess.elapsedMs).toBeGreaterThanOrEqual(0)
+})
+
 it.runIf(process.platform === 'win32')(
   'runs the original pnpm hook command under a scheduler PATH without global mutation',
   async () => {
