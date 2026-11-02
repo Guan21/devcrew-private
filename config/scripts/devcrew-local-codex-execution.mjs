@@ -1,5 +1,6 @@
 import { lstatSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { auditProperties, validateAudit } from './devcrew-local-codex-audit.mjs'
 
 export function requireExternalOmxState(worktree) {
   if (lstatSync(join(worktree, '.omx'), { throwIfNoEntry: false })) {
@@ -7,7 +8,7 @@ export function requireExternalOmxState(worktree) {
   }
 }
 
-export function createCodexContext(home, id) {
+export function createCodexContext(home, id, audit = false) {
   const runtime = join(home, 'runtime', id)
   mkdirSync(runtime, { recursive: true })
   const schema = join(runtime, 'result-schema.json')
@@ -17,9 +18,10 @@ export function createCodexContext(home, id) {
       type: 'object',
       properties: {
         status: { type: 'string', enum: ['completed', 'blocked'] },
-        headSha: { type: 'string' }
+        headSha: { type: 'string' },
+        ...(audit ? auditProperties : {})
       },
-      required: ['status', 'headSha'],
+      required: ['status', 'headSha', ...(audit ? ['findings', 'limitations'] : [])],
       additionalProperties: false
     })
   )
@@ -29,7 +31,7 @@ export function createCodexContext(home, id) {
   }
 }
 
-export function requireCodexEvidence(output, sha) {
+export function requireCodexEvidence(output, sha, audit = false) {
   let events
   try {
     events = output
@@ -66,9 +68,16 @@ export function requireCodexEvidence(output, sha) {
     commands.length === 0 ||
     result.status !== 'completed' ||
     result.headSha !== sha ||
-    Object.keys(result).sort().join(',') !== 'headSha,status'
+    Object.keys(result).sort().join(',') !==
+      (audit ? 'findings,headSha,limitations,status' : 'headSha,status')
   ) {
     throw new Error('Codex inspection remains unverified despite CLI completion')
   }
-  return { successfulCommands: commands.length, headSha: result.headSha }
+  return {
+    successfulCommands: commands.length,
+    headSha: result.headSha,
+    ...(audit
+      ? { audit: validateAudit({ findings: result.findings, limitations: result.limitations }) }
+      : {})
+  }
 }
