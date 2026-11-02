@@ -81,6 +81,28 @@ export function interruptedTasks(home) {
     })
 }
 
+export function readCompletedTask(home, id) {
+  const paths = taskJournal(home, id)
+  const claim = read(paths.claim)
+  const report = read(paths.report)
+  const task = report ? JSON.parse(report.task) : null
+  if (
+    !claim ||
+    claim.version !== 1 ||
+    !report ||
+    report.version !== 2 ||
+    claim.id !== id ||
+    report.id !== id ||
+    claim.task !== report.task ||
+    claim.workerSha !== report.workerSha ||
+    task?.id !== id ||
+    task?.sha !== report.sha
+  ) {
+    throw new Error('Completed task identity unavailable')
+  }
+  return report
+}
+
 export async function executeJournaledTask(home, task, workerSha, execute) {
   const paths = taskJournal(home, task.id)
   const identity = JSON.stringify(task)

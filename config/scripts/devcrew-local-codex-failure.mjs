@@ -10,6 +10,26 @@ const kinds = new Set([
   'unknown'
 ])
 
+export function retryableBeforeTools(stdout, process) {
+  if (!['capacity', 'rate-limit', 'network'].includes(classifyCodexFailure(stdout, process))) {
+    return false
+  }
+  try {
+    const events = stdout
+      .split(/\r?\n/)
+      .filter((line) => line.trim())
+      .map((line) => JSON.parse(line))
+    return (
+      events.some((e) => ['error', 'turn.failed'].includes(e?.type)) &&
+      events.every(
+        (e) => e && ['thread.started', 'turn.started', 'error', 'turn.failed'].includes(e.type)
+      )
+    )
+  } catch {
+    return false
+  }
+}
+
 export function classifyCodexFailure(stdout, process) {
   if (process.timedOut === true) {
     return 'timeout'

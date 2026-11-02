@@ -105,3 +105,79 @@ The parent uses the original Husky-only prepare path with Git-config writes redi
 The local takeover must validate the final immutable candidate, all focused native suites, typechecks/lint/format/scanner, two real sequential bounded tasks without Owner relaunch, repeated polling, owner pause/resume, negative replay/conflict/crash tests, actual scheduler launch and actual later logon recovery. Keep installed-logon acceptance pending until it is observed; do not force the Owner to log off during active work. Preserve the latest bounded publication evidence rather than treating it as proof of the new runtime.
 
 Results go directly to Issue #20 and Issue #25. Healthy ordinary operation should remain running; bounded test watchers are stopped or drained before changing ownership. G2 integration #12, CI isolation #8, source authorization, installed-app native E2E and release gates remain open. No merge, deployment, Actions enablement, live Source or production-readiness claim is implied.
+
+
+## Failure recovery and product audit contract (candidate; native acceptance required)
+
+This extends the existing executor and journal, not its permissions or merge authority.
+An hourly GitHub observer is not a Windows execution channel. Validate/adopt the immutable
+candidate through the existing owned startup process before claiming this feature is live.
+Never hot-patch a loaded Worker, force scheduler replacement, clear claims or replay failed IDs.
+
+### Recovery inside a newly claimed task
+
+The parent classifies only structured Codex terminal error events and process observations.
+Raw output/paths remain local. Unknown evidence stays unknown. Up to three model attempts
+share the original 70-minute budget, including 60-second and 300-second backoffs.
+Only capacity, rate-limit and network failures with fully parsed evidence that no item/tool
+started can retry. Any item event, unknown JSONL event, partial output, timeout, output cap,
+spawn error, quota or authentication failure prevents retry. Before a retry, recheck source
+HEAD/cleanliness, Worker HEAD/cleanliness and physical OMX fences. Same task/claim, same
+sandbox/model/account and same parent QA/hooks/publication; never retry a terminal task ID.
+Attempt transitions are written locally before another attempt; a crash still leaves an
+incomplete shared claim that blocks execution until explicit reconciliation.
+
+| Failure | Automatic disposition |
+| --- | --- |
+| Capacity / rate-limit / network, before any tools | Bounded backoff, identity checks, at most two additional model calls |
+| Quota / authentication | Preserve failure, report category; no account/model/permission switch |
+| Timeout / output cap / started tools / unknown | Preserve evidence and report; no blind replay |
+| Tests / typecheck / integrity / hooks | Existing failure gate; never weaken checks or publish failed source |
+| Publication response lost | Existing shared outbox/body dedup; never repeat source repair |
+
+### Parent-only diagnostic tasks
+
+New mode `diagnose` retains the ordinary envelope fields `id, branch, sha, mode, goal`,
+requires exact `workerSha`, and adds `targetTaskId`. The branch is not fetched or executed;
+`sha` must match the recorded failed target. The parent reads only the shared journal's
+completed target report, validates claim/report/task/Worker identity and regular-file safety,
+and returns sanitized categories/process fields. It does not invoke Codex, install packages,
+read credentials, alter the target or mark it successful. A diagnostic PASS means only that
+report inspection succeeded. Missing/ambiguous/incomplete targets fail closed.
+
+Example (replace placeholders before publishing; not an executable queued task):
+
+```json
+{
+  "id": "diagnose-product-failure-v1",
+  "workerSha": "<validated-worker-sha>",
+  "branch": "fix/116-g2-format-only-integration",
+  "sha": "d1001c90481ae4dc877f8852512d91220a4b9dbf",
+  "mode": "diagnose",
+  "targetTaskId": "p1-g2-binding-retirement-audit-20261102-v1",
+  "goal": "Classify the preserved failed report; do not replay its source task."
+}
+```
+
+### Product review results
+
+Owner/SHA-bound read-only `qa` tasks can opt into `resultFormat: "audit"`.
+The schema then requires `status, headSha, findings, limitations`; legacy tasks keep
+exactly `status, headSha`. Do not ask legacy tasks for unsupported summary fields.
+At most ten findings carry source path, positive line number, enumerated severity and a
+bounded one-line explanation; at most eight bounded limitations are allowed. No raw code,
+logs, credentials or snippets. Reject traversal, unknown fields, control characters and
+recognized token shapes. Paths must exist in the pinned worktree. These checks are not a
+universal secret detector; keep the existing no-credential/no-other-worktree sandbox scope.
+Successful task receipts publish the bounded JSON as untrusted advisory findings, never
+security approval or release acceptance. Real successful command evidence and all existing
+parent QA remain required. Findings never authorize commands, merge or live Source.
+
+### Native exit evidence
+
+Use the preserved current failure to prove parent-only diagnosis without model access.
+Exercise transient-before-tool recovery and after-tool no-replay with deterministic fixtures;
+then run a fresh source audit and capture its actual bounded findings/QA at the final SHA.
+Preserve old claims, test full native transport, typechecks, lint/format/scanner and original
+hooks; reconcile final startup/ownership/heartbeat and actual subsequent natural login.
+Until these are evidenced, code/unit PASS is not sustained autonomous acceptance.

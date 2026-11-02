@@ -15,7 +15,12 @@ import {
 import { randomUUID } from 'node:crypto'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import process from 'node:process'
-import { classifyCodexFailure, failureReceiptLines } from './devcrew-local-codex-failure.mjs'
+import { auditReceiptLines } from './devcrew-local-codex-audit.mjs'
+import {
+  classifyCodexFailure,
+  failureReceiptLines,
+  retryableBeforeTools
+} from './devcrew-local-codex-failure.mjs'
 
 export function resolveProgram(name, env = process.env, platform = process.platform) {
   const extensions = platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : ['']
@@ -138,6 +143,10 @@ export async function createCommandRunner(root, baseEnv = process.env) {
       }
       if (name === 'codex' && args.includes('exec')) {
         error.localProcess.failureKind = classifyCodexFailure(result.stdout, error.localProcess)
+        error.localProcess.retryBeforeTools = retryableBeforeTools(
+          result.stdout,
+          error.localProcess
+        )
       }
       throw error
     }
@@ -179,6 +188,18 @@ export async function publishReport(report, path, command) {
     }`,
     ...(report.pr ? [`Draft PR: ${report.pr}`] : []),
     ...failureReceiptLines(report.steps),
+    ...auditReceiptLines(report),
+    ...(report.recovery?.length
+      ? [`Model attempt events: ${report.recovery.length}; bounded recovery within this task.`]
+      : []),
+    ...(report.diagnosis
+      ? [
+          `Diagnostic target: ${report.diagnosis.targetId}`,
+          `Target Worker SHA: ${report.diagnosis.targetWorkerSha ?? 'unknown'}`,
+          'Diagnostic result only; target remains failed and is never replayed.',
+          ...failureReceiptLines(report.diagnosis.steps)
+        ]
+      : []),
     'Execution host: local worker. Raw logs remain local; no merge or activation.'
   ].join('\n')
   // Retry delivery without repeating Codex or checks; exact body matching handles lost responses.

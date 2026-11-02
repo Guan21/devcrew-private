@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
+import { diagnoseCompletedTask, recoverModel } from './devcrew-local-codex-recovery.mjs'
 import {
   createCommandRunner,
   publishReport,
@@ -43,7 +44,7 @@ export function parseTrustedTask(comment) {
     throw new Error('Invalid task')
   }
   const keys = Object.keys(task)
-    .filter((key) => key !== 'workerSha')
+    .filter((key) => !['workerSha', 'targetTaskId', 'resultFormat'].includes(key))
     .sort()
     .join(',')
   const publishing = keys === 'branch,files,goal,id,mode,publish,sha'
@@ -61,7 +62,17 @@ export function parseTrustedTask(comment) {
       (typeof task.workerSha !== 'string' || !SHA.test(task.workerSha))) ||
     typeof task.id !== 'string' ||
     !ID.test(task.id) ||
-    !['qa', 'repair'].includes(task.mode) ||
+    !['qa', 'repair', 'diagnose'].includes(task.mode) ||
+    (task.mode === 'diagnose'
+      ? typeof task.targetTaskId !== 'string' ||
+        !ID.test(task.targetTaskId) ||
+        task.targetTaskId === task.id ||
+        !task.workerSha ||
+        publishing ||
+        task.resultFormat !== undefined
+      : Object.hasOwn(task, 'targetTaskId')) ||
+    (Object.hasOwn(task, 'resultFormat') &&
+      (!task.workerSha || task.resultFormat !== 'audit' || task.mode !== 'qa')) ||
     typeof task.goal !== 'string' ||
     task.goal.length < 12 ||
     task.goal.length > 1400
@@ -134,7 +145,7 @@ export async function runTask(root, task, options, command) {
     if (previous.version !== 2 || previous.task !== JSON.stringify(task)) {
       throw new Error('Recorded task ID cannot be reused or edited')
     }
-    if (previous.passed && !previous.codex) {
+    if (previous.passed && !previous.codex && task.mode !== 'diagnose') {
       throw new Error('Recorded PASS lacks command evidence; use a fresh task ID')
     }
     if (options.publish) {
@@ -154,8 +165,30 @@ export async function runTask(root, task, options, command) {
     steps: []
   }
   const worktree = join(home, 'worktrees', task.id)
+  if (task.mode === 'diagnose') {
+    try {
+      if (task.workerSha !== options.workerSha) {
+        throw new Error('Diagnostic Worker revision mismatch')
+      }
+      const shared = await workerLockDirectory(root, command)
+      report.diagnosis = diagnoseCompletedTask(shared, task.targetTaskId, task.sha)
+      report.steps.push({ name: 'diagnose', passed: true })
+      report.passed = true
+    } catch {
+      report.steps.push({
+        name: 'diagnose',
+        passed: false,
+        output: 'Diagnostic target unavailable or mismatched'
+      })
+    }
+    writeReport(reportFile, report)
+    if (options.publish) {
+      await publishReport(report, reportFile, command)
+    }
+    return report
+  }
   let active = 'setup'
-  const step = async (name, binary, args, input, timeout = 70 * 60_000, env) => {
+  const step = async (name, binary, args, input, timeout = 70 * 60_000, env, runner = command) => {
     active = name
     const startedAt = new Date().toISOString()
     const started = performance.now()
@@ -165,7 +198,7 @@ export async function runTask(root, task, options, command) {
       elapsedMs: Math.round(performance.now() - started)
     })
     try {
-      const stdout = await command(binary, args, worktree, input, timeout, env)
+      const stdout = await runner(binary, args, worktree, input, timeout, env)
       report.steps.push({ name, passed: true, output: stdout.slice(-2500), ...timing() })
       return stdout
     } catch (error) {
@@ -211,7 +244,7 @@ export async function runTask(root, task, options, command) {
       '--prefer-offline',
       '--ignore-scripts'
     ])
-    const context = createCodexContext(home, task.id)
+    const context = createCodexContext(home, task.id, task.resultFormat === 'audit')
     if (process.platform === 'win32') {
       const head = await step(
         'sandbox-preflight',
@@ -247,6 +280,9 @@ export async function runTask(root, task, options, command) {
         ? 'Read-only inspection. Do not edit files or run write-requiring tests.'
         : 'Repair only the task scope. Do not weaken tests or change checker configuration.',
       task.files ? `Allowed edits: ${task.files.join(', ')}` : '',
+      task.resultFormat === 'audit'
+        ? 'Return findings (path, line, severity, message) and limitations in the required audit schema. No raw snippets, secrets or credentials. Findings are advisory, never approval.'
+        : '',
       'The parent worker runs deterministic checks and handles permitted publication.',
       'Use your command tool to read git HEAD and inspect this worktree inventory.',
       'Run one command at a time and wait for its actual completion, including any required wait-tool calls, before starting another command.',
@@ -269,10 +305,34 @@ export async function runTask(root, task, options, command) {
       ],
       prompt,
       undefined,
-      context.env
+      context.env,
+      (binary, args, cwd, input, timeout, env) =>
+        recoverModel((remaining) => command(binary, args, cwd, input, remaining, env), {
+          budgetMs: timeout,
+          record: async (event) => {
+            ;(report.recovery ??= []).push(event)
+            writeReport(reportFile, report)
+          },
+          beforeRetry: async () => {
+            requireExternalOmxState(worktree)
+            requireExternalOmxState(root)
+            if (
+              (await git('rev-parse', 'HEAD')).trim() !== task.sha ||
+              (await git('status', '--porcelain')).trim() ||
+              (options.workerSha &&
+                (await command('git', ['rev-parse', 'HEAD'], root)).trim() !== options.workerSha) ||
+              (await command('git', ['status', '--porcelain'], root)).trim()
+            ) {
+              throw new Error('Recovery identity or source cleanliness changed')
+            }
+          }
+        })
     )
     active = 'codex-evidence'
-    report.codex = requireCodexEvidence(output, task.sha)
+    report.codex = requireCodexEvidence(output, task.sha, task.resultFormat === 'audit')
+    if (report.codex.audit?.findings.some((finding) => !existsSync(join(worktree, finding.path)))) {
+      throw new Error('Audit cites an absent source path')
+    }
     active = 'source-integrity'
     requireExternalOmxState(worktree)
     if ((await git('rev-parse', 'HEAD')).trim() !== task.sha) {
