@@ -206,6 +206,7 @@ export async function runTask(root, task, options, command) {
         name,
         passed: false,
         output: error.localOutput ?? String(error),
+        ...(error.testDiagnostics ? { testDiagnostics: error.testDiagnostics } : {}),
         ...timing(),
         ...(error.localProcess ? { process: error.localProcess } : {})
       })
@@ -364,7 +365,14 @@ export async function runTask(root, task, options, command) {
       checks.push([
         'vitest',
         'node_modules/vitest/vitest.mjs',
-        ['run', '--config', 'config/vitest.config.ts', '--maxWorkers=2', ...tests]
+        [
+          'run',
+          '--config',
+          'config/vitest.config.ts',
+          '--maxWorkers=2',
+          '--reporter=json',
+          ...tests
+        ]
       ])
     }
     checks.push(

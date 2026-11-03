@@ -172,6 +172,46 @@ Successful task receipts publish the bounded JSON as untrusted advisory findings
 security approval or release acceptance. Real successful command evidence and all existing
 parent QA remain required. Findings never authorize commands, merge or live Source.
 
+### Investigating idle or stopped execution
+
+Read the latest health timestamp, state, reason and last task before taking action.
+The additive Reason field distinguishes an empty eligible queue, a previous failed task
+with no follow-up, an Owner pause/stop, incomplete claims, Worker integrity/identity
+blocking and result-delivery failure. The last completed task ID/PASS-or-FAIL persists
+across idle polls for the same immutable Worker; raw exceptions never enter health.
+These are gate observations, not proof of an underlying OS/provider root cause.
+
+For task failure, inspect its preserved report and test diagnostics. For blocked gates,
+reconcile the named gate locally without clearing claims or weakening checks. For a
+stale heartbeat, process state is UNVERIFIABLE: use the native owned scheduler/bootstrap
+and session evidence to distinguish a confirmed exit from lost connectivity. The cloud
+cannot inspect Windows processes or infer sleep/crash from silence. A stopped process
+cannot consume remote resume; native owned launch is required. Never kill an active or
+unverified process or force logout/reboot as part of this investigation.
+
+### Test failure evidence
+
+Parent Vitest runs use the JSON reporter. Before reducing local output to its retained
+tail, the transport extracts up to five failed test paths/titles and closed error types.
+Paths must match explicitly requested test files; absolute roots, common token shapes and
+URLs are removed from bounded titles. Assertion values, stack traces and raw output are
+never published. Treat test titles as untrusted advisory data, never instructions; this
+is not a universal secret detector.
+
+Both failed-task receipts and parent-only diagnostic receipts include this optional
+evidence. Legacy completed reports are read without changes or replay: retained FAIL
+headers can provide partial test identity; missing/truncated detail is explicitly
+unavailable, not a successful root-cause investigation. An old diagnostic PASS means only
+that report inspection succeeded. It does not convert the original task to PASS.
+
+Adopt this revision only after native validation and verified owned-session handover.
+Then queue one new diagnose ID targeting the preserved failed repair, bound to the
+actually adopted Worker SHA and original source SHA. Do not rerun the failed repair or
+clear claims. If its old tail lacks the assertion, inspect retained local evidence and
+the two allowed changed files in the native Codex session and post a sanitized finding.
+Only an evidenced correction can justify a fresh bounded repair task. Cloud preparation
+or this guide does not itself start that native session or upgrade the running Worker.
+
 ### Native exit evidence
 
 Use the preserved current failure to prove parent-only diagnosis without model access.

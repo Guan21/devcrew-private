@@ -1,5 +1,9 @@
 import { readCompletedTask } from './devcrew-local-codex-journal.mjs'
 import { classifyCodexFailure } from './devcrew-local-codex-failure.mjs'
+import {
+  extractTestDiagnostics,
+  normalizeTestDiagnostics
+} from './devcrew-local-codex-test-diagnostics.mjs'
 
 export async function recoverModel(
   run,
@@ -53,6 +57,13 @@ export function diagnoseCompletedTask(home, targetId, sha) {
       .map((s) => ({
         name: /^[a-z0-9-]{1,64}$/.test(s.name) ? s.name : 'unknown',
         passed: false,
+        ...(s.name === 'vitest'
+          ? {
+              testDiagnostics: s.testDiagnostics
+                ? normalizeTestDiagnostics(s.testDiagnostics)
+                : extractTestDiagnostics(s.output ?? '')
+            }
+          : {}),
         process: {
           ...s.process,
           failureKind:
