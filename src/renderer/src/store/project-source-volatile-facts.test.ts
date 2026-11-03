@@ -77,6 +77,55 @@ describe('G2-C3 volatile Renderer view — no persisted protected facts', () => 
     model.dispose()
   })
 
+  it('rejects delayed unseen revisions after repeated retire until explicitly selected again', () => {
+    const model = createVolatileSelectedPrView(() => NOW)
+    const observe = vi.fn()
+    model.subscribe(observe)
+    model.select(scope)
+    expect(model.receive(packet(1))).toBe(true)
+
+    model.retire()
+    model.retire()
+    expect(observe).toHaveBeenCalledTimes(2)
+    expect(model.receive(packet(3))).toBe(false)
+    expect(model.snapshot()).toBeNull()
+
+    model.select(scope)
+    expect(model.receive(packet(1))).toBe(false)
+    expect(model.receive(packet(2))).toBe(true)
+    expect(model.snapshot()?.projectId).toBe('p')
+    expect(model.receive(packet(2))).toBe(false)
+    expect(model.snapshot()).toBeNull()
+    model.dispose()
+  })
+
+  it.each(['retire', 'dispose'] as const)(
+    'rejects synchronous receive reentry during %s notification',
+    (action) => {
+      const model = createVolatileSelectedPrView(() => NOW)
+      model.select(scope)
+      expect(model.receive(packet(1))).toBe(true)
+      const results: boolean[] = []
+      const observe = vi.fn(() => {
+        if (results.length === 0) {
+          results.push(false)
+          results[0] = model.receive(packet(2))
+        }
+      })
+      model.subscribe(observe)
+
+      model[action]()
+
+      expect(results).toEqual([false])
+      expect(observe).toHaveBeenCalledTimes(1)
+      expect(model.snapshot()).toBeNull()
+      expect(model.receive(packet(3))).toBe(false)
+      model.select(scope)
+      expect(model.receive(packet(3))).toBe(action === 'retire')
+      model.dispose()
+    }
+  )
+
   it('copies snapshots and forgets facts on clear, dispose and failed replays', () => {
     const model = createVolatileSelectedPrView(() => NOW)
     model.select(scope)
