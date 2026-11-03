@@ -11,6 +11,7 @@ import {
 } from './devcrew-local-codex-runtime.mjs'
 import { acquireSessionLock } from './devcrew-local-codex-journal.mjs'
 import { pollWorker } from './devcrew-local-codex-watch.mjs'
+import { validContinuation } from './devcrew-local-codex-continuation.mjs'
 import {
   changedPaths,
   parsePaths,
@@ -44,11 +45,17 @@ export function parseTrustedTask(comment) {
     throw new Error('Invalid task')
   }
   const keys = Object.keys(task)
-    .filter((key) => !['workerSha', 'targetTaskId', 'resultFormat', 'auditScope'].includes(key))
+    .filter(
+      (key) =>
+        !['workerSha', 'targetTaskId', 'resultFormat', 'auditScope', 'after', 'onFailure'].includes(
+          key
+        )
+    )
     .sort()
     .join(',')
   const publishing = keys === 'branch,files,goal,id,mode,publish,sha'
   if (
+    !validContinuation(task) ||
     (!publishing && keys !== 'branch,goal,id,mode,sha') ||
     typeof task.branch !== 'string' ||
     !BRANCH.test(task.branch) ||
