@@ -172,6 +172,23 @@ Successful task receipts publish the bounded JSON as untrusted advisory findings
 security approval or release acceptance. Real successful command evidence and all existing
 parent QA remain required. Findings never authorize commands, merge or live Source.
 
+### Investigating idle or stopped execution
+
+Read the latest health timestamp, state, reason and last task before taking action.
+The additive Reason field distinguishes an empty eligible queue, a previous failed task
+with no follow-up, an Owner pause/stop, incomplete claims, Worker integrity/identity
+blocking and result-delivery failure. The last completed task ID/PASS-or-FAIL persists
+across idle polls for the same immutable Worker; raw exceptions never enter health.
+These are gate observations, not proof of an underlying OS/provider root cause.
+
+For task failure, inspect its preserved report and test diagnostics. For blocked gates,
+reconcile the named gate locally without clearing claims or weakening checks. For a
+stale heartbeat, process state is UNVERIFIABLE: use the native owned scheduler/bootstrap
+and session evidence to distinguish a confirmed exit from lost connectivity. The cloud
+cannot inspect Windows processes or infer sleep/crash from silence. A stopped process
+cannot consume remote resume; native owned launch is required. Never kill an active or
+unverified process or force logout/reboot as part of this investigation.
+
 ### Test failure evidence
 
 Parent Vitest runs use the JSON reporter. Before reducing local output to its retained

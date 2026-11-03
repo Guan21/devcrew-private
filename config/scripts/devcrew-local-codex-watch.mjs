@@ -11,6 +11,39 @@ import {
 const API = 'repos/Guan21/devcrew-private/issues/20/comments'
 const CONTROL = 'DEVCREW_LOCAL_CODEX_CONTROL_V1\n'
 const HEALTH = 'DEVCREW_LOCAL_CODEX_HEALTH_V1'
+const REASONS = new Set([
+  'owner-stop',
+  'owner-pause',
+  'incomplete-claim',
+  'worker-integrity',
+  'queue-conflict',
+  'no-ready-task',
+  'previous-task-failed-no-follow-up',
+  'worker-sha-mismatch',
+  'executing',
+  'task-completed',
+  'task-failed',
+  'result-delivery-failed',
+  'requested-task-unavailable'
+])
+
+function lastTaskSummary(task) {
+  if (
+    !/^[a-z0-9][a-z0-9-]{2,63}$/.test(task?.id ?? '') ||
+    !['PASS', 'FAIL'].includes(task?.result)
+  ) {
+    return null
+  }
+  return { id: task.id, result: task.result }
+}
+
+function healthDetails(status) {
+  const lastTask = lastTaskSummary(status.lastTask)
+  return {
+    ...(REASONS.has(status.reason) ? { reason: status.reason } : {}),
+    ...(lastTask ? { lastTask } : {})
+  }
+}
 const owner = (comment) =>
   comment.user?.login === 'Guan21' && comment.author_association === 'OWNER'
 
@@ -90,7 +123,13 @@ export async function verifyWorkerIdentity(root, workerSha, command) {
 export async function updateHeartbeat(home, status, comments, command, now = Date.now()) {
   const path = join(home, 'heartbeat.json')
   const previous = readReport(path)
-  const signature = JSON.stringify([status.workerSha, status.state, status.task ?? null])
+  const details = healthDetails(status)
+  const signature = JSON.stringify([
+    status.workerSha,
+    status.state,
+    status.task ?? null,
+    ...(Object.keys(details).length ? [details] : [])
+  ])
   if (previous?.signature === signature && now - previous.at < 15 * 60_000) {
     return
   }
@@ -99,6 +138,10 @@ export async function updateHeartbeat(home, status, comments, command, now = Dat
     marker.trimEnd(),
     `State: ${status.state}`,
     `Task: ${status.task ?? 'none'}`,
+    ...(details.reason ? [`Reason: ${details.reason}`] : []),
+    ...(details.lastTask
+      ? [`Last task: ${details.lastTask.id}; result=${details.lastTask.result}`]
+      : []),
     `Observed at: ${new Date(now).toISOString()}`,
     'No merge, deployment or live Source activation.'
   ].join('\n')
@@ -148,7 +191,12 @@ export async function pollWorker({
     writeReport(stateFile, control)
   }
   let healthWrites = Promise.resolve()
-  const health = (state, task) => {
+  const previousSession = readReport(join(home, 'session.json'))
+  let lastTask =
+    previousSession?.workerSha === options.workerSha
+      ? lastTaskSummary(previousSession.lastTask)
+      : null
+  const health = (state, task, reason) => {
     healthWrites = healthWrites
       .catch(() => {})
       .then(async () => {
@@ -156,13 +204,14 @@ export async function pollWorker({
           workerSha: options.workerSha,
           state,
           task: task ?? null,
+          ...healthDetails({ reason, lastTask }),
           pid: process.pid,
           observedAt: new Date().toISOString()
         })
         if (options.publish) {
           await updateHeartbeat(
             home,
-            { workerSha: options.workerSha, state, task },
+            { workerSha: options.workerSha, state, task, reason, lastTask },
             comments,
             command
           )
@@ -171,27 +220,34 @@ export async function pollWorker({
     return healthWrites
   }
   if (current.action === 'stop') {
-    await health('stopped')
+    await health('stopped', undefined, 'owner-stop')
     return { stop: true }
   }
   if (options.publish) {
-    for (const item of undeliveredReports(home)) {
-      await publishReport(item.report, item.path, command)
+    try {
+      for (const item of undeliveredReports(home)) {
+        await publishReport(item.report, item.path, command)
+      }
+    } catch (error) {
+      await health('blocked', undefined, 'result-delivery-failed').catch(() => {})
+      throw error
     }
   }
   if (current.action === 'pause') {
-    await health('paused')
+    await health('paused', undefined, 'owner-pause')
     return { paused: true }
   }
+  let gate = 'worker-integrity'
   try {
     await verifyWorkerIdentity(root, options.workerSha, command)
     if (interruptedTasks(home).length) {
-      await health('blocked')
+      await health('blocked', undefined, 'incomplete-claim')
       return { blocked: true }
     }
+    gate = 'queue-conflict'
     assertQueueIdentity(comments, parseTask)
   } catch (error) {
-    await health('blocked')
+    await health('blocked', undefined, gate)
     throw error
   }
   const completed = new Set([...recordedTaskIds(comments), ...completedTaskIds(home)])
@@ -199,24 +255,29 @@ export async function pollWorker({
     (task) => !options.taskId || options.taskId === task.id
   )
   if (options.taskId && tasks.length !== 1) {
+    await health('blocked', undefined, 'requested-task-unavailable')
     throw new Error('Requested task absent or already completed')
   }
-  await health('idle')
+  await health(
+    'idle',
+    undefined,
+    lastTask?.result === 'FAIL' ? 'previous-task-failed-no-follow-up' : 'no-ready-task'
+  )
   // Poll controls between tasks; a pause/stop drains an active task rather than killing its children.
   const task = tasks[0]
   if (!task) {
     return {}
   }
   if (task.workerSha && task.workerSha !== options.workerSha) {
-    await health('worker-mismatch', task.id)
+    await health('worker-mismatch', task.id, 'worker-sha-mismatch')
     return { blocked: true }
   }
-  await health('running', task.id)
+  await health('running', task.id, 'executing')
   let ticking = false
   const heartbeat = setInterval(() => {
     if (!ticking) {
       ticking = true
-      health('running', task.id)
+      health('running', task.id, 'executing')
         .catch(() => {})
         .finally(() => {
           ticking = false
@@ -232,9 +293,19 @@ export async function pollWorker({
     clearInterval(heartbeat)
     await healthWrites.catch(() => {})
   }
+  lastTask = lastTaskSummary({ id: task.id, result: item.report.passed ? 'PASS' : 'FAIL' })
   if (options.publish) {
-    await publishReport(item.report, item.path, command)
+    try {
+      await publishReport(item.report, item.path, command)
+    } catch (error) {
+      await health('blocked', undefined, 'result-delivery-failed').catch(() => {})
+      throw error
+    }
   }
-  await health(item.report.passed ? 'idle' : 'task-failed')
+  await health(
+    item.report.passed ? 'idle' : 'task-failed',
+    undefined,
+    item.report.passed ? 'task-completed' : 'task-failed'
+  )
   return { report: item.report }
 }
