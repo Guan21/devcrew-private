@@ -11,6 +11,8 @@ import {
 } from './devcrew-local-codex-runtime.mjs'
 
 const CHECK_FILES = [
+  'devcrew-local-codex-test-diagnostics.mjs',
+  'devcrew-local-codex-test-diagnostics.test.mjs',
   'devcrew-local-codex-worker.mjs',
   'devcrew-local-codex-runtime.mjs',
   'devcrew-local-codex-publication.mjs',
@@ -49,6 +51,7 @@ export async function verifyBootstrap(root, command) {
       '--config',
       'config/vitest.config.ts',
       '--maxWorkers=2',
+      'config/scripts/devcrew-local-codex-test-diagnostics.test.mjs',
       'config/scripts/devcrew-local-codex-worker.test.mjs',
       'config/scripts/devcrew-local-codex-worker-automation.test.mjs',
       'config/scripts/devcrew-local-codex-publication.test.mjs',

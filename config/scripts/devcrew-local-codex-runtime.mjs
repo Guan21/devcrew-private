@@ -15,6 +15,10 @@ import {
 import { randomUUID } from 'node:crypto'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import process from 'node:process'
+import {
+  extractTestDiagnostics,
+  testDiagnosticReceiptLines
+} from './devcrew-local-codex-test-diagnostics.mjs'
 import { auditReceiptLines } from './devcrew-local-codex-audit.mjs'
 import {
   classifyCodexFailure,
@@ -133,6 +137,9 @@ export async function createCommandRunner(root, baseEnv = process.env) {
     if (result.timedOut || result.outputTruncated || result.code !== 0) {
       const error = new Error(`Command failed: ${name}`)
       error.localOutput = `${result.stdout}\n${result.stderr}`.slice(-4000)
+      if (args.includes('node_modules/vitest/vitest.mjs')) {
+        error.testDiagnostics = extractTestDiagnostics(result.stdout, args)
+      }
       error.localProcess = {
         exitCode: result.code,
         signal: result.signal,
@@ -188,6 +195,7 @@ export async function publishReport(report, path, command) {
     }`,
     ...(report.pr ? [`Draft PR: ${report.pr}`] : []),
     ...failureReceiptLines(report.steps),
+    ...testDiagnosticReceiptLines(report.steps),
     ...auditReceiptLines(report),
     ...(report.recovery?.length
       ? [`Model attempt events: ${report.recovery.length}; bounded recovery within this task.`]
@@ -197,7 +205,8 @@ export async function publishReport(report, path, command) {
           `Diagnostic target: ${report.diagnosis.targetId}`,
           `Target Worker SHA: ${report.diagnosis.targetWorkerSha ?? 'unknown'}`,
           'Diagnostic result only; target remains failed and is never replayed.',
-          ...failureReceiptLines(report.diagnosis.steps)
+          ...failureReceiptLines(report.diagnosis.steps),
+          ...testDiagnosticReceiptLines(report.diagnosis.steps)
         ]
       : []),
     'Execution host: local worker. Raw logs remain local; no merge or activation.'
