@@ -88,6 +88,7 @@ export function createVolatileSelectedPrView(nowMs: () => number = Date.now) {
     },
     /** Clear does not require a token, active selection, or a round-trip. */
     retire(): void {
+      scope = null
       clear()
     },
     snapshot(): GitHubFactSnapshot | null {
@@ -106,9 +107,9 @@ export function createVolatileSelectedPrView(nowMs: () => number = Date.now) {
       if (disposed) {
         return
       }
-      clear()
       disposed = true
       scope = null
+      clear()
       observers.clear()
     }
   }
