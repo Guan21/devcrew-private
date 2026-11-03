@@ -11,6 +11,7 @@ import {
 } from './devcrew-local-codex-runtime.mjs'
 import { acquireSessionLock } from './devcrew-local-codex-journal.mjs'
 import { pollWorker } from './devcrew-local-codex-watch.mjs'
+import { validContinuation } from './devcrew-local-codex-continuation.mjs'
 import {
   changedPaths,
   parsePaths,
@@ -44,11 +45,17 @@ export function parseTrustedTask(comment) {
     throw new Error('Invalid task')
   }
   const keys = Object.keys(task)
-    .filter((key) => !['workerSha', 'targetTaskId', 'resultFormat'].includes(key))
+    .filter(
+      (key) =>
+        !['workerSha', 'targetTaskId', 'resultFormat', 'auditScope', 'after', 'onFailure'].includes(
+          key
+        )
+    )
     .sort()
     .join(',')
   const publishing = keys === 'branch,files,goal,id,mode,publish,sha'
   if (
+    !validContinuation(task) ||
     (!publishing && keys !== 'branch,goal,id,mode,sha') ||
     typeof task.branch !== 'string' ||
     !BRANCH.test(task.branch) ||
@@ -73,6 +80,11 @@ export function parseTrustedTask(comment) {
       : Object.hasOwn(task, 'targetTaskId')) ||
     (Object.hasOwn(task, 'resultFormat') &&
       (!task.workerSha || task.resultFormat !== 'audit' || task.mode !== 'qa')) ||
+    (Object.hasOwn(task, 'auditScope') &&
+      (task.auditScope !== 'worker' ||
+        !task.workerSha ||
+        task.resultFormat !== 'audit' ||
+        task.mode !== 'qa')) ||
     typeof task.goal !== 'string' ||
     task.goal.length < 12 ||
     task.goal.length > 1400
@@ -284,6 +296,11 @@ export async function runTask(root, task, options, command) {
       task.resultFormat === 'audit'
         ? 'Return findings (path, line, severity, message) and limitations in the required audit schema. No raw snippets, secrets or credentials. Findings are advisory, never approval.'
         : '',
+      task.auditScope === 'worker'
+        ? 'Worker audit references: only config/scripts/devcrew-local-codex-*.mjs (including .test.mjs) and docs/reference/devcrew-local-codex-worker.md. No product-source findings or unrelated config references.'
+        : task.resultFormat === 'audit'
+          ? 'Product audit references: only src/ TS, TSX or MJS source paths.'
+          : '',
       'The parent worker runs deterministic checks and handles permitted publication.',
       'Use your command tool to read git HEAD and inspect this worktree inventory.',
       'Run one command at a time and wait for its actual completion, including any required wait-tool calls, before starting another command.',
@@ -330,7 +347,12 @@ export async function runTask(root, task, options, command) {
         })
     )
     active = 'codex-evidence'
-    report.codex = requireCodexEvidence(output, task.sha, task.resultFormat === 'audit')
+    report.codex = requireCodexEvidence(
+      output,
+      task.sha,
+      task.resultFormat === 'audit',
+      task.auditScope
+    )
     if (report.codex.audit?.findings.some((finding) => !existsSync(join(worktree, finding.path)))) {
       throw new Error('Audit cites an absent source path')
     }

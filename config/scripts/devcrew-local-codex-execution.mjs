@@ -31,7 +31,7 @@ export function createCodexContext(home, id, audit = false) {
   }
 }
 
-export function requireCodexEvidence(output, sha, audit = false) {
+export function requireCodexEvidence(output, sha, audit = false, auditScope = 'product') {
   let events
   try {
     events = output
@@ -77,7 +77,13 @@ export function requireCodexEvidence(output, sha, audit = false) {
     successfulCommands: commands.length,
     headSha: result.headSha,
     ...(audit
-      ? { audit: validateAudit({ findings: result.findings, limitations: result.limitations }) }
+      ? {
+          audit: validateAudit(
+            { findings: result.findings, limitations: result.limitations },
+            auditScope
+          ),
+          ...(auditScope === 'worker' ? { auditScope } : {})
+        }
       : {})
   }
 }

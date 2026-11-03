@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { readReport, writeReport, publishReport } from './devcrew-local-codex-runtime.mjs'
 import { requireExternalOmxState } from './devcrew-local-codex-execution.mjs'
+import { selectContinuation } from './devcrew-local-codex-continuation.mjs'
 import {
   completedTaskIds,
   executeJournaledTask,
@@ -12,6 +13,10 @@ const API = 'repos/Guan21/devcrew-private/issues/20/comments'
 const CONTROL = 'DEVCREW_LOCAL_CODEX_CONTROL_V1\n'
 const HEALTH = 'DEVCREW_LOCAL_CODEX_HEALTH_V1'
 const REASONS = new Set([
+  'continuation-conflict',
+  'continuation-diagnosis-failed',
+  'failure-needs-decision',
+  'waiting-dependency',
   'owner-stop',
   'owner-pause',
   'incomplete-claim',
@@ -251,21 +256,40 @@ export async function pollWorker({
     throw error
   }
   const completed = new Set([...recordedTaskIds(comments), ...completedTaskIds(home)])
-  const tasks = selectTasks(comments, completed).filter(
-    (task) => !options.taskId || options.taskId === task.id
-  )
+  const allTasks = selectTasks(comments, new Set())
+  const tasks = allTasks
+    .filter((task) => !completed.has(task.id))
+    .filter((task) => !options.taskId || options.taskId === task.id)
   if (options.taskId && tasks.length !== 1) {
     await health('blocked', undefined, 'requested-task-unavailable')
     throw new Error('Requested task absent or already completed')
   }
-  await health(
-    'idle',
-    undefined,
-    lastTask?.result === 'FAIL' ? 'previous-task-failed-no-follow-up' : 'no-ready-task'
-  )
-  // Poll controls between tasks; a pause/stop drains an active task rather than killing its children.
-  const task = tasks[0]
+  let selected
+  try {
+    selected = selectContinuation(
+      home,
+      allTasks,
+      completed,
+      options.workerSha,
+      options.publish,
+      options.taskId
+    )
+  } catch (error) {
+    await health('blocked', undefined, 'continuation-conflict')
+    throw error
+  }
+  const task = selected.task
+  if (!task && selected.reason) {
+    await health('blocked', undefined, selected.reason)
+    return { blocked: true }
+  }
+  // Poll controls between tasks, including automatic diagnosis; active children always drain.
   if (!task) {
+    await health(
+      'idle',
+      undefined,
+      lastTask?.result === 'FAIL' ? 'previous-task-failed-no-follow-up' : 'no-ready-task'
+    )
     return {}
   }
   if (task.workerSha && task.workerSha !== options.workerSha) {

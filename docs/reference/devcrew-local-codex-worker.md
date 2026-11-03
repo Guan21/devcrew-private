@@ -172,6 +172,48 @@ Successful task receipts publish the bounded JSON as untrusted advisory findings
 security approval or release acceptance. Real successful command evidence and all existing
 parent QA remain required. Findings never authorize commands, merge or live Source.
 
+### Explicit Worker audit references (candidate; native adoption required)
+
+Product audits remain source-only by default. A new immutable Worker-bound QA task
+may add `auditScope: "worker"` together with `resultFormat: "audit"`. This permits
+finding references only to `config/scripts/devcrew-local-codex-*.mjs` (including
+test MJS files) and `docs/reference/devcrew-local-codex-worker.md`. Product sources,
+unrelated configuration, absolute paths and traversal remain rejected in this scope.
+Referenced files must exist in the pinned task worktree. This is a read-only result
+contract; it grants no edit, publication, task creation, self-upgrade or execution
+permission. The parent QA, successful command/HEAD evidence and text bounds remain.
+
+Old Workers reject this extra envelope field. Validate/adopt the final immutable
+candidate before queuing a fresh Worker-scope audit. Never replay the original
+closure-audit failure or infer its exact local exception solely from a code mismatch.
+
+### Durable authorized continuation (candidate; native adoption required)
+
+Existing envelopes keep their behavior. New immutable Worker-bound tasks may opt
+into `onFailure: "diagnose"`. On terminal FAIL the next permitted poll derives one
+deterministic parent-only diagnostic ID from the original immutable payload. It
+uses the existing shared claim/report/outbox pipeline and never reruns the failed
+task or invokes a model for diagnosis. Pause/stop, incomplete claims, identity and
+delivery gates run before continuation. Diagnostic failure is terminal; successful
+inspection with no authorized follow-up reports `failure-needs-decision`, even
+though the diagnostic itself passed. Unknown root causes remain unknown.
+
+Owner-authored tasks may include `after: { "taskId": "prior-task", "result": "PASS" }`
+(or `FAIL`). The referenced trusted task must exist on the same Worker revision.
+Its durable claim/report must match the complete original task payload; when status
+publication is enabled its result must already be delivered. A remote receipt alone
+does not substitute for local durable evidence. Missing dependencies wait; mismatched
+identity, cycles, chains over 32 nodes and conflicting diagnostic IDs block. Selecting
+`--task-id` never bypasses a dependency. Nonmatching branches never execute.
+
+This schedules only previously authorized bounded payloads. It does not generate
+repair instructions from untrusted findings, grant permission to invent backlog
+items, auto-merge or self-upgrade. A fresh evidence-based repair still requires an
+explicit authorized envelope and the existing allowlist/QA/publication boundaries.
+Diagnosis PASS means inspection only, not source repair or security approval.
+New optional fields are rejected by old Workers: adopt the exact validated final
+candidate before posting new envelopes. Old claims/failed IDs remain untouched.
+
 ### Investigating idle or stopped execution
 
 Read the latest health timestamp, state, reason and last task before taking action.
