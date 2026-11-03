@@ -30,8 +30,13 @@ function safeText(value, max) {
     !/(?:gh[pousr]_|github_pat_|sk-)[a-zA-Z0-9_-]{10,}/.test(value)
   )
 }
-export function validateAudit(value) {
+export function validateAudit(value, scope = 'product') {
+  const pathPattern =
+    scope === 'worker'
+      ? /^(?:config\/scripts\/devcrew-local-codex-[a-z0-9-]+(?:\.test)?\.mjs|docs\/reference\/devcrew-local-codex-worker\.md)$/
+      : /^src\/[a-zA-Z0-9_./-]+\.(?:ts|tsx|mjs)$/
   if (
+    !['product', 'worker'].includes(scope) ||
     !value ||
     Object.keys(value).sort().join(',') !== 'findings,limitations' ||
     !Array.isArray(value.findings) ||
@@ -45,7 +50,7 @@ export function validateAudit(value) {
         Object.keys(f).sort().join(',') === 'line,message,path,severity' &&
         typeof f.path === 'string' &&
         f.path.length <= 200 &&
-        /^src\/[a-zA-Z0-9_./-]+\.(?:ts|tsx|mjs)$/.test(f.path) &&
+        pathPattern.test(f.path) &&
         f.path.split('/').every((p) => p && p !== '.' && p !== '..') &&
         Number.isSafeInteger(f.line) &&
         f.line >= 1 &&
@@ -54,7 +59,7 @@ export function validateAudit(value) {
         safeText(f.message, 500)
     )
   ) {
-    throw new Error('Audit result violates the bounded source-only contract')
+    throw new Error('Audit result violates the bounded source-only contract for its scope')
   }
   return value
 }
@@ -62,8 +67,10 @@ export function auditReceiptLines(report) {
   if (!report.passed || !report.codex?.audit) {
     return []
   }
-  const audit = validateAudit(report.codex.audit)
+  const scope = report.codex.auditScope ?? 'product'
+  const audit = validateAudit(report.codex.audit, scope)
   return [
+    ...(scope === 'worker' ? ['Audit scope: worker (read-only references only).'] : []),
     'Source audit: untrusted advisory findings, not security approval or release acceptance.',
     '```json',
     JSON.stringify(audit, null, 2).replaceAll('`', '\\u0060'),

@@ -172,6 +172,21 @@ Successful task receipts publish the bounded JSON as untrusted advisory findings
 security approval or release acceptance. Real successful command evidence and all existing
 parent QA remain required. Findings never authorize commands, merge or live Source.
 
+### Explicit Worker audit references (candidate; native adoption required)
+
+Product audits remain source-only by default. A new immutable Worker-bound QA task
+may add `auditScope: "worker"` together with `resultFormat: "audit"`. This permits
+finding references only to `config/scripts/devcrew-local-codex-*.mjs` (including
+test MJS files) and `docs/reference/devcrew-local-codex-worker.md`. Product sources,
+unrelated configuration, absolute paths and traversal remain rejected in this scope.
+Referenced files must exist in the pinned task worktree. This is a read-only result
+contract; it grants no edit, publication, task creation, self-upgrade or execution
+permission. The parent QA, successful command/HEAD evidence and text bounds remain.
+
+Old Workers reject this extra envelope field. Validate/adopt the final immutable
+candidate before queuing a fresh Worker-scope audit. Never replay the original
+closure-audit failure or infer its exact local exception solely from a code mismatch.
+
 ### Investigating idle or stopped execution
 
 Read the latest health timestamp, state, reason and last task before taking action.
