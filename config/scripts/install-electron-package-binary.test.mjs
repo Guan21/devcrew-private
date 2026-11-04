@@ -29,6 +29,75 @@ import {
 } from './install-electron-package-binary-test-fixtures.mjs'
 
 describe('install-electron-package-binary', () => {
+  it('initializes an explicit task root using the reviewed installer instead of task source', () => {
+    const workerDir = mkTempProject()
+    const taskDir = mkTempProject()
+    try {
+      writeFakeElectronPackage(taskDir)
+      writeFakeElectronGet(taskDir)
+      writeFakeExtractor(taskDir, { createExecutable: true })
+      for (const args of [['--project-dir', 'relative-root'], ['--unexpected']]) {
+        const rejected = runInstallScript(workerDir, {}, args)
+        expect(rejected.status, rejected.stderr).toBe(1)
+        expect(rejected.stderr).toContain('--project-dir')
+        expect(existsSync(join(workerDir, 'electron-get.log'))).toBe(false)
+      }
+      const result = runInstallScript(
+        workerDir,
+        { ORCA_ELECTRON_PACKAGE_EXTRACTOR: join(taskDir, 'fake-extractor.cjs') },
+        ['--project-dir', taskDir]
+      )
+      expect(result.status, result.stderr).toBe(0)
+      expect(readFileSync(join(taskDir, 'node_modules/electron/dist/version'), 'utf8')).toBe(
+        'v41.5.0'
+      )
+      expect(readFileSync(join(taskDir, 'node_modules/electron/path.txt'), 'utf8')).toBe('electron')
+      expect(existsSync(join(workerDir, 'node_modules'))).toBe(false)
+    } finally {
+      rmSync(workerDir, { recursive: true, force: true })
+      rmSync(taskDir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps the Windows extractor hidden without overriding execution policy', () => {
+    const projectDir = mkTempProject()
+    try {
+      writeFakeElectronPackage(projectDir)
+      writeFakeElectronGet(projectDir)
+      const capture = join(projectDir, 'extractor-call.json')
+      const preload = join(projectDir, 'capture-extractor.cjs')
+      writeFileSync(
+        preload,
+        `
+const cp = require('node:child_process')
+const fs = require('node:fs')
+require('node:os').platform = () => 'win32'
+cp.spawnSync = (file, args, options) => {
+  fs.writeFileSync(${JSON.stringify(capture)}, JSON.stringify({ file, args, options }))
+  return { status: 1, stdout: '', stderr: 'fixture extractor refused' }
+}
+require('node:module').syncBuiltinESMExports()
+`
+      )
+      const result = runInstallScript(projectDir, {
+        NODE_OPTIONS: `--require ${JSON.stringify(preload.replaceAll('\\', '/'))}`,
+        ORCA_ELECTRON_PACKAGE_EXTRACTOR: undefined,
+        ORCA_POWERSHELL_BIN: 'powershell-fixture'
+      })
+      expect(result.status, result.stderr).toBe(1)
+      expect(result.stderr).toContain('fixture extractor refused')
+      const call = JSON.parse(readFileSync(capture, 'utf8'))
+      expect(call.file).toBe('powershell-fixture')
+      expect(call.options.windowsHide).toBe(true)
+      expect(call.args).not.toContain('-ExecutionPolicy')
+      expect(call.args).not.toContain('Bypass')
+      expect(call.args.join(' ')).toContain('[System.IO.Compression.ZipFile]::ExtractToDirectory')
+      expect(call.args.join(' ')).not.toContain('Expand-Archive')
+    } finally {
+      rmSync(projectDir, { recursive: true, force: true })
+    }
+  })
+
   it('installs Electron from an isolated cache and repairs path.txt', () => {
     const projectDir = mkTempProject()
 

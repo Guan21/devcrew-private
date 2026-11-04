@@ -3,6 +3,7 @@
 import {
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -14,7 +15,7 @@ import {
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { platform as osPlatform, tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { getElectronPlatformPath } from './electron-platform-path.mjs'
 import {
   shareElectronDistFromCache,
@@ -24,7 +25,7 @@ import {
   resolveSharedElectronDistEntry
 } from './shared-electron-dist-cache.mjs'
 
-const projectDir = resolve(import.meta.dirname, '../..')
+const projectDir = resolveElectronProjectDir(process.argv.slice(2))
 const electronPackageDir = resolve(projectDir, 'node_modules/electron')
 const electronRequire = createRequire(resolve(electronPackageDir, 'package.json'))
 const { version: electronVersion } = electronRequire('./package.json')
@@ -58,6 +59,21 @@ try {
   console.error(error)
   logElectronInstallDiagnostics()
   process.exit(1)
+}
+
+function resolveElectronProjectDir(args) {
+  if (!args.length) {
+    return resolve(import.meta.dirname, '../..')
+  }
+  if (
+    args.length !== 2 ||
+    args[0] !== '--project-dir' ||
+    !isAbsolute(args[1]) ||
+    !lstatSync(args[1], { throwIfNoEntry: false })?.isDirectory()
+  ) {
+    throw new Error('Use no arguments or --project-dir <absolute directory>')
+  }
+  return resolve(args[1])
 }
 
 async function main() {
@@ -341,6 +357,7 @@ function extractElectronArchive(zipPath, extractDir) {
   const command = getExtractorCommand(zipPath, extractDir)
   const result = spawnSync(command.file, command.args, {
     encoding: 'utf8',
+    windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe']
   })
 
@@ -454,15 +471,14 @@ function getExtractorCommand(zipPath, extractDir) {
       args: [
         '-NoProfile',
         '-NonInteractive',
-        '-ExecutionPolicy',
-        'Bypass',
         '-Command',
         [
           "$ErrorActionPreference = 'Stop'",
-          `Expand-Archive -LiteralPath ${quotePowerShellLiteral(zipPath)} -DestinationPath ${quotePowerShellLiteral(extractDir)} -Force`
+          'Add-Type -AssemblyName System.IO.Compression.FileSystem',
+          `[System.IO.Compression.ZipFile]::ExtractToDirectory(${quotePowerShellLiteral(zipPath)}, ${quotePowerShellLiteral(extractDir)})`
         ].join('; ')
       ],
-      label: 'powershell Expand-Archive'
+      label: 'powershell ZipFile.ExtractToDirectory'
     }
   }
 

@@ -32,6 +32,40 @@ describe('sanitized failure receipts', () => {
     expect(classifyCodexFailure('', { outputTruncated: true })).toBe('output-limit')
     expect(classifyCodexFailure('', { spawnErrorCode: 'ENOENT' })).toBe('spawn')
   })
+  it.each([
+    'quota',
+    'capacity',
+    'rate-limit',
+    'authentication',
+    'network',
+    'timeout',
+    'output-limit',
+    'spawn'
+  ])(
+    'preserves retained full-output classification %s despite a shortened or conflicting tail',
+    (failureKind) => {
+      expect(classifyCodexFailure('retained tail without provider details', { failureKind })).toBe(
+        failureKind
+      )
+      const output = JSON.stringify({ type: 'error', message: 'Authentication failed' })
+      expect(classifyCodexFailure(output, { failureKind })).toBe(failureKind)
+    }
+  )
+  it.each([
+    [{ timedOut: true, outputTruncated: true, spawnErrorCode: 'ENOENT' }, 'timeout'],
+    [{ outputTruncated: true, spawnErrorCode: 'ENOENT' }, 'output-limit'],
+    [{ spawnErrorCode: 'ENOENT' }, 'spawn']
+  ])('prioritizes physical process evidence over retained category: %j', (process, expected) => {
+    expect(classifyCodexFailure('', { failureKind: 'quota', ...process })).toBe(expected)
+  })
+  it.each(['unknown', 'unsupported', 'quota\nmalicious', null, 1, undefined])(
+    'falls back to legacy output for unknown or invalid retained category %j',
+    (failureKind) => {
+      const output = JSON.stringify({ type: 'turn.failed', error: { message: 'quota exceeded' } })
+      expect(classifyCodexFailure(output, { failureKind })).toBe('quota')
+      expect(classifyCodexFailure('partial', { failureKind })).toBe('unknown')
+    }
+  )
   it('rejects untrusted classifications/metadata and keeps old receipt bodies stable', () => {
     expect(failureReceiptLines([{ passed: false, output: 'secret', process: {} }])).toEqual([])
     expect(

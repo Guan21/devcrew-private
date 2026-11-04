@@ -18,20 +18,24 @@ export function mkTempProject() {
   return projectDir
 }
 
-export function runInstallScript(projectDir, extraEnv = {}) {
-  return spawnSync(process.execPath, ['config/scripts/install-electron-package-binary.mjs'], {
-    cwd: projectDir,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      ELECTRON_CACHE: undefined,
-      ORCA_ELECTRON_PACKAGE_CACHE_ROOT: undefined,
-      npm_config_platform: 'linux',
-      npm_config_arch: 'x64',
-      ORCA_ELECTRON_PACKAGE_EXTRACTOR: join(projectDir, 'fake-extractor.cjs'),
-      ...extraEnv
+export function runInstallScript(projectDir, extraEnv = {}, args = []) {
+  return spawnSync(
+    process.execPath,
+    ['config/scripts/install-electron-package-binary.mjs', ...args],
+    {
+      cwd: projectDir,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        ELECTRON_CACHE: undefined,
+        ORCA_ELECTRON_PACKAGE_CACHE_ROOT: undefined,
+        npm_config_platform: 'linux',
+        npm_config_arch: 'x64',
+        ORCA_ELECTRON_PACKAGE_EXTRACTOR: join(projectDir, 'fake-extractor.cjs'),
+        ...extraEnv
+      }
     }
-  })
+  )
 }
 
 export function writeFakeElectronPackage(
@@ -130,7 +134,7 @@ if (${JSON.stringify(createExecutable)}) {
   writeFileSync(join(extractDir, 'electron.exe'), '')
   writeFileSync(join(extractDir, 'electron.d.ts'), 'replacement types')
   writeFileSync(join(extractDir, 'version'), ${JSON.stringify(`v${version}`)})
-  if (process.platform !== 'win32') {
+  if (${JSON.stringify(process.platform)} !== 'win32') {
     symlinkSync('version', join(extractDir, 'version-link'))
   }
 }

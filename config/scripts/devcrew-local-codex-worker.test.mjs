@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest'
-import { parseTrustedTask, selectPendingTasks } from './devcrew-local-codex-worker.mjs'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
+import { parseTrustedTask, runTask, selectPendingTasks } from './devcrew-local-codex-worker.mjs'
 
 const task = {
   branch: 'fix/116-g2c6-add-repo-prepublication-feature-off',
@@ -70,4 +73,92 @@ describe('local Codex worker task boundaries', () => {
       )
     ).toThrow()
   })
+})
+
+describe('serial parent Electron prerequisite', () => {
+  const installer = 'config/scripts/install-electron-package-binary.mjs'
+  function fixture(initialize) {
+    const root = mkdtempSync(join(tmpdir(), 'devcrew-electron-prerequisite-'))
+    const reviewedInstaller = join(root, installer)
+    const worktree = join(root, '.context', 'devcrew-local-codex', 'worktrees', task.id)
+    const calls = []
+    const command = async (bin, args, cwd) => {
+      calls.push({ bin, args, cwd })
+      if (bin === 'git' && args.includes('rev-parse')) {
+        return task.sha
+      }
+      if (bin === 'node' && args[0] === reviewedInstaller) {
+        return initialize()
+      }
+      if (bin === 'codex') {
+        throw new Error('Stop fixture before sandbox or model execution')
+      }
+      return ''
+    }
+    return { root, reviewedInstaller, worktree, calls, command }
+  }
+
+  it('awaits initialization after frozen install and before sandbox, model or QA', async () => {
+    let release
+    const initialized = new Promise((resolve) => {
+      release = resolve
+    })
+    const f = fixture(() => initialized)
+    const pending = runTask(f.root, task, {}, f.command)
+    try {
+      await vi.waitFor(() => {
+        expect(f.calls.some((call) => call.args[0] === f.reviewedInstaller)).toBe(true)
+      })
+      const install = f.calls.find((call) => call.bin === 'corepack')
+      expect(install.args).toContain('--frozen-lockfile')
+      expect(install.args).toContain('--ignore-scripts')
+      expect(f.calls.some((call) => call.bin === 'codex')).toBe(false)
+      expect(f.calls.filter((call) => call.bin === 'node').map((call) => call.args)).toEqual([
+        [f.reviewedInstaller, '--project-dir', f.worktree]
+      ])
+      expect(f.calls.find((call) => call.args[0] === f.reviewedInstaller).cwd).toBe(f.worktree)
+      release('Electron package verified\n')
+      const result = await pending
+      expect(result.steps.slice(0, 2).map((step) => [step.name, step.passed])).toEqual([
+        ['install', true],
+        ['electron-package', true]
+      ])
+      expect(f.calls.filter((call) => call.bin === 'codex')).toHaveLength(1)
+    } finally {
+      release('Electron package verified\n')
+      await pending
+      rmSync(f.root, { recursive: true, force: true })
+    }
+  })
+
+  it.each(['qa', 'repair'])(
+    'blocks %s before model, QA or publication on initialization failure',
+    async (mode) => {
+      const f = fixture(() => {
+        throw new Error('Electron package unavailable')
+      })
+      try {
+        const input =
+          mode === 'repair'
+            ? { ...task, mode, files: ['src/main/example.ts'], publish: true }
+            : task
+        const result = await runTask(f.root, input, { drafts: true }, f.command)
+        expect(result.passed).toBe(false)
+        expect(result.steps.map((step) => [step.name, step.passed])).toEqual([
+          ['install', true],
+          ['electron-package', false]
+        ])
+        expect(result.steps.at(-1).output).toContain('Electron package unavailable')
+        expect(f.calls.some((call) => call.bin === 'codex' || call.bin === 'gh')).toBe(false)
+        expect(f.calls.filter((call) => call.bin === 'node').map((call) => call.args)).toEqual([
+          [f.reviewedInstaller, '--project-dir', f.worktree]
+        ])
+        expect(
+          f.calls.some((call) => call.args.includes('push') || call.args.includes('commit'))
+        ).toBe(false)
+      } finally {
+        rmSync(f.root, { recursive: true, force: true })
+      }
+    }
+  )
 })

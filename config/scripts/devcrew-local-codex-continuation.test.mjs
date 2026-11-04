@@ -149,6 +149,63 @@ describe('bounded Owner-authorized continuation', () => {
     }
     expect(() => selectContinuation(home, chain, new Set(), workerSha)).toThrow('over budget')
   })
+  it.each(['pending', 'failed', 'passed'])(
+    'enforces a %s diagnosis before an explicitly selected FAIL follow-up',
+    async (state) => {
+      const home = temporary()
+      const task = { ...base, onFailure: 'diagnose' }
+      const next = { ...base, id: 'selected-fix', after: { taskId: task.id, result: 'FAIL' } }
+      const diagnostic = automaticDiagnosis(task)
+      await complete(home, task, false)
+      const done = new Set([task.id])
+      if (state !== 'pending') {
+        await complete(home, diagnostic, state === 'passed')
+        done.add(diagnostic.id)
+      }
+      expect(selectContinuation(home, [task, next], done, workerSha, true, next.id)).toEqual(
+        state === 'passed'
+          ? { task: next }
+          : {
+              reason: state === 'pending' ? 'waiting-dependency' : 'continuation-diagnosis-failed'
+            }
+      )
+      if (state === 'pending') {
+        expect(selectContinuation(home, [task, next], done, workerSha, true)).toEqual({
+          task: diagnostic
+        })
+      }
+      expect(readReport(join(home, 'reports', `${task.id}.json`)).passed).toBe(false)
+    }
+  )
+  it.each(['undelivered', 'mismatched', 'queue-conflict'])(
+    'blocks a selected FAIL follow-up on %s diagnosis evidence',
+    async (state) => {
+      const home = temporary()
+      const task = { ...base, onFailure: 'diagnose' }
+      const next = { ...base, id: 'selected-fix', after: { taskId: task.id, result: 'FAIL' } }
+      const diagnostic = automaticDiagnosis(task)
+      await complete(home, task, false)
+      const stored =
+        state === 'mismatched' ? { ...diagnostic, goal: 'Edited diagnosis.' } : diagnostic
+      await executeJournaledTask(home, stored, workerSha, async () => ({
+        ...report(stored),
+        published: state !== 'undelivered'
+      }))
+      const tasks = [task, next, ...(state === 'queue-conflict' ? [diagnostic] : [])]
+      expect(() =>
+        selectContinuation(home, tasks, new Set([task.id, diagnostic.id]), workerSha, true, next.id)
+      ).toThrow()
+    }
+  )
+  it('preserves unrelated explicitly selected tasks while an automatic diagnosis is pending', async () => {
+    const home = temporary()
+    const task = { ...base, onFailure: 'diagnose' }
+    const other = { ...base, id: 'unrelated-task' }
+    await complete(home, task, false)
+    expect(
+      selectContinuation(home, [task, other], new Set([task.id]), workerSha, true, other.id)
+    ).toEqual({ task: other })
+  })
   it('executes a real journaled sequence across polls, pause/resume and restart', async () => {
     const root = temporary()
     const home = join(root, 'journal')
