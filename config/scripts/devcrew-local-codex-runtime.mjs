@@ -1,3 +1,4 @@
+import { maintenanceReceiptLines } from './devcrew-local-codex-maintenance.mjs'
 import {
   closeSync,
   existsSync,
@@ -197,6 +198,7 @@ export async function publishReport(report, path, command) {
     ...failureReceiptLines(report.steps),
     ...testDiagnosticReceiptLines(report.steps),
     ...auditReceiptLines(report),
+    ...maintenanceReceiptLines(report),
     ...(report.recovery?.length
       ? [`Model attempt events: ${report.recovery.length}; bounded recovery within this task.`]
       : []),
