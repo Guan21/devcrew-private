@@ -257,6 +257,11 @@ export async function runTask(root, task, options, command) {
       '--prefer-offline',
       '--ignore-scripts'
     ])
+    await step('electron-package', 'node', [
+      join(root, 'config/scripts/install-electron-package-binary.mjs'),
+      '--project-dir',
+      worktree
+    ])
     const context = createCodexContext(home, task.id, task.resultFormat === 'audit')
     if (process.platform === 'win32') {
       const head = await step(
