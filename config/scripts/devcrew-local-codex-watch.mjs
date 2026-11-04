@@ -1,3 +1,4 @@
+import { selectMaintenance } from './devcrew-local-codex-maintenance.mjs'
 import { join } from 'node:path'
 import { readReport, writeReport, publishReport } from './devcrew-local-codex-runtime.mjs'
 import { requireExternalOmxState } from './devcrew-local-codex-execution.mjs'
@@ -14,6 +15,8 @@ const API = 'repos/Guan21/devcrew-private/issues/20/comments'
 const CONTROL = 'DEVCREW_LOCAL_CODEX_CONTROL_V1\n'
 const HEALTH = 'DEVCREW_LOCAL_CODEX_HEALTH_V1'
 const REASONS = new Set([
+  'maintenance-reconciliation',
+  'maintenance-already-attempted',
   'continuation-conflict',
   'continuation-diagnosis-failed',
   'failure-needs-decision',
@@ -288,14 +291,17 @@ export async function pollWorker({
   }
   let selected
   try {
-    selected = selectContinuation(
-      home,
-      allTasks,
-      completed,
-      options.workerSha,
-      options.publish,
-      options.taskId
-    )
+    selected = selectMaintenance(home, allTasks, completed, options.workerSha, options.taskId)
+    if (!selected.task && !selected.reason) {
+      selected = selectContinuation(
+        home,
+        allTasks.filter((task) => task.mode !== 'maintenance'),
+        completed,
+        options.workerSha,
+        options.publish,
+        options.taskId
+      )
+    }
   } catch (error) {
     await health('blocked', undefined, 'continuation-conflict')
     throw error
