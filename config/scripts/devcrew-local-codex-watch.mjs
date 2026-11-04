@@ -6,6 +6,7 @@ import {
   completedTaskIds,
   executeJournaledTask,
   interruptedTasks,
+  readCompletedTask,
   undeliveredReports
 } from './devcrew-local-codex-journal.mjs'
 
@@ -201,6 +202,24 @@ export async function pollWorker({
     previousSession?.workerSha === options.workerSha
       ? lastTaskSummary(previousSession.lastTask)
       : null
+  let lastTaskRecoveryError
+  try {
+    if (
+      previousSession?.workerSha === options.workerSha &&
+      previousSession.task &&
+      completedTaskIds(home).has(previousSession.task)
+    ) {
+      const terminal = readCompletedTask(home, previousSession.task)
+      if (terminal.workerSha === options.workerSha && typeof terminal.passed === 'boolean') {
+        lastTask = lastTaskSummary({
+          id: terminal.id,
+          result: terminal.passed ? 'PASS' : 'FAIL'
+        })
+      }
+    }
+  } catch (error) {
+    lastTaskRecoveryError = error
+  }
   const health = (state, task, reason) => {
     healthWrites = healthWrites
       .catch(() => {})
@@ -245,6 +264,9 @@ export async function pollWorker({
   let gate = 'worker-integrity'
   try {
     await verifyWorkerIdentity(root, options.workerSha, command)
+    if (lastTaskRecoveryError) {
+      throw lastTaskRecoveryError
+    }
     if (interruptedTasks(home).length) {
       await health('blocked', undefined, 'incomplete-claim')
       return { blocked: true }

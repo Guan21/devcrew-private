@@ -78,6 +78,7 @@ export function selectContinuation(
     }
   }
   let needsDecision = false
+  const requestedTask = requestedId ? byId.get(requestedId) : null
   for (const task of tasks) {
     if (task.workerSha !== workerSha || task.onFailure !== 'diagnose') {
       continue
@@ -87,14 +88,18 @@ export function selectContinuation(
       continue
     }
     const diagnosis = automaticDiagnosis(task)
-    if (requestedId && requestedId !== diagnosis.id) {
+    const followsFailure =
+      requestedTask?.workerSha === workerSha &&
+      requestedTask.after?.taskId === task.id &&
+      requestedTask.after.result === 'FAIL'
+    if (requestedId && requestedId !== diagnosis.id && !followsFailure) {
       continue
     }
     if (byId.has(diagnosis.id)) {
       throw new Error('Automatic diagnosis ID conflicts with queue')
     }
     if (!completed.has(diagnosis.id)) {
-      return { task: diagnosis }
+      return followsFailure ? { reason: 'waiting-dependency' } : { task: diagnosis }
     }
     const diagnostic = reportFor(diagnosis)
     if (!diagnostic?.passed) {

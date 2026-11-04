@@ -9,6 +9,7 @@ import { parseTrustedTask, runTask } from './devcrew-local-codex-worker.mjs'
 import { createCodexContext, requireCodexEvidence } from './devcrew-local-codex-execution.mjs'
 import { auditReceiptLines, validateAudit } from './devcrew-local-codex-audit.mjs'
 import { publishReport, createCommandRunner } from './devcrew-local-codex-runtime.mjs'
+import { verifyBootstrap } from './devcrew-local-codex-bootstrap.mjs'
 
 const roots = []
 const sha = 'a'.repeat(40)
@@ -228,7 +229,7 @@ describe('parent-only diagnosis', () => {
     branch: 'review/source',
     goal: 'Inspect source code.'
   }
-  async function fixture() {
+  async function fixture(step = {}) {
     const root = directory()
     const shared = join(root, 'devcrew-local-codex')
     const report = {
@@ -247,13 +248,31 @@ describe('parent-only diagnosis', () => {
             type: 'turn.failed',
             error: { message: 'You hit your usage limit; PRIVATE' }
           }),
-          process: { exitCode: 1, timedOut: false, outputTruncated: false, elapsedMs: 22 }
+          process: { exitCode: 1, timedOut: false, outputTruncated: false, elapsedMs: 22 },
+          ...step
         }
       ]
     }
     await executeJournaledTask(shared, sourceTask, workerSha, async () => report)
     return { root, shared }
   }
+  it('preserves the full-output category when diagnosing a shortened tail without changing report bytes', async () => {
+    const { shared } = await fixture({
+      output: 'only the retained final tail; provider event no longer present',
+      process: {
+        failureKind: 'capacity',
+        exitCode: 1,
+        timedOut: false,
+        outputTruncated: false,
+        elapsedMs: 22
+      }
+    })
+    const path = join(shared, 'reports', `${sourceTask.id}.json`)
+    const before = readFileSync(path)
+    const diagnosis = diagnoseCompletedTask(shared, sourceTask.id, sha)
+    expect(diagnosis.steps[0].process).toMatchObject({ failureKind: 'capacity', exitCode: 1 })
+    expect(readFileSync(path)).toEqual(before)
+  })
   it.each([undefined, null, 'invalid', 'task-mismatch'])(
     'rejects missing, malformed or conflicting historical Worker identity (%s)',
     async (identity) => {
@@ -366,6 +385,30 @@ describe('parent-only diagnosis', () => {
       parseTrustedTask(comment({ ...sourceTask, mode: 'repair', resultFormat: 'audit' }))
     ).toThrow()
   })
+})
+
+it('gates bootstrap on recovery and failure implementations and both regression suites', async () => {
+  const root = directory()
+  const calls = []
+  await verifyBootstrap(root, async (bin, args) => {
+    calls.push({ bin, args })
+    if (bin === 'git' && args.includes('--show-toplevel')) {
+      return root
+    }
+    return bin === 'gh' ? '{"private":true}' : ''
+  })
+  const suites = ['recovery', 'failure'].map(
+    (name) => `config/scripts/devcrew-local-codex-${name}.test.mjs`
+  )
+  const implementations = ['recovery', 'failure'].map(
+    (name) => `config/scripts/devcrew-local-codex-${name}.mjs`
+  )
+  const vitest = calls.find((call) => call.args[0] === 'node_modules/vitest/vitest.mjs')
+  expect(vitest.args).toEqual(expect.arrayContaining(suites))
+  for (const checker of ['oxlint', 'oxfmt']) {
+    const call = calls.find((call) => call.args[0] === `node_modules/${checker}/bin/${checker}`)
+    expect(call.args).toEqual(expect.arrayContaining([...implementations, ...suites]))
+  }
 })
 
 describe('explicit product review output', () => {

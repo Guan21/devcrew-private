@@ -40,6 +40,9 @@ export function classifyCodexFailure(stdout, process) {
   if (process.spawnErrorCode) {
     return 'spawn'
   }
+  if (process.failureKind !== 'unknown' && kinds.has(process.failureKind)) {
+    return process.failureKind
+  }
   const messages = []
   for (const line of stdout.split(/\r?\n/)) {
     try {
