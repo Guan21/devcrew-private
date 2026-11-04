@@ -1,3 +1,8 @@
+import {
+  parseMaintenance,
+  runMaintenance,
+  MAINTENANCE_PREFIX
+} from './devcrew-local-codex-maintenance.mjs'
 import { existsSync, mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
@@ -31,6 +36,9 @@ const BRANCH = /^(?:fix|feature|review|chore)\/[a-z0-9][a-z0-9/_-]{3,140}$/
 const ID = /^[a-z0-9][a-z0-9-]{2,63}$/
 
 export function parseTrustedTask(comment) {
+  if (comment?.body?.startsWith(MAINTENANCE_PREFIX)) {
+    return parseMaintenance(comment)
+  }
   if (comment?.user?.login !== 'Guan21' || comment.author_association !== 'OWNER') {
     return null
   }
@@ -157,7 +165,7 @@ export async function runTask(root, task, options, command) {
     if (previous.version !== 2 || previous.task !== JSON.stringify(task)) {
       throw new Error('Recorded task ID cannot be reused or edited')
     }
-    if (previous.passed && !previous.codex && task.mode !== 'diagnose') {
+    if (previous.passed && !previous.codex && !['diagnose', 'maintenance'].includes(task.mode)) {
       throw new Error('Recorded PASS lacks command evidence; use a fresh task ID')
     }
     if (options.publish) {
@@ -177,6 +185,23 @@ export async function runTask(root, task, options, command) {
     steps: []
   }
   const worktree = join(home, 'worktrees', task.id)
+  if (task.mode === 'maintenance') {
+    try {
+      if (task.workerSha !== options.workerSha) {
+        throw new Error('Maintenance Worker mismatch')
+      }
+      const shared = await workerLockDirectory(root, command)
+      await runMaintenance(root, shared, task, command, report)
+    } catch {
+      report.passed = false
+      report.steps.push({ name: 'maintenance-blocked', passed: false })
+    }
+    writeReport(reportFile, report)
+    if (options.publish) {
+      await publishReport(report, reportFile, command)
+    }
+    return report
+  }
   if (task.mode === 'diagnose') {
     try {
       if (task.workerSha !== options.workerSha) {
