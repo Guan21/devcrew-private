@@ -234,6 +234,7 @@ describe('projectPulseSummary', () => {
       }),
       taskLifecycleDevelopmentEventFixture({
         eventId: 'task-b-complete',
+        occurredAt: '2026-09-30T00:01:00Z',
         eventType: 'task.completed',
         taskId: 'task-b'
       }),
@@ -249,6 +250,7 @@ describe('projectPulseSummary', () => {
       }),
       agentDevelopmentEventFixture({
         eventId: 'agent-b-failed',
+        occurredAt: '2026-09-30T00:01:00Z',
         eventType: 'agent.failed',
         payload: { agentId: 'agent-b', status: 'failed' }
       }),
@@ -274,5 +276,98 @@ describe('projectPulseSummary', () => {
       recentFailures: 2,
       recentlyCompletedTasks: 1
     })
+  })
+
+  it('restores active and pending counts after a later restart or request', () => {
+    const previous = [
+      taskLifecycleDevelopmentEventFixture({
+        eventId: 'task-complete',
+        eventType: 'task.completed'
+      }),
+      agentDevelopmentEventFixture({
+        eventId: 'agent-failed',
+        eventType: 'agent.failed',
+        payload: { agentId: 'agent-1', status: 'failed' }
+      }),
+      reviewDevelopmentEventFixture({
+        payload: { provider: 'github', reviewId: 'review-request-1', status: 'completed' }
+      })
+    ]
+    const later = '2026-09-30T09:01:00+09:00'
+    const current = [
+      taskLifecycleDevelopmentEventFixture({ occurredAt: later }),
+      agentDevelopmentEventFixture({
+        eventId: 'agent-restarted',
+        eventType: 'agent.started',
+        occurredAt: later
+      }),
+      humanActionDevelopmentEventFixture({ occurredAt: later })
+    ]
+    const expected = {
+      activeTasks: 1,
+      activeAgents: 1,
+      pendingReviews: 1,
+      recentFailures: 1,
+      recentlyCompletedTasks: 0
+    }
+
+    expect(projectPulseSummary([...previous, ...current])).toEqual(expected)
+    expect(projectPulseSummary(Object.freeze([...current, ...previous, ...current]))).toEqual(
+      expected
+    )
+  })
+
+  it('keeps matching task, agent, and review IDs separate across projects', () => {
+    const events = [
+      taskLifecycleDevelopmentEventFixture(),
+      taskLifecycleDevelopmentEventFixture({
+        eventType: 'task.completed',
+        projectId: 'project-2'
+      }),
+      agentDevelopmentEventFixture({ eventType: 'agent.started' }),
+      agentDevelopmentEventFixture({
+        eventType: 'agent.completed',
+        projectId: 'project-2',
+        payload: { agentId: 'agent-1', status: 'completed' }
+      }),
+      humanActionDevelopmentEventFixture(),
+      reviewDevelopmentEventFixture({
+        projectId: 'project-2',
+        payload: { provider: 'github', reviewId: 'review-request-1', status: 'completed' }
+      })
+    ]
+
+    expect(projectPulseSummary(events)).toEqual({
+      activeTasks: 1,
+      activeAgents: 1,
+      pendingReviews: 1,
+      recentFailures: 0,
+      recentlyCompletedTasks: 1
+    })
+  })
+
+  it('breaks simultaneous lifecycle ties by event ID independently of input order', () => {
+    const start = taskLifecycleDevelopmentEventFixture({ eventId: 'b-start' })
+    const complete = taskLifecycleDevelopmentEventFixture({
+      eventId: 'a-complete',
+      occurredAt: '2026-09-30T09:00:00+09:00',
+      eventType: 'task.completed'
+    })
+
+    expect(projectPulseSummary([start, complete]).activeTasks).toBe(1)
+    expect(projectPulseSummary([complete, start]).activeTasks).toBe(1)
+  })
+
+  it('settles an agent when a system actor reports completion', () => {
+    const start = agentDevelopmentEventFixture({ eventType: 'agent.started' })
+    const complete = agentDevelopmentEventFixture({
+      eventId: 'system-completion',
+      eventType: 'agent.completed',
+      occurredAt: '2026-09-30T00:01:00Z',
+      actor: { type: 'system', id: 'devcrew' },
+      payload: { agentId: 'agent-1', status: 'completed' }
+    })
+
+    expect(projectPulseSummary([complete, start]).activeAgents).toBe(0)
   })
 })
