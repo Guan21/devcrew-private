@@ -172,6 +172,33 @@ describe('projectDevelopmentEventsToTimeline', () => {
 })
 
 describe('filterTimelineItems', () => {
+  it.each(['24h', '7d'] as const)(
+    'includes only the inclusive %s window through now',
+    (timeWindow) => {
+      const nowMs = Date.parse('2026-09-30T12:00:00.000Z')
+      const durationMs = (timeWindow === '24h' ? 1 : 7) * 24 * 60 * 60 * 1000
+      const items = projectDevelopmentEventsToTimeline(
+        [
+          { eventId: 'future', occurredAtMs: nowMs + 1 },
+          { eventId: 'now', occurredAtMs: nowMs },
+          { eventId: 'lower-bound', occurredAtMs: nowMs - durationMs },
+          { eventId: 'too-old', occurredAtMs: nowMs - durationMs - 1 }
+        ].map(({ eventId, occurredAtMs }) =>
+          commitDevelopmentEventFixture({
+            eventId,
+            occurredAt: new Date(occurredAtMs).toISOString()
+          })
+        )
+      )
+
+      expect(filterTimelineItems(items, { timeWindow }, nowMs).map((item) => item.eventId)).toEqual(
+        ['now', 'lower-bound']
+      )
+      expect(filterTimelineItems(items, { timeWindow: 'all' }, nowMs)).toEqual(items)
+      expect(filterTimelineItems(items, {}, nowMs)).toEqual(items)
+    }
+  )
+
   it('filters projected items by category, actor, task, and time window', () => {
     const items = projectDevelopmentEventsToTimeline([
       eventAt(
