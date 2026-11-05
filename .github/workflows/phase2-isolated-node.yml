@@ -1,0 +1,54 @@
+name: Phase 2 isolated Node typecheck
+on:
+  push:
+    branches: ['ci/phase2-node-isolated-37b6c081-f56f-4470-811f-7d257228c89a']
+permissions:
+  contents: read
+jobs:
+  typecheck:
+    name: typecheck (cfc78e8b2fbf23cd432869db5b288bda03cff7e0)
+    if: github.repository == 'Guan21/devcrew-private' && github.ref == 'refs/heads/ci/phase2-node-isolated-37b6c081-f56f-4470-811f-7d257228c89a'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      ORCA_BACKGROUND_LAUNCH: '1'
+      NODE_OPTIONS: '--max-old-space-size=6144'
+      npm_config_ignore_scripts: 'true'
+      PNPM_CONFIG_IGNORE_SCRIPTS: 'true'
+      PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: 'false'
+      PNPM_CONFIG_ENABLE_PRE_POST_SCRIPTS: 'false'
+    steps:
+      - name: Checkout immutable product source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: Guan21/devcrew-private
+          ref: cfc78e8b2fbf23cd432869db5b288bda03cff7e0
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Verify checkout
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "cfc78e8b2fbf23cd432869db5b288bda03cff7e0"
+      - name: Node 24
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Pinned package manager
+        run: |
+          test "$(corepack pnpm --version)" = '12.0.0'
+          test "$(corepack pnpm config get verifyDepsBeforeRun)" = 'false'
+          test "$(corepack pnpm config get ignoreScripts)" = 'true'
+      - name: Frozen dependency install without lifecycle scripts
+        id: dependencies
+        run: |
+          corepack pnpm install --frozen-lockfile --ignore-scripts
+          git diff --exit-code -- package.json pnpm-lock.yaml pnpm-workspace.yaml
+      - name: Original Node typecheck
+        run: corepack pnpm run typecheck:node
+      - name: Original Web typecheck
+        if: ${{ !cancelled() && steps.dependencies.conclusion == 'success' }}
+        run: corepack pnpm run typecheck:web
