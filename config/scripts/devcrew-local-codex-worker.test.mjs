@@ -26,6 +26,21 @@ describe('local Codex worker task boundaries', () => {
     expect(parseTrustedTask(ownerComment())).toEqual(task)
   })
 
+  it('requires pinned Worker and explicit publication scope for isolated CI', () => {
+    const remote = { ...task, workerSha: 'a'.repeat(40), typecheck: 'isolated-ci' }
+    expect(parseTrustedTask(ownerComment(remote))).toEqual(remote)
+    expect(() => parseTrustedTask(ownerComment({ ...task, typecheck: 'isolated-ci' }))).toThrow()
+    expect(() => parseTrustedTask(ownerComment({ ...remote, mode: 'repair' }))).toThrow()
+    expect(() => parseTrustedTask(ownerComment({ ...remote, typecheck: 'skip' }))).toThrow()
+    const repair = {
+      ...remote,
+      mode: 'repair',
+      publish: true,
+      files: ['src/shared/fixture.ts']
+    }
+    expect(parseTrustedTask(ownerComment(repair))).toEqual(repair)
+  })
+
   it('ignores nonowner, nonowner association and ordinary issue comments', () => {
     expect(parseTrustedTask(ownerComment(task, { user: { login: 'attacker' } }))).toBeNull()
     expect(parseTrustedTask(ownerComment(task, { author_association: 'CONTRIBUTOR' }))).toBeNull()

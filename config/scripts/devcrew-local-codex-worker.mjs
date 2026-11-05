@@ -12,6 +12,8 @@ import {
 import { acquireSessionLock } from './devcrew-local-codex-journal.mjs'
 import { pollWorker } from './devcrew-local-codex-watch.mjs'
 import { validContinuation } from './devcrew-local-codex-continuation.mjs'
+import { prepareCiSource } from './devcrew-local-codex-ci-source.mjs'
+import { runIsolatedTypechecks } from './devcrew-local-codex-ci-runner.mjs'
 import {
   changedPaths,
   parsePaths,
@@ -47,9 +49,15 @@ export function parseTrustedTask(comment) {
   const keys = Object.keys(task)
     .filter(
       (key) =>
-        !['workerSha', 'targetTaskId', 'resultFormat', 'auditScope', 'after', 'onFailure'].includes(
-          key
-        )
+        ![
+          'workerSha',
+          'targetTaskId',
+          'resultFormat',
+          'auditScope',
+          'after',
+          'onFailure',
+          'typecheck'
+        ].includes(key)
     )
     .sort()
     .join(',')
@@ -70,6 +78,10 @@ export function parseTrustedTask(comment) {
     typeof task.id !== 'string' ||
     !ID.test(task.id) ||
     !['qa', 'repair', 'diagnose'].includes(task.mode) ||
+    (Object.hasOwn(task, 'typecheck') &&
+      (task.typecheck !== 'isolated-ci' ||
+        !task.workerSha ||
+        (task.mode !== 'qa' && !publishing))) ||
     (task.mode === 'diagnose'
       ? typeof task.targetTaskId !== 'string' ||
         !ID.test(task.targetTaskId) ||
@@ -402,18 +414,20 @@ export async function runTask(root, task, options, command) {
         ]
       ])
     }
-    checks.push(
-      [
-        'typecheck-node',
-        'node_modules/typescript/bin/tsc',
-        ['--noEmit', '-p', 'config/tsconfig.node.json']
-      ],
-      [
-        'typecheck-web',
-        'node_modules/typescript/bin/tsc',
-        ['--noEmit', '-p', 'config/tsconfig.tc.web.json']
-      ]
-    )
+    if (task.typecheck !== 'isolated-ci') {
+      checks.push(
+        [
+          'typecheck-node',
+          'node_modules/typescript/bin/tsc',
+          ['--noEmit', '-p', 'config/tsconfig.node.json']
+        ],
+        [
+          'typecheck-web',
+          'node_modules/typescript/bin/tsc',
+          ['--noEmit', '-p', 'config/tsconfig.tc.web.json']
+        ]
+      )
+    }
     for (let i = 0; i < sources.length; i += 25) {
       checks.push(
         [`lint-${i}`, 'node_modules/oxlint/bin/oxlint', sources.slice(i, i + 25)],
@@ -429,6 +443,25 @@ export async function runTask(root, task, options, command) {
         passed = false
       }
     }
+    let testedTree
+    if (passed && task.typecheck === 'isolated-ci') {
+      active = 'typecheck-ci'
+      requireExternalOmxState(worktree)
+      if (
+        (await sourceFingerprint(worktree, paths)) !== fingerprint ||
+        (await git('status', '--porcelain')).trim() !== status
+      ) {
+        throw new Error('Source changed before isolated typechecks')
+      }
+      const source = await prepareCiSource(task, changed, worktree, home, command)
+      const receipt = await runIsolatedTypechecks(source.sha, command, root)
+      if (receipt.sourceSha !== source.sha) {
+        throw new Error('Isolated typecheck receipt differs from the pinned CI source')
+      }
+      testedTree = source.tree
+      report.typecheckCi = { ...receipt, sourceTree: testedTree }
+      report.steps.push({ name: 'typecheck-ci', passed: true })
+    }
     active = 'final-integrity'
     requireExternalOmxState(worktree)
     if (
@@ -440,7 +473,7 @@ export async function runTask(root, task, options, command) {
     }
     if (passed && task.publish) {
       active = 'draft-publication'
-      const pr = await publishDraft(task, worktree, command, fingerprint, paths)
+      const pr = await publishDraft(task, worktree, command, fingerprint, paths, testedTree)
       if (pr && !/^https:\/\/github\.com\/Guan21\/devcrew-private\/pull\/\d+$/.test(pr)) {
         throw new Error('Unexpected publication response')
       }

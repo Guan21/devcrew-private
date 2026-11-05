@@ -132,6 +132,20 @@ async function fixture(kind = 'success') {
 }
 
 describe('native Git commit publication gates (remote writes stubbed)', () => {
+  it('refuses to commit or push a tree different from the isolated CI snapshot', async () => {
+    const f = await fixture()
+    await expect(
+      publishDraft(
+        { ...f.task, typecheck: 'isolated-ci' },
+        f.root,
+        f.adapter,
+        await sourceFingerprint(f.root, [source]),
+        [source],
+        'a'.repeat(40)
+      )
+    ).rejects.toThrow('Draft tree differs from the tree checked by isolated CI')
+    expect(f.calls.some(({ args }) => args.includes('commit') || args.includes('push'))).toBe(false)
+  })
   it('executes a real pre-commit hook and leaves the repository config byte-identical', async () => {
     const f = await fixture()
     const result = await publishDraft(

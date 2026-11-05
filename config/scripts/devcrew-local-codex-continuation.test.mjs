@@ -90,6 +90,15 @@ describe('bounded Owner-authorized continuation', () => {
       reason: null
     })
   })
+  it('leaves old revision dependencies untouched when the adopted Worker advances', async () => {
+    const home = temporary()
+    await complete(home, base, false)
+    const oldFollowup = { ...base, id: 'old-followup', after: { taskId: base.id, result: 'PASS' } }
+    const next = { ...base, id: 'new-revision-task', workerSha: 'c'.repeat(40) }
+    expect(
+      selectContinuation(home, [base, oldFollowup, next], new Set([base.id]), next.workerSha)
+    ).toEqual({ task: next })
+  })
   it.each(['missing', 'worker', 'cycle'])('blocks invalid dependency graph: %s', (kind) => {
     const home = temporary()
     const next = { ...base, id: 'next-task', after: { taskId: base.id, result: 'PASS' } }
