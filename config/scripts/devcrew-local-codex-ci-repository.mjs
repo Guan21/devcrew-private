@@ -144,8 +144,7 @@ export async function runDedicatedTypechecks(sourceSha, command, root, config) {
     if (
       run.repository?.id !== config.repositoryId ||
       run.head_sha !== config.workflowSha ||
-      run.event !== 'workflow_dispatch' ||
-      run.display_title !== `worker-${requestId}`
+      run.event !== 'workflow_dispatch'
     ) {
       throw new Error('Dispatched run identity changed')
     }

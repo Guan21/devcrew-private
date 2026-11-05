@@ -11,6 +11,7 @@ it('transports a parentless source tree and verifies the unique dispatch without
   const calls = []
   let snapshot
   let request
+  let observations = 0
   const config = {
     repository: 'Guan21/devcrew-checks-private',
     repositoryId: 123,
@@ -116,7 +117,17 @@ it('transports a parentless source tree and verifies the unique dispatch without
         conclusion: 'success'
       }
       if (path === '/actions/runs/789') {
-        return JSON.stringify(run)
+        observations++
+        return JSON.stringify(
+          observations === 1
+            ? {
+                ...run,
+                status: 'queued',
+                conclusion: null,
+                display_title: 'Worker isolated typechecks'
+              }
+            : run
+        )
       }
       if (path === '/actions/runs/789/attempts/1/jobs?per_page=100') {
         return JSON.stringify({
@@ -160,6 +171,7 @@ it('transports a parentless source tree and verifies the unique dispatch without
         ({ binary, args }) => binary === 'gh' && args[args.indexOf('--method') + 1] !== 'GET'
       )
     ).toHaveLength(1)
+    expect(observations).toBe(2)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
