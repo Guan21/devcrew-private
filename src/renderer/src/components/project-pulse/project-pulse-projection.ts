@@ -52,7 +52,7 @@ export function filterTimelineItems(
     if (filters.taskId && filters.taskId !== 'all' && item.related.taskId !== filters.taskId) {
       return false
     }
-    return maxAge === null || nowMs - item.occurredAtMs <= maxAge
+    return maxAge === null || (item.occurredAtMs <= nowMs && nowMs - item.occurredAtMs <= maxAge)
   })
 }
 
