@@ -97,7 +97,7 @@ jobs:
     env:
       CI: 'true'
       ORCA_BACKGROUND_LAUNCH: '1'
-      NODE_OPTIONS: '--max-old-space-size=5120'
+      NODE_OPTIONS: '--max-old-space-size=6144'
       npm_config_ignore_scripts: 'true'
       PNPM_CONFIG_IGNORE_SCRIPTS: 'true'
       PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: 'false'
