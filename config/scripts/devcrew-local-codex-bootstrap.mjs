@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { randomUUID } from 'node:crypto'
 import { requireExternalOmxState } from './devcrew-local-codex-execution.mjs'
+import { readChecksConfiguration } from './devcrew-local-codex-ci-config.mjs'
 import {
   createCommandRunner,
   loadProcessTransport,
@@ -21,6 +22,18 @@ const CHECK_FILES = [
   'devcrew-local-codex-ci-runner.test.mjs',
   'devcrew-local-codex-ci-source.mjs',
   'devcrew-local-codex-ci-source.test.mjs',
+  'devcrew-local-codex-ci-workflow.mjs',
+  'devcrew-local-codex-ci-workflow.test.mjs',
+  'devcrew-local-codex-ci-repository.mjs',
+  'devcrew-local-codex-ci-repository.test.mjs',
+  'devcrew-local-codex-ci-config.mjs',
+  'devcrew-local-codex-ci-config.test.mjs',
+  'devcrew-local-codex-ci-provision.mjs',
+  'devcrew-local-codex-ci-provision.test.mjs',
+  'devcrew-local-codex-child-types.mjs',
+  'devcrew-local-codex-child-types.test.mjs',
+  'devcrew-local-codex-prompt.mjs',
+  'devcrew-local-codex-prompt.test.mjs',
   'devcrew-local-codex-audit.mjs',
   'devcrew-local-codex-audit-scope.test.mjs',
   'devcrew-local-codex-test-diagnostics.mjs',
@@ -69,6 +82,12 @@ export async function verifyBootstrap(root, command) {
       'config/scripts/devcrew-local-codex-continuation.test.mjs',
       'config/scripts/devcrew-local-codex-ci-runner.test.mjs',
       'config/scripts/devcrew-local-codex-ci-source.test.mjs',
+      'config/scripts/devcrew-local-codex-ci-workflow.test.mjs',
+      'config/scripts/devcrew-local-codex-ci-repository.test.mjs',
+      'config/scripts/devcrew-local-codex-ci-config.test.mjs',
+      'config/scripts/devcrew-local-codex-ci-provision.test.mjs',
+      'config/scripts/devcrew-local-codex-child-types.test.mjs',
+      'config/scripts/devcrew-local-codex-prompt.test.mjs',
       'config/scripts/devcrew-local-codex-audit-scope.test.mjs',
       'config/scripts/devcrew-local-codex-test-diagnostics.test.mjs',
       'config/scripts/devcrew-local-codex-status.test.mjs',
@@ -170,6 +189,10 @@ async function main() {
   }
   await verifyBootstrap(root, command)
   const sharedHome = await workerLockDirectory(root, command)
+  const dedicatedCi = existsSync(join(sharedHome, 'ci-repository.json'))
+  if (dedicatedCi) {
+    readChecksConfiguration(sharedHome)
+  }
   if (!foreground && existsSync(join(sharedHome, 'worker.lock'))) {
     throw new Error('A worker lock already exists')
   }
@@ -184,7 +207,8 @@ async function main() {
           join(root, 'config/scripts/devcrew-local-codex-worker.mjs'),
           '--watch',
           '--publish-status',
-          '--publish-drafts'
+          '--publish-drafts',
+          ...(dedicatedCi ? ['--dedicated-ci'] : [])
         ],
         cwd: root,
         detached: !foreground,

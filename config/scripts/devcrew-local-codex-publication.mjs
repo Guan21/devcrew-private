@@ -240,7 +240,7 @@ export async function publishDraft(
     task.typecheck === 'isolated-ci'
       ? 'Worker local checks and isolated CI typechecks passed; the committed tree matches the CI snapshot.'
       : 'Worker offline checks passed before publication; committed tree matches the validated bytes.',
-    'Draft review only. No merge, Actions enablement, deployment or live Source activation.',
+    'Draft review with verified isolated CI results. Integration and release approval remain separate.',
     'See Private Issue #20 for the automatic status.'
   ].join('\n\n')
   return (

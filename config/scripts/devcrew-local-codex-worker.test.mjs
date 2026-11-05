@@ -59,6 +59,12 @@ describe('local Codex worker task boundaries', () => {
     ).rejects.toThrow('supervised execution')
     expect(command).not.toHaveBeenCalled()
   })
+  it('can request dedicated CI watch mode while retaining the supervised legacy option', () => {
+    expect(
+      parseOptions(['--watch', '--dedicated-ci', '--publish-status', '--publish-drafts'])
+    ).toMatchObject({ mode: '--watch', dedicatedCi: true, publish: true, drafts: true })
+    expect(() => parseOptions(['--watch', '--allow-isolated-ci'])).toThrow()
+  })
 
   it('ignores nonowner, nonowner association and ordinary issue comments', () => {
     expect(parseTrustedTask(ownerComment(task, { user: { login: 'attacker' } }))).toBeNull()

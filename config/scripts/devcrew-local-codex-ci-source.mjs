@@ -6,7 +6,15 @@ const REPO = 'Guan21/devcrew-private'
 const REPO_ID = 1434522399
 const SHA = /^[0-9a-f]{40}$/
 
-export async function prepareCiSource(task, paths, root, worktree, home, command) {
+export async function prepareCiSource(
+  task,
+  paths,
+  root,
+  worktree,
+  home,
+  command,
+  localOnly = false
+) {
   const git = (...args) => command('git', ['-C', root, ...args])
   const originalTree = (await git('rev-parse', `${task.sha}^{tree}`)).trim()
   const head = (await command('git', ['-C', worktree, 'rev-parse', 'HEAD'])).trim()
@@ -61,6 +69,9 @@ export async function prepareCiSource(task, paths, root, worktree, home, command
     ).trim()
     if (!SHA.test(sha)) {
       throw new Error('Invalid CI snapshot commit')
+    }
+    if (localOnly) {
+      return { sha, tree }
     }
     const github = async (path = '') =>
       JSON.parse(await command('gh', ['api', `repos/${REPO}${path}`, '--hostname', 'github.com']))

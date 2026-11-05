@@ -196,7 +196,7 @@ export async function publishReport(report, path, command) {
     ...(report.pr ? [`Draft PR: ${report.pr}`] : []),
     ...(report.typecheckCi
       ? [
-          `Isolated CI: https://github.com/Guan21/devcrew-private/actions/runs/${report.typecheckCi.runId}/job/${report.typecheckCi.jobId}`,
+          `Isolated CI: https://github.com/${report.typecheckCi.repository ?? 'Guan21/devcrew-private'}/actions/runs/${report.typecheckCi.runId}/job/${report.typecheckCi.jobId}`,
           `CI source SHA: ${report.typecheckCi.sourceSha}`,
           `CI source tree: ${report.typecheckCi.sourceTree}`,
           `CI workflow SHA: ${report.typecheckCi.workflowSha}`

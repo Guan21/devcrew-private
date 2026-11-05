@@ -14,6 +14,10 @@ import { pollWorker } from './devcrew-local-codex-watch.mjs'
 import { validContinuation } from './devcrew-local-codex-continuation.mjs'
 import { prepareCiSource } from './devcrew-local-codex-ci-source.mjs'
 import { runIsolatedTypechecks } from './devcrew-local-codex-ci-runner.mjs'
+import { workerPrompt } from './devcrew-local-codex-prompt.mjs'
+import { requireChildTypecheckBoundary } from './devcrew-local-codex-child-types.mjs'
+import { runDedicatedTypechecks } from './devcrew-local-codex-ci-repository.mjs'
+import { readChecksConfiguration } from './devcrew-local-codex-ci-config.mjs'
 import {
   changedPaths,
   parsePaths,
@@ -153,6 +157,8 @@ export function parseOptions(args) {
       result.drafts = true
     } else if (options[i] === '--allow-isolated-ci') {
       result.allowIsolatedCi = true
+    } else if (options[i] === '--dedicated-ci') {
+      result.dedicatedCi = true
     } else if (options[i] === '--task-id' && ID.test(options[i + 1] ?? '')) {
       result.taskId = options[++i]
     } else {
@@ -166,7 +172,11 @@ export function parseOptions(args) {
 }
 
 export async function runTask(root, task, options, command) {
-  if (task.typecheck === 'isolated-ci' && options.allowIsolatedCi !== true) {
+  if (
+    task.typecheck === 'isolated-ci' &&
+    options.allowIsolatedCi !== true &&
+    !options.ciRepository
+  ) {
     throw new Error('Isolated CI requires supervised execution')
   }
   const home = join(root, '.context', 'devcrew-local-codex')
@@ -309,29 +319,7 @@ export async function runTask(root, task, options, command) {
         throw new Error('Sandbox preflight HEAD differs from pinned source')
       }
     }
-    const prompt = [
-      'Follow AGENTS.md. This detached worktree is your primary working directory.',
-      'Do not read/edit another worktree or production credentials. Keep apps hidden.',
-      'Never commit, push, merge, deploy, enable Actions or activate live GitHub Source.',
-      `Mode: ${task.mode}; pinned SHA: ${task.sha}.`,
-      task.mode === 'qa'
-        ? 'Read-only inspection. Do not edit files or run write-requiring tests.'
-        : 'Repair only the task scope. Do not weaken tests or change checker configuration.',
-      task.files ? `Allowed edits: ${task.files.join(', ')}` : '',
-      task.resultFormat === 'audit'
-        ? 'Return findings (path, line, severity, message) and limitations in the required audit schema. No raw snippets, secrets or credentials. Findings are advisory, never approval.'
-        : '',
-      task.auditScope === 'worker'
-        ? 'Worker audit references: only config/scripts/devcrew-local-codex-*.mjs (including .test.mjs) and docs/reference/devcrew-local-codex-worker.md. No product-source findings or unrelated config references.'
-        : task.resultFormat === 'audit'
-          ? 'Product audit references: only src/ TS, TSX or MJS source paths.'
-          : '',
-      'The parent worker runs deterministic checks and handles permitted publication.',
-      'Use your command tool to read git HEAD and inspect this worktree inventory.',
-      'Run one command at a time and wait for its actual completion, including any required wait-tool calls, before starting another command.',
-      'Return status completed with the observed headSha only after successful inspection; otherwise return blocked with an empty headSha.',
-      `Goal: ${task.goal}`
-    ].join('\n\n')
+    const prompt = workerPrompt(task)
     const output = await step(
       'codex',
       'codex',
@@ -372,6 +360,9 @@ export async function runTask(root, task, options, command) {
         })
     )
     active = 'codex-evidence'
+    if (task.typecheck === 'isolated-ci') {
+      requireChildTypecheckBoundary(output)
+    }
     report.codex = requireCodexEvidence(
       output,
       task.sha,
@@ -461,10 +452,23 @@ export async function runTask(root, task, options, command) {
       ) {
         throw new Error('Source changed before isolated typechecks')
       }
-      const source = await prepareCiSource(task, changed, root, worktree, home, command)
-      const receipt = await runIsolatedTypechecks(source.sha, command, root)
+      const source = await prepareCiSource(
+        task,
+        changed,
+        root,
+        worktree,
+        home,
+        command,
+        Boolean(options.ciRepository)
+      )
+      const receipt = options.ciRepository
+        ? await runDedicatedTypechecks(source.sha, command, root, options.ciRepository)
+        : await runIsolatedTypechecks(source.sha, command, root)
       if (receipt.sourceSha !== source.sha) {
         throw new Error('Isolated typecheck receipt differs from the pinned CI source')
+      }
+      if (options.ciRepository && receipt.sourceTree !== source.tree) {
+        throw new Error('Dedicated typecheck receipt differs from the validated source tree')
       }
       testedTree = source.tree
       report.typecheckCi = { ...receipt, sourceTree: testedTree }
@@ -514,6 +518,9 @@ async function main() {
     throw new Error('Start in the primary repository root')
   }
   const home = await workerLockDirectory(root, command)
+  if (options.dedicatedCi) {
+    options.ciRepository = readChecksConfiguration(home)
+  }
   const release = acquireSessionLock(home)
   let stopping = false
   let wake = () => {}
