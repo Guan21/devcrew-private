@@ -2,7 +2,12 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { parseTrustedTask, runTask, selectPendingTasks } from './devcrew-local-codex-worker.mjs'
+import {
+  parseOptions,
+  parseTrustedTask,
+  runTask,
+  selectPendingTasks
+} from './devcrew-local-codex-worker.mjs'
 
 const task = {
   branch: 'fix/116-g2c6-add-repo-prepublication-feature-off',
@@ -39,6 +44,20 @@ describe('local Codex worker task boundaries', () => {
       files: ['src/shared/fixture.ts']
     }
     expect(parseTrustedTask(ownerComment(repair))).toEqual(repair)
+  })
+
+  it('admits isolated CI only when a single task is explicitly supervised', async () => {
+    expect(() => parseOptions(['--watch', '--allow-isolated-ci', '--task-id', task.id])).toThrow()
+    expect(() => parseOptions(['--once', '--allow-isolated-ci'])).toThrow()
+    expect(parseOptions(['--once', '--allow-isolated-ci', '--task-id', task.id])).toMatchObject({
+      allowIsolatedCi: true,
+      taskId: task.id
+    })
+    const command = vi.fn()
+    await expect(
+      runTask('unused', { ...task, typecheck: 'isolated-ci' }, {}, command)
+    ).rejects.toThrow('supervised execution')
+    expect(command).not.toHaveBeenCalled()
   })
 
   it('ignores nonowner, nonowner association and ordinary issue comments', () => {

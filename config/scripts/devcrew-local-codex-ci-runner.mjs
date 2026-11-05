@@ -97,6 +97,7 @@ jobs:
     env:
       CI: 'true'
       ORCA_BACKGROUND_LAUNCH: '1'
+      NODE_OPTIONS: '--max-old-space-size=5120'
       npm_config_ignore_scripts: 'true'
       PNPM_CONFIG_IGNORE_SCRIPTS: 'true'
       PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: 'false'
@@ -200,7 +201,7 @@ async function requireApprovedTypecheckScripts(api, sourceSha) {
 export async function runIsolatedTypechecks(sourceSha, command, root) {
   requireCondition(typeof sourceSha === 'string' && SHA.test(sourceSha), 'Invalid CI source SHA')
   const api = async (path = '', method = 'GET', data) => {
-    const args = ['api', `repos/${REPO}${path}`, '--method', method]
+    const args = ['api', `repos/${REPO}${path}`, '--method', method, '--hostname', 'github.com']
     if (data !== undefined) {
       args.push('--input', '-')
     }

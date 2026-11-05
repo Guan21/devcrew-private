@@ -57,11 +57,11 @@ it('pins only the authorized repair without changing HEAD or the real index', as
       return '{"id":1434522399,"private":true}'
     }
     const task = { mode: 'repair', publish: true, sha, files: [file] }
-    await expect(prepareCiSource(task, ['unrelated.txt'], root, root, command)).rejects.toThrow(
-      /explicitly authorized/
-    )
+    await expect(
+      prepareCiSource(task, ['unrelated.txt'], root, root, root, command)
+    ).rejects.toThrow(/explicitly authorized/)
     expect(pushed).toBeUndefined()
-    const snapshot = await prepareCiSource(task, [file], root, root, command)
+    const snapshot = await prepareCiSource(task, [file], root, root, root, command)
     expect(snapshot.sha).toBe(pushed)
     expect(git(['diff', '--name-only', sha, pushed]).trim()).toBe(file)
     expect(git(['show', `${pushed}:${file}`])).toBe('export const value = 2\n')

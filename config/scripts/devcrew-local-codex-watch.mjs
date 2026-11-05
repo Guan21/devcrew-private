@@ -318,6 +318,10 @@ export async function pollWorker({
     await health('worker-mismatch', task.id, 'worker-sha-mismatch')
     return { blocked: true }
   }
+  if (task.typecheck === 'isolated-ci' && options.allowIsolatedCi !== true) {
+    await health('blocked', undefined, 'typecheck-ci-supervision-required')
+    return { blocked: true }
+  }
   await health('running', task.id, 'executing')
   let ticking = false
   const heartbeat = setInterval(() => {

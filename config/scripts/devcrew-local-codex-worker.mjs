@@ -151,16 +151,24 @@ export function parseOptions(args) {
       result.publish = true
     } else if (options[i] === '--publish-drafts') {
       result.drafts = true
+    } else if (options[i] === '--allow-isolated-ci') {
+      result.allowIsolatedCi = true
     } else if (options[i] === '--task-id' && ID.test(options[i + 1] ?? '')) {
       result.taskId = options[++i]
     } else {
       throw new Error('Unknown or invalid worker option')
     }
   }
+  if (result.allowIsolatedCi && (mode !== '--once' || !result.taskId)) {
+    throw new Error('Isolated CI requires one supervised --once --task-id invocation')
+  }
   return result
 }
 
 export async function runTask(root, task, options, command) {
+  if (task.typecheck === 'isolated-ci' && options.allowIsolatedCi !== true) {
+    throw new Error('Isolated CI requires supervised execution')
+  }
   const home = join(root, '.context', 'devcrew-local-codex')
   mkdirSync(home, { recursive: true })
   const reportFile = join(home, `${task.id}.json`)
@@ -453,7 +461,7 @@ export async function runTask(root, task, options, command) {
       ) {
         throw new Error('Source changed before isolated typechecks')
       }
-      const source = await prepareCiSource(task, changed, worktree, home, command)
+      const source = await prepareCiSource(task, changed, root, worktree, home, command)
       const receipt = await runIsolatedTypechecks(source.sha, command, root)
       if (receipt.sourceSha !== source.sha) {
         throw new Error('Isolated typecheck receipt differs from the pinned CI source')

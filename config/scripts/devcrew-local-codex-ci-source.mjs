@@ -6,10 +6,11 @@ const REPO = 'Guan21/devcrew-private'
 const REPO_ID = 1434522399
 const SHA = /^[0-9a-f]{40}$/
 
-export async function prepareCiSource(task, paths, worktree, home, command) {
-  const git = (...args) => command('git', ['-C', worktree, ...args])
-  const originalTree = (await git('rev-parse', 'HEAD^{tree}')).trim()
-  if (!SHA.test(originalTree) || (await git('rev-parse', 'HEAD')).trim() !== task.sha) {
+export async function prepareCiSource(task, paths, root, worktree, home, command) {
+  const git = (...args) => command('git', ['-C', root, ...args])
+  const originalTree = (await git('rev-parse', `${task.sha}^{tree}`)).trim()
+  const head = (await command('git', ['-C', worktree, 'rev-parse', 'HEAD'])).trim()
+  if (!SHA.test(originalTree) || head !== task.sha) {
     throw new Error('CI source is not at the pinned task commit')
   }
   if (paths.length === 0) {
@@ -25,7 +26,7 @@ export async function prepareCiSource(task, paths, worktree, home, command) {
   const directory = mkdtempSync(join(home, 'ci-index-'))
   const index = join(directory, 'index')
   const indexed = (...args) =>
-    command('git', ['-C', worktree, ...args], worktree, undefined, 120_000, {
+    command('git', ['-C', root, '--work-tree', worktree, ...args], root, undefined, 120_000, {
       GIT_INDEX_FILE: index
     })
   try {
@@ -61,8 +62,10 @@ export async function prepareCiSource(task, paths, worktree, home, command) {
     if (!SHA.test(sha)) {
       throw new Error('Invalid CI snapshot commit')
     }
-    const repository = JSON.parse(await command('gh', ['api', `repos/${REPO}`]))
-    const policy = JSON.parse(await command('gh', ['api', `repos/${REPO}/actions/permissions`]))
+    const github = async (path = '') =>
+      JSON.parse(await command('gh', ['api', `repos/${REPO}${path}`, '--hostname', 'github.com']))
+    const repository = await github()
+    const policy = await github('/actions/permissions')
     if (repository.id !== REPO_ID || repository.private !== true || policy.enabled !== false) {
       throw new Error('CI snapshot requires the pinned private repository with Actions off')
     }
@@ -76,7 +79,7 @@ export async function prepareCiSource(task, paths, worktree, home, command) {
       `https://github.com/${REPO}.git`,
       `${sha}:${ref}`
     )
-    const remote = JSON.parse(await command('gh', ['api', `repos/${REPO}/git/commits/${sha}`]))
+    const remote = await github(`/git/commits/${sha}`)
     if (
       remote.sha !== sha ||
       remote.tree?.sha !== tree ||
