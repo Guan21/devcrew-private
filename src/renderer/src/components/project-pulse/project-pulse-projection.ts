@@ -56,33 +56,77 @@ export function filterTimelineItems(
   })
 }
 
+type LifecycleObservation = {
+  occurredAtMs: number
+  eventId: string
+  active: boolean
+}
+
+function observeLifecycle(
+  latest: Map<string, LifecycleObservation>,
+  identity: readonly string[],
+  event: DevelopmentEvent,
+  active: boolean
+): void {
+  const occurredAtMs = Date.parse(event.occurredAt)
+  if (Number.isNaN(occurredAtMs)) {
+    return
+  }
+  const key = JSON.stringify([event.projectId, ...identity])
+  const previous = latest.get(key)
+  // Match Activity Graph's timestamp and event-ID ordering for late arrivals.
+  if (
+    !previous ||
+    occurredAtMs > previous.occurredAtMs ||
+    (occurredAtMs === previous.occurredAtMs && event.eventId > previous.eventId)
+  ) {
+    latest.set(key, { occurredAtMs, eventId: event.eventId, active })
+  }
+}
+
+function activeCount(lifecycle: ReadonlyMap<string, LifecycleObservation>): number {
+  let count = 0
+  for (const observation of lifecycle.values()) {
+    if (observation.active) {
+      count++
+    }
+  }
+  return count
+}
+
 export function projectPulseSummary(events: readonly DevelopmentEvent[]): ProjectPulseSummary {
-  const startedTasks = new Set<string>()
-  const completedTasks = new Set<string>()
-  const startedAgents = new Set<string>()
-  const settledAgents = new Set<string>()
-  const requestedReviews = new Set<string>()
-  const completedReviews = new Set<string>()
+  const tasks = new Map<string, LifecycleObservation>()
+  const agents = new Map<string, LifecycleObservation>()
+  const reviews = new Map<string, LifecycleObservation>()
   let recentFailures = 0
 
   for (const event of events) {
-    if (event.eventType === 'task.started' && event.taskId) {
-      startedTasks.add(event.taskId)
-    }
-    if (event.eventType === 'task.completed' && event.taskId) {
-      completedTasks.add(event.taskId)
-    }
-    if (event.eventType === 'agent.started') {
-      startedAgents.add(event.payload.agentId)
-    }
-    if (event.eventType === 'agent.completed' || event.eventType === 'agent.failed') {
-      settledAgents.add(event.payload.agentId)
-    }
-    if (event.eventType === 'review.requested') {
-      requestedReviews.add(event.payload.reviewId)
-    }
-    if (event.eventType === 'review.completed') {
-      completedReviews.add(event.payload.reviewId)
+    switch (event.eventType) {
+      case 'task.started':
+      case 'task.completed':
+        if (event.taskId) {
+          observeLifecycle(tasks, [event.taskId], event, event.eventType === 'task.started')
+        }
+        break
+      case 'agent.started':
+      case 'agent.completed':
+      case 'agent.failed':
+        observeLifecycle(
+          agents,
+          [event.payload.agentId],
+          event,
+          event.eventType === 'agent.started'
+        )
+        break
+      case 'review.requested':
+      case 'review.completed':
+        observeLifecycle(
+          reviews,
+          [event.payload.provider, event.payload.reviewId],
+          event,
+          event.eventType === 'review.requested'
+        )
+        break
     }
     if (
       event.eventType === 'agent.failed' ||
@@ -92,12 +136,12 @@ export function projectPulseSummary(events: readonly DevelopmentEvent[]): Projec
     }
   }
 
+  const activeTasks = activeCount(tasks)
   return {
-    activeTasks: [...startedTasks].filter((taskId) => !completedTasks.has(taskId)).length,
-    activeAgents: [...startedAgents].filter((agentId) => !settledAgents.has(agentId)).length,
-    pendingReviews: [...requestedReviews].filter((reviewId) => !completedReviews.has(reviewId))
-      .length,
+    activeTasks,
+    activeAgents: activeCount(agents),
+    pendingReviews: activeCount(reviews),
     recentFailures,
-    recentlyCompletedTasks: completedTasks.size
+    recentlyCompletedTasks: tasks.size - activeTasks
   }
 }
