@@ -98,7 +98,7 @@ export function projectPulseSummary(events: readonly DevelopmentEvent[]): Projec
   const tasks = new Map<string, LifecycleObservation>()
   const agents = new Map<string, LifecycleObservation>()
   const reviews = new Map<string, LifecycleObservation>()
-  let recentFailures = 0
+  const failures = new Set<string>()
 
   for (const event of events) {
     switch (event.eventType) {
@@ -132,7 +132,7 @@ export function projectPulseSummary(events: readonly DevelopmentEvent[]): Projec
       event.eventType === 'agent.failed' ||
       (event.eventType === 'test.completed' && event.payload.status === 'failed')
     ) {
-      recentFailures += 1
+      failures.add(JSON.stringify([event.projectId, event.eventId]))
     }
   }
 
@@ -141,7 +141,7 @@ export function projectPulseSummary(events: readonly DevelopmentEvent[]): Projec
     activeTasks,
     activeAgents: activeCount(agents),
     pendingReviews: activeCount(reviews),
-    recentFailures,
+    recentFailures: failures.size,
     recentlyCompletedTasks: tasks.size - activeTasks
   }
 }

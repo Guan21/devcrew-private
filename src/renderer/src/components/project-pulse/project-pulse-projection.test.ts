@@ -296,14 +296,52 @@ describe('projectPulseSummary', () => {
       })
     ]
 
-    expect(projectPulseSummary(events)).toEqual({
+    const expected = {
       activeTasks: 1,
       activeAgents: 1,
       pendingReviews: 1,
       recentFailures: 2,
       recentlyCompletedTasks: 1
-    })
+    }
+    const originalEvents = structuredClone(events)
+    const replayedEvents = Object.freeze([...events, ...events])
+
+    expect(projectPulseSummary(events)).toEqual(expected)
+    expect(projectPulseSummary(replayedEvents)).toEqual(expected)
+    expect(projectPulseSummary(replayedEvents.toReversed())).toEqual(expected)
+    expect(events).toEqual(originalEvents)
+    expect(replayedEvents).toEqual([...originalEvents, ...originalEvents])
   })
+
+  it.each(['agent.failed', 'test.completed'] as const)(
+    'counts distinct project/event tuples for %s failures',
+    (eventType) => {
+      const identities = [
+        ['project-1', 'failure-1'],
+        ['project-1', 'failure-2'],
+        ['project-2', 'failure-1'],
+        ['project:1', 'failure'],
+        ['project', '1:failure']
+      ] as const
+      const events = identities.map(([projectId, eventId]) =>
+        eventType === 'agent.failed'
+          ? agentDevelopmentEventFixture({
+              projectId,
+              eventId,
+              eventType,
+              payload: { agentId: 'agent-1', status: 'failed' }
+            })
+          : testCompletedDevelopmentEventFixture({
+              projectId,
+              eventId,
+              payload: { status: 'failed', suite: 'unit', failed: 1 }
+            })
+      )
+
+      expect(projectPulseSummary([...events, ...events]).recentFailures).toBe(identities.length)
+      expect(projectPulseSummary(events.toReversed()).recentFailures).toBe(identities.length)
+    }
+  )
 
   it('restores active and pending counts after a later restart or request', () => {
     const previous = [
