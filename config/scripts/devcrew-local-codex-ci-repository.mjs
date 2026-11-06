@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
+import { checksApiRequest } from './devcrew-local-codex-ci-api.mjs'
 import {
   CHECKS_REPO,
   CHECKS_WORKFLOW_PATH,
@@ -10,34 +11,19 @@ import {
 
 const SHA = /^[0-9a-f]{40}$/
 
-export async function runDedicatedTypechecks(sourceSha, command, root, config) {
+export async function runDedicatedTypechecks(
+  sourceSha,
+  command,
+  root,
+  config,
+  record = async () => {}
+) {
   validateChecksConfiguration(config)
   if (!SHA.test(sourceSha)) {
     throw new Error('Dedicated CI source must be an immutable commit')
   }
-  const api = async (path = '', method = 'GET', data) => {
-    const args = [
-      'api',
-      `repos/${CHECKS_REPO}${path}`,
-      '--hostname',
-      'github.com',
-      '--method',
-      method,
-      '-H',
-      'X-GitHub-Api-Version: 2026-03-10'
-    ]
-    if (data !== undefined) {
-      args.push('--input', '-')
-    }
-    const output = await command(
-      'gh',
-      args,
-      root,
-      data === undefined ? undefined : JSON.stringify(data),
-      30_000
-    )
-    return output.trim() ? JSON.parse(output) : null
-  }
+  const api = (path = '', method = 'GET', data) =>
+    checksApiRequest(command, root, CHECKS_REPO, path, method, data)
   const meta = await api()
   if (
     meta.id !== config.repositoryId ||
@@ -103,6 +89,15 @@ export async function runDedicatedTypechecks(sourceSha, command, root, config) {
   if (!SHA.test(snapshotSha)) {
     throw new Error('Invalid dedicated CI snapshot')
   }
+  const pending = {
+    repository: CHECKS_REPO,
+    workflowSha: config.workflowSha,
+    requestId,
+    snapshotSha,
+    sourceSha,
+    sourceTree
+  }
+  await record({ ...pending, stage: 'prepared' })
   await git(
     '-c',
     'credential.helper=',
@@ -125,6 +120,7 @@ export async function runDedicatedTypechecks(sourceSha, command, root, config) {
     throw new Error('Dedicated CI snapshot differs from the approved source tree')
   }
   await preflight()
+  await record({ ...pending, stage: 'dispatching' })
   const response = await api(`/actions/workflows/${config.workflowId}/dispatches`, 'POST', {
     ref: 'main',
     inputs: { request_id: requestId, snapshot_sha: snapshotSha, source_tree: sourceTree }
@@ -134,6 +130,7 @@ export async function runDedicatedTypechecks(sourceSha, command, root, config) {
     throw new Error('Dispatch acknowledgement did not include a unique workflow run ID')
   }
   const expected = { runId, requestId, snapshotSha, sourceSha, sourceTree }
+  await record({ ...pending, stage: 'dispatched', runId })
   const deadline = Date.now() + 35 * 60_000
   while (Date.now() < deadline) {
     const run = await api(`/actions/runs/${runId}`)

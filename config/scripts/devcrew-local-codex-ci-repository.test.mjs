@@ -12,6 +12,7 @@ it('transports a parentless source tree and verifies the unique dispatch without
   let snapshot
   let request
   let observations = 0
+  const stages = []
   const config = {
     repository: 'Guan21/devcrew-checks-private',
     repositoryId: 123,
@@ -44,6 +45,7 @@ it('transports a parentless source tree and verifies the unique dispatch without
       if (binary === 'git') {
         if (args.includes('push')) {
           snapshot = args.at(-1).split(':')[0]
+          expect(stages.at(-1)).toMatchObject({ stage: 'prepared', snapshotSha: snapshot })
           expect(args.at(-2)).toBe('https://github.com/Guan21/devcrew-checks-private.git')
           expect(git(['cat-file', '-p', snapshot])).not.toContain('\nparent ')
           expect(git(['ls-tree', '--name-only', snapshot]).trim()).toBe('source')
@@ -55,6 +57,7 @@ it('transports a parentless source tree and verifies the unique dispatch without
       const method = args[args.indexOf('--method') + 1]
       expect(args).toContain('github.com')
       if (method !== 'GET') {
+        expect(stages.at(-1)).toMatchObject({ stage: 'dispatching', snapshotSha: snapshot })
         expect(path).toBe('/actions/workflows/456/dispatches')
         expect(method).toBe('POST')
         request = JSON.parse(input).inputs
@@ -159,7 +162,11 @@ it('transports a parentless source tree and verifies the unique dispatch without
       }
       throw new Error(`Unexpected API call: ${path}`)
     }
-    expect(await runDedicatedTypechecks(source, command, root, config)).toMatchObject({
+    expect(
+      await runDedicatedTypechecks(source, command, root, config, async (pending) => {
+        stages.push(pending)
+      })
+    ).toMatchObject({
       sourceSha: source,
       sourceTree: tree,
       snapshotSha: snapshot,
@@ -172,6 +179,8 @@ it('transports a parentless source tree and verifies the unique dispatch without
       )
     ).toHaveLength(1)
     expect(observations).toBe(2)
+    expect(stages.map(({ stage }) => stage)).toEqual(['prepared', 'dispatching', 'dispatched'])
+    expect(stages.at(-1).runId).toBe(789)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

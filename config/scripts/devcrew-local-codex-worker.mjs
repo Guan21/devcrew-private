@@ -462,7 +462,16 @@ export async function runTask(root, task, options, command) {
         Boolean(options.ciRepository)
       )
       const receipt = options.ciRepository
-        ? await runDedicatedTypechecks(source.sha, command, root, options.ciRepository)
+        ? await runDedicatedTypechecks(
+            source.sha,
+            command,
+            root,
+            options.ciRepository,
+            async (pending) => {
+              report.typecheckCiPending = pending
+              writeReport(reportFile, report)
+            }
+          )
         : await runIsolatedTypechecks(source.sha, command, root)
       if (receipt.sourceSha !== source.sha) {
         throw new Error('Isolated typecheck receipt differs from the pinned CI source')
