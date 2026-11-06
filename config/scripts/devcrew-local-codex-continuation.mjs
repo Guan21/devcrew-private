@@ -126,6 +126,12 @@ export function selectContinuation(
     if (!task.after) {
       return { task }
     }
+    if (task.workerSha !== workerSha) {
+      if (requestedId) {
+        return { reason: 'worker-sha-mismatch' }
+      }
+      continue
+    }
     const report = reportFor(byId.get(task.after.taskId))
     if (!report) {
       waiting = true

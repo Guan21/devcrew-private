@@ -194,6 +194,26 @@ export async function publishReport(report, path, command) {
         .join(', ') || 'none'
     }`,
     ...(report.pr ? [`Draft PR: ${report.pr}`] : []),
+    ...(report.typecheckCiPending && !report.typecheckCi
+      ? [
+          `CI request: ${report.typecheckCiPending.requestId}`,
+          `CI stage: ${report.typecheckCiPending.stage}`,
+          `CI snapshot SHA: ${report.typecheckCiPending.snapshotSha}`,
+          ...(report.typecheckCiPending.runId
+            ? [
+                `CI run: https://github.com/${report.typecheckCiPending.repository}/actions/runs/${report.typecheckCiPending.runId}`
+              ]
+            : [])
+        ]
+      : []),
+    ...(report.typecheckCi
+      ? [
+          `Isolated CI: https://github.com/${report.typecheckCi.repository ?? 'Guan21/devcrew-private'}/actions/runs/${report.typecheckCi.runId}/job/${report.typecheckCi.jobId}`,
+          `CI source SHA: ${report.typecheckCi.sourceSha}`,
+          `CI source tree: ${report.typecheckCi.sourceTree}`,
+          `CI workflow SHA: ${report.typecheckCi.workflowSha}`
+        ]
+      : []),
     ...failureReceiptLines(report.steps),
     ...testDiagnosticReceiptLines(report.steps),
     ...auditReceiptLines(report),

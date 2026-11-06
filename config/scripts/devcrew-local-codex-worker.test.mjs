@@ -2,7 +2,12 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { parseTrustedTask, runTask, selectPendingTasks } from './devcrew-local-codex-worker.mjs'
+import {
+  parseOptions,
+  parseTrustedTask,
+  runTask,
+  selectPendingTasks
+} from './devcrew-local-codex-worker.mjs'
 
 const task = {
   branch: 'fix/116-g2c6-add-repo-prepublication-feature-off',
@@ -24,6 +29,41 @@ function ownerComment(fields = task, options = {}) {
 describe('local Codex worker task boundaries', () => {
   it('accepts exact owner-authored immutable SHA task', () => {
     expect(parseTrustedTask(ownerComment())).toEqual(task)
+  })
+
+  it('requires pinned Worker and explicit publication scope for isolated CI', () => {
+    const remote = { ...task, workerSha: 'a'.repeat(40), typecheck: 'isolated-ci' }
+    expect(parseTrustedTask(ownerComment(remote))).toEqual(remote)
+    expect(() => parseTrustedTask(ownerComment({ ...task, typecheck: 'isolated-ci' }))).toThrow()
+    expect(() => parseTrustedTask(ownerComment({ ...remote, mode: 'repair' }))).toThrow()
+    expect(() => parseTrustedTask(ownerComment({ ...remote, typecheck: 'skip' }))).toThrow()
+    const repair = {
+      ...remote,
+      mode: 'repair',
+      publish: true,
+      files: ['src/shared/fixture.ts']
+    }
+    expect(parseTrustedTask(ownerComment(repair))).toEqual(repair)
+  })
+
+  it('admits isolated CI only when a single task is explicitly supervised', async () => {
+    expect(() => parseOptions(['--watch', '--allow-isolated-ci', '--task-id', task.id])).toThrow()
+    expect(() => parseOptions(['--once', '--allow-isolated-ci'])).toThrow()
+    expect(parseOptions(['--once', '--allow-isolated-ci', '--task-id', task.id])).toMatchObject({
+      allowIsolatedCi: true,
+      taskId: task.id
+    })
+    const command = vi.fn()
+    await expect(
+      runTask('unused', { ...task, typecheck: 'isolated-ci' }, {}, command)
+    ).rejects.toThrow('supervised execution')
+    expect(command).not.toHaveBeenCalled()
+  })
+  it('can request dedicated CI watch mode while retaining the supervised legacy option', () => {
+    expect(
+      parseOptions(['--watch', '--dedicated-ci', '--publish-status', '--publish-drafts'])
+    ).toMatchObject({ mode: '--watch', dedicatedCi: true, publish: true, drafts: true })
+    expect(() => parseOptions(['--watch', '--allow-isolated-ci'])).toThrow()
   })
 
   it('ignores nonowner, nonowner association and ordinary issue comments', () => {

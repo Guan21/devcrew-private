@@ -152,7 +152,14 @@ export async function sourceFingerprint(worktree, paths) {
     .digest('hex')
 }
 
-export async function publishDraft(task, worktree, command, verifiedFingerprint, allPaths) {
+export async function publishDraft(
+  task,
+  worktree,
+  command,
+  verifiedFingerprint,
+  allPaths,
+  testedTree
+) {
   const git = (...args) => command('git', ['-C', worktree, ...args])
   const paths = await changedPaths(git)
   if (paths.length === 0) {
@@ -183,6 +190,9 @@ export async function publishDraft(task, worktree, command, verifiedFingerprint,
   requireExternalOmxState(worktree)
   await git('add', '--', ...paths)
   const tree = (await git('write-tree')).trim()
+  if (task.typecheck === 'isolated-ci' && tree !== testedTree) {
+    throw new Error('Draft tree differs from the tree checked by isolated CI')
+  }
   const trace = join(home, 'commit-trace.jsonl')
   writeFileSync(trace, '', { flag: 'wx', mode: 0o600 })
   const message = [
@@ -227,8 +237,10 @@ export async function publishDraft(task, worktree, command, verifiedFingerprint,
   await git('push', 'origin', `${sha}:refs/heads/${branch}`)
   const body = [
     `Owner task: ${task.id}; pinned parent: ${task.sha}.`,
-    'Worker offline checks passed before publication; committed tree matches the validated bytes.',
-    'Draft review only. No merge, Actions enablement, deployment or live Source activation.',
+    task.typecheck === 'isolated-ci'
+      ? 'Worker local checks and isolated CI typechecks passed; the committed tree matches the CI snapshot.'
+      : 'Worker offline checks passed before publication; committed tree matches the validated bytes.',
+    'Draft review with verified isolated CI results. Integration and release approval remain separate.',
     'See Private Issue #20 for the automatic status.'
   ].join('\n\n')
   return (

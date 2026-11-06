@@ -12,6 +12,12 @@ import {
 import { acquireSessionLock } from './devcrew-local-codex-journal.mjs'
 import { pollWorker } from './devcrew-local-codex-watch.mjs'
 import { validContinuation } from './devcrew-local-codex-continuation.mjs'
+import { prepareCiSource } from './devcrew-local-codex-ci-source.mjs'
+import { runIsolatedTypechecks } from './devcrew-local-codex-ci-runner.mjs'
+import { workerPrompt } from './devcrew-local-codex-prompt.mjs'
+import { requireChildTypecheckBoundary } from './devcrew-local-codex-child-types.mjs'
+import { runDedicatedTypechecks } from './devcrew-local-codex-ci-repository.mjs'
+import { readChecksConfiguration } from './devcrew-local-codex-ci-config.mjs'
 import {
   changedPaths,
   parsePaths,
@@ -47,9 +53,15 @@ export function parseTrustedTask(comment) {
   const keys = Object.keys(task)
     .filter(
       (key) =>
-        !['workerSha', 'targetTaskId', 'resultFormat', 'auditScope', 'after', 'onFailure'].includes(
-          key
-        )
+        ![
+          'workerSha',
+          'targetTaskId',
+          'resultFormat',
+          'auditScope',
+          'after',
+          'onFailure',
+          'typecheck'
+        ].includes(key)
     )
     .sort()
     .join(',')
@@ -70,6 +82,10 @@ export function parseTrustedTask(comment) {
     typeof task.id !== 'string' ||
     !ID.test(task.id) ||
     !['qa', 'repair', 'diagnose'].includes(task.mode) ||
+    (Object.hasOwn(task, 'typecheck') &&
+      (task.typecheck !== 'isolated-ci' ||
+        !task.workerSha ||
+        (task.mode !== 'qa' && !publishing))) ||
     (task.mode === 'diagnose'
       ? typeof task.targetTaskId !== 'string' ||
         !ID.test(task.targetTaskId) ||
@@ -139,16 +155,30 @@ export function parseOptions(args) {
       result.publish = true
     } else if (options[i] === '--publish-drafts') {
       result.drafts = true
+    } else if (options[i] === '--allow-isolated-ci') {
+      result.allowIsolatedCi = true
+    } else if (options[i] === '--dedicated-ci') {
+      result.dedicatedCi = true
     } else if (options[i] === '--task-id' && ID.test(options[i + 1] ?? '')) {
       result.taskId = options[++i]
     } else {
       throw new Error('Unknown or invalid worker option')
     }
   }
+  if (result.allowIsolatedCi && (mode !== '--once' || !result.taskId)) {
+    throw new Error('Isolated CI requires one supervised --once --task-id invocation')
+  }
   return result
 }
 
 export async function runTask(root, task, options, command) {
+  if (
+    task.typecheck === 'isolated-ci' &&
+    options.allowIsolatedCi !== true &&
+    !options.ciRepository
+  ) {
+    throw new Error('Isolated CI requires supervised execution')
+  }
   const home = join(root, '.context', 'devcrew-local-codex')
   mkdirSync(home, { recursive: true })
   const reportFile = join(home, `${task.id}.json`)
@@ -289,29 +319,7 @@ export async function runTask(root, task, options, command) {
         throw new Error('Sandbox preflight HEAD differs from pinned source')
       }
     }
-    const prompt = [
-      'Follow AGENTS.md. This detached worktree is your primary working directory.',
-      'Do not read/edit another worktree or production credentials. Keep apps hidden.',
-      'Never commit, push, merge, deploy, enable Actions or activate live GitHub Source.',
-      `Mode: ${task.mode}; pinned SHA: ${task.sha}.`,
-      task.mode === 'qa'
-        ? 'Read-only inspection. Do not edit files or run write-requiring tests.'
-        : 'Repair only the task scope. Do not weaken tests or change checker configuration.',
-      task.files ? `Allowed edits: ${task.files.join(', ')}` : '',
-      task.resultFormat === 'audit'
-        ? 'Return findings (path, line, severity, message) and limitations in the required audit schema. No raw snippets, secrets or credentials. Findings are advisory, never approval.'
-        : '',
-      task.auditScope === 'worker'
-        ? 'Worker audit references: only config/scripts/devcrew-local-codex-*.mjs (including .test.mjs) and docs/reference/devcrew-local-codex-worker.md. No product-source findings or unrelated config references.'
-        : task.resultFormat === 'audit'
-          ? 'Product audit references: only src/ TS, TSX or MJS source paths.'
-          : '',
-      'The parent worker runs deterministic checks and handles permitted publication.',
-      'Use your command tool to read git HEAD and inspect this worktree inventory.',
-      'Run one command at a time and wait for its actual completion, including any required wait-tool calls, before starting another command.',
-      'Return status completed with the observed headSha only after successful inspection; otherwise return blocked with an empty headSha.',
-      `Goal: ${task.goal}`
-    ].join('\n\n')
+    const prompt = workerPrompt(task)
     const output = await step(
       'codex',
       'codex',
@@ -352,6 +360,9 @@ export async function runTask(root, task, options, command) {
         })
     )
     active = 'codex-evidence'
+    if (task.typecheck === 'isolated-ci') {
+      requireChildTypecheckBoundary(output)
+    }
     report.codex = requireCodexEvidence(
       output,
       task.sha,
@@ -402,18 +413,20 @@ export async function runTask(root, task, options, command) {
         ]
       ])
     }
-    checks.push(
-      [
-        'typecheck-node',
-        'node_modules/typescript/bin/tsc',
-        ['--noEmit', '-p', 'config/tsconfig.node.json']
-      ],
-      [
-        'typecheck-web',
-        'node_modules/typescript/bin/tsc',
-        ['--noEmit', '-p', 'config/tsconfig.tc.web.json']
-      ]
-    )
+    if (task.typecheck !== 'isolated-ci') {
+      checks.push(
+        [
+          'typecheck-node',
+          'node_modules/typescript/bin/tsc',
+          ['--noEmit', '-p', 'config/tsconfig.node.json']
+        ],
+        [
+          'typecheck-web',
+          'node_modules/typescript/bin/tsc',
+          ['--noEmit', '-p', 'config/tsconfig.tc.web.json']
+        ]
+      )
+    }
     for (let i = 0; i < sources.length; i += 25) {
       checks.push(
         [`lint-${i}`, 'node_modules/oxlint/bin/oxlint', sources.slice(i, i + 25)],
@@ -429,6 +442,47 @@ export async function runTask(root, task, options, command) {
         passed = false
       }
     }
+    let testedTree
+    if (passed && task.typecheck === 'isolated-ci') {
+      active = 'typecheck-ci'
+      requireExternalOmxState(worktree)
+      if (
+        (await sourceFingerprint(worktree, paths)) !== fingerprint ||
+        (await git('status', '--porcelain')).trim() !== status
+      ) {
+        throw new Error('Source changed before isolated typechecks')
+      }
+      const source = await prepareCiSource(
+        task,
+        changed,
+        root,
+        worktree,
+        home,
+        command,
+        Boolean(options.ciRepository)
+      )
+      const receipt = options.ciRepository
+        ? await runDedicatedTypechecks(
+            source.sha,
+            command,
+            root,
+            options.ciRepository,
+            async (pending) => {
+              report.typecheckCiPending = pending
+              writeReport(reportFile, report)
+            }
+          )
+        : await runIsolatedTypechecks(source.sha, command, root)
+      if (receipt.sourceSha !== source.sha) {
+        throw new Error('Isolated typecheck receipt differs from the pinned CI source')
+      }
+      if (options.ciRepository && receipt.sourceTree !== source.tree) {
+        throw new Error('Dedicated typecheck receipt differs from the validated source tree')
+      }
+      testedTree = source.tree
+      report.typecheckCi = { ...receipt, sourceTree: testedTree }
+      report.steps.push({ name: 'typecheck-ci', passed: true })
+    }
     active = 'final-integrity'
     requireExternalOmxState(worktree)
     if (
@@ -440,7 +494,7 @@ export async function runTask(root, task, options, command) {
     }
     if (passed && task.publish) {
       active = 'draft-publication'
-      const pr = await publishDraft(task, worktree, command, fingerprint, paths)
+      const pr = await publishDraft(task, worktree, command, fingerprint, paths, testedTree)
       if (pr && !/^https:\/\/github\.com\/Guan21\/devcrew-private\/pull\/\d+$/.test(pr)) {
         throw new Error('Unexpected publication response')
       }
@@ -473,6 +527,9 @@ async function main() {
     throw new Error('Start in the primary repository root')
   }
   const home = await workerLockDirectory(root, command)
+  if (options.dedicatedCi) {
+    options.ciRepository = readChecksConfiguration(home)
+  }
   const release = acquireSessionLock(home)
   let stopping = false
   let wake = () => {}
