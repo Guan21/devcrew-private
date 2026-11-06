@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { randomUUID } from 'node:crypto'
 import { requireExternalOmxState } from './devcrew-local-codex-execution.mjs'
-import { readChecksConfiguration } from './devcrew-local-codex-ci-config.mjs'
+import { readChecksConfiguration, readExecutionPolicy } from './devcrew-local-codex-ci-config.mjs'
 import {
   createCommandRunner,
   loadProcessTransport,
@@ -42,6 +42,12 @@ const CHECK_FILES = [
   'devcrew-local-codex-test-diagnostics.test.mjs',
   'devcrew-local-codex-status.test.mjs',
   'devcrew-local-codex-worker.mjs',
+  'devcrew-local-codex-task.mjs',
+  'devcrew-local-codex-outcome.mjs',
+  'devcrew-local-codex-outcome.test.mjs',
+  'devcrew-local-codex-local-artifact.mjs',
+  'devcrew-local-codex-local-artifact.test.mjs',
+  'devcrew-local-codex-local-mode.test.mjs',
   'devcrew-local-codex-runtime.mjs',
   'devcrew-local-codex-publication.mjs',
   'devcrew-local-codex-execution.mjs',
@@ -95,6 +101,9 @@ export async function verifyBootstrap(root, command) {
       'config/scripts/devcrew-local-codex-test-diagnostics.test.mjs',
       'config/scripts/devcrew-local-codex-status.test.mjs',
       'config/scripts/devcrew-local-codex-worker.test.mjs',
+      'config/scripts/devcrew-local-codex-outcome.test.mjs',
+      'config/scripts/devcrew-local-codex-local-artifact.test.mjs',
+      'config/scripts/devcrew-local-codex-local-mode.test.mjs',
       'config/scripts/devcrew-local-codex-worker-automation.test.mjs',
       'config/scripts/devcrew-local-codex-publication.test.mjs',
       'config/scripts/devcrew-local-codex-autonomy.test.mjs',
@@ -192,7 +201,8 @@ async function main() {
   }
   await verifyBootstrap(root, command)
   const sharedHome = await workerLockDirectory(root, command)
-  const dedicatedCi = existsSync(join(sharedHome, 'ci-repository.json'))
+  const localOnly = readExecutionPolicy(sharedHome) === 'local-only'
+  const dedicatedCi = !localOnly && existsSync(join(sharedHome, 'ci-repository.json'))
   if (dedicatedCi) {
     readChecksConfiguration(sharedHome)
   }
@@ -210,7 +220,8 @@ async function main() {
           join(root, 'config/scripts/devcrew-local-codex-worker.mjs'),
           '--watch',
           '--publish-status',
-          '--publish-drafts',
+          ...(localOnly ? [] : ['--publish-drafts']),
+          ...(localOnly ? ['--local-only'] : []),
           ...(dedicatedCi ? ['--dedicated-ci'] : [])
         ],
         cwd: root,

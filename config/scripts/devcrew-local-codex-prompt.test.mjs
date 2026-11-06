@@ -16,4 +16,8 @@ it('assigns full types to parent CI and gives the child a focused direct test co
   expect(prompt).toContain(task.files[0])
   expect(prompt).toContain(task.sha)
   expect(workerPrompt({ ...task, typecheck: undefined })).not.toContain('Full Node/Web')
+  expect(workerPrompt({ ...task, typecheck: 'deferred' })).toContain(
+    'full Node/Web typechecks and builds are deferred'
+  )
+  expect(workerPrompt({ ...task, typecheck: 'deferred' })).toContain('full validation pending')
 })

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { readCompletedTask } from './devcrew-local-codex-journal.mjs'
+import { reportOutcome } from './devcrew-local-codex-outcome.mjs'
 
 const ID = /^[a-z0-9][a-z0-9-]{2,63}$/
 
@@ -14,7 +15,8 @@ export function validContinuation(task) {
       typeof after.taskId !== 'string' ||
       !ID.test(after.taskId) ||
       after.taskId === task.id ||
-      !['PASS', 'FAIL'].includes(after.result)
+      !['PASS', 'FAIL', 'LOCAL_READY'].includes(after.result) ||
+      (after.result === 'LOCAL_READY' && task.typecheck !== 'deferred')
     ) {
       return false
     }
@@ -54,6 +56,7 @@ export function selectContinuation(
     }
     if (!reports.has(task.id)) {
       const report = readCompletedTask(home, task.id)
+      reportOutcome(report)
       if (
         report.task !== JSON.stringify(task) ||
         report.workerSha !== workerSha ||
@@ -84,7 +87,7 @@ export function selectContinuation(
       continue
     }
     const report = reportFor(task)
-    if (!report || report.passed) {
+    if (!report || reportOutcome(report) !== 'FAIL') {
       continue
     }
     const diagnosis = automaticDiagnosis(task)
@@ -102,17 +105,30 @@ export function selectContinuation(
       return followsFailure ? { reason: 'waiting-dependency' } : { task: diagnosis }
     }
     const diagnostic = reportFor(diagnosis)
-    if (!diagnostic?.passed) {
+    if (!diagnostic || reportOutcome(diagnostic) !== 'PASS') {
       return { reason: 'continuation-diagnosis-failed' }
     }
-    const resolved = tasks.some(
-      (followup) =>
-        followup.workerSha === workerSha &&
-        followup.after?.taskId === task.id &&
-        followup.after.result === 'FAIL' &&
-        followup.mode !== 'diagnose' &&
-        reportFor(followup)?.passed
-    )
+    const resolved = tasks.some((followup) => {
+      if (
+        followup.workerSha !== workerSha ||
+        followup.after?.taskId !== task.id ||
+        followup.after.result !== 'FAIL' ||
+        followup.mode === 'diagnose'
+      ) {
+        return false
+      }
+      const terminal = reportFor(followup)
+      if (!terminal) {
+        return false
+      }
+      const outcome = reportOutcome(terminal)
+      return (
+        outcome === 'PASS' ||
+        (task.typecheck === 'deferred' &&
+          followup.typecheck === 'deferred' &&
+          outcome === 'LOCAL_READY')
+      )
+    })
     needsDecision ||= !resolved
   }
   let waiting = false
@@ -137,7 +153,7 @@ export function selectContinuation(
       waiting = true
       continue
     }
-    if ((report.passed ? 'PASS' : 'FAIL') === task.after.result) {
+    if (reportOutcome(report) === task.after.result) {
       return { task }
     }
   }

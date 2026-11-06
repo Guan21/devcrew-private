@@ -14,6 +14,8 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { readReport, writeReport } from './devcrew-local-codex-runtime.mjs'
+import { reportOutcome } from './devcrew-local-codex-outcome.mjs'
+import { verifyLocalArtifact } from './devcrew-local-codex-local-artifact.mjs'
 
 function directory(path) {
   if (!existsSync(path)) {
@@ -103,6 +105,9 @@ export function readCompletedTask(home, id) {
   ) {
     throw new Error('Completed task identity unavailable')
   }
+  if (reportOutcome(report) === 'LOCAL_READY' && report.localArtifact) {
+    verifyLocalArtifact(report.localValidation.root, report.localArtifact, report.sha)
+  }
   return report
 }
 
@@ -118,7 +123,7 @@ export async function executeJournaledTask(home, task, workerSha, execute) {
     if (!claim || previous.task !== identity || previous.id !== task.id) {
       throw new Error('Journal identity mismatch')
     }
-    return { report: previous, path: paths.report }
+    return { report: readCompletedTask(home, task.id), path: paths.report }
   }
   if (claim) {
     throw new Error('Interrupted task requires reconciliation; never replayed')
@@ -136,6 +141,7 @@ export async function executeJournaledTask(home, task, workerSha, execute) {
   if (report?.version !== 2 || report.task !== identity || report.id !== task.id) {
     throw new Error('Execution returned an invalid report')
   }
+  reportOutcome(report)
   writeReport(paths.report, report)
   return { report, path: paths.report }
 }

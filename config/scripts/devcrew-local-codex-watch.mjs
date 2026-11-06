@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import { readReport, writeReport, publishReport } from './devcrew-local-codex-runtime.mjs'
 import { requireExternalOmxState } from './devcrew-local-codex-execution.mjs'
 import { selectContinuation } from './devcrew-local-codex-continuation.mjs'
+import { reportOutcome } from './devcrew-local-codex-outcome.mjs'
 import {
   completedTaskIds,
   executeJournaledTask,
@@ -30,13 +31,16 @@ const REASONS = new Set([
   'task-completed',
   'task-failed',
   'result-delivery-failed',
-  'requested-task-unavailable'
+  'requested-task-unavailable',
+  'local-validation-ready',
+  'local-only-policy',
+  'local-mode-required'
 ])
 
 function lastTaskSummary(task) {
   if (
     !/^[a-z0-9][a-z0-9-]{2,63}$/.test(task?.id ?? '') ||
-    !['PASS', 'FAIL'].includes(task?.result)
+    !['PASS', 'FAIL', 'LOCAL_READY'].includes(task?.result)
   ) {
     return null
   }
@@ -213,7 +217,7 @@ export async function pollWorker({
       if (terminal.workerSha === options.workerSha && typeof terminal.passed === 'boolean') {
         lastTask = lastTaskSummary({
           id: terminal.id,
-          result: terminal.passed ? 'PASS' : 'FAIL'
+          result: reportOutcome(terminal)
         })
       }
     }
@@ -319,6 +323,17 @@ export async function pollWorker({
     return { blocked: true }
   }
   if (
+    (options.localOnly && task.typecheck !== 'deferred' && task.mode !== 'diagnose') ||
+    (task.typecheck === 'deferred' && !options.localOnly)
+  ) {
+    await health(
+      'blocked',
+      undefined,
+      options.localOnly ? 'local-only-policy' : 'local-mode-required'
+    )
+    return { blocked: true }
+  }
+  if (
     task.typecheck === 'isolated-ci' &&
     options.allowIsolatedCi !== true &&
     !options.ciRepository
@@ -347,7 +362,8 @@ export async function pollWorker({
     clearInterval(heartbeat)
     await healthWrites.catch(() => {})
   }
-  lastTask = lastTaskSummary({ id: task.id, result: item.report.passed ? 'PASS' : 'FAIL' })
+  const outcome = reportOutcome(item.report)
+  lastTask = lastTaskSummary({ id: task.id, result: outcome })
   if (options.publish) {
     try {
       await publishReport(item.report, item.path, command)
@@ -357,9 +373,13 @@ export async function pollWorker({
     }
   }
   await health(
-    item.report.passed ? 'idle' : 'task-failed',
+    outcome === 'FAIL' ? 'task-failed' : 'idle',
     undefined,
-    item.report.passed ? 'task-completed' : 'task-failed'
+    outcome === 'LOCAL_READY'
+      ? 'local-validation-ready'
+      : outcome === 'PASS'
+        ? 'task-completed'
+        : 'task-failed'
   )
   return { report: item.report }
 }

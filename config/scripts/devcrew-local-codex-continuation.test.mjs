@@ -46,6 +46,96 @@ const complete = (home, task, passed = true) =>
   executeJournaledTask(home, task, workerSha, async () => report(task, passed))
 
 describe('bounded Owner-authorized continuation', () => {
+  it.each(['deferred', 'full'])(
+    'resolves a local recovery only for an originally %s failure',
+    async (kind) => {
+      const home = temporary()
+      const failed = {
+        ...base,
+        id: 'failed-local-source',
+        onFailure: 'diagnose',
+        ...(kind === 'deferred'
+          ? { typecheck: 'deferred', publish: false, files: ['src/shared/example.ts'] }
+          : {})
+      }
+      const recovery = {
+        ...base,
+        id: 'local-authorized-recovery',
+        typecheck: 'deferred',
+        publish: false,
+        files: ['src/shared/example.ts'],
+        after: { taskId: failed.id, result: 'FAIL' }
+      }
+      const diagnostic = automaticDiagnosis(failed)
+      await complete(home, failed, false)
+      await complete(home, diagnostic)
+      const recovered = {
+        ...report(recovery, false),
+        outcome: 'LOCAL_READY',
+        validation: 'pending',
+        localChecksPassed: true,
+        steps: [{ name: 'lint-0', passed: true }],
+        codex: { headSha: recovery.sha, successfulCommands: 1 },
+        localValidation: {
+          root: home,
+          tree: 'c'.repeat(40),
+          fingerprint: 'd'.repeat(64),
+          paths: recovery.files
+        }
+      }
+      await executeJournaledTask(home, recovery, workerSha, async () => recovered)
+      expect(
+        selectContinuation(
+          home,
+          [failed, recovery],
+          new Set([failed.id, diagnostic.id, recovery.id]),
+          workerSha
+        )
+      ).toEqual({
+        reason: kind === 'deferred' ? null : 'failure-needs-decision'
+      })
+      expect(readReport(join(home, 'reports', `${failed.id}.json`)).passed).toBe(false)
+    }
+  )
+  it('releases only explicitly local continuations from LOCAL_READY and never diagnoses it as failure', async () => {
+    const home = temporary()
+    const task = {
+      ...base,
+      typecheck: 'deferred',
+      publish: false,
+      files: ['src/shared/example.ts'],
+      onFailure: 'diagnose'
+    }
+    const terminal = {
+      ...report(task, false),
+      steps: [{ name: 'lint-0', passed: true }],
+      outcome: 'LOCAL_READY',
+      validation: 'pending',
+      localChecksPassed: true,
+      codex: { headSha: task.sha, successfulCommands: 1 },
+      localValidation: {
+        root: home,
+        tree: 'c'.repeat(40),
+        fingerprint: 'd'.repeat(64),
+        paths: task.files
+      }
+    }
+    await executeJournaledTask(home, task, workerSha, async () => terminal)
+    const fullPass = { ...base, id: 'full-pass-child', after: { taskId: task.id, result: 'PASS' } }
+    const fullFail = { ...base, id: 'full-fail-child', after: { taskId: task.id, result: 'FAIL' } }
+    const local = { ...task, id: 'local-child', after: { taskId: task.id, result: 'LOCAL_READY' } }
+    expect(
+      selectContinuation(home, [task, fullPass, fullFail], new Set([task.id]), workerSha)
+    ).toEqual({ reason: null })
+    expect(
+      selectContinuation(home, [task, fullPass, fullFail, local], new Set([task.id]), workerSha)
+        .task
+    ).toEqual(local)
+    expect(() => diagnoseCompletedTask(home, task.id, task.sha)).toThrow(/failed source/)
+    expect(() =>
+      parseTrustedTask(queued({ ...fullPass, after: { taskId: task.id, result: 'LOCAL_READY' } }))
+    ).toThrow()
+  })
   it.each([
     { after: null },
     { after: [] },
