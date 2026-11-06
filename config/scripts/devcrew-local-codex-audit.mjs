@@ -1,3 +1,4 @@
+import { reportOutcome } from './devcrew-local-codex-outcome.mjs'
 const severities = ['critical', 'high', 'medium', 'low', 'info']
 export const auditProperties = {
   findings: {
@@ -64,7 +65,7 @@ export function validateAudit(value, scope = 'product') {
   return value
 }
 export function auditReceiptLines(report) {
-  if (!report.passed || !report.codex?.audit) {
+  if (reportOutcome(report) === 'FAIL' || !report.codex?.audit) {
     return []
   }
   const scope = report.codex.auditScope ?? 'product'

@@ -15,6 +15,8 @@ import {
 import { randomUUID } from 'node:crypto'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import process from 'node:process'
+import { reportOutcome } from './devcrew-local-codex-outcome.mjs'
+import { verifyLocalArtifact } from './devcrew-local-codex-local-artifact.mjs'
 import {
   extractTestDiagnostics,
   testDiagnosticReceiptLines
@@ -181,12 +183,26 @@ export async function publishReport(report, path, command) {
   if (report.published) {
     return
   }
+  const outcome = reportOutcome(report)
+  if (outcome === 'LOCAL_READY' && report.localArtifact) {
+    verifyLocalArtifact(report.localValidation.root, report.localArtifact, report.sha)
+  }
   const body = [
     'DEVCREW_LOCAL_CODEX_RESULT_V1',
     `Task: ${report.id}`,
     `SHA: ${report.sha}`,
     ...(report.workerSha ? [`Worker SHA: ${report.workerSha}`] : []),
-    `Result: ${report.passed ? 'PASS' : 'FAIL'}`,
+    `Result: ${outcome}`,
+    ...(report.outcome === 'LOCAL_READY'
+      ? [
+          'Validation: local checks only; full typechecks pending',
+          `Local source tree: ${report.localValidation.tree}`,
+          `Local scope paths: ${report.localValidation.paths.join(', ')}`,
+          ...(report.localArtifact
+            ? [`Local patch SHA256: ${report.localArtifact.patchSha256}`]
+            : [])
+        ]
+      : []),
     `Failed steps: ${
       report.steps
         .filter((step) => !step.passed)

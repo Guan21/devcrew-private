@@ -11,13 +11,15 @@ import {
 } from './devcrew-local-codex-runtime.mjs'
 import { acquireSessionLock } from './devcrew-local-codex-journal.mjs'
 import { pollWorker } from './devcrew-local-codex-watch.mjs'
-import { validContinuation } from './devcrew-local-codex-continuation.mjs'
+import { parseTrustedTask } from './devcrew-local-codex-task.mjs'
 import { prepareCiSource } from './devcrew-local-codex-ci-source.mjs'
 import { runIsolatedTypechecks } from './devcrew-local-codex-ci-runner.mjs'
 import { workerPrompt } from './devcrew-local-codex-prompt.mjs'
 import { requireChildTypecheckBoundary } from './devcrew-local-codex-child-types.mjs'
 import { runDedicatedTypechecks } from './devcrew-local-codex-ci-repository.mjs'
-import { readChecksConfiguration } from './devcrew-local-codex-ci-config.mjs'
+import { readChecksConfiguration, readExecutionPolicy } from './devcrew-local-codex-ci-config.mjs'
+import { reportOutcome } from './devcrew-local-codex-outcome.mjs'
+import { saveLocalArtifact, verifyLocalArtifact } from './devcrew-local-codex-local-artifact.mjs'
 import {
   changedPaths,
   parsePaths,
@@ -30,102 +32,9 @@ import {
   requireExternalOmxState
 } from './devcrew-local-codex-execution.mjs'
 
-const PREFIX = 'DEVCREW_LOCAL_CODEX_TASK_V1\n'
 const BASE = '01ee74928a24a14d787ed65ed191134bddc7f368'
-const SHA = /^[0-9a-f]{40}$/
-const BRANCH = /^(?:fix|feature|review|chore)\/[a-z0-9][a-z0-9/_-]{3,140}$/
 const ID = /^[a-z0-9][a-z0-9-]{2,63}$/
-
-export function parseTrustedTask(comment) {
-  if (comment?.user?.login !== 'Guan21' || comment.author_association !== 'OWNER') {
-    return null
-  }
-  if (typeof comment.body !== 'string' || !comment.body.startsWith(PREFIX)) {
-    return null
-  }
-  if (comment.body.length > 7000) {
-    throw new Error('Task comment too large')
-  }
-  const task = JSON.parse(comment.body.slice(PREFIX.length))
-  if (!task || Array.isArray(task) || typeof task !== 'object') {
-    throw new Error('Invalid task')
-  }
-  const keys = Object.keys(task)
-    .filter(
-      (key) =>
-        ![
-          'workerSha',
-          'targetTaskId',
-          'resultFormat',
-          'auditScope',
-          'after',
-          'onFailure',
-          'typecheck'
-        ].includes(key)
-    )
-    .sort()
-    .join(',')
-  const publishing = keys === 'branch,files,goal,id,mode,publish,sha'
-  if (
-    !validContinuation(task) ||
-    (!publishing && keys !== 'branch,goal,id,mode,sha') ||
-    typeof task.branch !== 'string' ||
-    !BRANCH.test(task.branch) ||
-    task.branch.includes('..') ||
-    task.branch.includes('//') ||
-    /[/.]$/.test(task.branch) ||
-    task.branch.split('/').some((part) => part.endsWith('.lock')) ||
-    typeof task.sha !== 'string' ||
-    !SHA.test(task.sha) ||
-    (Object.hasOwn(task, 'workerSha') &&
-      (typeof task.workerSha !== 'string' || !SHA.test(task.workerSha))) ||
-    typeof task.id !== 'string' ||
-    !ID.test(task.id) ||
-    !['qa', 'repair', 'diagnose'].includes(task.mode) ||
-    (Object.hasOwn(task, 'typecheck') &&
-      (task.typecheck !== 'isolated-ci' ||
-        !task.workerSha ||
-        (task.mode !== 'qa' && !publishing))) ||
-    (task.mode === 'diagnose'
-      ? typeof task.targetTaskId !== 'string' ||
-        !ID.test(task.targetTaskId) ||
-        task.targetTaskId === task.id ||
-        !task.workerSha ||
-        publishing ||
-        task.resultFormat !== undefined
-      : Object.hasOwn(task, 'targetTaskId')) ||
-    (Object.hasOwn(task, 'resultFormat') &&
-      (!task.workerSha || task.resultFormat !== 'audit' || task.mode !== 'qa')) ||
-    (Object.hasOwn(task, 'auditScope') &&
-      (task.auditScope !== 'worker' ||
-        !task.workerSha ||
-        task.resultFormat !== 'audit' ||
-        task.mode !== 'qa')) ||
-    typeof task.goal !== 'string' ||
-    task.goal.length < 12 ||
-    task.goal.length > 1400
-  ) {
-    throw new Error('Task schema invalid')
-  }
-  if (
-    publishing &&
-    (task.mode !== 'repair' ||
-      task.publish !== true ||
-      !Array.isArray(task.files) ||
-      task.files.length < 1 ||
-      task.files.length > 20 ||
-      new Set(task.files).size !== task.files.length ||
-      task.files.some(
-        (path) =>
-          typeof path !== 'string' ||
-          !/^src\/(?:main|preload|renderer|shared)\/[a-zA-Z0-9_./-]+\.tsx?$/.test(path) ||
-          path.split('/').some((part) => !part || part === '.' || part === '..')
-      ))
-  ) {
-    throw new Error('Publication requires an explicit source-file allowlist')
-  }
-  return task
-}
+export { parseTrustedTask }
 
 export function selectPendingTasks(comments, completed) {
   const seen = new Set(completed)
@@ -159,6 +68,8 @@ export function parseOptions(args) {
       result.allowIsolatedCi = true
     } else if (options[i] === '--dedicated-ci') {
       result.dedicatedCi = true
+    } else if (options[i] === '--local-only') {
+      result.localOnly = true
     } else if (options[i] === '--task-id' && ID.test(options[i + 1] ?? '')) {
       result.taskId = options[++i]
     } else {
@@ -168,10 +79,20 @@ export function parseOptions(args) {
   if (result.allowIsolatedCi && (mode !== '--once' || !result.taskId)) {
     throw new Error('Isolated CI requires one supervised --once --task-id invocation')
   }
+  if (result.localOnly && (result.dedicatedCi || result.allowIsolatedCi || result.drafts)) {
+    throw new Error('Local-only mode cannot enable CI or Draft publication')
+  }
   return result
 }
 
 export async function runTask(root, task, options, command) {
+  const deferred = task.typecheck === 'deferred'
+  if (
+    (options.localOnly && !deferred && task.mode !== 'diagnose') ||
+    (deferred && (!options.localOnly || task.publish !== false || !task.workerSha))
+  ) {
+    throw new Error('Task does not match the explicit local-only execution policy')
+  }
   if (
     task.typecheck === 'isolated-ci' &&
     options.allowIsolatedCi !== true &&
@@ -189,6 +110,9 @@ export async function runTask(root, task, options, command) {
     }
     if (previous.passed && !previous.codex && task.mode !== 'diagnose') {
       throw new Error('Recorded PASS lacks command evidence; use a fresh task ID')
+    }
+    if (reportOutcome(previous) === 'LOCAL_READY' && previous.localArtifact) {
+      verifyLocalArtifact(previous.localValidation.root, previous.localArtifact, previous.sha)
     }
     if (options.publish) {
       await publishReport(previous, reportFile, command)
@@ -360,7 +284,7 @@ export async function runTask(root, task, options, command) {
         })
     )
     active = 'codex-evidence'
-    if (task.typecheck === 'isolated-ci') {
+    if (task.typecheck === 'isolated-ci' || deferred) {
       requireChildTypecheckBoundary(output)
     }
     report.codex = requireCodexEvidence(
@@ -381,13 +305,15 @@ export async function runTask(root, task, options, command) {
     const status = (await git('status', '--porcelain')).trim()
     if (
       (task.mode === 'qa' && status) ||
-      (task.publish && changed.some((path) => !task.files.includes(path)))
+      ((task.publish || deferred) && changed.some((path) => !task.files.includes(path)))
     ) {
       throw new Error('Unauthorized edits')
     }
-    const pinned = parsePaths(
-      await git('diff', '--name-only', '--diff-filter=ACMR', '-z', BASE, task.sha, '--')
-    )
+    const pinned = deferred
+      ? task.files
+      : parsePaths(
+          await git('diff', '--name-only', '--diff-filter=ACMR', '-z', BASE, task.sha, '--')
+        )
     const paths = [...new Set([...pinned, ...changed])].sort()
     if (
       paths.some((path) => !/^[a-zA-Z0-9_./-]+$/.test(path) || !existsSync(join(worktree, path)))
@@ -407,13 +333,13 @@ export async function runTask(root, task, options, command) {
           'run',
           '--config',
           'config/vitest.config.ts',
-          '--maxWorkers=2',
+          deferred ? '--maxWorkers=1' : '--maxWorkers=2',
           '--reporter=json',
           ...tests
         ]
       ])
     }
-    if (task.typecheck !== 'isolated-ci') {
+    if (task.typecheck !== 'isolated-ci' && !deferred) {
       checks.push(
         [
           'typecheck-node',
@@ -500,7 +426,32 @@ export async function runTask(root, task, options, command) {
       }
       report.pr = pr
     }
-    report.passed = passed
+    if (passed && deferred) {
+      active = 'local-artifact'
+      const localArtifact =
+        task.mode === 'repair'
+          ? await saveLocalArtifact(task, root, worktree, command, fingerprint, paths)
+          : null
+      if (task.mode === 'repair' && !localArtifact) {
+        throw new Error('Local repair produced no reviewable changes')
+      }
+      const localFields = {
+        localArtifact,
+        localValidation: {
+          root,
+          tree: localArtifact?.tree ?? (await git('rev-parse', 'HEAD^{tree}')).trim(),
+          fingerprint,
+          paths
+        },
+        localChecksPassed: true,
+        validation: 'pending',
+        outcome: 'LOCAL_READY'
+      }
+      reportOutcome({ ...report, ...localFields })
+      Object.assign(report, localFields)
+    } else {
+      report.passed = passed
+    }
   } catch (error) {
     if (!report.steps.some((item) => item.name === active && !item.passed)) {
       report.steps.push({
@@ -527,6 +478,12 @@ async function main() {
     throw new Error('Start in the primary repository root')
   }
   const home = await workerLockDirectory(root, command)
+  if (readExecutionPolicy(home) === 'local-only') {
+    if (options.dedicatedCi || options.allowIsolatedCi || options.drafts) {
+      throw new Error('Installed local-only policy refuses a CI-enabled launch')
+    }
+    options.localOnly = true
+  }
   if (options.dedicatedCi) {
     options.ciRepository = readChecksConfiguration(home)
   }
@@ -563,7 +520,10 @@ async function main() {
         if (result.stop) {
           break
         }
-        if ((result.blocked || result.report?.passed === false) && options.mode === '--once') {
+        if (
+          (result.blocked || (result.report && reportOutcome(result.report) === 'FAIL')) &&
+          options.mode === '--once'
+        ) {
           process.exitCode = 1
         }
       } catch (error) {

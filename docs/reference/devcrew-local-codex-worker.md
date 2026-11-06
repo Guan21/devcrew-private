@@ -102,6 +102,18 @@ Dedicated CI is an opt-in alternative for watch mode. After the Owner authorizes
 
 The dedicated runner wraps the validated product tree in a parentless snapshot with a single `source/` directory. It pushes only that snapshot and dispatches the fixed workflow with a unique request ID. The workflow checks the snapshot tree, uses Node 24.22.2 with a 6 GiB heap, and runs the original typechecks under `source/`. The parent verifies repository/workflow identity and both successful check steps. The product repository's Actions switch stays outside this execution path. A host interruption can leave a bounded cloud job to complete, while the task claim remains available for reconciliation.
 
+## Local development with deferred full validation
+
+An Owner can install `{"mode":"local-only"}` in shared `execution-policy.json`. The bootstrap then selects `--local-only` and omits CI and Draft-publication flags. The existing CI configuration remains inactive under this policy. Queue/status delivery continues through the GitHub API.
+
+Each local task must use an exact Worker/source SHA, `"typecheck":"deferred"`, `"publish":false` and a bounded `files` allowlist. Repair scope must include a test file. The parent runs only the scoped tests (one worker), lint, format and the endpoint scanner. Full types and integration acceptance stay pending.
+
+Successful local work produces `Result: LOCAL_READY`, `passed:false` and `validation:"pending"`. Repairs save an exclusive local patch and manifest under the trusted Worker's `.context/devcrew-local-artifacts/<task-id>/`, including parent SHA, exact Git tree, scoped fingerprint and patch digest. QA records an immutable scoped tree/fingerprint. Receipts publish these identifiers without uploading patch contents or local paths.
+
+An explicit `after:{taskId:"...",result:"LOCAL_READY"}` releases only another deferred task after matching durable delivered evidence. Full `PASS` and `FAIL` dependencies do not match it. A modified or missing patch blocks a dependent task. This dependency controls task order; each task still checks out its declared base. Independent patches require later review/integration and full validation before publication.
+
+Local-only mode admits no CI/full-check tasks and produces no commits, pushes or Draft PRs. Original failed reports remain terminal and immutable. Full-validation tasks keep their existing gates when the Owner later returns to the standard policy.
+
 In CI tasks the child prompt assigns full compilation to parent CI and directs the child to focused tests. The parent also rejects execution evidence showing common full compilation commands. This evidence check detects a contract violation after the command and is not an operating-system process filter.
 
 After dependency installation, the parent first runs an immutable HEAD probe through the installed native Codex sandbox with the task's read-only/workspace profile and per-task environment. Explicit profiles include managed requirements. This bounded preflight absorbs cold native ACL preparation before the model turn and must return the exact task SHA; it cannot format, commit or publish. The model still needs its own successful command evidence and runs commands sequentially while awaiting pending results. The preflight does not certify the model's later work or permit replay of a failed task.

@@ -123,6 +123,39 @@ function fixture() {
 }
 
 describe('persistent at-most-once execution and outbox', () => {
+  it('keeps local readiness idle and delivered without turning it into a full validation pass', async () => {
+    const f = fixture()
+    const local = {
+      ...task,
+      workerSha,
+      typecheck: 'deferred',
+      publish: false,
+      files: ['src/shared/example.ts']
+    }
+    f.comments[0] = queued(local)
+    f.params.options = { ...f.params.options, localOnly: true, drafts: false }
+    f.params.runTask = async () => ({
+      ...report(local),
+      steps: [{ name: 'lint-0', passed: true }],
+      passed: false,
+      outcome: 'LOCAL_READY',
+      validation: 'pending',
+      localChecksPassed: true,
+      codex: { headSha: local.sha, successfulCommands: 1 },
+      localValidation: {
+        root: f.home,
+        tree: 'c'.repeat(40),
+        fingerprint: 'd'.repeat(64),
+        paths: local.files
+      }
+    })
+    const result = await pollWorker(f.params)
+    expect(result.report.outcome).toBe('LOCAL_READY')
+    const session = readReport(join(f.home, 'session.json'))
+    expect(session.state).toBe('idle')
+    expect(session.reason).toBe('local-validation-ready')
+    expect(session.lastTask.result).toBe('LOCAL_READY')
+  })
   it('accepts optional immutable Worker binding and refuses wrong-revision execution', async () => {
     const bound = { ...task, workerSha }
     expect(parseTrustedTask(queued(bound))).toEqual(bound)

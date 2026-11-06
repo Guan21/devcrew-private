@@ -1,5 +1,6 @@
 import { readCompletedTask } from './devcrew-local-codex-journal.mjs'
 import { classifyCodexFailure } from './devcrew-local-codex-failure.mjs'
+import { reportOutcome } from './devcrew-local-codex-outcome.mjs'
 import {
   extractTestDiagnostics,
   normalizeTestDiagnostics
@@ -46,7 +47,7 @@ export async function recoverModel(
 
 export function diagnoseCompletedTask(home, targetId, sha) {
   const report = readCompletedTask(home, targetId)
-  if (report.passed !== false || report.sha !== sha || !Array.isArray(report.steps)) {
+  if (reportOutcome(report) !== 'FAIL' || report.sha !== sha || !Array.isArray(report.steps)) {
     throw new Error('Diagnostic target is not the expected failed source task')
   }
   return {

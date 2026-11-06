@@ -30,6 +30,32 @@ describe('local Codex worker task boundaries', () => {
   it('accepts exact owner-authored immutable SHA task', () => {
     expect(parseTrustedTask(ownerComment())).toEqual(task)
   })
+  it('admits scoped deferred development only with explicit nonpublication and pinned worker', () => {
+    const local = {
+      ...task,
+      workerSha: 'b'.repeat(40),
+      typecheck: 'deferred',
+      publish: false,
+      files: ['src/shared/example.ts', 'src/shared/example.test.ts']
+    }
+    expect(parseTrustedTask(ownerComment(local))).toEqual(local)
+    expect(parseTrustedTask(ownerComment({ ...local, mode: 'repair' }))).toEqual({
+      ...local,
+      mode: 'repair'
+    })
+    for (const change of [
+      { publish: true },
+      { workerSha: undefined },
+      { files: [] },
+      { files: ['package.json'] },
+      { mode: 'diagnose' }
+    ]) {
+      expect(() => parseTrustedTask(ownerComment({ ...local, ...change }))).toThrow()
+    }
+    expect(() => parseOptions(['--watch', '--local-only', '--dedicated-ci'])).toThrow()
+    expect(() => parseOptions(['--watch', '--local-only', '--publish-drafts'])).toThrow()
+    expect(parseOptions(['--watch', '--local-only'])).toMatchObject({ localOnly: true })
+  })
 
   it('requires pinned Worker and explicit publication scope for isolated CI', () => {
     const remote = { ...task, workerSha: 'a'.repeat(40), typecheck: 'isolated-ci' }
