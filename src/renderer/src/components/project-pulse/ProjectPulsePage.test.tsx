@@ -136,7 +136,7 @@ describe('ProjectPulsePage', () => {
       fireEvent.change(select('Filter by category'), { target: { value: 'agent' } })
     })
 
-    expect(text()).toContain('Codex started')
+    expect(text()).toContain('codex-1 (Codex) started')
     expect(text()).not.toContain('src/auth.ts changed')
   })
 

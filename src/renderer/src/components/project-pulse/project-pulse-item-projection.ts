@@ -10,7 +10,6 @@ import {
   agentFailedTitle,
   agentStartedSummary,
   agentStartedTitle,
-  capitalize,
   commitCreatedSummary,
   commitCreatedTitle,
   fileChangedSummary,
@@ -48,7 +47,7 @@ function formatTimeLabel(occurredAt: string): { label: string; ms: number } {
 
 function actorViewModel(actor: DevelopmentEventActor): TimelineItemActorViewModel {
   const provider = providerLabel(actor.provider)
-  const label = provider ?? capitalize(actor.id.replace(/[-_]+/g, ' ')) ?? actor.id
+  const label = provider ? `${actor.id} (${provider})` : actor.id
   return { id: actor.id, label, type: actor.type, provider: actor.provider }
 }
 

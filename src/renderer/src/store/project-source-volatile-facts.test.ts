@@ -126,6 +126,79 @@ describe('G2-C3 volatile Renderer view — no persisted protected facts', () => 
     }
   )
 
+  it.each([null, { ...scope, projectId: 'q' }])(
+    'rejects a higher old-scope revision during selection change to %s',
+    (next) => {
+      const model = createVolatileSelectedPrView(() => NOW)
+      model.select(scope)
+      expect(model.receive(packet(1))).toBe(true)
+      const results: boolean[] = []
+      const unsubscribe = model.subscribe(() => {
+        if (results.length === 0) {
+          results.push(false)
+          results[0] = model.receive(packet(2))
+        }
+      })
+
+      model.select(next)
+
+      expect(results).toEqual([false])
+      expect(model.snapshot()).toBeNull()
+      unsubscribe()
+      model.select(scope)
+      expect(model.receive(packet(1))).toBe(false)
+      expect(model.receive(packet(2))).toBe(true)
+      model.dispose()
+    }
+  )
+
+  it.each(['retire', 'dispose'] as const)(
+    'preserves reentrant %s during selection notification',
+    (action) => {
+      const model = createVolatileSelectedPrView(() => NOW)
+      model.select(scope)
+      expect(model.receive(packet(1))).toBe(true)
+      const observe = vi.fn(() => model[action]())
+      const unsubscribe = model.subscribe(observe)
+
+      model.select(scope)
+
+      expect(observe).toHaveBeenCalledTimes(1)
+      expect(model.snapshot()).toBeNull()
+      expect(model.receive(packet(2))).toBe(false)
+      unsubscribe()
+      model.select(scope)
+      expect(model.receive(packet(1))).toBe(false)
+      expect(model.receive(packet(2))).toBe(action === 'retire')
+      expect(model.snapshot()?.projectId ?? null).toBe(action === 'retire' ? 'p' : null)
+      model.dispose()
+    }
+  )
+
+  it('preserves reentrant selection and its fresh facts after selection notification', () => {
+    const model = createVolatileSelectedPrView(() => NOW)
+    model.select(scope)
+    expect(model.receive(packet(1))).toBe(true)
+    const results: boolean[] = []
+    const unsubscribe = model.subscribe(() => {
+      if (results.length === 0) {
+        results.push(false)
+        model.select(scope)
+        results[0] = model.receive(packet(2))
+      }
+    })
+
+    model.select({ ...scope, projectId: 'q' })
+
+    expect(results).toEqual([true])
+    expect(model.snapshot()?.projectId).toBe('p')
+    unsubscribe()
+    expect(model.receive(packet(3))).toBe(true)
+    expect(model.receive(packet(2))).toBe(false)
+    expect(model.snapshot()).toBeNull()
+    model.dispose()
+  })
+
   it('copies snapshots and forgets facts on clear, dispose and failed replays', () => {
     const model = createVolatileSelectedPrView(() => NOW)
     model.select(scope)

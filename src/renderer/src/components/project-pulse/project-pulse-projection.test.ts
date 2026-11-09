@@ -40,6 +40,102 @@ function agentDevelopmentEventFixture(
 }
 
 describe('projectDevelopmentEventsToTimeline', () => {
+  it('deduplicates replays while preserving time order, equal-time input order, and inputs', () => {
+    const events = [
+      commitDevelopmentEventFixture({ eventId: 'older', occurredAt: '2026-09-30T00:00:00Z' }),
+      commitDevelopmentEventFixture({ eventId: 'z-first', occurredAt: '2026-09-30T00:01:00Z' }),
+      commitDevelopmentEventFixture({ eventId: 'a-second', occurredAt: '2026-09-30T00:01:00Z' })
+    ]
+    const replayed = Object.freeze([...events, ...structuredClone(events)])
+    const original = structuredClone(replayed)
+
+    expect(projectDevelopmentEventsToTimeline(replayed).map((item) => item.eventId)).toEqual([
+      'z-first',
+      'a-second',
+      'older'
+    ])
+    expect(
+      projectDevelopmentEventsToTimeline(replayed.toReversed()).map((item) => item.eventId)
+    ).toEqual(['a-second', 'z-first', 'older'])
+    expect(replayed).toEqual(original)
+  })
+
+  it('retains the first observation before sorting duplicate identities', () => {
+    const first = commitDevelopmentEventFixture({
+      eventId: 'replayed',
+      occurredAt: '2026-09-30T00:00:00Z',
+      payload: { sha: '1234567', message: 'First observation' }
+    })
+    const later = {
+      ...first,
+      occurredAt: '2026-09-30T00:02:00Z',
+      payload: { sha: 'abcdef0', message: 'Later observation' }
+    }
+    const middle = commitDevelopmentEventFixture({
+      eventId: 'middle',
+      occurredAt: '2026-09-30T00:01:00Z'
+    })
+
+    expect(projectDevelopmentEventsToTimeline([first, middle, later])).toEqual(
+      projectDevelopmentEventsToTimeline([middle, first])
+    )
+    expect(projectDevelopmentEventsToTimeline([later, middle, first])).toEqual(
+      projectDevelopmentEventsToTimeline([later, middle])
+    )
+  })
+
+  it('keeps distinct project/event tuples even when IDs or delimiter-joined keys match', () => {
+    const identities = [
+      ['project-1', 'event-1'],
+      ['project-1', 'event-2'],
+      ['project-2', 'event-1'],
+      ['project:1', 'event'],
+      ['project', '1:event']
+    ] as const
+    const events = identities.map(([projectId, eventId]) =>
+      commitDevelopmentEventFixture({ projectId, eventId })
+    )
+
+    expect(
+      projectDevelopmentEventsToTimeline([...events, ...structuredClone(events)]).map(
+        (item) => item.eventId
+      )
+    ).toEqual(identities.map(([, eventId]) => eventId))
+  })
+
+  it.each([
+    { provider: 'github', context: ' (GitHub)', ids: ['actor-1', 'actor-2'] },
+    { provider: 'codex', context: ' (Codex)', ids: ['actor-1', 'actor-2'] },
+    { provider: 'codex', context: ' (Codex)', ids: ['task-actor', 'task_actor'] },
+    { provider: undefined, context: '', ids: ['task-actor', 'task_actor'] },
+    { provider: undefined, context: '', ids: ['Actor-1', 'actor-1'] }
+  ])('preserves exact actor IDs for $ids with provider $provider', ({ provider, context, ids }) => {
+    const events = ids.map((id, index) =>
+      taskLifecycleDevelopmentEventFixture({
+        eventId: `actor-event-${index}`,
+        actor: { type: 'human', id, provider }
+      })
+    )
+    const originalEvents = structuredClone(events)
+    for (const event of events) {
+      Object.freeze(event.actor)
+      Object.freeze(event)
+    }
+    const items = projectDevelopmentEventsToTimeline(Object.freeze(events))
+
+    expect(items.map((item) => item.actor)).toEqual(
+      ids.map((id) => ({ id, label: `${id}${context}`, type: 'human', provider }))
+    )
+    expect(new Set(items.map((item) => item.actor.label)).size).toBe(ids.length)
+    for (const [index, id] of ids.entries()) {
+      expect(filterTimelineItems(items, { actorId: id }).map((item) => item.eventId)).toEqual([
+        `actor-event-${index}`
+      ])
+    }
+    expect(projectDevelopmentEventsToTimeline(events)).toEqual(items)
+    expect(events).toEqual(originalEvents)
+  })
+
   it('sorts by occurredAt with the most recent event first', () => {
     const items = projectDevelopmentEventsToTimeline([
       eventAt(taskLifecycleDevelopmentEventFixture({ eventId: 'older' }), '2026-09-30T14:22:00Z'),
@@ -130,9 +226,9 @@ describe('projectDevelopmentEventsToTimeline', () => {
     expect(items.map((item) => [item.eventId, item.title, item.status])).toEqual([
       ['task-started', 'Started task #42', 'active'],
       ['task-completed', 'Completed task #42', 'success'],
-      ['agent-started', 'Claude started', 'active'],
-      ['agent-completed', 'Codex completed', 'success'],
-      ['agent-failed', 'Codex failed', 'danger'],
+      ['agent-started', 'claude-1 (Claude) started', 'active'],
+      ['agent-completed', 'codex-2 (Codex) completed', 'success'],
+      ['agent-failed', 'codex-1 (Codex) failed', 'danger'],
       ['file-changed', 'src/auth.ts changed', 'neutral'],
       ['commit-created', 'Commit abcdef1 created', 'success'],
       ['pr-created', 'PR #105 created', 'success'],

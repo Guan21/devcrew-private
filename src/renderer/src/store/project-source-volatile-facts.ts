@@ -56,8 +56,9 @@ export function createVolatileSelectedPrView(nowMs: () => number = Date.now) {
       if (disposed) {
         return
       }
-      clear()
+      // Publish the selection before observers can reenter with a newer decision.
       scope = validScope(next) ? { ...next } : null
+      clear()
     },
     /** A safe packet is never a replacement for Main consent or a credential attestation. */
     receive(message: SelectedPrViewFacts): boolean {

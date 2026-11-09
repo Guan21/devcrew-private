@@ -20,7 +20,16 @@ export type {
 export function projectDevelopmentEventsToTimeline(
   events: readonly DevelopmentEvent[]
 ): TimelineItemViewModel[] {
+  const seen = new Set<string>()
   return events
+    .filter((event) => {
+      const key = JSON.stringify([event.projectId, event.eventId])
+      if (seen.has(key)) {
+        return false
+      }
+      seen.add(key)
+      return true
+    })
     .map((event, index) => ({ item: projectEventToTimelineItem(event), index }))
     .sort((a, b) => b.item.occurredAtMs - a.item.occurredAtMs || a.index - b.index)
     .map(({ item }) => item)
