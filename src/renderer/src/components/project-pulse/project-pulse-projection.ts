@@ -17,19 +17,22 @@ export type {
   TimelineTimeWindow
 } from './project-pulse-types'
 
+function firstEventsByIdentity(events: readonly DevelopmentEvent[]): DevelopmentEvent[] {
+  const seen = new Set<string>()
+  return events.filter((event) => {
+    const key = JSON.stringify([event.projectId, event.eventId])
+    if (seen.has(key)) {
+      return false
+    }
+    seen.add(key)
+    return true
+  })
+}
+
 export function projectDevelopmentEventsToTimeline(
   events: readonly DevelopmentEvent[]
 ): TimelineItemViewModel[] {
-  const seen = new Set<string>()
-  return events
-    .filter((event) => {
-      const key = JSON.stringify([event.projectId, event.eventId])
-      if (seen.has(key)) {
-        return false
-      }
-      seen.add(key)
-      return true
-    })
+  return firstEventsByIdentity(events)
     .map((event, index) => ({ item: projectEventToTimelineItem(event), index }))
     .sort((a, b) => b.item.occurredAtMs - a.item.occurredAtMs || a.index - b.index)
     .map(({ item }) => item)
@@ -109,7 +112,7 @@ export function projectPulseSummary(events: readonly DevelopmentEvent[]): Projec
   const reviews = new Map<string, LifecycleObservation>()
   const failures = new Set<string>()
 
-  for (const event of events) {
+  for (const event of firstEventsByIdentity(events)) {
     switch (event.eventType) {
       case 'task.started':
       case 'task.completed':
