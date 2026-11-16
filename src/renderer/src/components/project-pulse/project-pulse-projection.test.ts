@@ -343,6 +343,53 @@ describe('filterTimelineItems', () => {
 })
 
 describe('projectPulseSummary', () => {
+  it('uses the first event per project and event identity for timeline and summary', () => {
+    const started = taskLifecycleDevelopmentEventFixture({
+      projectId: 'project-a',
+      eventId: 'same-id',
+      taskId: 'task-a',
+      eventType: 'task.started',
+      occurredAt: '2026-09-30T00:00:00Z'
+    })
+    const completed = taskLifecycleDevelopmentEventFixture({
+      ...started,
+      eventType: 'task.completed',
+      occurredAt: '2026-09-30T00:01:00Z'
+    })
+    const otherProject = { ...started, projectId: 'project-b' }
+    const events = [started, completed, otherProject]
+    const original = structuredClone(events)
+
+    expect(projectDevelopmentEventsToTimeline(events).map((item) => item.eventType)).toEqual([
+      'task.started',
+      'task.started'
+    ])
+    expect(projectPulseSummary(events)).toMatchObject({ activeTasks: 2, recentlyCompletedTasks: 0 })
+    expect(projectPulseSummary([completed, started])).toMatchObject({
+      activeTasks: 0,
+      recentlyCompletedTasks: 1
+    })
+    expect(events).toEqual(original)
+  })
+
+  it('counts the first observation when failure and success share an event identity', () => {
+    const failed = testCompletedDevelopmentEventFixture({
+      projectId: 'project-a',
+      eventId: 'same-test',
+      payload: { status: 'failed' }
+    })
+    const passed = testCompletedDevelopmentEventFixture({
+      ...failed,
+      payload: { status: 'passed' }
+    })
+
+    expect(projectPulseSummary([failed, passed]).recentFailures).toBe(1)
+    expect(projectPulseSummary([passed, failed]).recentFailures).toBe(0)
+    expect(
+      projectPulseSummary([failed, { ...failed, projectId: 'project-b' }]).recentFailures
+    ).toBe(2)
+  })
+
   it('derives pulse counters from the same event collection', () => {
     const events = [
       taskLifecycleDevelopmentEventFixture({
