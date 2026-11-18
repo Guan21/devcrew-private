@@ -1,5 +1,15 @@
 # Phase2 offline Shared Project Context integration candidate
 
+## Accessor boundary follow-up — 2026-11-18
+
+Native advisory receipt [6979093356](https://github.com/Guan21/devcrew-private/issues/20#issuecomment-6979093356) inspected exact initial source14cd5387e4e335964b3470c725bc4f0634351f45 and reported throwing untrusted properties in the preview builder. It also found no callers outside this namespace in its bounded src TS/TSX/MJS search. Native runtime verification remains incomplete: the first Vitest suite failed before collection because temporary ssr-directory creation returned EPERM; zero tests executed and the second suite was not run. Native lint exit0 was reported; the format result was truncated and remains unavailable. LOCAL_READY does not change these limits.
+
+Cloud independently reproduced all13 new preview accessor cases as failures on the initial candidate: throwing scope fields, source/content getters, list/text accessors and prototype traps; changing source/content references were reread instead of captured. The preview now catches synchronous input exceptions without exposing raw errors or partial documents, and captures source/content once. This does not isolate arbitrary executable getter code, enforce its runtime budget or establish caller authorization.
+
+The same inspection found the C1 parser's initial prototype check outside its serialization catch. A separate proxy-trap regression failed before the fix, with a throwing-serializer control passing. The initial check is now inside the existing exception boundary, returning invalid_contract. No field, size, provenance, expiry or scope rule was relaxed.
+
+Final isolated cloud result: four focused files48/48PASS (original33 plus15 accessor cases); scoped TypeScript7.0.2 strict noEmit, root lint and formatting checks pass for all six TS files. These results do not prove a Windows test pass or resolve EPERM. No native test replay is requested until its precise safe temporary-directory execution prerequisite is established. The immutable initial native receipt remains associated only with14cd5387. Full repository types/native/security/E2E and named Main approval remain pending.
+
 Prepared 2026-11-18. This branch adds only the pure #143 C1 and #145 C2-preview slice to the private Pulse review baseline e83e3a7a59b0a23d0661bb43c46c81da95b323ac. It is an unmerged offline candidate, not an activated desktop export or full team Phase2 acceptance.
 
 ## Reproducible source provenance

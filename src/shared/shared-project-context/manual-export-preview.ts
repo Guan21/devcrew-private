@@ -86,6 +86,20 @@ export function buildManualContextExportPreview(
   candidate: unknown,
   nowMs: number
 ): ManualContextExportPreview {
+  try {
+    return buildPreview(selection, candidate, nowMs)
+  } catch {
+    // Unknown in-process inputs may contain throwing accessors or Proxy traps.
+    // Return no raw exception details or partially constructed document.
+    return { ok: false, reason: 'invalid_input' }
+  }
+}
+
+function buildPreview(
+  selection: unknown,
+  candidate: unknown,
+  nowMs: number
+): ManualContextExportPreview {
   if (!object(selection) || !object(candidate)) {
     return { ok: false, reason: 'invalid_input' }
   }
@@ -116,17 +130,16 @@ export function buildManualContextExportPreview(
   ) {
     return { ok: false, reason: 'selection_mismatch' }
   }
-  if (!object(candidate.source) || !object(candidate.content)) {
+  const source = candidate.source
+  const content = candidate.content
+  if (!object(source) || !object(content)) {
     return { ok: false, reason: 'invalid_input' }
   }
-  if (
-    candidate.source.provenance !== undefined &&
-    candidate.source.provenance !== 'manual_unverified'
-  ) {
+  const provenance = source.provenance
+  if (provenance !== undefined && provenance !== 'manual_unverified') {
     return { ok: false, reason: 'invalid_contract' }
   }
 
-  const content = candidate.content
   const completedClaims = copyStringList(content.completedClaims)
   const decisions = copyStringList(content.decisions)
   const relevantFiles = copyStringList(content.relevantFiles)
@@ -157,8 +170,8 @@ export function buildManualContextExportPreview(
     expiresAt: candidate.expiresAt,
     projectStateSource: 'unavailable',
     source: {
-      provider: candidate.source.provider,
-      runId: candidate.source.runId,
+      provider: source.provider,
+      runId: source.runId,
       provenance: 'manual_unverified'
     },
     targetProvider: candidate.targetProvider,
