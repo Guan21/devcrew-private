@@ -22,6 +22,7 @@ export type TimelineItemActorViewModel = {
 }
 
 export type TimelineItemViewModel = {
+  projectId: string
   eventId: string
   eventType: DevelopmentEventType
   category: TimelineItemCategory

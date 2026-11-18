@@ -77,6 +77,7 @@ function baseItem(
   event: DevelopmentEvent
 ): Pick<
   TimelineItemViewModel,
+  | 'projectId'
   | 'eventId'
   | 'eventType'
   | 'category'
@@ -88,6 +89,7 @@ function baseItem(
 > {
   const time = formatTimeLabel(event.occurredAt)
   return {
+    projectId: event.projectId,
     eventId: event.eventId,
     eventType: event.eventType,
     category: categoryForEvent(event.eventType),

@@ -281,7 +281,7 @@ function ActivityTimeline({
   return (
     <ol className="min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-card scrollbar-sleek">
       {items.map((item) => (
-        <TimelineRow key={item.eventId} item={item} />
+        <TimelineRow key={JSON.stringify([item.projectId, item.eventId])} item={item} />
       ))}
     </ol>
   )

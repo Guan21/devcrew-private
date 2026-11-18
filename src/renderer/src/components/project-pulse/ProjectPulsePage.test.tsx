@@ -3,7 +3,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { fireEvent } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   commitDevelopmentEventFixture,
   fileChangedDevelopmentEventFixture,
@@ -76,6 +76,33 @@ afterEach(async () => {
 })
 
 describe('ProjectPulsePage', () => {
+  it('preserves separate rows for matching event IDs in different projects', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const events = ['Project A', 'Project B'].map((title) =>
+        taskLifecycleDevelopmentEventFixture({
+          projectId: title,
+          eventId: 'same-event',
+          payload: { title }
+        })
+      )
+      await renderPage({ events })
+      const rows = [...(container?.querySelectorAll('ol > li') ?? [])]
+      expect(rows).toHaveLength(2)
+      expect(rows[0].textContent).toContain('Project A')
+      expect(rows[1].textContent).toContain('Project B')
+      await act(async () => {
+        root?.render(<ProjectPulsePage events={[events[1], events[0]]} />)
+      })
+      const reorderedRows = [...(container?.querySelectorAll('ol > li') ?? [])]
+      expect(reorderedRows[0]).toBe(rows[1])
+      expect(reorderedRows[1]).toBe(rows[0])
+      expect(error).not.toHaveBeenCalled()
+    } finally {
+      error.mockRestore()
+    }
+  })
+
   it('renders DevCrew pulse counters and a chronological timeline from DevelopmentEvent fixtures', async () => {
     await renderPage({
       events: [
