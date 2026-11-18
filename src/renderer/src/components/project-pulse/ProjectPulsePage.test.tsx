@@ -140,6 +140,38 @@ describe('ProjectPulsePage', () => {
     expect(text()).not.toContain('src/auth.ts changed')
   })
 
+  it('selects literal all actor and task IDs separately from the all choice', async () => {
+    await renderPage({
+      events: [
+        taskLifecycleDevelopmentEventFixture({
+          eventId: 'literal-all',
+          taskId: 'all',
+          actor: { type: 'agent', id: 'all' },
+          payload: { title: 'Literal identity' }
+        }),
+        taskLifecycleDevelopmentEventFixture({
+          eventId: 'other',
+          taskId: 'other',
+          actor: { type: 'agent', id: 'other' },
+          payload: { title: 'Other identity' }
+        })
+      ]
+    })
+
+    for (const label of ['Filter by actor', 'Filter by task']) {
+      await act(async () => {
+        fireEvent.change(select(label), { target: { value: 'all' } })
+      })
+      expect(text()).toContain('Literal identity')
+      expect(text()).not.toContain('Other identity')
+      await act(async () => {
+        fireEvent.change(select(label), { target: { value: '' } })
+      })
+      expect(text()).toContain('Literal identity')
+      expect(text()).toContain('Other identity')
+    }
+  })
+
   it('renders empty, loading, and error states', async () => {
     await renderPage({ events: [] })
     expect(text()).toContain('No recent DevCrew activity')

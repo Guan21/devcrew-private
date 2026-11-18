@@ -295,6 +295,29 @@ describe('filterTimelineItems', () => {
     }
   )
 
+  it('distinguishes the literal all identity from an absent actor or task filter', () => {
+    const items = projectDevelopmentEventsToTimeline([
+      taskLifecycleDevelopmentEventFixture({
+        eventId: 'literal-all',
+        taskId: 'all',
+        actor: { type: 'agent', id: 'all' }
+      }),
+      taskLifecycleDevelopmentEventFixture({
+        eventId: 'other',
+        taskId: 'other',
+        actor: { type: 'agent', id: 'other' }
+      })
+    ])
+
+    expect(filterTimelineItems(items, { actorId: 'all' }).map((item) => item.eventId)).toEqual([
+      'literal-all'
+    ])
+    expect(filterTimelineItems(items, { taskId: 'all' }).map((item) => item.eventId)).toEqual([
+      'literal-all'
+    ])
+    expect(filterTimelineItems(items, {})).toEqual(items)
+  })
+
   it('filters projected items by category, actor, task, and time window', () => {
     const items = projectDevelopmentEventsToTimeline([
       eventAt(

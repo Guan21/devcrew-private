@@ -53,7 +53,7 @@ export type ProjectPulseSummary = {
 
 export type TimelineTimeWindow = 'all' | '24h' | '7d'
 
-export type TimelineFilterId = 'all' | (string & {})
+export type TimelineFilterId = string
 
 export type TimelineFilters = {
   category?: TimelineItemCategory | 'all'

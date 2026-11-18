@@ -182,11 +182,11 @@ function PulseFilters({
       />
       <FilterSelect
         label={translate('auto.components.projectPulse.page.filterByActor', 'Filter by actor')}
-        value={filters.actorId ?? 'all'}
-        onChange={(actorId) => onFiltersChange({ ...filters, actorId })}
+        value={filters.actorId ?? ''}
+        onChange={(actorId) => onFiltersChange({ ...filters, actorId: actorId || undefined })}
         options={[
           {
-            value: 'all',
+            value: '',
             label: translate('auto.components.projectPulse.page.allActors', 'All actors')
           },
           ...actors.map((id) => ({ value: id, label: id }))
@@ -194,11 +194,11 @@ function PulseFilters({
       />
       <FilterSelect
         label={translate('auto.components.projectPulse.page.filterByTask', 'Filter by task')}
-        value={filters.taskId ?? 'all'}
-        onChange={(taskId) => onFiltersChange({ ...filters, taskId })}
+        value={filters.taskId ?? ''}
+        onChange={(taskId) => onFiltersChange({ ...filters, taskId: taskId || undefined })}
         options={[
           {
-            value: 'all',
+            value: '',
             label: translate('auto.components.projectPulse.page.allTasks', 'All tasks')
           },
           ...tasks.map((id) => ({ value: id, label: id }))
