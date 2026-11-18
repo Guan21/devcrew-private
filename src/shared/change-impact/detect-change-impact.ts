@@ -40,6 +40,9 @@ export function detectChangeImpact(graph: ActivityGraph): ChangeImpactSignal[] {
     const path = normalizeActivityGraphPath(file.metadata.path)
     if (
       !path ||
+      !edge.projectId.isWellFormed() ||
+      !task.metadata.taskId.isWellFormed() ||
+      !path.isWellFormed() ||
       task.id !== activityGraphNodeId(edge.projectId, 'task', task.metadata.taskId) ||
       file.id !== activityGraphNodeId(edge.projectId, 'file', path) ||
       edge.id !== activityGraphEdgeId(edge.projectId, 'CHANGED', task.id, file.id)
@@ -50,7 +53,7 @@ export function detectChangeImpact(graph: ActivityGraph): ChangeImpactSignal[] {
     const refs: unknown[] = Array.isArray(edge.evidenceRefs) ? edge.evidenceRefs : []
     const evidenceRefs = sortedUnique(
       refs.filter((ref): ref is string => {
-        if (typeof ref !== 'string' || !ref.trim()) {
+        if (typeof ref !== 'string' || !ref.trim() || !ref.isWellFormed()) {
           return false
         }
         const evidence = nodes.get(activityGraphNodeId(edge.projectId, 'evidence', ref))

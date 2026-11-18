@@ -11,15 +11,25 @@ export type { DevelopmentEvent, DevelopmentEventType }
 
 const nonEmptyString = z.string().trim().min(1)
 
-const isoTimestamp = z
-  .string()
-  .refine(
-    (value) =>
-      value.trim() === value &&
-      /\d{4}-\d{2}-\d{2}T/.test(value) &&
-      !Number.isNaN(Date.parse(value)),
-    'Invalid ISO timestamp'
-  )
+function isIsoTimestamp(value: string): boolean {
+  const match =
+    /^([+-]\d{6}|\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:?\d{2})?$/.exec(
+      value
+    )
+  if (!match || value.trim() !== value || Number.isNaN(Date.parse(value))) {
+    return false
+  }
+
+  // Check the written calendar date before timezone conversion or Date.parse normalization.
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const monthLengths = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+  return month >= 1 && month <= 12 && day >= 1 && day <= monthLengths[month - 1]!
+}
+
+const isoTimestamp = z.string().refine(isIsoTimestamp, 'Invalid ISO timestamp')
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
 
@@ -34,7 +44,39 @@ const jsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
   ])
 )
 
-const metadataSchema = z.record(z.string(), jsonValueSchema)
+function hasMetadataCycle(raw: unknown): boolean {
+  const ancestors = new WeakSet<object>()
+  const completed = new WeakSet<object>()
+  const pending = [{ value: raw, exiting: false }]
+  while (pending.length > 0) {
+    const { value, exiting } = pending.pop()!
+    if (typeof value !== 'object' || value === null) {
+      continue
+    }
+    if (exiting) {
+      ancestors.delete(value)
+      completed.add(value)
+      continue
+    }
+    if (ancestors.has(value)) {
+      return true
+    }
+    if (completed.has(value)) {
+      continue
+    }
+    ancestors.add(value)
+    pending.push({ value, exiting: true })
+    for (const child of Array.isArray(value) ? value : Object.values(value)) {
+      pending.push({ value: child, exiting: false })
+    }
+  }
+  return false
+}
+
+const metadataSchema = z
+  .unknown()
+  .refine((value) => !hasMetadataCycle(value), 'Cyclic metadata is not a JSON value')
+  .pipe(z.record(z.string(), jsonValueSchema))
 
 const taskLifecyclePayloadSchema = z
   .object({

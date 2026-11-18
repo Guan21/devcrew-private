@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ActivityGraph } from './activity-graph'
+import { parseDevelopmentEvent } from '../development-event-schema'
 import { DEVELOPMENT_EVENT_TYPES, type DevelopmentEventType } from '../development-event-types'
 import {
   activityGraphEdgeId,
@@ -25,6 +26,154 @@ const replay = (events: unknown[]) =>
     (graph, event) => applyActivityGraphUpdate(graph, project(event)),
     createActivityGraph()
   )
+
+const unicodeIdentityCases = [
+  ['projectId', (value: string) => taskLifecycleDevelopmentEventFixture({ projectId: value })],
+  ['eventId', (value: string) => taskLifecycleDevelopmentEventFixture({ eventId: value })],
+  ['taskId', (value: string) => taskLifecycleDevelopmentEventFixture({ taskId: value })],
+  ['sessionId', (value: string) => agentActionDevelopmentEventFixture({ sessionId: value })],
+  [
+    'human actor',
+    (value: string) => humanActionDevelopmentEventFixture({ actor: { type: 'human', id: value } })
+  ],
+  [
+    'agent actor',
+    (value: string) => agentActionDevelopmentEventFixture({ actor: { type: 'agent', id: value } })
+  ],
+  [
+    'actor provider',
+    (value: string) =>
+      agentActionDevelopmentEventFixture({ actor: { type: 'agent', id: 'a', provider: value } })
+  ],
+  [
+    'agentId',
+    (value: string) => agentActionDevelopmentEventFixture({ payload: { agentId: value } })
+  ],
+  [
+    'file path',
+    (value: string) =>
+      fileChangedDevelopmentEventFixture({
+        payload: { path: `src/${value}.ts`, changeType: 'modified' }
+      })
+  ],
+  ['commit SHA', (value: string) => commitDevelopmentEventFixture({ payload: { sha: value } })],
+  [
+    'PR provider',
+    (value: string) =>
+      pullRequestDevelopmentEventFixture({
+        payload: { provider: value, pullRequestId: '42', url: 'https://example.test/pr/42' }
+      })
+  ],
+  [
+    'PR ID',
+    (value: string) =>
+      pullRequestDevelopmentEventFixture({
+        payload: { provider: 'gitlab', pullRequestId: value, url: 'https://example.test/pr/42' }
+      })
+  ],
+  [
+    'review provider',
+    (value: string) =>
+      reviewDevelopmentEventFixture({
+        payload: { provider: value, reviewId: 'r', status: 'completed', pullRequestId: '42' }
+      })
+  ],
+  [
+    'review ID',
+    (value: string) =>
+      reviewDevelopmentEventFixture({
+        payload: { provider: 'gitlab', reviewId: value, status: 'completed' }
+      })
+  ],
+  [
+    'review PR ID',
+    (value: string) =>
+      reviewDevelopmentEventFixture({
+        payload: { provider: 'gitlab', reviewId: 'r', status: 'completed', pullRequestId: value }
+      })
+  ]
+] as const
+
+describe('DevelopmentEvent Unicode projection', () => {
+  it.each(unicodeIdentityCases)(
+    'rejects unencodable %s atomically after parsing',
+    (_field, fixture) => {
+      for (const value of [
+        '\udfff',
+        '\ud800',
+        'a\ud800z',
+        'a\udfffz',
+        '\ud800\ud800',
+        '\udfff\ud800'
+      ]) {
+        const raw = JSON.parse(JSON.stringify(fixture(value)))
+        expect(parseDevelopmentEvent(raw).ok).toBe(true)
+        expect(projectDevelopmentEventToGraphUpdates(raw)).toBeUndefined()
+      }
+    }
+  )
+
+  it.each(unicodeIdentityCases)(
+    'preserves valid Unicode in %s without identity collisions',
+    (_field, fixture) => {
+      const identities = new Set<string>()
+      for (const value of ['漢字', '\ud83d\ude80', 'e\u0301', '\u00e9', '\ufffd', '%ED%A0%80']) {
+        const raw = fixture(value)
+        const update = project(raw)
+        expect(update).toBeDefined()
+        expect(update.upsertNodes.some((node) => node.id.includes(encodeURIComponent(value)))).toBe(
+          true
+        )
+        expect(project(raw)).toEqual(update)
+        expect(() => applyActivityGraphUpdate(createActivityGraph(), update)).not.toThrow()
+        identities.add(JSON.stringify(update.upsertNodes.map((node) => node.id)))
+      }
+      expect(identities.size).toBe(6)
+    }
+  )
+
+  it('preserves malformed Unicode in non-identity metadata and ignores unprojected fields', () => {
+    for (const value of ['\ud800', '\udfff']) {
+      const task = taskLifecycleDevelopmentEventFixture()
+      expect(
+        project({
+          ...task,
+          source: value,
+          actor: { type: 'system', id: value, provider: value },
+          payload: { title: value, result: value, metadata: { note: value } }
+        })
+      ).toEqual(project(task))
+      const human = humanActionDevelopmentEventFixture()
+      expect(project({ ...human, actor: { ...human.actor, provider: value } })).toEqual(
+        project(human)
+      )
+      const agent = agentActionDevelopmentEventFixture()
+      expect(project({ ...agent, payload: { ...agent.payload, errorMessage: value } })).toEqual(
+        project(agent)
+      )
+      const commit = commitDevelopmentEventFixture()
+      expect(
+        project({ ...commit, payload: { ...commit.payload, message: value, branch: value } })
+      ).toEqual(project(commit))
+      const pr = pullRequestDevelopmentEventFixture()
+      expect(project({ ...pr, payload: { ...pr.payload, title: value } })).toEqual(project(pr))
+      const file = project(
+        fileChangedDevelopmentEventFixture({
+          payload: { path: 'src/a.ts', oldPath: value, changeType: 'renamed' }
+        })
+      )
+      expect(file.upsertNodes.find((node) => node.type === 'code_change')?.metadata).toMatchObject({
+        oldPath: value
+      })
+      const test = project(
+        testCompletedDevelopmentEventFixture({ payload: { status: 'passed', suite: value } })
+      )
+      expect(test.upsertNodes.find((node) => node.type === 'test_result')?.metadata).toMatchObject({
+        suite: value
+      })
+    }
+  })
+})
 
 describe('Activity Graph identities', () => {
   it('escapes components, isolates projects and distinguishes actors', () => {

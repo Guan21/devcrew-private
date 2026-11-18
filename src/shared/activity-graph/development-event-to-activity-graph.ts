@@ -1,4 +1,4 @@
-import { parseDevelopmentEvent } from '../development-event-schema'
+import { parseDevelopmentEvent, type DevelopmentEvent } from '../development-event-schema'
 import {
   buildReviewSubjectIndex,
   resolveReviewSubjectIdentity
@@ -14,7 +14,18 @@ export function projectDevelopmentEventToGraphUpdates(
   if (!parsed.ok) {
     return undefined
   }
-  const event = parsed.value
+  try {
+    return projectParsedDevelopmentEvent(parsed.value)
+  } catch (error) {
+    // Reject unencodable identities without publishing a partial update or replacing characters.
+    if (error instanceof URIError) {
+      return undefined
+    }
+    throw error
+  }
+}
+
+function projectParsedDevelopmentEvent(event: DevelopmentEvent): ActivityGraphUpdate {
   const b = new ActivityGraphUpdateBuilder(event.projectId, event.occurredAt, event.eventId)
   const project = b.node('project', [], { projectId: event.projectId })
   const task = event.taskId ? b.node('task', [event.taskId], { taskId: event.taskId }) : undefined
