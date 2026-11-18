@@ -285,4 +285,93 @@ describe('Change Impact Detection on Activity Graph v1', () => {
       'Unsupported Activity Graph version'
     )
   })
+
+  it.each(
+    ['\ud800', '\udfff', 'prefix\ud800suffix', 'prefix\udfffsuffix'].flatMap((malformed) =>
+      ['project', 'task', 'path', 'evidence'].map((field) => ({ malformed, field }))
+    )
+  )('skips synthetic malformed Unicode $field identifiers: $malformed', ({ malformed, field }) => {
+    const valid = pair()
+    const expected = detectChangeImpact(valid)
+    const corrupt = replay([
+      changed('a', 'q-a', 'other.ts', 'q'),
+      changed('b', 'q-b', 'other.ts', 'q')
+    ])
+    if (field === 'project') {
+      for (const entry of [...corrupt.nodes, ...corrupt.edges]) {
+        entry.projectId = malformed
+      }
+    } else if (field === 'task') {
+      const task = corrupt.nodes.find((node) => node.type === 'task')!
+      Object.assign(task.metadata, { taskId: malformed })
+    } else if (field === 'path') {
+      const file = corrupt.nodes.find((node) => node.type === 'file')!
+      Object.assign(file.metadata, { path: `src/${malformed}.ts` })
+    } else {
+      const edge = corrupt.edges.find(
+        (edge) => edge.type === 'CHANGED' && edge.from === activityGraphNodeId('q', 'task', 'a')
+      )!
+      edge.evidenceRefs = [malformed]
+    }
+    const graph = {
+      ...valid,
+      nodes: [...valid.nodes, ...corrupt.nodes],
+      edges: [...valid.edges, ...corrupt.edges]
+    }
+    const snapshot = structuredClone(graph)
+    expect(detectChangeImpact(graph)).toEqual(expected)
+    expect(graph).toEqual(snapshot)
+  })
+
+  it.each(['\ud800', '\udfff', 'prefix\ud800suffix', 'prefix\udfffsuffix'])(
+    'filters malformed Unicode evidence while retaining valid relationship evidence: %j',
+    (malformed) => {
+      const graph = pair()
+      const expected = detectChangeImpact(graph)
+      for (const edge of graph.edges.filter((edge) => edge.type === 'CHANGED')) {
+        edge.evidenceRefs.push(malformed, ...edge.evidenceRefs)
+      }
+      const snapshot = structuredClone(graph)
+      expect(detectChangeImpact(graph)).toEqual(expected)
+      expect(graph).toEqual(snapshot)
+    }
+  )
+
+  it('preserves valid Unicode identities, paths and task-specific evidence exactly', () => {
+    const projectId = '项目\ud83d\ude00'
+    const taskIds = ['\u4efb\u52a1\ud801\udc00', '\u4efb\u52a1\ud83d\ude00']
+    const path = 'src/é/e\u0301/文件\ud83d\ude00.ts'
+    const evidenceRefs = ['\u4e8b\u4ef6\ud801\udc00', '\u4e8b\u4ef6\ud83d\ude00']
+    const graph = replay(
+      taskIds.map((taskId, i) => changed(taskId, evidenceRefs[i], path, projectId))
+    )
+    const snapshot = structuredClone(graph)
+    const [signal] = detectChangeImpact(graph)
+    expect(detectChangeImpact(graph)).toHaveLength(1)
+    expect(signal).toMatchObject({
+      signalId: ['change-impact', 'v1', projectId, 'potential_file_overlap', path]
+        .map(encodeURIComponent)
+        .join(':'),
+      projectId,
+      taskIds,
+      affectedFiles: [path],
+      evidenceRefs
+    })
+    expect(signal.taskEvidence).toEqual(
+      taskIds.map((taskId, i) => ({
+        taskId,
+        taskNodeId: activityGraphNodeId(projectId, 'task', taskId),
+        fileNodeId: activityGraphNodeId(projectId, 'file', path),
+        relationshipIds: graph.edges
+          .filter(
+            (edge) =>
+              edge.type === 'CHANGED' &&
+              edge.from === activityGraphNodeId(projectId, 'task', taskId)
+          )
+          .map((edge) => edge.id),
+        evidenceRefs: [evidenceRefs[i]]
+      }))
+    )
+    expect(graph).toEqual(snapshot)
+  })
 })
