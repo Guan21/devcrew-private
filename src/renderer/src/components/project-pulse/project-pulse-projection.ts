@@ -58,10 +58,10 @@ export function filterTimelineItems(
     if (filters.eventType && filters.eventType !== 'all' && item.eventType !== filters.eventType) {
       return false
     }
-    if (filters.actorId !== undefined && item.actor.id !== filters.actorId) {
+    if (filters.actorId && item.actor.id !== filters.actorId) {
       return false
     }
-    if (filters.taskId !== undefined && item.related.taskId !== filters.taskId) {
+    if (filters.taskId && item.related.taskId !== filters.taskId) {
       return false
     }
     return maxAge === null || (item.occurredAtMs <= nowMs && nowMs - item.occurredAtMs <= maxAge)

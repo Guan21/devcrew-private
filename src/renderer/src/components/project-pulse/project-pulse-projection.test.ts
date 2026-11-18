@@ -316,6 +316,8 @@ describe('filterTimelineItems', () => {
       'literal-all'
     ])
     expect(filterTimelineItems(items, {})).toEqual(items)
+    expect(filterTimelineItems(items, { actorId: '' })).toEqual(items)
+    expect(filterTimelineItems(items, { taskId: '' })).toEqual(items)
   })
 
   it('filters projected items by category, actor, task, and time window', () => {
