@@ -145,6 +145,12 @@ describe('explicit Change Impact facts', () => {
     )
   })
 
+  it('requires an explicit impacted owner instead of inventing routing', () => {
+    const value = envelope()
+    value.facts[0]!.ownerIds = []
+    expect(admitExplicitChangeImpact(value, admission).ok).toBe(false)
+  })
+
   it('applies authorized acknowledge, dismiss and reopen decisions as an audit trail', () => {
     const admitted = admitExplicitChangeImpact(envelope(), admission)
     if (!admitted.ok) {

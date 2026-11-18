@@ -59,6 +59,10 @@ export type ExplicitChangeImpactDecision = {
 export type ExplicitChangeImpactWarning = {
   warningId: string
   projectId: string
+  sourceId: string
+  producerRevision: number
+  authorizationRevision: number
+  observedAt: string
   kind: ExplicitChangeImpactKind
   sourceTaskId: string
   impactedTaskIds: string[]
@@ -109,7 +113,7 @@ const factSchema = z
     kind: z.enum(EXPLICIT_CHANGE_IMPACT_KINDS),
     sourceTaskId: boundedId,
     impactedTaskIds: boundedList(64).min(1),
-    ownerIds: boundedList(64),
+    ownerIds: boundedList(64).min(1),
     scopeRefs: boundedList(128).min(1),
     evidenceRefs: boundedList(128).min(1),
     explanation: boundedText,
@@ -212,6 +216,10 @@ export function admitExplicitChangeImpact(
         .map(encodeURIComponent)
         .join(':'),
       projectId: envelope.projectId,
+      sourceId: envelope.sourceId,
+      producerRevision: envelope.producerRevision,
+      authorizationRevision: envelope.authorizationRevision,
+      observedAt: envelope.observedAt,
       kind: fact.kind,
       sourceTaskId: fact.sourceTaskId,
       impactedTaskIds: [...fact.impactedTaskIds].sort(),

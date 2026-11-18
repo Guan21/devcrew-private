@@ -11,6 +11,7 @@ source, authorization decision, backend, UI activation, or completion claim.
   Tasks.
 - Monotonic fact replacement and explicit retraction.
 - Evidence-backed owner routing plus deterministic soft warnings.
+- Deterministic structured `DEPENDENCY_IMPACT` events and owner-routed Attention items.
 - Authorized acknowledge, dismiss, and reopen decisions with a monotonic audit trail.
 - `blocksWork` is always `false`; this contract cannot lock files or approve/deny execution.
 
@@ -22,6 +23,7 @@ revisions, and unauthorized actors are rejected. Explanations remain inert data.
 
 ## Not supplied by this candidate
 
+The event and Attention projection is pure data and does not publish, persist, or route anything.
 The caller still needs a separately approved Main/backend producer that proves source identity,
 Project/Task authority, owner identity, revision issuance, durable retraction, and audit retention.
 No DevelopmentEvent v1 extension is made. There is no renderer, IPC, persistence, realtime,
@@ -30,7 +32,7 @@ fixed Phase 2 item 10 remains partial until the full #52 acceptance criteria are
 
 ## Reproduction
 
-The isolated review harness ran the new focused suite with 13/13 tests. The combined final
-candidate plus this contract ran 11 files and 266/266 tests. Pinned TypeScript 7.0.2 Node and Web
+The isolated review harness ran the new focused suites with 16/16 tests. The combined final
+candidate plus this contract ran 12 files and 269/269 tests. Pinned TypeScript 7.0.2 Node and Web
 scoped checks, Oxlint with warnings denied, and Oxfmt check passed. These are cloud-scoped results,
 not native or release acceptance.
