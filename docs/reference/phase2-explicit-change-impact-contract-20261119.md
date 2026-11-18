@@ -30,7 +30,7 @@ fixed Phase 2 item 10 remains partial until the full #52 acceptance criteria are
 
 ## Reproduction
 
-The isolated review harness ran the new focused suite with 12/12 tests. The combined final
-candidate plus this contract ran 11 files and 265/265 tests. Pinned TypeScript 7.0.2 Node and Web
+The isolated review harness ran the new focused suite with 13/13 tests. The combined final
+candidate plus this contract ran 11 files and 266/266 tests. Pinned TypeScript 7.0.2 Node and Web
 scoped checks, Oxlint with warnings denied, and Oxfmt check passed. These are cloud-scoped results,
 not native or release acceptance.

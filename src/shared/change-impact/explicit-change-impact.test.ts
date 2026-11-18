@@ -91,6 +91,32 @@ describe('explicit Change Impact facts', () => {
     expect(retracted.ok && retracted.value).toEqual([])
   })
 
+  it('rejects orphan retraction and identity changes under an existing fact ID', () => {
+    const orphan = envelope()
+    orphan.facts[0]!.status = 'retracted'
+    expect(admitExplicitChangeImpact(orphan, admission)).toEqual({
+      ok: false,
+      error: 'Impact fact retracts an unknown identity'
+    })
+
+    const changed = envelope()
+    changed.facts.push({ ...changed.facts[0]!, revision: 2, kind: 'schema_change' })
+    expect(admitExplicitChangeImpact(changed, admission)).toEqual({
+      ok: false,
+      error: 'Impact fact identity changed across revisions'
+    })
+    changed.facts[1] = {
+      ...changed.facts[0]!,
+      revision: 2,
+      impactedTaskIds: ['task-c'],
+      scopeRefs: ['api:other']
+    }
+    expect(admitExplicitChangeImpact(changed, admission)).toEqual({
+      ok: false,
+      error: 'Impact fact identity changed across revisions'
+    })
+  })
+
   it('rejects unknown fields, self-impact and duplicate impacted tasks', () => {
     expect(parseExplicitChangeImpactEnvelope({ ...envelope(), authority: 'admin' }).ok).toBe(false)
     const self = envelope()
@@ -107,6 +133,7 @@ describe('explicit Change Impact facts', () => {
     expect(
       parseExplicitChangeImpactEnvelope(envelope({ observedAt: '2026-11-19T00:00:00' })).ok
     ).toBe(false)
+    expect(parseExplicitChangeImpactEnvelope(envelope({ projectId: ' project-a ' })).ok).toBe(false)
   })
 
   it('preserves explanation text as inert data without granting blocking authority', () => {

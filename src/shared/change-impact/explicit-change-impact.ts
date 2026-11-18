@@ -73,29 +73,34 @@ export type ExplicitChangeImpactWarning = {
 
 type ParseResult<T> = { ok: true; value: T } | { ok: false; error: string }
 
-const boundedId = z.string().trim().min(1).max(256)
+const boundedId = z
+  .string()
+  .min(1)
+  .max(256)
+  .refine((value) => value.trim() === value, 'Identity must not have surrounding whitespace')
 const boundedText = z.string().trim().min(1).max(2000)
 const boundedList = (limit: number) => z.array(boundedId).max(limit)
 const positiveRevision = z.number().int().positive()
-const warningId = z.string().trim().min(1).max(2048)
-const timestamp = z
+const warningId = z
   .string()
-  .trim()
-  .refine((value) => {
-    const match =
-      /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:?\d{2})$/.exec(
-        value
-      )
-    if (!match || Number.isNaN(Date.parse(value))) {
-      return false
-    }
-    const year = Number(match[1])
-    const month = Number(match[2])
-    const day = Number(match[3])
-    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
-    const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-    return month >= 1 && month <= 12 && day >= 1 && day <= days[month - 1]!
-  }, 'Invalid timestamp')
+  .min(1)
+  .max(2048)
+  .refine((value) => value.trim() === value, 'Warning identity must be canonical')
+const timestamp = z.string().refine((value) => {
+  const match =
+    /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:?\d{2})$/.exec(
+      value
+    )
+  if (!match || Number.isNaN(Date.parse(value))) {
+    return false
+  }
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+  return month >= 1 && month <= 12 && day >= 1 && day <= days[month - 1]!
+}, 'Invalid timestamp')
 
 const factSchema = z
   .object({
@@ -181,8 +186,22 @@ export function admitExplicitChangeImpact(
       return { ok: false, error: 'Impact fact references an unauthorized task' }
     }
     const previous = facts.get(fact.factId)
+    if (!previous && fact.status === 'retracted') {
+      return { ok: false, error: 'Impact fact retracts an unknown identity' }
+    }
     if (previous && previous.revision >= fact.revision) {
       return { ok: false, error: 'Impact fact revision is not monotonic' }
+    }
+    if (
+      previous &&
+      (previous.kind !== fact.kind ||
+        previous.sourceTaskId !== fact.sourceTaskId ||
+        JSON.stringify([...previous.impactedTaskIds].sort()) !==
+          JSON.stringify([...fact.impactedTaskIds].sort()) ||
+        JSON.stringify([...previous.scopeRefs].sort()) !==
+          JSON.stringify([...fact.scopeRefs].sort()))
+    ) {
+      return { ok: false, error: 'Impact fact identity changed across revisions' }
     }
     facts.set(fact.factId, fact)
   }
