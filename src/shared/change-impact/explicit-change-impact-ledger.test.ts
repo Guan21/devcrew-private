@@ -15,7 +15,10 @@ const admission: ExplicitChangeImpactAdmission = {
   sourceId: 'main-impact-source',
   producerRevision: 7,
   authorizationRevision: 11,
-  allowedTaskIds: ['task-a', 'task-b']
+  allowedTaskIds: ['task-a', 'task-b'],
+  allowedOwnerIds: ['owner-b'],
+  allowedKinds: ['public_api_change', 'schema_change'],
+  allowedScopeRefs: ['api:users/v2']
 }
 
 const fact = (overrides: Partial<ExplicitChangeImpactFact> = {}): ExplicitChangeImpactFact => ({

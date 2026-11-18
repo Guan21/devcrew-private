@@ -12,7 +12,10 @@ const admission: ExplicitChangeImpactAdmission = {
   sourceId: 'main-impact-source',
   producerRevision: 7,
   authorizationRevision: 11,
-  allowedTaskIds: ['task-a', 'task-b', 'task-c']
+  allowedTaskIds: ['task-a', 'task-b', 'task-c'],
+  allowedOwnerIds: ['owner-b'],
+  allowedKinds: ['public_api_change', 'schema_change'],
+  allowedScopeRefs: ['api:users/v2', 'api:other']
 }
 
 const envelope = (overrides: Partial<ExplicitChangeImpactEnvelope> = {}) => ({
@@ -77,6 +80,16 @@ describe('explicit Change Impact facts', () => {
       ok: false,
       error: 'Impact fact references an unauthorized task'
     })
+  })
+
+  it.each([
+    [{ ownerIds: ['owner-foreign'] }, 'Impact fact references an unauthorized owner'],
+    [{ kind: 'module_change' as const }, 'Impact fact kind is unauthorized'],
+    [{ scopeRefs: ['api:foreign'] }, 'Impact fact scope is unauthorized']
+  ])('rejects unauthorized owner, kind or scope bindings', (factOverrides, error) => {
+    const value = envelope()
+    value.facts[0] = { ...value.facts[0]!, ...factOverrides }
+    expect(admitExplicitChangeImpact(value, admission)).toEqual({ ok: false, error })
   })
 
   it('rejects non-monotonic replacement and keeps retraction out of active warnings', () => {

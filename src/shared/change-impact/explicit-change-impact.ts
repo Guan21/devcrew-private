@@ -42,6 +42,9 @@ export type ExplicitChangeImpactAdmission = {
   producerRevision: number
   authorizationRevision: number
   allowedTaskIds: readonly string[]
+  allowedOwnerIds: readonly string[]
+  allowedKinds: readonly ExplicitChangeImpactKind[]
+  allowedScopeRefs: readonly string[]
 }
 
 export type ExplicitChangeImpactDecision = {
@@ -183,11 +186,26 @@ export function admitExplicitChangeImpact(
   ) {
     return { ok: false, error: 'Impact source binding changed' }
   }
-  const allowed = new Set(admission.allowedTaskIds)
+  const allowedTasks = new Set(admission.allowedTaskIds)
+  const allowedOwners = new Set(admission.allowedOwnerIds)
+  const allowedKinds = new Set(admission.allowedKinds)
+  const allowedScopes = new Set(admission.allowedScopeRefs)
   const facts = new Map<string, ExplicitChangeImpactFact>()
   for (const fact of envelope.facts) {
-    if (!allowed.has(fact.sourceTaskId) || fact.impactedTaskIds.some((id) => !allowed.has(id))) {
+    if (
+      !allowedTasks.has(fact.sourceTaskId) ||
+      fact.impactedTaskIds.some((id) => !allowedTasks.has(id))
+    ) {
       return { ok: false, error: 'Impact fact references an unauthorized task' }
+    }
+    if (fact.ownerIds.some((id) => !allowedOwners.has(id))) {
+      return { ok: false, error: 'Impact fact references an unauthorized owner' }
+    }
+    if (!allowedKinds.has(fact.kind)) {
+      return { ok: false, error: 'Impact fact kind is unauthorized' }
+    }
+    if (fact.scopeRefs.some((scope) => !allowedScopes.has(scope))) {
+      return { ok: false, error: 'Impact fact scope is unauthorized' }
     }
     const previous = facts.get(fact.factId)
     if (!previous && fact.status === 'retracted') {

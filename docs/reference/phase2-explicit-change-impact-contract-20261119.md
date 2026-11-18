@@ -7,8 +7,8 @@ source, authorization decision, backend, UI activation, or completion claim.
 ## Covered contract
 
 - Explicit task dependency, module, public API, shared type, schema, and package dependency facts.
-- Exact Project/source/producer/authorization revision admission and an allowlist of referenced
-  Tasks.
+- Exact Project/source/producer/authorization revision admission and allowlists of referenced
+  Tasks, owners, impact kinds, and scope references.
 - Monotonic fact replacement and explicit retraction.
 - Evidence-backed owner routing plus deterministic soft warnings.
 - Deterministic structured `DEPENDENCY_IMPACT` events and owner-routed Attention items.
@@ -19,7 +19,7 @@ source, authorization decision, backend, UI activation, or completion claim.
 
 ## Fail-closed behavior
 
-Unknown fields, changed source bindings, foreign Tasks, self-impact, duplicate Tasks, stale fact
+Unknown fields, changed source bindings, foreign Tasks/owners/kinds/scopes, self-impact, duplicate Tasks, stale fact
 revisions, stale decision revisions, replayed decisions, wrong warning IDs, wrong authorization
 revisions, and unauthorized actors are rejected. Explanations remain inert data.
 
@@ -36,7 +36,7 @@ fixed Phase 2 item 10 remains partial until the full #52 acceptance criteria are
 
 ## Reproduction
 
-The isolated review harness ran the new focused suites with 23/23 tests. The combined final
-candidate plus this contract ran 14 files and 276/276 tests. Pinned TypeScript 7.0.2 Node and Web
+The isolated review harness ran the new focused suites with 26/26 tests. The combined final
+candidate plus this contract ran 14 files and 279/279 tests. Pinned TypeScript 7.0.2 Node and Web
 scoped checks, Oxlint with warnings denied, and Oxfmt check passed. These are cloud-scoped results,
 not native or release acceptance.
