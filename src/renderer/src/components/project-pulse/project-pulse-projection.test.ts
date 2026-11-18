@@ -39,6 +39,57 @@ function agentDevelopmentEventFixture(
   } as AgentDevelopmentEvent
 }
 
+describe('Pulse summary independent lifecycle identities', () => {
+  it('keeps same-ID agents from different providers active independently', () => {
+    const start = (provider: string, eventId: string) =>
+      agentDevelopmentEventFixture({
+        eventId,
+        eventType: 'agent.started',
+        actor: { type: 'agent', id: 'same', provider },
+        payload: { agentId: 'same', status: 'started' }
+      })
+    const events = [start('claude', 'a'), start('codex', 'b')]
+    expect(projectPulseSummary(events).activeAgents).toBe(2)
+    events.push(
+      agentDevelopmentEventFixture({
+        eventId: 'c',
+        eventType: 'agent.completed',
+        occurredAt: '2026-09-30T00:01:00Z',
+        actor: { type: 'agent', id: 'same', provider: 'claude' },
+        payload: { agentId: 'same', status: 'completed' }
+      })
+    )
+    expect(projectPulseSummary(events).activeAgents).toBe(1)
+    expect(projectPulseSummary(events.toReversed()).activeAgents).toBe(1)
+    const ambiguous = {
+      ...events[2],
+      eventId: 'd',
+      actor: { type: 'system' as const, id: 'devcrew' },
+      occurredAt: '2026-09-30T00:02:00Z'
+    }
+    expect(projectPulseSummary([events[0], events[1], ambiguous]).activeAgents).toBe(2)
+  })
+
+  it('keeps same-ID reviews on different PRs pending independently', () => {
+    const request = (pullRequestId: string, eventId: string) =>
+      humanActionDevelopmentEventFixture({
+        eventId,
+        payload: { provider: 'github', reviewId: 'same', status: 'requested', pullRequestId }
+      })
+    const events: DevelopmentEvent[] = [request('1', 'a'), request('2', 'b')]
+    expect(projectPulseSummary(events).pendingReviews).toBe(2)
+    events.push(
+      reviewDevelopmentEventFixture({
+        eventId: 'c',
+        occurredAt: '2026-09-30T00:01:00Z',
+        payload: { provider: 'github', reviewId: 'same', status: 'completed', pullRequestId: '1' }
+      })
+    )
+    expect(projectPulseSummary(events).pendingReviews).toBe(1)
+    expect(projectPulseSummary(events.toReversed()).pendingReviews).toBe(1)
+  })
+})
+
 describe('projectDevelopmentEventsToTimeline', () => {
   it('deduplicates replays while preserving time order, equal-time input order, and inputs', () => {
     const events = [

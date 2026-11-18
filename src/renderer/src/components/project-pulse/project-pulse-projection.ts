@@ -1,4 +1,8 @@
 import type { DevelopmentEvent } from '../../../../shared/development-event-types'
+import {
+  buildReviewSubjectIndex,
+  resolveReviewSubjectIdentity
+} from '../../../../shared/review-queue-subject-identity'
 import { projectEventToTimelineItem } from './project-pulse-item-projection'
 import type {
   ProjectPulseSummary,
@@ -107,12 +111,27 @@ function activeCount(lifecycle: ReadonlyMap<string, LifecycleObservation>): numb
 }
 
 export function projectPulseSummary(events: readonly DevelopmentEvent[]): ProjectPulseSummary {
+  const uniqueEvents = firstEventsByIdentity(events)
+  const agentProviders = new Map<string, Set<string>>()
+  for (const event of uniqueEvents) {
+    if (
+      (event.eventType === 'agent.started' ||
+        event.eventType === 'agent.completed' ||
+        event.eventType === 'agent.failed') &&
+      event.actor.provider
+    ) {
+      const key = JSON.stringify([event.projectId, event.payload.agentId])
+      const providers = agentProviders.get(key) ?? new Set<string>()
+      providers.add(event.actor.provider)
+      agentProviders.set(key, providers)
+    }
+  }
   const tasks = new Map<string, LifecycleObservation>()
   const agents = new Map<string, LifecycleObservation>()
   const reviews = new Map<string, LifecycleObservation>()
   const failures = new Set<string>()
 
-  for (const event of firstEventsByIdentity(events)) {
+  for (const event of uniqueEvents) {
     switch (event.eventType) {
       case 'task.started':
       case 'task.completed':
@@ -122,19 +141,29 @@ export function projectPulseSummary(events: readonly DevelopmentEvent[]): Projec
         break
       case 'agent.started':
       case 'agent.completed':
-      case 'agent.failed':
+      case 'agent.failed': {
+        const providers = agentProviders.get(
+          JSON.stringify([event.projectId, event.payload.agentId])
+        )
+        const provider = event.actor.provider ?? (providers?.size === 1 ? [...providers][0] : '')
         observeLifecycle(
           agents,
-          [event.payload.agentId],
+          [provider, event.payload.agentId],
           event,
           event.eventType === 'agent.started'
         )
         break
+      }
       case 'review.requested':
       case 'review.completed':
         observeLifecycle(
           reviews,
-          [event.payload.provider, event.payload.reviewId],
+          [
+            event.payload.provider,
+            resolveReviewSubjectIdentity(event, buildReviewSubjectIndex([event]))?.key ??
+              'unresolved',
+            event.payload.reviewId
+          ],
           event,
           event.eventType === 'review.requested'
         )
