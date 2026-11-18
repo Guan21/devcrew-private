@@ -77,12 +77,25 @@ const boundedId = z.string().trim().min(1).max(256)
 const boundedText = z.string().trim().min(1).max(2000)
 const boundedList = (limit: number) => z.array(boundedId).max(limit)
 const positiveRevision = z.number().int().positive()
+const warningId = z.string().trim().min(1).max(2048)
 const timestamp = z
   .string()
   .trim()
-  .refine((value) => /^\d{4}-\d{2}-\d{2}T/.test(value) && !Number.isNaN(Date.parse(value)), {
-    message: 'Invalid timestamp'
-  })
+  .refine((value) => {
+    const match =
+      /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:?\d{2})$/.exec(
+        value
+      )
+    if (!match || Number.isNaN(Date.parse(value))) {
+      return false
+    }
+    const year = Number(match[1])
+    const month = Number(match[2])
+    const day = Number(match[3])
+    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+    const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    return month >= 1 && month <= 12 && day >= 1 && day <= days[month - 1]!
+  }, 'Invalid timestamp')
 
 const factSchema = z
   .object({
@@ -122,7 +135,7 @@ const envelopeSchema = z
 const decisionSchema = z
   .object({
     decisionId: boundedId,
-    warningId: boundedId,
+    warningId,
     revision: positiveRevision,
     action: z.enum(['acknowledged', 'dismissed', 'reopened']),
     actorId: boundedId,
