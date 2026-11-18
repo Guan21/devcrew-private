@@ -13,6 +13,7 @@ source, authorization decision, backend, UI activation, or completion claim.
 - Evidence-backed owner routing plus deterministic soft warnings.
 - Deterministic structured `DEPENDENCY_IMPACT` events and owner-routed Attention items.
 - Authorized acknowledge, dismiss, and reopen decisions with a monotonic audit trail.
+- Strict JSON decision journal replay/append for a future approved persistence adapter.
 - `blocksWork` is always `false`; this contract cannot lock files or approve/deny execution.
 
 ## Fail-closed behavior
@@ -24,6 +25,7 @@ revisions, and unauthorized actors are rejected. Explanations remain inert data.
 ## Not supplied by this candidate
 
 The event and Attention projection is pure data and does not publish, persist, or route anything.
+The decision journal is serializable domain state, not a durable database or retention policy.
 The caller still needs a separately approved Main/backend producer that proves source identity,
 Project/Task authority, owner identity, revision issuance, durable retraction, and audit retention.
 No DevelopmentEvent v1 extension is made. There is no renderer, IPC, persistence, realtime,
@@ -32,7 +34,7 @@ fixed Phase 2 item 10 remains partial until the full #52 acceptance criteria are
 
 ## Reproduction
 
-The isolated review harness ran the new focused suites with 16/16 tests. The combined final
-candidate plus this contract ran 12 files and 269/269 tests. Pinned TypeScript 7.0.2 Node and Web
+The isolated review harness ran the new focused suites with 19/19 tests. The combined final
+candidate plus this contract ran 13 files and 272/272 tests. Pinned TypeScript 7.0.2 Node and Web
 scoped checks, Oxlint with warnings denied, and Oxfmt check passed. These are cloud-scoped results,
 not native or release acceptance.
