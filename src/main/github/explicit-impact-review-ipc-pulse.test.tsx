@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 
+import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { act, createElement, type ReactElement } from 'react'
@@ -27,6 +28,7 @@ import { ProjectMapPage } from '../../renderer/src/components/project-map/Projec
 import { ProjectPulsePage } from '../../renderer/src/components/project-pulse/ProjectPulsePage'
 import { createMainImpactReviewProducer } from './explicit-impact-review-main-composition'
 import { createMainImpactReviewHost } from './explicit-impact-review-host'
+import { createMainImpactSnapshotReader } from './explicit-impact-snapshot-reader'
 
 const electron = vi.hoisted(() => ({
   handlers: new Map<string, (event: unknown, ...args: unknown[]) => unknown>(),
@@ -109,11 +111,17 @@ async function fixture(
   const filePath = join(directory, 'review.json')
   let authorized = true
   const readGrant = () => (authorized ? grant : undefined)
+  const sourcePath = join(directory, 'approved-export.json')
+  const approvedBytes = JSON.stringify(facts)
+  writeFileSync(sourcePath, approvedBytes)
   const seed = createMainImpactReviewProducer({
     enabled: true,
     filePath,
     readGrant,
-    readFacts: async () => facts
+    readFacts: createMainImpactSnapshotReader({
+      filePath: sourcePath,
+      sha256: createHash('sha256').update(approvedBytes).digest('hex')
+    })
   })!
   await seed.refresh()
   const warning = seed.review.read().warnings[0]!

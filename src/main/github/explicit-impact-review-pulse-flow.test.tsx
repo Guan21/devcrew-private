@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { act, createElement } from 'react'
@@ -18,6 +19,7 @@ import {
   createMainImpactReviewProducer,
   createMainImpactReviewSession
 } from './explicit-impact-review-main-composition'
+import { createMainImpactSnapshotReader } from './explicit-impact-snapshot-reader'
 import type { MainImpactReviewScope } from './explicit-impact-review-store'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -127,7 +129,7 @@ describe('durable Pulse Impact review integration', () => {
     )
   })
 
-  it('reloads facts and the full decision audit, then isolates a revoked source', async () => {
+  it('ingests only the approved export, reloads the decision audit, and isolates revocation', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'devcrew-impact-pulse-'))
     directories.push(directory)
     const filePath = join(directory, 'impact-review.json')
@@ -169,12 +171,22 @@ describe('durable Pulse Impact review integration', () => {
         review
       )
 
+    const sourcePath = join(directory, 'approved-export.json')
+    const approvedBytes = JSON.stringify(facts())
     const source = createMainImpactReviewProducer({
       enabled: true,
       filePath,
       readGrant,
-      readFacts: async () => facts()
+      readFacts: createMainImpactSnapshotReader({
+        filePath: sourcePath,
+        sha256: createHash('sha256').update(approvedBytes).digest('hex')
+      })
     })!
+    writeFileSync(sourcePath, approvedBytes.replace('payment', 'another'))
+    await expect(source.refresh()).rejects.toThrow('Approved Impact snapshot is unavailable')
+    expect(source.review.read().warnings).toEqual([])
+    expect(() => readFileSync(filePath)).toThrow(expect.objectContaining({ code: 'ENOENT' }))
+    writeFileSync(sourcePath, approvedBytes)
     await source.refresh()
     expect(source.review).not.toHaveProperty('ingest')
     await render(source.review, sequence)
@@ -197,6 +209,9 @@ describe('durable Pulse Impact review integration', () => {
     }
 
     const durableBeforeRevocation = readFileSync(filePath, 'utf8')
+    writeFileSync(sourcePath, approvedBytes.replace('payment', 'another'))
+    await expect(source.refresh()).rejects.toThrow('Approved Impact snapshot is unavailable')
+    expect(readFileSync(filePath, 'utf8')).toBe(durableBeforeRevocation)
     const restored = session()
     await render(restored, sequence)
     expect(container!.querySelector('article [role="status"]')!.textContent).toBe('open')
