@@ -21,7 +21,10 @@ vi.mock('../store', () => ({
   useAppStore: (selector: (state: unknown) => unknown) =>
     selector({ activeWorkspaceExecutionHostId: mocks.hostId })
 }))
-vi.mock('../store/selectors', () => ({ useActiveRepo: () => mocks.project }))
+vi.mock('../store/selectors', () => ({
+  useActiveRepo: () => mocks.project,
+  useProjectHostSetupProjection: () => ({ projects: [], setups: [] })
+}))
 vi.mock('./TitlebarLeftControls', () => ({ TitlebarLeftControls: () => null }))
 vi.mock('./TitlebarMainStrip', () => ({
   TitlebarMainStrip: () => null,

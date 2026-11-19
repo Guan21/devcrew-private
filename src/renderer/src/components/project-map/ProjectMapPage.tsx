@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { ProjectMapTaskDetail, lifecycleLabel } from './ProjectMapTaskDetail'
 import { ChangeImpactSection } from '../change-impact/ChangeImpactSection'
+import { ImpactReviewDelivery } from '../project-pulse/ImpactReviewDelivery'
 import { ImpactReviewPanel, type ImpactReviewPanelProps } from '../project-pulse/ImpactReviewPanel'
 import { translate } from '@/i18n/i18n'
 import type {
@@ -18,6 +19,7 @@ type ProjectMapPageProps = {
   impactSignals?: readonly ChangeImpactSignal[]
   state?: 'ready' | 'loading' | 'error'
   errorMessage?: string
+  impactDeliveryProjectId?: string
   impactReview?: Omit<ImpactReviewPanelProps, 'selection'>
 }
 
@@ -42,7 +44,8 @@ export function ProjectMapPage({
   impactSignals = EMPTY_SIGNALS,
   state = 'ready',
   errorMessage,
-  impactReview
+  impactReview,
+  impactDeliveryProjectId
 }: ProjectMapPageProps): React.JSX.Element {
   useTranslation()
   const snapshot =
@@ -91,6 +94,9 @@ export function ProjectMapPage({
     )
   }
 
+  const displayProjectImpact =
+    state === 'ready' && !suppliedSnapshot && !impactReview && impactDeliveryProjectId
+
   return (
     <main className="flex h-full min-h-0 flex-col bg-background p-5 text-foreground md:p-6">
       <header className="mb-4 flex shrink-0 items-start gap-3">
@@ -108,6 +114,9 @@ export function ProjectMapPage({
         </div>
       </header>
 
+      {displayProjectImpact && (
+        <ImpactReviewDelivery key={displayProjectImpact} projectId={displayProjectImpact} />
+      )}
       {message ? (
         <section
           role={state === 'error' ? 'alert' : 'status'}
@@ -237,12 +246,18 @@ export function ProjectMapPage({
               {selected && snapshot ? (
                 <div className="space-y-6">
                   <ProjectMapTaskDetail task={selected} />
-                  {impactReview && (
+                  {impactReview ? (
                     <ImpactReviewPanel
                       {...impactReview}
                       selection={{ projectId: snapshot.projectId, taskId: selected.taskId }}
                     />
-                  )}
+                  ) : impactDeliveryProjectId === snapshot.projectId ? (
+                    <ImpactReviewDelivery
+                      key={snapshot.projectId}
+                      projectId={snapshot.projectId}
+                      taskId={selected.taskId}
+                    />
+                  ) : null}
                   {candidates.length > 0 ? (
                     <div className="border-t border-border pt-4">
                       <ChangeImpactSection

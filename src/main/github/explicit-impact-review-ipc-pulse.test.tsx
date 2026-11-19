@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { act, createElement } from 'react'
+import { act, createElement, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ImpactReviewGrant } from '../../shared/change-impact/explicit-impact-review-session'
@@ -15,6 +15,15 @@ import {
   type ImpactReviewDeliveryMessage
 } from '../../shared/change-impact/impact-review-delivery-contract'
 import { createImpactReviewSubscription } from '../../preload/api/impact-review-subscription'
+import {
+  applyActivityGraphUpdate,
+  createActivityGraph
+} from '../../shared/activity-graph/activity-graph-reducer'
+import { projectDevelopmentEventToGraphUpdates } from '../../shared/activity-graph/development-event-to-activity-graph'
+import { taskLifecycleDevelopmentEventFixture } from '../../shared/development-event-fixtures'
+import { projectActivityGraphState } from '../../shared/project-state/project-state'
+import { buildManualContextExportPreview } from '../../shared/shared-project-context/manual-export-preview'
+import { ProjectMapPage } from '../../renderer/src/components/project-map/ProjectMapPage'
 import { ProjectPulsePage } from '../../renderer/src/components/project-pulse/ProjectPulsePage'
 import { createMainImpactReviewProducer } from './explicit-impact-review-main-composition'
 import { createMainImpactReviewHost } from './explicit-impact-review-host'
@@ -210,13 +219,25 @@ async function fixture(
   }
 }
 
-async function render(projectId = 'project-a') {
+async function showPage(element: ReactElement) {
   if (!container) {
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
   }
-  await act(async () => root!.render(createElement(ProjectPulsePage, { events: [], projectId })))
+  await act(async () => root!.render(element))
+}
+
+async function render(projectId = 'project-a') {
+  await showPage(createElement(ProjectPulsePage, { events: [], projectId }))
+}
+
+async function clickDecision(label: string) {
+  const button = Array.from(container!.querySelectorAll('button')).find(
+    ({ textContent }) => textContent === label
+  )
+  expect(button).toBeDefined()
+  await act(async () => button!.click())
 }
 
 describe('Main durable review → IPC substitute → preload → Pulse DOM', () => {
@@ -243,17 +264,10 @@ describe('Main durable review → IPC substitute → preload → Pulse DOM', () 
       throw new Error('Expected an authorized review')
     }
     const warningId = state.warnings[0]!.warningId
-    const click = async (label: string) => {
-      const button = Array.from(container!.querySelectorAll('button')).find(
-        ({ textContent }) => textContent === label
-      )
-      expect(button).toBeDefined()
-      await act(async () => button!.click())
-    }
-    await click('Reopen')
-    await click('Dismiss')
-    await click('Reopen')
-    await click('Acknowledge')
+    await clickDecision('Reopen')
+    await clickDecision('Dismiss')
+    await clickDecision('Reopen')
+    await clickDecision('Acknowledge')
     expect(
       f
         .openProducer()
@@ -290,6 +304,94 @@ describe('Main durable review → IPC substitute → preload → Pulse DOM', () 
     ).toBe(false)
     expect(container!.querySelector('[aria-label="Change Impact"]')).toBeNull()
     expect(f.openProducer().review.read()).toEqual(beforeRetirement)
+  })
+
+  it('reuses the durable decision history in Map and scopes it to the selected task', async () => {
+    const f = await fixture(true, undefined, 'owner-b')
+    await render()
+    await clickDecision('Reopen')
+    await showPage(createElement(ProjectMapPage, { impactDeliveryProjectId: 'project-a' }))
+    expect(container!.textContent).toContain('No authorized project-state source is connected')
+    expect(container!.textContent).toContain('Decision history (2)')
+
+    const graph = ['task-a', 'task-b', 'task-c'].reduce((graph, taskId) => {
+      const event = taskLifecycleDevelopmentEventFixture({
+        eventId: taskId,
+        taskId,
+        projectId: 'project-a'
+      })
+      return applyActivityGraphUpdate(graph, projectDevelopmentEventToGraphUpdates(event)!)
+    }, createActivityGraph())
+    await showPage(
+      createElement(ProjectMapPage, {
+        snapshot: projectActivityGraphState(graph, 'project-a'),
+        impactDeliveryProjectId: 'project-a'
+      })
+    )
+    const select = async (taskId: string) => {
+      const task = Array.from(container!.querySelectorAll('button[aria-pressed]')).find(
+        (button) => button.firstElementChild?.textContent === taskId
+      ) as HTMLButtonElement
+      expect(task).toBeDefined()
+      await act(async () => task.click())
+    }
+    await select('task-c')
+    expect(container!.textContent).not.toContain(explanation)
+    await select('task-b')
+    expect(container!.textContent).toContain(explanation)
+    await clickDecision('Dismiss')
+    await render()
+    expect(container!.textContent).toContain('Decision history (3)')
+    const source = f.openProducer().review
+    expect(source.read().warnings[0]?.status).toBe('dismissed')
+    const now = Date.now()
+    const selection = {
+      projectId: 'project-a',
+      taskId: 'task-b',
+      kind: 'handoff',
+      targetProvider: 'codex',
+      selectionGeneration: 1
+    }
+    const preview = () =>
+      buildManualContextExportPreview(
+        selection,
+        {
+          ...selection,
+          contextId: 'payment-handoff',
+          revision: 1,
+          generatedAt: new Date(now - 1000).toISOString(),
+          expiresAt: new Date(now + 60_000).toISOString(),
+          source: { provider: 'human', runId: null },
+          content: {
+            goal: 'Review payment',
+            completedClaims: [],
+            decisions: [],
+            relevantFiles: [],
+            evidenceRefs: [],
+            risks: [],
+            remainingWork: [],
+            nextAction: 'Check the API'
+          }
+        },
+        now,
+        source
+      )
+
+    const context = preview()
+    expect(context).toMatchObject({
+      ok: true,
+      document: {
+        content: {
+          decisions: [expect.stringContaining('dismissed')],
+          risks: []
+        }
+      }
+    })
+    await act(async () => f.revoke())
+    expect(preview()).toEqual({ ok: false, reason: 'impact_unavailable' })
+    expect(container!.querySelector('[aria-label="Change Impact"]')).toBeNull()
+    await showPage(createElement(ProjectMapPage, { impactDeliveryProjectId: 'project-a' }))
+    expect(container!.textContent).not.toContain(explanation)
   })
 
   it('refreshes a stale Pulse view without appending its decision', async () => {

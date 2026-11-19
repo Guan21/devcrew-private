@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppState } from '../store/types'
 import type { Repo } from '../../../shared/repo-types'
 import type { ProjectHostSetupProjection } from '../../../shared/project-host-setup-projection'
+import ProjectMapDesktopPage from './ProjectMapDesktopPage'
 import ProjectPulseDesktopPage from './ProjectPulseDesktopPage'
 
 const mocks = vi.hoisted(() => ({
@@ -30,6 +31,20 @@ vi.mock('../components/project-pulse/ProjectPulsePage', () => ({
     }, [initialProjectId])
     return <p>{projectId ?? 'No authorized project selection'}</p>
   }
+}))
+vi.mock('../components/project-map/SelectedPrSourcePanel', () => ({ default: () => null }))
+vi.mock('../components/project-map/ProjectMapPage', () => ({
+  default: ({
+    projectId,
+    impactDeliveryProjectId
+  }: {
+    projectId?: string
+    impactDeliveryProjectId?: string
+  }) => (
+    <p>
+      {projectId ?? 'none'} / {impactDeliveryProjectId ?? 'none'}
+    </p>
+  )
 }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let root: Root
@@ -129,5 +144,20 @@ describe('Pulse desktop selection scope', () => {
     expect(mocks.unmount).toHaveBeenCalledWith('canonical-project')
     expect(mocks.mount).toHaveBeenCalledTimes(2)
     expect(container.textContent).toBe('canonical-project')
+  })
+})
+
+describe('Map desktop Impact selection', () => {
+  it('uses the single mapped project and drops it for a folder or unmapped host', async () => {
+    const renderMap = () => act(async () => root.render(<ProjectMapDesktopPage />))
+    await renderMap()
+    expect(container.textContent).toBe('repo-1 / canonical-project')
+    state.activeWorkspaceExecutionHostId = 'ssh:other'
+    await renderMap()
+    expect(container.textContent).toBe('repo-1 / none')
+    state.activeWorkspaceExecutionHostId = 'local'
+    state.activeWorkspaceKey = 'folder:folder-1'
+    await renderMap()
+    expect(container.textContent).toBe('repo-1 / none')
   })
 })

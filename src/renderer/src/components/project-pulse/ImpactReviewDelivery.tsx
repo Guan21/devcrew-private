@@ -55,9 +55,11 @@ function DecisionControls({
 }
 
 export function ImpactReviewDelivery({
-  projectId
+  projectId,
+  taskId
 }: {
   projectId: string
+  taskId?: string
 }): React.JSX.Element | null {
   const [delivery, setDelivery] = useState<{
     message: Extract<ImpactReviewDeliveryMessage, { type: 'state' }>
@@ -104,14 +106,19 @@ export function ImpactReviewDelivery({
     message: { warnings, revision },
     decide
   } = delivery
+  const visibleWarnings = taskId
+    ? warnings.filter(
+        (warning) => warning.sourceTaskId === taskId || warning.impactedTaskIds.includes(taskId)
+      )
+    : warnings
   return (
     <section
       aria-label="Change Impact"
       className="max-h-96 shrink-0 overflow-y-auto rounded-lg border border-border bg-card p-4 text-sm text-card-foreground scrollbar-sleek"
     >
       <h2 className="font-semibold">Change Impact</h2>
-      {!warnings.length && <p>No active impact warnings.</p>}
-      {warnings.map((warning) => (
+      {!visibleWarnings.length && <p>No active impact warnings.</p>}
+      {visibleWarnings.map((warning) => (
         <article
           key={warning.warningId}
           aria-label={`Impact ${warning.warningId}`}
