@@ -8,12 +8,13 @@ import { createRoot, type Root } from 'react-dom/client'
 import { fireEvent } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { ExplicitChangeImpactEnvelope } from '../../shared/change-impact/explicit-change-impact'
-import {
+import type {
   ExplicitImpactReviewSession,
-  type ImpactReviewGrant
+  ImpactReviewGrant
 } from '../../shared/change-impact/explicit-impact-review-session'
 import { ProjectPulsePage } from '../../renderer/src/components/project-pulse/ProjectPulsePage'
-import { MainImpactReviewStore, type MainImpactReviewScope } from './explicit-impact-review-store'
+import { createMainImpactReviewSession } from './explicit-impact-review-main-composition'
+import type { MainImpactReviewScope } from './explicit-impact-review-store'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -103,13 +104,29 @@ async function click(label: string) {
 }
 
 describe('durable Pulse Impact review integration', () => {
+  it('stays inert until Main explicitly enables an approved path', () => {
+    let grantReads = 0
+    expect(
+      createMainImpactReviewSession({
+        readGrant: () => {
+          grantReads += 1
+          return grant()
+        }
+      })
+    ).toBeUndefined()
+    expect(grantReads).toBe(0)
+    expect(() => createMainImpactReviewSession({ enabled: true, readGrant: grant })).toThrow(
+      'path is unavailable'
+    )
+  })
+
   it('reloads facts and the full decision audit, then isolates a revoked source', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'devcrew-impact-pulse-'))
     directories.push(directory)
     const filePath = join(directory, 'impact-review.json')
     let currentScope: MainImpactReviewScope | undefined = scope()
-    const storage = () => new MainImpactReviewStore({ filePath, readScope: () => currentScope })
-    const session = () => new ExplicitImpactReviewSession(storage(), grant)
+    const readGrant = () => (currentScope ? grant() : undefined)
+    const session = () => createMainImpactReviewSession({ enabled: true, filePath, readGrant })!
     const sequence = { value: 0 }
 
     const first = session()
