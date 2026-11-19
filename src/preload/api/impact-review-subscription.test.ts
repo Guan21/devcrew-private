@@ -13,7 +13,7 @@ function fixture() {
   }
   const listener = vi.fn()
   const subscribe = createImpactReviewSubscription(ipc, navigation, () => 'subscription-1')
-  const stop = subscribe(listener)
+  const stop = subscribe('project-a', listener)
   const state = (revision: number) => ({
     version: 1,
     type: 'state',
@@ -33,12 +33,13 @@ function fixture() {
 }
 
 describe('Impact preload subscription', () => {
-  it('subscribes with correlation only and rejects foreign, malformed and reordered messages', () => {
+  it('subscribes with a project filter and rejects foreign, malformed and reordered messages', () => {
     const f = fixture()
     expect(f.ipc.on).toHaveBeenCalledBefore(f.ipc.invoke)
-    expect(f.ipc.invoke.mock.calls[0]?.slice(1)).toEqual(['subscription-1'])
+    expect(f.ipc.invoke.mock.calls[0]?.slice(1)).toEqual(['subscription-1', 'project-a'])
     f.send({ ...f.state(1), subscriptionId: 'other' })
     f.send({ ...f.state(1), version: 2 })
+    f.send({ ...f.state(10), projectId: 'foreign' })
     f.send(f.state(2))
     f.send(f.state(1))
     f.send(f.state(2))
@@ -80,7 +81,7 @@ describe('Impact preload subscription', () => {
     f.ipc.invoke.mockResolvedValue(false)
     const listener = vi.fn()
     const subscribe = createImpactReviewSubscription(f.ipc, f.navigation, () => 'denied')
-    subscribe(listener)
+    subscribe('project-a', listener)
     await Promise.resolve()
     expect(listener.mock.calls.at(-1)?.[0].type).toBe('clear')
   })

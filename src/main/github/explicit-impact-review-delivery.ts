@@ -24,6 +24,8 @@ export type MainImpactReviewDeliveryOptions = Readonly<{
   session: Pick<ExplicitImpactReviewSession, 'read'>
   /** The authority must notify synchronously before publishing a revoked/replaced binding. */
   subscribeInvalidation: (retire: () => void) => () => void
+  /** Retire the upstream producer before clearing a window-bound subscription. */
+  onRetire?: () => void
 }>
 type Owner = {
   subscribe(event: IpcMainInvokeEvent, args: unknown[]): boolean
@@ -104,7 +106,11 @@ export function registerMainImpactReviewDelivery(options: MainImpactReviewDelive
       return
     }
     retired = true
-    clear()
+    try {
+      options.onRetire?.()
+    } finally {
+      clear()
+    }
   }
   const authorized = (): boolean => {
     try {
@@ -187,8 +193,9 @@ export function registerMainImpactReviewDelivery(options: MainImpactReviewDelive
     subscribe(event, args) {
       if (
         retired ||
-        args.length !== 1 ||
+        args.length !== 2 ||
         !isImpactReviewSubscriptionId(args[0]) ||
+        args[1] !== projectId ||
         !verified(event)
       ) {
         return false

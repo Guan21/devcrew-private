@@ -50,7 +50,10 @@ async function render(projectId?: string): Promise<void> {
     unsubscribes = []
     vi.stubGlobal('api', {
       projectSource: {
-        subscribeImpactReview: (listener: (message: ImpactReviewDeliveryMessage) => void) => {
+        subscribeImpactReview: (
+          _projectId: string,
+          listener: (message: ImpactReviewDeliveryMessage) => void
+        ) => {
           listeners.push(listener)
           const unsubscribe = vi.fn()
           unsubscribes.push(unsubscribe)

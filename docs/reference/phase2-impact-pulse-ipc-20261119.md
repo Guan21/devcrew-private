@@ -8,7 +8,7 @@ Development branch: `fix/phase2-impact-pulse-ipc-20261119`.
 
 1. Reuse the Main producer, durable Review Session, and approved window/document verifier.
    Deliver only bounded, versioned display fields from that session. Renderer input is
-   an opaque subscription correlation ID, never authority or a project selection.
+   an opaque subscription correlation ID and an expected project filter. Neither confers authority.
 2. Bind one delivery owner to the Main-approved window, document, project and grant.
    Retirement is terminal and happens before clear. Recreate the host for a new grant.
 3. Preload installs the listener before subscription, validates every message, rejects
@@ -26,7 +26,9 @@ trusted Main grant/facts callbacks, and synchronous before-mutation invalidation
 It is inert unless explicitly enabled. Production `MainProjectSourceBootstrap`
 remains disabled: credential/custody acceptance and live host ownership are still pending.
 The IPC exposes no decisions, storage bytes, evidence references or credential data.
-New grant/project/document bindings require disposing the old host and creating a new one.
+Main rejects a mismatched project filter before issuing a state message. Terminal window or
+document retirement cancels pending producer reads before sending clear. New
+grant/project/document bindings require disposing the old host and creating a new one.
 Remote execution authorities remain owned by their execution host; renderer selection
 only filters and remounts the view. No Git-only workspace assumption is introduced.
 The desktop adapter resolves canonical Project identity through the existing Project /

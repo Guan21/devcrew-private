@@ -6,7 +6,10 @@ import {
 } from './explicit-impact-review-delivery'
 
 type Options = Parameters<typeof createMainImpactReviewProducer>[0] & {
-  delivery: Omit<MainImpactReviewDeliveryOptions, 'session' | 'readProjectId' | 'isAuthorizedNow'>
+  delivery: Omit<
+    MainImpactReviewDeliveryOptions,
+    'session' | 'readProjectId' | 'isAuthorizedNow' | 'onRetire'
+  >
 }
 
 /** Main-only host seam; no production source, state path or authority is selected here. */
@@ -18,9 +21,12 @@ export function createMainImpactReviewHost(options: Options) {
   const producer = createMainImpactReviewProducer(options)!
   let retired = false
   let delivery: ReturnType<typeof registerMainImpactReviewDelivery> | undefined
-  const retire = () => {
+  const retireProducer = () => {
     retired = true
     producer.retire()
+  }
+  const retire = () => {
+    retireProducer()
     delivery?.retire()
   }
   try {
@@ -29,11 +35,7 @@ export function createMainImpactReviewHost(options: Options) {
       session: producer.review,
       readProjectId: () => pinned?.admission.projectId,
       isAuthorizedNow: () => !retired && isDeepStrictEqual(pinned, options.readGrant()),
-      subscribeInvalidation: (invalidateDelivery) =>
-        options.delivery.subscribeInvalidation(() => {
-          retire()
-          invalidateDelivery()
-        })
+      onRetire: retireProducer
     })
   } catch (error) {
     producer.retire()

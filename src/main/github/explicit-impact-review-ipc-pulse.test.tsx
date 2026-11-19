@@ -88,7 +88,7 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-async function fixture(enabled = true) {
+async function fixture(enabled = true, readFacts = async (_signal: AbortSignal) => facts) {
   mkdirSync(scratch, { recursive: true })
   const directory = mkdtempSync(join(scratch, 'impact-ipc-pulse-'))
   cleanups.push(() => rmSync(directory, { recursive: true, force: true }))
@@ -142,7 +142,7 @@ async function fixture(enabled = true) {
     enabled,
     filePath,
     readGrant,
-    readFacts: async () => facts,
+    readFacts,
     delivery: {
       window: windowOwner as never,
       expectedDocumentUrl: documentUrl,
@@ -158,7 +158,8 @@ async function fixture(enabled = true) {
     cleanups.push(host.dispose)
   }
   const ipc = {
-    invoke: async (channel: string, id: string) => electron.handlers.get(channel)?.(event, id),
+    invoke: async (channel: string, ...args: string[]) =>
+      electron.handlers.get(channel)?.(event, ...args),
     on: (channel: string, listener: (event: unknown, message: unknown) => void) =>
       renderer.on(channel, listener),
     removeListener: (channel: string, listener: (event: unknown, message: unknown) => void) =>
@@ -239,6 +240,30 @@ describe('Main durable review → IPC substitute → preload → Pulse DOM', () 
     f.durableUnchanged()
   })
 
+  it('retires a pending producer read before navigation clears Pulse', async () => {
+    let signal!: AbortSignal
+    let resolveFacts!: (value: typeof facts) => void
+    const f = await fixture(true, (activeSignal) => {
+      signal = activeSignal
+      return new Promise((resolve) => {
+        resolveFacts = resolve
+      })
+    })
+    await render()
+    const refreshing = f.host!.refresh()
+    await act(async () => f.sender.emit('did-start-navigation'))
+    const aborted = signal.aborted
+    resolveFacts({
+      ...facts,
+      observedAt: '2026-11-19T00:02:00Z',
+      facts: [{ ...facts.facts[0]!, revision: 2 }]
+    })
+    await expect(refreshing).rejects.toThrow('authorization is unavailable')
+    expect(aborted).toBe(true)
+    expect(container!.textContent).not.toContain(explanation)
+    f.durableUnchanged()
+  })
+
   it.each(['main-navigation', 'preload-navigation', 'project-switch'] as const)(
     'clears on %s and cannot restore the previous project',
     async (cause) => {
@@ -285,9 +310,7 @@ describe('Main durable review → IPC substitute → preload → Pulse DOM', () 
       }
       await render(cause === 'wrong-project' ? 'project-b' : 'project-a')
       expect(container!.textContent).not.toContain(explanation)
-      if (cause !== 'wrong-project') {
-        expect(f.sent).toHaveLength(0)
-      }
+      expect(f.sent).toHaveLength(0)
       f.durableUnchanged()
     }
   )

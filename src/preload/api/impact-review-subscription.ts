@@ -7,7 +7,7 @@ import {
 } from '../../shared/change-impact/impact-review-delivery-contract'
 
 type Transport = {
-  invoke(channel: string, subscriptionId: string): Promise<unknown>
+  invoke(channel: string, ...args: string[]): Promise<unknown>
   on(channel: string, listener: (event: unknown, message: unknown) => void): unknown
   removeListener(channel: string, listener: (event: unknown, message: unknown) => void): unknown
 }
@@ -17,8 +17,8 @@ export function createImpactReviewSubscription(
   ipc: Transport,
   navigation: Pick<EventTarget, 'addEventListener' | 'removeEventListener'>,
   createId: () => string
-): (listener: (message: ImpactReviewDeliveryMessage) => void) => () => void {
-  return (listener) => {
+): (projectId: string, listener: (message: ImpactReviewDeliveryMessage) => void) => () => void {
+  return (projectId, listener) => {
     const subscriptionId = createId()
     let active = true
     let revision = 0
@@ -44,7 +44,12 @@ export function createImpactReviewSubscription(
         return
       }
       const message = parseImpactReviewDeliveryMessage(raw)
-      if (!message || message.subscriptionId !== subscriptionId || message.revision <= revision) {
+      if (
+        !message ||
+        message.subscriptionId !== subscriptionId ||
+        message.revision <= revision ||
+        (message.type === 'state' && message.projectId !== projectId)
+      ) {
         return
       }
       revision = message.revision
@@ -57,7 +62,7 @@ export function createImpactReviewSubscription(
     navigation.addEventListener('pagehide', clear)
     navigation.addEventListener('beforeunload', clear)
     void ipc
-      .invoke(IMPACT_REVIEW_SUBSCRIBE_CHANNEL, subscriptionId)
+      .invoke(IMPACT_REVIEW_SUBSCRIBE_CHANNEL, subscriptionId, projectId)
       .then((accepted) => {
         if (accepted !== true) {
           clear()

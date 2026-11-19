@@ -9,10 +9,13 @@ import { createImpactReviewSubscription } from './impact-review-subscription'
 
 /** Renderer never supplies Project, Repository, PR, HEAD, token or revision values. */
 export const projectSourceApi: ProjectSourceApi = {
-  subscribeImpactReview: (listener) =>
+  subscribeImpactReview: (projectId, listener) =>
     getOrcaBuildProfile() === 'corporate'
       ? () => {}
-      : createImpactReviewSubscription(ipcRenderer, window, () => crypto.randomUUID())(listener),
+      : createImpactReviewSubscription(ipcRenderer, window, () => crypto.randomUUID())(
+          projectId,
+          listener
+        ),
   registerSelected: () =>
     getOrcaBuildProfile() === 'corporate'
       ? Promise.resolve({ status: 'disabled' })

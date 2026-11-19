@@ -58,7 +58,7 @@ function fixture() {
   })
   cleanups.push(delivery.dispose)
   const event = { sender, senderFrame: sender.mainFrame }
-  const subscribe = (id = 's1') => invoke(IMPACT_REVIEW_SUBSCRIBE_CHANNEL, event, id)
+  const subscribe = (id = 's1') => invoke(IMPACT_REVIEW_SUBSCRIBE_CHANNEL, event, id, 'p1')
   const messages = () => sender.send.mock.calls.map((call) => call[1])
   return {
     sender,
@@ -138,11 +138,11 @@ describe('Main read-only Impact delivery', () => {
   })
   it('rejects unowned windows, invalid documents, renderer project claims and disabled delivery', () => {
     const f = fixture()
-    invoke(IMPACT_REVIEW_SUBSCRIBE_CHANNEL, { ...f.event, sender: {} }, 's1')
+    invoke(IMPACT_REVIEW_SUBSCRIBE_CHANNEL, { ...f.event, sender: {} }, 's1', 'p1')
     mocks.verify.mockReturnValue(false)
     f.subscribe()
     mocks.verify.mockReturnValue(true)
-    invoke(IMPACT_REVIEW_SUBSCRIBE_CHANNEL, f.event, 's1', 'p1')
+    invoke(IMPACT_REVIEW_SUBSCRIBE_CHANNEL, f.event, 's1', 'forged')
     f.disable()
     f.subscribe()
     expect(f.sender.send).not.toHaveBeenCalled()
@@ -241,7 +241,8 @@ describe('Impact delivery lifecycle failures', () => {
       invoke(
         IMPACT_REVIEW_SUBSCRIBE_CHANNEL,
         { sender: f.sender, senderFrame: f.sender.mainFrame },
-        's'
+        's',
+        'p1'
       )
     ).toBe(false)
   })
@@ -269,7 +270,8 @@ describe('Impact delivery lifecycle failures', () => {
       invoke(
         IMPACT_REVIEW_SUBSCRIBE_CHANNEL,
         { sender: f.sender, senderFrame: f.sender.mainFrame },
-        's'
+        's',
+        'p1'
       )
     ).toBe(false)
   })
@@ -305,7 +307,7 @@ describe('Impact lifecycle admission before publication', () => {
         readProjectId: () => 'p1',
         session: { read: () => ({ warnings: [], projections: [], operationCount: 0 }) },
         subscribeInvalidation: (() => {
-          expect(invoke(IMPACT_REVIEW_SUBSCRIBE_CHANNEL, event, 'early')).toBe(false)
+          expect(invoke(IMPACT_REVIEW_SUBSCRIBE_CHANNEL, event, 'early', 'p1')).toBe(false)
           expect(sender.send).not.toHaveBeenCalled()
           return valid ? () => {} : undefined
         }) as (retire: () => void) => () => void
@@ -313,7 +315,7 @@ describe('Impact lifecycle admission before publication', () => {
       if (valid) {
         const delivery = registerMainImpactReviewDelivery(options)
         cleanups.push(delivery.dispose)
-        expect(invoke(IMPACT_REVIEW_SUBSCRIBE_CHANNEL, event, 'ready')).toBe(true)
+        expect(invoke(IMPACT_REVIEW_SUBSCRIBE_CHANNEL, event, 'ready', 'p1')).toBe(true)
         expect(sender.send).toHaveBeenCalledOnce()
       } else {
         expect(() => registerMainImpactReviewDelivery(options)).toThrow(

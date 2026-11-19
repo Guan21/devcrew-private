@@ -13,7 +13,7 @@ export function ImpactReviewDelivery({
     let active = true
     let binding: string | undefined
     let revision = 0
-    const unsubscribe = window.api.projectSource.subscribeImpactReview((message) => {
+    const unsubscribe = window.api.projectSource.subscribeImpactReview(projectId, (message) => {
       if (!active || message.version !== 1 || message.revision <= revision) {
         return
       }
