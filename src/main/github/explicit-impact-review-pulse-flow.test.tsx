@@ -12,6 +12,7 @@ import type {
   ExplicitImpactReviewSession,
   ImpactReviewGrant
 } from '../../shared/change-impact/explicit-impact-review-session'
+import { buildManualContextExportPreview } from '../../shared/shared-project-context/manual-export-preview'
 import { ProjectPulsePage } from '../../renderer/src/components/project-pulse/ProjectPulsePage'
 import { createMainImpactReviewSession } from './explicit-impact-review-main-composition'
 import type { MainImpactReviewScope } from './explicit-impact-review-store'
@@ -129,15 +130,59 @@ describe('durable Pulse Impact review integration', () => {
     const session = () => createMainImpactReviewSession({ enabled: true, filePath, readGrant })!
     const sequence = { value: 0 }
 
+    const selection = {
+      projectId: 'project-a',
+      taskId: 'task-b',
+      kind: 'handoff',
+      targetProvider: 'codex',
+      selectionGeneration: 1
+    }
+    const candidate = {
+      ...selection,
+      contextId: 'handoff-b',
+      revision: 1,
+      generatedAt: '2026-11-19T00:00:00.000Z',
+      expiresAt: '2026-11-20T00:00:00.000Z',
+      source: { provider: 'human', runId: null },
+      content: {
+        goal: 'Review the payment task',
+        completedClaims: [],
+        decisions: [],
+        relevantFiles: [],
+        evidenceRefs: [],
+        risks: [],
+        remainingWork: [],
+        nextAction: 'Review the changed API'
+      }
+    }
+    const preview = (review = session()) =>
+      buildManualContextExportPreview(
+        selection,
+        candidate,
+        Date.parse('2026-11-19T01:00:00.000Z'),
+        review
+      )
+
     const first = session()
     first.ingest(facts())
     await render(first, sequence)
     expect(container!.textContent).toContain('User API affects payment task.')
     expect(container!.textContent).toContain('Owners: owner-b')
     expect(container!.textContent).toContain('Tasks: task-a → task-b')
-    await click('Acknowledge')
-    await click('Dismiss')
-    await click('Reopen')
+    for (const [label, action] of [
+      ['Acknowledge', 'acknowledged'],
+      ['Dismiss', 'dismissed'],
+      ['Reopen', 'reopened']
+    ] as const) {
+      await click(label)
+      const result = preview()
+      expect(result.ok && result.document.content).toMatchObject({
+        risks:
+          action === 'dismissed' ? [] : [expect.stringContaining('User API affects payment task.')],
+        decisions: [expect.stringContaining(action)],
+        evidenceRefs: ['commit-1']
+      })
+    }
 
     const durableBeforeRevocation = readFileSync(filePath, 'utf8')
     const restored = session()
@@ -154,6 +199,7 @@ describe('durable Pulse Impact review integration', () => {
     await render(restored, sequence)
     expect(container!.textContent).not.toContain('User API affects payment task.')
     expect(container!.textContent).toContain('authorized source')
+    expect(preview(restored)).toEqual({ ok: false, reason: 'impact_unavailable' })
     expect(readFileSync(filePath, 'utf8')).toBe(durableBeforeRevocation)
   })
 })

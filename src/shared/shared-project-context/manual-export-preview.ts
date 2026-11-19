@@ -1,3 +1,5 @@
+import type { ExplicitChangeImpactWarning } from '../change-impact/explicit-change-impact'
+import type { ExplicitImpactReviewSession } from '../change-impact/explicit-impact-review-session'
 import {
   parseSharedContextV1,
   SHARED_CONTEXT_V1_MAX_BYTES,
@@ -40,8 +42,6 @@ export type ManualContextExportCandidate = {
     readonly provenance?: 'manual_unverified'
   }
   readonly content: SharedContextV1['content']
-  /** Optional selected-scope snapshot from the offline Impact review session. */
-  readonly impactWarnings?: readonly unknown[]
 }
 
 export type ManualContextExportPreview =
@@ -56,6 +56,7 @@ export type ManualContextExportPreview =
         | 'unsupported_version'
         | 'oversized'
         | 'expired'
+        | 'impact_unavailable'
     }
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -77,116 +78,44 @@ function copyStringList(value: unknown): string[] | null {
   return value.slice() as string[]
 }
 
-const IMPACT_KINDS = new Set([
-  'task_dependency',
-  'module_change',
-  'public_api_change',
-  'shared_type_change',
-  'schema_change',
-  'package_dependency_change'
-])
+type ImpactProjection = Pick<
+  SharedContextV1['content'],
+  'risks' | 'decisions' | 'remainingWork' | 'evidenceRefs'
+>
 
-type ImpactProjection = {
-  risks: string[]
-  decisions: string[]
-  remainingWork: string[]
-  evidenceRefs: string[]
+function appendUnique(base: string[], additions: string[]): string[] {
+  return [...base, ...[...new Set(additions)].filter((item) => !base.includes(item))]
 }
 
-function appendUnique(base: string[], additions: string[]): string[] | null {
-  const result = [...new Set([...base, ...additions])]
-  return result.length <= 32 ? result : null
-}
-
-/** Project only the selected project's warnings; handoffs are task-scoped. */
+/** Use the same source-or-affected-task matching for every task-bound preview. */
 function projectImpactWarnings(
-  value: unknown,
-  projectId: unknown,
-  taskId: unknown,
-  kind: unknown
-): ImpactProjection | null {
-  if (value === undefined) {
-    return { risks: [], decisions: [], remainingWork: [], evidenceRefs: [] }
-  }
-  if (!Array.isArray(value) || value.length > 256) {
-    return null
-  }
+  warnings: readonly ExplicitChangeImpactWarning[],
+  { projectId, taskId }: Pick<SharedContextV1, 'projectId' | 'taskId'>
+): ImpactProjection {
   const risks: string[] = []
   const decisions: string[] = []
   const remainingWork: string[] = []
   const evidenceRefs: string[] = []
-  for (const candidate of value) {
-    if (!object(candidate)) {
-      return null
-    }
-    if (candidate.projectId !== projectId) {
-      continue
-    }
-    const impactedTaskIds = candidate.impactedTaskIds
-    if (!Array.isArray(impactedTaskIds) || impactedTaskIds.length > 64) {
-      return null
-    }
+  for (const warning of warnings) {
     if (
-      kind === 'handoff' &&
-      candidate.sourceTaskId !== taskId &&
-      !impactedTaskIds.includes(taskId)
+      warning.projectId !== projectId ||
+      (taskId !== null &&
+        warning.sourceTaskId !== taskId &&
+        !warning.impactedTaskIds.includes(taskId))
     ) {
       continue
     }
-    const ownerIds = copyStringList(candidate.ownerIds)
-    const evidence = copyStringList(candidate.evidenceRefs)
-    if (
-      typeof candidate.warningId !== 'string' ||
-      candidate.warningId.length === 0 ||
-      candidate.warningId.length > 2048 ||
-      candidate.warningId.trim() !== candidate.warningId ||
-      typeof candidate.kind !== 'string' ||
-      !IMPACT_KINDS.has(candidate.kind) ||
-      typeof candidate.sourceTaskId !== 'string' ||
-      candidate.sourceTaskId.length === 0 ||
-      !impactedTaskIds.every((id: unknown) => typeof id === 'string') ||
-      ownerIds === null ||
-      ownerIds.length === 0 ||
-      evidence === null ||
-      candidate.status !== 'open' &&
-        candidate.status !== 'acknowledged' &&
-        candidate.status !== 'dismissed' ||
-      typeof candidate.explanation !== 'string' ||
-      candidate.explanation.length === 0 ||
-      candidate.explanation.length > 2000 ||
-      !Array.isArray(candidate.audit) ||
-      candidate.audit.length > 256
-    ) {
-      return null
+    if (warning.status !== 'dismissed') {
+      risks.push(`${warning.kind} (${warning.status}): ${warning.explanation}`)
+      const owners = warning.ownerIds.join(', ')
+      const tasks = [warning.sourceTaskId, ...warning.impactedTaskIds].join(', ')
+      remainingWork.push(`${warning.kind} owner(s) ${owners}; tasks ${tasks}`)
     }
-    const taskSummary = [candidate.sourceTaskId, ...impactedTaskIds].join(', ')
-    const ownerSummary = ownerIds.join(', ')
-    const summary = `${candidate.kind} owner(s) ${ownerSummary}; tasks ${taskSummary}`
-    if (summary.length > 512) {
-      return null
+    const latest = warning.audit.at(-1)
+    if (latest) {
+      decisions.push(`${warning.kind} ${latest.action} at ${latest.decidedAt}`)
     }
-    if (candidate.status !== 'dismissed') {
-      const risk = `${candidate.kind} (${candidate.status}): ${candidate.explanation}`
-      if (risk.length > 512) {
-        return null
-      }
-      risks.push(risk)
-      remainingWork.push(summary)
-    }
-    const latest = candidate.audit.at(-1)
-    if (latest !== undefined) {
-      if (
-        !object(latest) ||
-        (latest.action !== 'acknowledged' &&
-          latest.action !== 'dismissed' &&
-          latest.action !== 'reopened') ||
-        typeof latest.decidedAt !== 'string'
-      ) {
-        return null
-      }
-      decisions.push(`${candidate.kind} ${latest.action} at ${latest.decidedAt}`)
-    }
-    evidenceRefs.push(...evidence)
+    evidenceRefs.push(...warning.evidenceRefs)
   }
   return { risks, decisions, remainingWork, evidenceRefs }
 }
@@ -196,14 +125,16 @@ function projectImpactWarnings(
  * of arbitrary nested fields (rawPrompt, accessToken, conversationHistory, etc).
  * It CANNOT recognize secrets inserted inside allowed free-text fields.
  * Preview must still undergo human review and Main policy/data minimization.
+ * An in-process host may supply its current review session separately from the candidate.
  */
 export function buildManualContextExportPreview(
   selection: unknown,
   candidate: unknown,
-  nowMs: number
+  nowMs: number,
+  impactSession?: Pick<ExplicitImpactReviewSession, 'read'>
 ): ManualContextExportPreview {
   try {
-    return buildPreview(selection, candidate, nowMs)
+    return buildPreview(selection, candidate, nowMs, impactSession)
   } catch {
     // Unknown in-process inputs may contain throwing accessors or Proxy traps.
     // Return no raw exception details or partially constructed document.
@@ -214,7 +145,8 @@ export function buildManualContextExportPreview(
 function buildPreview(
   selection: unknown,
   candidate: unknown,
-  nowMs: number
+  nowMs: number,
+  impactSession: Pick<ExplicitImpactReviewSession, 'read'> | undefined
 ): ManualContextExportPreview {
   if (!object(selection) || !object(candidate)) {
     return { ok: false, reason: 'invalid_input' }
@@ -273,28 +205,6 @@ function buildPreview(
     return { ok: false, reason: 'invalid_input' }
   }
 
-  const impact = projectImpactWarnings(
-    candidate.impactWarnings,
-    selected.projectId,
-    candidate.taskId,
-    candidate.kind
-  )
-  if (!impact) {
-    return { ok: false, reason: 'invalid_input' }
-  }
-  const projectedRisks = appendUnique(risks, impact.risks)
-  const projectedDecisions = appendUnique(decisions, impact.decisions)
-  const projectedRemainingWork = appendUnique(remainingWork, impact.remainingWork)
-  const projectedEvidenceRefs = appendUnique(evidenceRefs, impact.evidenceRefs)
-  if (
-    projectedRisks === null ||
-    projectedDecisions === null ||
-    projectedRemainingWork === null ||
-    projectedEvidenceRefs === null
-  ) {
-    return { ok: false, reason: 'invalid_input' }
-  }
-
   // Explicitly construct every field; never spread untrusted renderer/agent data.
   // Assertion is for TS only. The runtime parser validates the actual values.
   const projected = {
@@ -316,11 +226,11 @@ function buildPreview(
     content: {
       goal: content.goal,
       completedClaims,
-      decisions: projectedDecisions,
+      decisions,
       relevantFiles,
-      evidenceRefs: projectedEvidenceRefs,
-      risks: projectedRisks,
-      remainingWork: projectedRemainingWork,
+      evidenceRefs,
+      risks,
+      remainingWork,
       nextAction: content.nextAction
     }
   }
@@ -344,16 +254,48 @@ function buildPreview(
     return { ok: false, reason: 'invalid_contract' }
   }
 
+  let document = parsed.value
+  if (impactSession) {
+    let warnings: ExplicitChangeImpactWarning[]
+    try {
+      warnings = impactSession.read().warnings
+    } catch {
+      return { ok: false, reason: 'impact_unavailable' }
+    }
+    const impact = projectImpactWarnings(warnings, document)
+    const base = document.content
+    const enriched = parseSharedContextV1(
+      {
+        ...document,
+        content: {
+          ...base,
+          decisions: appendUnique(base.decisions, impact.decisions),
+          evidenceRefs: appendUnique(base.evidenceRefs, impact.evidenceRefs),
+          risks: appendUnique(base.risks, impact.risks),
+          remainingWork: appendUnique(base.remainingWork, impact.remainingWork)
+        }
+      },
+      nowMs
+    )
+    if (!enriched.ok) {
+      return {
+        ok: false,
+        reason: enriched.reason === 'invalid_json' ? 'invalid_contract' : enriched.reason
+      }
+    }
+    document = enriched.value
+  }
+
   // The on-disk pretty-printed representation can exceed the C1 limit even
   // when the compact JSON validated above is small enough.
-  const json = `${JSON.stringify(parsed.value, null, 2)}\n`
+  const json = `${JSON.stringify(document, null, 2)}\n`
   if (new TextEncoder().encode(json).byteLength > SHARED_CONTEXT_V1_MAX_BYTES) {
     return { ok: false, reason: 'oversized' }
   }
 
   return {
     ok: true,
-    document: parsed.value,
+    document,
     json
   }
 }

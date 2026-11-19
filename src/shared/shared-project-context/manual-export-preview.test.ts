@@ -122,6 +122,7 @@ describe('#145 pure Context export preview', () => {
     const raw = {
       ...original,
       apiKey: 'NEVER_EXPORT_ROOT_TOKEN',
+      impactWarnings: [{ explanation: 'NEVER_EXPORT_CACHED_WARNING' }],
       authoritativeGrant: ['ingest-event'],
       projectStateSource: 'native_attested',
       verifiedExecution: true,
@@ -144,6 +145,7 @@ describe('#145 pure Context export preview', () => {
     }
     for (const secret of [
       'NEVER_EXPORT_ROOT_TOKEN',
+      'NEVER_EXPORT_CACHED_WARNING',
       'NEVER_EXPORT_CLAUDE_SESSION',
       'NEVER_EXPORT_SOURCE_TOKEN',
       'NEVER_EXPORT_PROMPT',
@@ -322,7 +324,9 @@ describe('#145 pure Context export preview', () => {
       {
         read: () => raw,
         compareAndSwap: (expected, next) => {
-          if (expected !== raw) return false
+          if (expected !== raw) {
+            return false
+          }
           raw = next
           return true
         }
@@ -364,15 +368,13 @@ describe('#145 pure Context export preview', () => {
       ]
     })
     const previewForCurrentSession = () =>
-      buildManualContextExportPreview(
-        selection(),
-        { ...candidate(), impactWarnings: session.read().warnings },
-        NOW
-      )
+      buildManualContextExportPreview(selection(), candidate(), NOW, session)
 
     const open = previewForCurrentSession()
     expect(open.ok).toBe(true)
-    if (!open.ok) return
+    if (!open.ok) {
+      return
+    }
     expect(open.document.content.risks).toContain(
       'public_api_change (open): The API field changed and task 999 consumes it'
     )
@@ -381,12 +383,27 @@ describe('#145 pure Context export preview', () => {
     )
     expect(open.document.content.evidenceRefs).toContain('pr:42')
     expect(open.json).not.toContain('Different source task')
+    const selected = { ...selection(), kind: 'project-context', targetProvider: null }
+    const proposed = { ...candidate(), kind: 'project-context', targetProvider: null }
+    const taskContext = buildManualContextExportPreview(selected, proposed, NOW, session)
+    expect(taskContext.ok).toBe(true)
+    expect(taskContext.ok && taskContext.json).not.toContain('Different source task')
+    const otherProject = buildManualContextExportPreview(
+      { ...selection(), projectId: 'project-b' },
+      { ...candidate(), projectId: 'project-b' },
+      NOW,
+      session
+    )
+    expect(otherProject.ok && otherProject.document.content.risks).toEqual(
+      candidate().content.risks
+    )
     expect(open.document.projectStateSource).toBe('unavailable')
     expect(open.document.source.provenance).toBe('manual_unverified')
 
     session.decide({
       decisionId: 'decision-ack',
-      warningId: session.read().warnings.find((item) => item.sourceTaskId === 'task-123')!.warningId,
+      warningId: session.read().warnings.find((item) => item.sourceTaskId === 'task-123')!
+        .warningId,
       revision: 1,
       action: 'acknowledged',
       actorId: 'owner-4',
@@ -396,7 +413,9 @@ describe('#145 pure Context export preview', () => {
     })
     const acknowledged = previewForCurrentSession()
     expect(acknowledged.ok).toBe(true)
-    if (!acknowledged.ok) return
+    if (!acknowledged.ok) {
+      return
+    }
     expect(acknowledged.document.content.risks).toContain(
       'public_api_change (acknowledged): The API field changed and task 999 consumes it'
     )
@@ -406,7 +425,8 @@ describe('#145 pure Context export preview', () => {
 
     session.decide({
       decisionId: 'decision-dismiss',
-      warningId: session.read().warnings.find((item) => item.sourceTaskId === 'task-123')!.warningId,
+      warningId: session.read().warnings.find((item) => item.sourceTaskId === 'task-123')!
+        .warningId,
       revision: 2,
       action: 'dismissed',
       actorId: 'owner-4',
@@ -416,10 +436,10 @@ describe('#145 pure Context export preview', () => {
     })
     const dismissed = previewForCurrentSession()
     expect(dismissed.ok).toBe(true)
-    if (!dismissed.ok) return
-    expect(dismissed.document.content.risks).not.toContain(
-      'public_api_change (dismissed): The API field changed and task 999 consumes it'
-    )
+    if (!dismissed.ok) {
+      return
+    }
+    expect(dismissed.document.content.risks).toEqual(candidate().content.risks)
     expect(dismissed.document.content.decisions).toContain(
       'public_api_change dismissed at 2026-10-16T00:02:00.000Z'
     )
