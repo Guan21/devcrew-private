@@ -5,7 +5,7 @@ import type { ExplicitChangeImpactDecision } from '../../../../shared/change-imp
 import type { ExplicitImpactReviewSession } from '../../../../shared/change-impact/explicit-impact-review-session'
 
 export type ImpactReviewPanelProps = {
-  session: ExplicitImpactReviewSession
+  session: Pick<ExplicitImpactReviewSession, 'read' | 'decide'>
   actorId: string
   createDecisionMetadata: () => { decisionId: string; decidedAt: string }
   selection?: { projectId: string; taskId: string }

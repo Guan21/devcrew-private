@@ -14,7 +14,10 @@ import type {
 } from '../../shared/change-impact/explicit-impact-review-session'
 import { buildManualContextExportPreview } from '../../shared/shared-project-context/manual-export-preview'
 import { ProjectPulsePage } from '../../renderer/src/components/project-pulse/ProjectPulsePage'
-import { createMainImpactReviewSession } from './explicit-impact-review-main-composition'
+import {
+  createMainImpactReviewProducer,
+  createMainImpactReviewSession
+} from './explicit-impact-review-main-composition'
 import type { MainImpactReviewScope } from './explicit-impact-review-store'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -71,7 +74,10 @@ const facts = (): ExplicitChangeImpactEnvelope => ({
   ]
 })
 
-async function render(session: ExplicitImpactReviewSession, sequence: { value: number }) {
+async function render(
+  session: Pick<ExplicitImpactReviewSession, 'read' | 'decide'>,
+  sequence: { value: number }
+) {
   if (!container) {
     container = document.createElement('div')
     document.body.appendChild(container)
@@ -163,9 +169,15 @@ describe('durable Pulse Impact review integration', () => {
         review
       )
 
-    const first = session()
-    first.ingest(facts())
-    await render(first, sequence)
+    const source = createMainImpactReviewProducer({
+      enabled: true,
+      filePath,
+      readGrant,
+      readFacts: async () => facts()
+    })!
+    await source.refresh()
+    expect(source.review).not.toHaveProperty('ingest')
+    await render(source.review, sequence)
     expect(container!.textContent).toContain('User API affects payment task.')
     expect(container!.textContent).toContain('Owners: owner-b')
     expect(container!.textContent).toContain('Tasks: task-a → task-b')
@@ -201,5 +213,58 @@ describe('durable Pulse Impact review integration', () => {
     expect(container!.textContent).toContain('authorized source')
     expect(preview(restored)).toEqual({ ok: false, reason: 'impact_unavailable' })
     expect(readFileSync(filePath, 'utf8')).toBe(durableBeforeRevocation)
+  })
+
+  it('drops a late refresh after retirement and rejects a concurrent refresh', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'devcrew-impact-source-'))
+    directories.push(directory)
+    const filePath = join(directory, 'impact-review.json')
+    let signal: AbortSignal | undefined
+    let release!: (payload: unknown) => void
+    const source = createMainImpactReviewProducer({
+      enabled: true,
+      filePath,
+      readGrant: grant,
+      readFacts: async (incomingSignal) => {
+        signal = incomingSignal
+        return new Promise((resolve) => {
+          release = resolve
+        })
+      }
+    })!
+    const refresh = source.refresh()
+    await expect(source.refresh()).rejects.toThrow('already in progress')
+    source.retire()
+    expect(signal?.aborted).toBe(true)
+    release(facts())
+    await expect(refresh).rejects.toThrow('authorization is unavailable')
+    expect(() => source.review.read()).toThrow()
+    expect(() => readFileSync(filePath, 'utf8')).toThrow(
+      expect.objectContaining({ code: 'ENOENT' })
+    )
+  })
+
+  it('rejects foreign data and retires a grant whose permissions change without a revision bump', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'devcrew-impact-source-'))
+    directories.push(directory)
+    const filePath = join(directory, 'impact-review.json')
+    let current = grant()
+    let payload = { ...facts(), sourceId: 'foreign' }
+    const source = createMainImpactReviewProducer({
+      enabled: true,
+      filePath,
+      readGrant: () => current,
+      readFacts: async () => payload
+    })!
+    await expect(source.refresh()).rejects.toThrow('Impact source binding changed')
+    expect(source.review.read().warnings).toEqual([])
+    payload = facts()
+    current = { ...current, allowedActorIds: [] }
+    await expect(source.refresh()).rejects.toThrow('authorization is unavailable')
+    current = grant()
+    expect(() => source.review.read()).toThrow()
+    expect(() => readFileSync(filePath, 'utf8')).toThrow(
+      expect.objectContaining({ code: 'ENOENT' })
+    )
   })
 })

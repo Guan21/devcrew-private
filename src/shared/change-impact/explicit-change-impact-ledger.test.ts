@@ -131,6 +131,22 @@ describe('explicit Change Impact fact ledger', () => {
     expect(changed).toEqual({ ok: false, error: 'Impact fact identity changed across revisions' })
   })
 
+  it('rejects a foreign historical envelope even when the latest envelope matches', () => {
+    const ledger = createExplicitChangeImpactLedger(admission)
+    expect(
+      replayExplicitChangeImpactLedger(
+        {
+          ...ledger,
+          envelopes: [
+            { ...envelope('2026-11-19T00:00:00Z'), sourceId: 'foreign' },
+            envelope('2026-11-19T00:01:00Z', [fact({ revision: 2 })])
+          ]
+        },
+        admission
+      )
+    ).toEqual({ ok: false, error: 'Impact source binding changed' })
+  })
+
   it('fails closed on ledger or envelope binding changes and unknown state', () => {
     const ledger = createExplicitChangeImpactLedger(admission)
     expect(replayExplicitChangeImpactLedger({ ...ledger, projectId: 'other' }, admission)).toEqual({

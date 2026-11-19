@@ -76,6 +76,14 @@ function parseLedger(
     if (!envelope.ok) {
       return envelope
     }
+    if (
+      envelope.value.projectId !== admission.projectId ||
+      envelope.value.sourceId !== admission.sourceId ||
+      envelope.value.producerRevision !== admission.producerRevision ||
+      envelope.value.authorizationRevision !== admission.authorizationRevision
+    ) {
+      return { ok: false, error: 'Impact source binding changed' }
+    }
     const timestamp = Date.parse(envelope.value.observedAt)
     if (timestamp <= observedAt) {
       return { ok: false, error: 'Impact ledger observation is stale or replayed' }
