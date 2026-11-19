@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { parseSharedContextJsonV1, parseSharedContextV1 } from './context-v1'
 import { buildManualContextExportPreview } from './manual-export-preview'
+import { ExplicitImpactReviewSession } from '../change-impact/explicit-impact-review-session'
 
 const NOW = Date.parse('2026-10-16T00:00:00.000Z')
 
@@ -300,6 +301,128 @@ describe('#145 pure Context export preview', () => {
       ok: false,
       reason: 'oversized'
     })
+  })
+
+  it('projects the selected offline Impact session into a scoped Context handoff across decisions', () => {
+    let raw: string | null = null
+    const grant = {
+      admission: {
+        projectId: 'project-a',
+        sourceId: 'impact-source',
+        producerRevision: 1,
+        authorizationRevision: 1,
+        allowedTaskIds: ['task-123', 'task-999', 'task-other'],
+        allowedOwnerIds: ['owner-4'],
+        allowedKinds: ['public_api_change' as const],
+        allowedScopeRefs: ['api']
+      },
+      allowedActorIds: ['owner-4']
+    }
+    const session = new ExplicitImpactReviewSession(
+      {
+        read: () => raw,
+        compareAndSwap: (expected, next) => {
+          if (expected !== raw) return false
+          raw = next
+          return true
+        }
+      },
+      () => grant
+    )
+    session.ingest({
+      version: 1,
+      projectId: 'project-a',
+      sourceId: 'impact-source',
+      producerRevision: 1,
+      authorizationRevision: 1,
+      observedAt: '2026-10-16T00:00:00.000Z',
+      facts: [
+        {
+          factId: 'selected-impact',
+          revision: 1,
+          kind: 'public_api_change',
+          sourceTaskId: 'task-123',
+          impactedTaskIds: ['task-999'],
+          ownerIds: ['owner-4'],
+          scopeRefs: ['api'],
+          evidenceRefs: ['pr:42'],
+          explanation: 'The API field changed and task 999 consumes it',
+          status: 'active'
+        },
+        {
+          factId: 'other-impact',
+          revision: 1,
+          kind: 'public_api_change',
+          sourceTaskId: 'task-other',
+          impactedTaskIds: ['task-999'],
+          ownerIds: ['owner-4'],
+          scopeRefs: ['api'],
+          evidenceRefs: ['pr:other'],
+          explanation: 'Different source task',
+          status: 'active'
+        }
+      ]
+    })
+    const previewForCurrentSession = () =>
+      buildManualContextExportPreview(
+        selection(),
+        { ...candidate(), impactWarnings: session.read().warnings },
+        NOW
+      )
+
+    const open = previewForCurrentSession()
+    expect(open.ok).toBe(true)
+    if (!open.ok) return
+    expect(open.document.content.risks).toContain(
+      'public_api_change (open): The API field changed and task 999 consumes it'
+    )
+    expect(open.document.content.remainingWork).toContain(
+      'public_api_change owner(s) owner-4; tasks task-123, task-999'
+    )
+    expect(open.document.content.evidenceRefs).toContain('pr:42')
+    expect(open.json).not.toContain('Different source task')
+    expect(open.document.projectStateSource).toBe('unavailable')
+    expect(open.document.source.provenance).toBe('manual_unverified')
+
+    session.decide({
+      decisionId: 'decision-ack',
+      warningId: session.read().warnings.find((item) => item.sourceTaskId === 'task-123')!.warningId,
+      revision: 1,
+      action: 'acknowledged',
+      actorId: 'owner-4',
+      authorizationRevision: 1,
+      decidedAt: '2026-10-16T00:01:00.000Z',
+      evidenceRefs: ['pr:42']
+    })
+    const acknowledged = previewForCurrentSession()
+    expect(acknowledged.ok).toBe(true)
+    if (!acknowledged.ok) return
+    expect(acknowledged.document.content.risks).toContain(
+      'public_api_change (acknowledged): The API field changed and task 999 consumes it'
+    )
+    expect(acknowledged.document.content.decisions).toContain(
+      'public_api_change acknowledged at 2026-10-16T00:01:00.000Z'
+    )
+
+    session.decide({
+      decisionId: 'decision-dismiss',
+      warningId: session.read().warnings.find((item) => item.sourceTaskId === 'task-123')!.warningId,
+      revision: 2,
+      action: 'dismissed',
+      actorId: 'owner-4',
+      authorizationRevision: 1,
+      decidedAt: '2026-10-16T00:02:00.000Z',
+      evidenceRefs: ['pr:42']
+    })
+    const dismissed = previewForCurrentSession()
+    expect(dismissed.ok).toBe(true)
+    if (!dismissed.ok) return
+    expect(dismissed.document.content.risks).not.toContain(
+      'public_api_change (dismissed): The API field changed and task 999 consumes it'
+    )
+    expect(dismissed.document.content.decisions).toContain(
+      'public_api_change dismissed at 2026-10-16T00:02:00.000Z'
+    )
   })
 
   it('treats hostile natural-language content only as inert data', () => {

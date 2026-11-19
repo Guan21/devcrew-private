@@ -40,6 +40,8 @@ export type ManualContextExportCandidate = {
     readonly provenance?: 'manual_unverified'
   }
   readonly content: SharedContextV1['content']
+  /** Optional selected-scope snapshot from the offline Impact review session. */
+  readonly impactWarnings?: readonly unknown[]
 }
 
 export type ManualContextExportPreview =
@@ -73,6 +75,120 @@ function copyStringList(value: unknown): string[] | null {
     return null
   }
   return value.slice() as string[]
+}
+
+const IMPACT_KINDS = new Set([
+  'task_dependency',
+  'module_change',
+  'public_api_change',
+  'shared_type_change',
+  'schema_change',
+  'package_dependency_change'
+])
+
+type ImpactProjection = {
+  risks: string[]
+  decisions: string[]
+  remainingWork: string[]
+  evidenceRefs: string[]
+}
+
+function appendUnique(base: string[], additions: string[]): string[] | null {
+  const result = [...new Set([...base, ...additions])]
+  return result.length <= 32 ? result : null
+}
+
+/** Project only the selected project's warnings; handoffs are task-scoped. */
+function projectImpactWarnings(
+  value: unknown,
+  projectId: unknown,
+  taskId: unknown,
+  kind: unknown
+): ImpactProjection | null {
+  if (value === undefined) {
+    return { risks: [], decisions: [], remainingWork: [], evidenceRefs: [] }
+  }
+  if (!Array.isArray(value) || value.length > 256) {
+    return null
+  }
+  const risks: string[] = []
+  const decisions: string[] = []
+  const remainingWork: string[] = []
+  const evidenceRefs: string[] = []
+  for (const candidate of value) {
+    if (!object(candidate)) {
+      return null
+    }
+    if (candidate.projectId !== projectId) {
+      continue
+    }
+    const impactedTaskIds = candidate.impactedTaskIds
+    if (!Array.isArray(impactedTaskIds) || impactedTaskIds.length > 64) {
+      return null
+    }
+    if (
+      kind === 'handoff' &&
+      candidate.sourceTaskId !== taskId &&
+      !impactedTaskIds.includes(taskId)
+    ) {
+      continue
+    }
+    const ownerIds = copyStringList(candidate.ownerIds)
+    const evidence = copyStringList(candidate.evidenceRefs)
+    if (
+      typeof candidate.warningId !== 'string' ||
+      candidate.warningId.length === 0 ||
+      candidate.warningId.length > 2048 ||
+      candidate.warningId.trim() !== candidate.warningId ||
+      typeof candidate.kind !== 'string' ||
+      !IMPACT_KINDS.has(candidate.kind) ||
+      typeof candidate.sourceTaskId !== 'string' ||
+      candidate.sourceTaskId.length === 0 ||
+      !impactedTaskIds.every((id: unknown) => typeof id === 'string') ||
+      ownerIds === null ||
+      ownerIds.length === 0 ||
+      evidence === null ||
+      candidate.status !== 'open' &&
+        candidate.status !== 'acknowledged' &&
+        candidate.status !== 'dismissed' ||
+      typeof candidate.explanation !== 'string' ||
+      candidate.explanation.length === 0 ||
+      candidate.explanation.length > 2000 ||
+      !Array.isArray(candidate.audit) ||
+      candidate.audit.length > 256
+    ) {
+      return null
+    }
+    const taskSummary = [candidate.sourceTaskId, ...impactedTaskIds].join(', ')
+    const ownerSummary = ownerIds.join(', ')
+    const summary = `${candidate.kind} owner(s) ${ownerSummary}; tasks ${taskSummary}`
+    if (summary.length > 512) {
+      return null
+    }
+    if (candidate.status !== 'dismissed') {
+      const risk = `${candidate.kind} (${candidate.status}): ${candidate.explanation}`
+      if (risk.length > 512) {
+        return null
+      }
+      risks.push(risk)
+      remainingWork.push(summary)
+    }
+    const latest = candidate.audit.at(-1)
+    if (latest !== undefined) {
+      if (
+        !object(latest) ||
+        (latest.action !== 'acknowledged' &&
+          latest.action !== 'dismissed' &&
+          latest.action !== 'reopened') ||
+        typeof latest.decidedAt !== 'string'
+      ) {
+        return null
+      }
+      decisions.push(`${candidate.kind} ${latest.action} at ${latest.decidedAt}`)
+    }
+    evidenceRefs.push(...evidence)
+  }
+  return { risks, decisions, remainingWork, evidenceRefs }
 }
 
 /**
@@ -157,6 +273,28 @@ function buildPreview(
     return { ok: false, reason: 'invalid_input' }
   }
 
+  const impact = projectImpactWarnings(
+    candidate.impactWarnings,
+    selected.projectId,
+    candidate.taskId,
+    candidate.kind
+  )
+  if (!impact) {
+    return { ok: false, reason: 'invalid_input' }
+  }
+  const projectedRisks = appendUnique(risks, impact.risks)
+  const projectedDecisions = appendUnique(decisions, impact.decisions)
+  const projectedRemainingWork = appendUnique(remainingWork, impact.remainingWork)
+  const projectedEvidenceRefs = appendUnique(evidenceRefs, impact.evidenceRefs)
+  if (
+    projectedRisks === null ||
+    projectedDecisions === null ||
+    projectedRemainingWork === null ||
+    projectedEvidenceRefs === null
+  ) {
+    return { ok: false, reason: 'invalid_input' }
+  }
+
   // Explicitly construct every field; never spread untrusted renderer/agent data.
   // Assertion is for TS only. The runtime parser validates the actual values.
   const projected = {
@@ -178,11 +316,11 @@ function buildPreview(
     content: {
       goal: content.goal,
       completedClaims,
-      decisions,
+      decisions: projectedDecisions,
       relevantFiles,
-      evidenceRefs,
-      risks,
-      remainingWork,
+      evidenceRefs: projectedEvidenceRefs,
+      risks: projectedRisks,
+      remainingWork: projectedRemainingWork,
       nextAction: content.nextAction
     }
   }
