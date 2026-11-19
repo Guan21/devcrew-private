@@ -1,0 +1,255 @@
+import { ipcMain } from 'electron'
+import type { BrowserWindow, IpcMainInvokeEvent, WebContents } from 'electron'
+import type { ExplicitImpactReviewSession } from '../../shared/change-impact/explicit-impact-review-session'
+import {
+  IMPACT_REVIEW_EVENT_CHANNEL,
+  IMPACT_REVIEW_SUBSCRIBE_CHANNEL,
+  IMPACT_REVIEW_UNSUBSCRIBE_CHANNEL,
+  isImpactReviewSubscriptionId,
+  parseImpactReviewDeliveryMessage,
+  type ImpactReviewDeliveryMessage
+} from '../../shared/change-impact/impact-review-delivery-contract'
+import {
+  verifyProjectSourceWindowDocument,
+  type ProjectSourceWindowDocumentOptions
+} from './project-source-window-document'
+
+export type MainImpactReviewDeliveryOptions = Readonly<{
+  window: BrowserWindow
+  expectedDocumentUrl: string
+  currentAppProfile: ProjectSourceWindowDocumentOptions['currentAppProfile']
+  isEnabled?: () => boolean
+  isAuthorizedNow: () => boolean
+  readProjectId: () => string | undefined
+  session: Pick<ExplicitImpactReviewSession, 'read'>
+  /** The authority must notify synchronously before publishing a revoked/replaced binding. */
+  subscribeInvalidation: (retire: () => void) => () => void
+}>
+type Owner = {
+  subscribe(event: IpcMainInvokeEvent, args: unknown[]): boolean
+  unsubscribe(event: IpcMainInvokeEvent, args: unknown[]): boolean
+}
+const owners = new Map<WebContents, Owner>()
+let installed = false
+
+function ensureResponders(): void {
+  if (installed) {
+    return
+  }
+  ipcMain.handle(
+    IMPACT_REVIEW_SUBSCRIBE_CHANNEL,
+    (event, ...args: unknown[]) => owners.get(event.sender)?.subscribe(event, args) ?? false
+  )
+  ipcMain.handle(
+    IMPACT_REVIEW_UNSUBSCRIBE_CHANNEL,
+    (event, ...args: unknown[]) => owners.get(event.sender)?.unsubscribe(event, args) ?? false
+  )
+  installed = true
+}
+
+/** Read-only delivery of a single Main-owned review binding; retirement is terminal. */
+export function registerMainImpactReviewDelivery(options: MainImpactReviewDeliveryOptions) {
+  if (typeof options.subscribeInvalidation !== 'function') {
+    throw new Error('Impact review lifecycle unavailable')
+  }
+  ensureResponders()
+  const contents = options.window.webContents
+  if (owners.has(contents)) {
+    throw new Error('Impact review delivery owner already registered')
+  }
+  const origin: ProjectSourceWindowDocumentOptions = {
+    approvedWindow: options.window,
+    approvedSession: contents.session,
+    expectedDocumentUrl: options.expectedDocumentUrl,
+    currentAppProfile: options.currentAppProfile
+  }
+  const projectId = options.readProjectId()
+  let retired = false
+  let disposed = false
+  let lifecycleReady = false
+  let subscriptionId: string | undefined
+  let frame: IpcMainInvokeEvent['senderFrame'] = null
+  let revision = 0
+  let publishing = false
+  let detachAuthority: (() => void) | undefined
+  const detach = (): void => {
+    const previous = detachAuthority
+    detachAuthority = undefined
+    try {
+      previous?.()
+    } catch {
+      /* Cleanup must not retain the native binding. */
+    }
+  }
+  const verified = (event: IpcMainInvokeEvent): boolean =>
+    event.sender === contents &&
+    verifyProjectSourceWindowDocument(origin, event.sender, event.senderFrame)
+  const send = (message: ImpactReviewDeliveryMessage): void => {
+    try {
+      contents.send(IMPACT_REVIEW_EVENT_CHANNEL, message)
+    } catch {
+      /* A destroyed renderer has no consumer. */
+    }
+  }
+  const clear = (): void => {
+    const previous = subscriptionId
+    subscriptionId = undefined
+    frame = null
+    if (previous && revision < Number.MAX_SAFE_INTEGER) {
+      send({ version: 1, subscriptionId: previous, revision: ++revision, type: 'clear' })
+    }
+  }
+  const retire = (): void => {
+    if (retired) {
+      return
+    }
+    retired = true
+    clear()
+  }
+  const authorized = (): boolean => {
+    try {
+      return (
+        lifecycleReady &&
+        !retired &&
+        options.isEnabled?.() === true &&
+        options.isAuthorizedNow() &&
+        options.readProjectId() === projectId &&
+        typeof projectId === 'string' &&
+        projectId.length > 0 &&
+        !retired
+      )
+    } catch {
+      return false
+    }
+  }
+  const publish = (): void => {
+    const current = subscriptionId
+    if (!current || retired || publishing) {
+      return
+    }
+    publishing = true
+    try {
+      if (
+        revision >= Number.MAX_SAFE_INTEGER - 1 ||
+        !authorized() ||
+        !verifyProjectSourceWindowDocument(origin, contents, frame)
+      ) {
+        retire()
+        return
+      }
+      const state = options.session.read()
+      if (state.warnings.some((warning) => warning.projectId !== projectId)) {
+        retire()
+        return
+      }
+      const warnings = state.warnings.map((warning) => ({
+        warningId: warning.warningId,
+        explanation: warning.explanation,
+        ownerIds: [...warning.ownerIds],
+        sourceTaskId: warning.sourceTaskId,
+        impactedTaskIds: [...warning.impactedTaskIds],
+        status: warning.status,
+        audit: warning.audit.map(({ decisionId, actorId, action, decidedAt }) => ({
+          decisionId,
+          actorId,
+          action,
+          decidedAt
+        }))
+      }))
+      const message = parseImpactReviewDeliveryMessage({
+        version: 1,
+        subscriptionId: current,
+        revision: revision + 1,
+        type: 'state',
+        projectId,
+        warnings
+      })
+      if (
+        !message ||
+        !authorized() ||
+        current !== subscriptionId ||
+        !verifyProjectSourceWindowDocument(origin, contents, frame) ||
+        retired ||
+        current !== subscriptionId
+      ) {
+        retire()
+        return
+      }
+      revision += 1
+      send(message)
+    } catch {
+      retire()
+    } finally {
+      publishing = false
+    }
+  }
+  const owner: Owner = {
+    subscribe(event, args) {
+      if (
+        retired ||
+        args.length !== 1 ||
+        !isImpactReviewSubscriptionId(args[0]) ||
+        !verified(event)
+      ) {
+        return false
+      }
+      if (!authorized()) {
+        return false
+      }
+      clear()
+      subscriptionId = args[0]
+      frame = event.senderFrame
+      publish()
+      return !retired && subscriptionId === args[0]
+    },
+    unsubscribe(event, args) {
+      if (args.length !== 1 || args[0] !== subscriptionId || !verified(event)) {
+        return false
+      }
+      clear()
+      return true
+    }
+  }
+  const dispose = (): void => {
+    if (disposed) {
+      return
+    }
+    disposed = true
+    lifecycleReady = false
+    retire()
+    if (owners.get(contents) === owner) {
+      owners.delete(contents)
+    }
+    detach()
+    options.window.removeListener('closed', dispose)
+    contents.removeListener('did-start-navigation', retire)
+    contents.removeListener('will-navigate', retire)
+    contents.removeListener('did-navigate', retire)
+    contents.removeListener('render-process-gone', retire)
+    contents.removeListener('destroyed', dispose)
+  }
+  owners.set(contents, owner)
+  try {
+    options.window.on('closed', dispose)
+    contents.on('destroyed', dispose)
+    contents.on('did-start-navigation', retire)
+    contents.on('will-navigate', retire)
+    contents.on('did-navigate', retire)
+    contents.on('render-process-gone', retire)
+    const unsubscribe = options.subscribeInvalidation(retire)
+    if (typeof unsubscribe !== 'function') {
+      throw new Error('Impact review lifecycle unavailable')
+    }
+    detachAuthority = unsubscribe
+    if (retired || disposed) {
+      detach()
+      dispose()
+    } else {
+      lifecycleReady = true
+    }
+  } catch {
+    dispose()
+    throw new Error('Impact review lifecycle unavailable')
+  }
+  return { publish, retire, dispose }
+}

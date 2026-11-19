@@ -18,7 +18,7 @@ const WorktreeCreationPanel = lazy(
 )
 const TaskPage = lazy(() => import('../components/task-page/TaskPage'))
 const AutomationsPage = lazy(() => import('../components/automations/AutomationsPage'))
-const ProjectPulsePage = lazy(() => import('../components/project-pulse/ProjectPulsePage'))
+const ProjectPulsePage = lazy(() => import('./ProjectPulseDesktopPage'))
 const ProjectMapDesktopPage = lazy(() => import('./ProjectMapDesktopPage'))
 const ReviewQueuePage = lazy(() => import('../components/review-queue/ReviewQueuePage'))
 const Settings = lazy(() => import('../components/settings/Settings'))

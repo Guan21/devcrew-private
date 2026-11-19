@@ -5,9 +5,14 @@ import {
   PROJECT_SOURCE_REGISTER_CHANNEL
 } from '../../shared/github/project-source-ipc-contract'
 import type { ProjectSourceApi } from './project-source-api'
+import { createImpactReviewSubscription } from './impact-review-subscription'
 
 /** Renderer never supplies Project, Repository, PR, HEAD, token or revision values. */
 export const projectSourceApi: ProjectSourceApi = {
+  subscribeImpactReview: (listener) =>
+    getOrcaBuildProfile() === 'corporate'
+      ? () => {}
+      : createImpactReviewSubscription(ipcRenderer, window, () => crypto.randomUUID())(listener),
   registerSelected: () =>
     getOrcaBuildProfile() === 'corporate'
       ? Promise.resolve({ status: 'disabled' })

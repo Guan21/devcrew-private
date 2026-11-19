@@ -18,6 +18,7 @@ import { Badge } from '@/components/ui/badge'
 import { translate } from '@/i18n/i18n'
 import { cn } from '@/lib/utils'
 import { ImpactReviewPanel, type ImpactReviewPanelProps } from './ImpactReviewPanel'
+import { ImpactReviewDelivery } from './ImpactReviewDelivery'
 import type { DevelopmentEvent } from '../../../../shared/development-event-types'
 import { projectPulseDemoEvents } from './project-pulse-demo-events'
 import {
@@ -34,6 +35,7 @@ import {
 type ProjectPulsePageState = 'ready' | 'loading' | 'error'
 
 type ProjectPulsePageProps = {
+  projectId?: string
   impactReview?: ImpactReviewPanelProps
   events?: readonly DevelopmentEvent[]
   state?: ProjectPulsePageState
@@ -331,6 +333,7 @@ function ProjectPulseState({
 }
 
 export function ProjectPulsePage({
+  projectId,
   impactReview,
   events = projectPulseDemoEvents,
   state = 'ready',
@@ -368,7 +371,11 @@ export function ProjectPulsePage({
       </header>
       <div className="flex min-h-0 flex-1 flex-col gap-4">
         <PulseSummary events={events} />
-        {impactReview && <ImpactReviewPanel {...impactReview} />}
+        {impactReview ? (
+          <ImpactReviewPanel {...impactReview} />
+        ) : projectId ? (
+          <ImpactReviewDelivery key={projectId} projectId={projectId} />
+        ) : null}
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-background">
           <PulseFilters items={timelineItems} filters={filters} onFiltersChange={setFilters} />
           <div className="min-h-0 flex-1 p-4">

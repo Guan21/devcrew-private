@@ -3,7 +3,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { act } from 'react'
+import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { fireEvent } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -85,17 +85,17 @@ async function render(
   }
   await act(async () =>
     root?.render(
-      <ProjectPulsePage
-        events={[]}
-        impactReview={{
+      createElement(ProjectPulsePage, {
+        events: [],
+        impactReview: {
           session,
           actorId: 'owner-b',
           createDecisionMetadata: () => ({
             decisionId: `decision-${++sequence.value}`,
             decidedAt: '2026-11-19T00:01:00Z'
           })
-        }}
-      />
+        }
+      })
     )
   )
 }
