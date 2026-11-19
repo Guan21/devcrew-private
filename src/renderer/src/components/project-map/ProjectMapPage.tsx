@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { ProjectMapTaskDetail, lifecycleLabel } from './ProjectMapTaskDetail'
 import { ChangeImpactSection } from '../change-impact/ChangeImpactSection'
+import { ImpactReviewPanel, type ImpactReviewPanelProps } from '../project-pulse/ImpactReviewPanel'
 import { translate } from '@/i18n/i18n'
 import type {
   ProjectStateSnapshot,
@@ -17,6 +18,7 @@ type ProjectMapPageProps = {
   impactSignals?: readonly ChangeImpactSignal[]
   state?: 'ready' | 'loading' | 'error'
   errorMessage?: string
+  impactReview?: Omit<ImpactReviewPanelProps, 'selection'>
 }
 
 const EMPTY_SIGNALS: readonly ChangeImpactSignal[] = []
@@ -39,7 +41,8 @@ export function ProjectMapPage({
   projectId = suppliedSnapshot?.projectId,
   impactSignals = EMPTY_SIGNALS,
   state = 'ready',
-  errorMessage
+  errorMessage,
+  impactReview
 }: ProjectMapPageProps): React.JSX.Element {
   useTranslation()
   const snapshot =
@@ -234,6 +237,12 @@ export function ProjectMapPage({
               {selected && snapshot ? (
                 <div className="space-y-6">
                   <ProjectMapTaskDetail task={selected} />
+                  {impactReview && (
+                    <ImpactReviewPanel
+                      {...impactReview}
+                      selection={{ projectId: snapshot.projectId, taskId: selected.taskId }}
+                    />
+                  )}
                   {candidates.length > 0 ? (
                     <div className="border-t border-border pt-4">
                       <ChangeImpactSection

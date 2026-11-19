@@ -8,12 +8,14 @@ export type ImpactReviewPanelProps = {
   session: ExplicitImpactReviewSession
   actorId: string
   createDecisionMetadata: () => { decisionId: string; decidedAt: string }
+  selection?: { projectId: string; taskId: string }
 }
 
 export function ImpactReviewPanel({
   session,
   actorId,
-  createDecisionMetadata
+  createDecisionMetadata,
+  selection
 }: ImpactReviewPanelProps): React.JSX.Element {
   const [, refresh] = useState(0)
   const [error, setError] = useState(false)
@@ -54,6 +56,15 @@ export function ImpactReviewPanel({
     refresh((revision) => revision + 1)
   }
 
+  const warnings = selection
+    ? view.warnings.filter(
+        (warning) =>
+          warning.projectId === selection.projectId &&
+          (warning.sourceTaskId === selection.taskId ||
+            warning.impactedTaskIds.includes(selection.taskId))
+      )
+    : view.warnings
+
   return (
     <section
       aria-label="Change Impact"
@@ -64,8 +75,8 @@ export function ImpactReviewPanel({
         Review warnings; local work remains available.
       </p>
       {error && <p role="alert">Decision was not saved. Reload and check source access.</p>}
-      {!view.warnings.length && <p>No active impact warnings.</p>}
-      {view.warnings.map((warning) => (
+      {!warnings.length && <p>No active impact warnings.</p>}
+      {warnings.map((warning) => (
         <article
           key={warning.warningId}
           aria-label={`Impact ${warning.warningId}`}

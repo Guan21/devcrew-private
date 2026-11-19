@@ -18,6 +18,10 @@ import { projectActivityGraphState } from '../../../../shared/project-state/proj
 import type { ProjectStateSnapshot } from '../../../../shared/project-state/project-state'
 import type { ChangeImpactSignal } from '../../../../shared/change-impact/change-impact'
 import { ProjectMapPage } from './ProjectMapPage'
+import {
+  ExplicitImpactReviewSession,
+  type ImpactReviewGrant
+} from '../../../../shared/change-impact/explicit-impact-review-session'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -28,7 +32,12 @@ async function display(
   impactSignals?: readonly ChangeImpactSignal[],
   state?: 'ready' | 'loading' | 'error',
   projectId?: string,
-  errorMessage?: string
+  errorMessage?: string,
+  impactReview?: {
+    session: ExplicitImpactReviewSession
+    actorId: string
+    createDecisionMetadata: () => { decisionId: string; decidedAt: string }
+  }
 ) {
   if (!root) {
     container = document.createElement('div')
@@ -43,6 +52,7 @@ async function display(
         state={state}
         projectId={projectId}
         errorMessage={errorMessage}
+        impactReview={impactReview}
       />
     )
   })
@@ -106,6 +116,88 @@ afterEach(async () => {
 })
 
 describe('Project Map v1', () => {
+  it('shows authorized impact for the selected task, persists a decision and hides it after revocation', async () => {
+    let current: ImpactReviewGrant | undefined = {
+      admission: {
+        projectId: 'p',
+        sourceId: 's',
+        producerRevision: 1,
+        authorizationRevision: 1,
+        allowedTaskIds: ['a', 'b'],
+        allowedOwnerIds: ['owner'],
+        allowedKinds: ['public_api_change'],
+        allowedScopeRefs: ['api']
+      },
+      allowedActorIds: ['owner']
+    }
+    let raw: string | null = null
+    const session = new ExplicitImpactReviewSession(
+      {
+        read: () => raw,
+        compareAndSwap: (expected, next) => {
+          if (expected !== raw) {
+            return false
+          }
+          raw = next
+          return true
+        }
+      },
+      () => current
+    )
+    session.ingest({
+      version: 1,
+      projectId: 'p',
+      sourceId: 's',
+      producerRevision: 1,
+      authorizationRevision: 1,
+      observedAt: '2026-11-19T00:00:00Z',
+      facts: [
+        {
+          factId: 'f',
+          revision: 1,
+          kind: 'public_api_change',
+          sourceTaskId: 'a',
+          impactedTaskIds: ['b'],
+          ownerIds: ['owner'],
+          scopeRefs: ['api'],
+          evidenceRefs: ['evidence'],
+          explanation: 'API affects task b',
+          status: 'active'
+        }
+      ]
+    })
+    const review = {
+      session,
+      actorId: 'owner',
+      createDecisionMetadata: () => ({ decisionId: 'd1', decidedAt: '2026-11-19T00:01:00Z' })
+    }
+    const { snapshot } = project(true)
+    await display(snapshot, undefined, 'ready', undefined, undefined, review)
+    expect(text()).toContain('API affects task b')
+    const acknowledge = [...container!.querySelectorAll('button')].find(
+      (button) => button.textContent === 'Acknowledge'
+    )!
+    await act(async () => fireEvent.click(acknowledge))
+    expect(session.read().warnings[0]?.status).toBe('acknowledged')
+    const unrelated = [...container!.querySelectorAll('button')].find((button) =>
+      button.textContent?.startsWith('cUnknown')
+    )!
+    await act(async () => fireEvent.click(unrelated))
+    expect(text()).not.toContain('API affects task b')
+    const source = [...container!.querySelectorAll('button')].find((button) =>
+      button.textContent?.startsWith('aStarted')
+    )!
+    await act(async () => fireEvent.click(source))
+    expect(text()).toContain('acknowledged')
+    const reloaded = new ExplicitImpactReviewSession(
+      { read: () => raw, compareAndSwap: () => false },
+      () => current
+    )
+    expect(reloaded.read().warnings[0]?.audit[0]?.action).toBe('acknowledged')
+    current = undefined
+    await display(snapshot, undefined, 'ready', undefined, undefined, review)
+    expect(text()).not.toContain('API affects task b')
+  })
   it('hides prior observations when an error has an empty source message', async () => {
     const { snapshot } = project()
     await display(snapshot, undefined, 'error', undefined, '')
