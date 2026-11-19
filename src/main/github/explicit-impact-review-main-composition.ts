@@ -91,7 +91,7 @@ export function createMainImpactReviewProducer(options: ProducerOptions) {
   })!
   const review: Review = {
     read: () => session.read(),
-    decide: (decision) => session.decide(decision)
+    decide: (decision, expectedOperationCount) => session.decide(decision, expectedOperationCount)
   }
 
   async function refresh(): Promise<void> {

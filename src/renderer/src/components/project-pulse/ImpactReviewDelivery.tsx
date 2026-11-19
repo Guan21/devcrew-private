@@ -1,47 +1,109 @@
 import React, { useEffect, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
-import type { ImpactReviewDisplayWarning } from '../../../../shared/change-impact/impact-review-delivery-contract'
+import { Button } from '@/components/ui/button'
+import type {
+  ImpactReviewAction,
+  ImpactReviewDeliveryMessage,
+  ImpactReviewDisplayWarning,
+  RequestImpactReviewDecision
+} from '../../../../shared/change-impact/impact-review-delivery-contract'
+
+const openActions = [
+  ['acknowledged', 'Acknowledge'],
+  ['dismissed', 'Dismiss']
+] as const
+const closedActions = [['reopened', 'Reopen']] as const
+
+function DecisionControls({
+  warning,
+  decide
+}: {
+  warning: ImpactReviewDisplayWarning
+  decide: RequestImpactReviewDecision
+}): React.JSX.Element {
+  const [pending, setPending] = useState(false)
+  const [failed, setFailed] = useState(false)
+
+  async function save(action: ImpactReviewAction): Promise<void> {
+    setPending(true)
+    setFailed(false)
+    try {
+      setFailed(!(await decide(warning.warningId, action)))
+    } catch {
+      setFailed(true)
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2">
+      {(warning.status === 'open' ? openActions : closedActions).map(([action, label]) => (
+        <Button
+          key={action}
+          size="sm"
+          variant="outline"
+          disabled={pending}
+          onClick={() => void save(action)}
+        >
+          {label}
+        </Button>
+      ))}
+      {failed && <p role="alert">Unable to save this decision.</p>}
+    </div>
+  )
+}
 
 export function ImpactReviewDelivery({
   projectId
 }: {
   projectId: string
 }): React.JSX.Element | null {
-  const [warnings, setWarnings] = useState<ImpactReviewDisplayWarning[] | null>(null)
+  const [delivery, setDelivery] = useState<{
+    message: Extract<ImpactReviewDeliveryMessage, { type: 'state' }>
+    decide?: RequestImpactReviewDecision
+  } | null>(null)
 
   useEffect(() => {
     let active = true
     let binding: string | undefined
     let revision = 0
-    const unsubscribe = window.api.projectSource.subscribeImpactReview(projectId, (message) => {
-      if (!active || message.version !== 1 || message.revision <= revision) {
-        return
+    const unsubscribe = window.api.projectSource.subscribeImpactReview(
+      projectId,
+      (message, decide) => {
+        if (!active || message.version !== 1 || message.revision <= revision) {
+          return
+        }
+        if (binding && message.subscriptionId !== binding) {
+          return
+        }
+        if (message.type === 'state' && message.projectId !== projectId) {
+          return
+        }
+        binding = message.subscriptionId
+        revision = message.revision
+        if (message.type === 'clear') {
+          active = false
+          setDelivery(null)
+          return
+        }
+        setDelivery({ message, decide })
       }
-      if (binding && message.subscriptionId !== binding) {
-        return
-      }
-      if (message.type === 'state' && message.projectId !== projectId) {
-        return
-      }
-      binding = message.subscriptionId
-      revision = message.revision
-      if (message.type === 'clear') {
-        active = false
-        setWarnings(null)
-        return
-      }
-      setWarnings(message.warnings)
-    })
+    )
     return () => {
       active = false
       unsubscribe()
     }
   }, [projectId])
 
-  if (!warnings) {
+  if (!delivery || delivery.message.projectId !== projectId) {
     return null
   }
 
+  const {
+    message: { warnings, revision },
+    decide
+  } = delivery
   return (
     <section
       aria-label="Change Impact"
@@ -73,6 +135,7 @@ export function ImpactReviewDelivery({
               ))}
             </ol>
           </details>
+          {decide && <DecisionControls key={revision} warning={warning} decide={decide} />}
         </article>
       ))}
     </section>

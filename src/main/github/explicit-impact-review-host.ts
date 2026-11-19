@@ -6,9 +6,11 @@ import {
 } from './explicit-impact-review-delivery'
 
 type Options = Parameters<typeof createMainImpactReviewProducer>[0] & {
+  /** Main-owned current reviewer identity, after host principal verification. */
+  readActorId?: () => string | undefined
   delivery: Omit<
     MainImpactReviewDeliveryOptions,
-    'session' | 'readProjectId' | 'isAuthorizedNow' | 'onRetire'
+    'session' | 'readProjectId' | 'isAuthorizedNow' | 'onRetire' | 'decisions'
   >
 }
 
@@ -35,6 +37,13 @@ export function createMainImpactReviewHost(options: Options) {
       session: producer.review,
       readProjectId: () => pinned?.admission.projectId,
       isAuthorizedNow: () => !retired && isDeepStrictEqual(pinned, options.readGrant()),
+      decisions: options.readActorId && {
+        readActorId: () => {
+          const actor = options.readActorId?.()
+          return actor && pinned?.allowedActorIds.includes(actor) ? actor : undefined
+        },
+        save: producer.review.decide
+      },
       onRetire: retireProducer
     })
   } catch (error) {

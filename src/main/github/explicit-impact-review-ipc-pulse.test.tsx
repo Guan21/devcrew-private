@@ -9,6 +9,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ImpactReviewGrant } from '../../shared/change-impact/explicit-impact-review-session'
 import {
+  IMPACT_REVIEW_DECIDE_CHANNEL,
   IMPACT_REVIEW_EVENT_CHANNEL,
   IMPACT_REVIEW_SUBSCRIBE_CHANNEL,
   type ImpactReviewDeliveryMessage
@@ -88,7 +89,11 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-async function fixture(enabled = true, readFacts = async (_signal: AbortSignal) => facts) {
+async function fixture(
+  enabled = true,
+  readFacts = async (_signal: AbortSignal) => facts,
+  actor?: string
+) {
   mkdirSync(scratch, { recursive: true })
   const directory = mkdtempSync(join(scratch, 'impact-ipc-pulse-'))
   cleanups.push(() => rmSync(directory, { recursive: true, force: true }))
@@ -143,6 +148,7 @@ async function fixture(enabled = true, readFacts = async (_signal: AbortSignal) 
     filePath,
     readGrant,
     readFacts,
+    readActorId: () => actor,
     delivery: {
       window: windowOwner as never,
       expectedDocumentUrl: documentUrl,
@@ -158,7 +164,7 @@ async function fixture(enabled = true, readFacts = async (_signal: AbortSignal) 
     cleanups.push(host.dispose)
   }
   const ipc = {
-    invoke: async (channel: string, ...args: string[]) =>
+    invoke: async (channel: string, ...args: (string | number)[]) =>
       electron.handlers.get(channel)?.(event, ...args),
     on: (channel: string, listener: (event: unknown, message: unknown) => void) =>
       renderer.on(channel, listener),
@@ -183,6 +189,12 @@ async function fixture(enabled = true, readFacts = async (_signal: AbortSignal) 
     sender,
     frame,
     sent,
+    ipc,
+    setActor: (next: string) => {
+      actor = next
+    },
+    openProducer: () =>
+      createMainImpactReviewProducer({ enabled: true, filePath, readGrant, readFacts })!,
     navigation,
     host,
     replay: (message: ImpactReviewDeliveryMessage) =>
@@ -220,6 +232,95 @@ describe('Main durable review → IPC substitute → preload → Pulse DOM', () 
     expect(container!.textContent).not.toContain('private-evidence')
     expect(container!.querySelector('button')).toBeNull()
     expect(f.sent).toHaveLength(1)
+    f.durableUnchanged()
+  })
+
+  it('saves Pulse decisions with the Main reviewer, reloads audit, and isolates a retired subscription', async () => {
+    const f = await fixture(true, undefined, 'owner-b')
+    await render()
+    const state = f.sent[0]!
+    if (state.type !== 'state') {
+      throw new Error('Expected an authorized review')
+    }
+    const warningId = state.warnings[0]!.warningId
+    const click = async (label: string) => {
+      const button = Array.from(container!.querySelectorAll('button')).find(
+        ({ textContent }) => textContent === label
+      )
+      expect(button).toBeDefined()
+      await act(async () => button!.click())
+    }
+    await click('Reopen')
+    await click('Dismiss')
+    await click('Reopen')
+    await click('Acknowledge')
+    expect(
+      f
+        .openProducer()
+        .review.read()
+        .warnings[0]?.audit.map(({ actorId, action }) => [actorId, action])
+    ).toEqual([
+      ['owner-b', 'acknowledged'],
+      ['owner-b', 'reopened'],
+      ['owner-b', 'dismissed'],
+      ['owner-b', 'reopened'],
+      ['owner-b', 'acknowledged']
+    ])
+    expect(container!.textContent).toContain('Decision history (5)')
+    expect(
+      await f.ipc.invoke(
+        IMPACT_REVIEW_DECIDE_CHANNEL,
+        state.subscriptionId,
+        state.revision,
+        warningId,
+        'reopened'
+      )
+    ).toBe(false)
+    const latestRevision = f.sent.at(-1)!.revision
+    const beforeRetirement = f.openProducer().review.read()
+    await act(async () => f.sender.emit('did-start-navigation'))
+    expect(
+      await f.ipc.invoke(
+        IMPACT_REVIEW_DECIDE_CHANNEL,
+        state.subscriptionId,
+        latestRevision,
+        warningId,
+        'reopened'
+      )
+    ).toBe(false)
+    expect(container!.querySelector('[aria-label="Change Impact"]')).toBeNull()
+    expect(f.openProducer().review.read()).toEqual(beforeRetirement)
+  })
+
+  it('refreshes a stale Pulse view without appending its decision', async () => {
+    const f = await fixture(true, undefined, 'owner-b')
+    await render()
+    const latest = f.openProducer()
+    const warning = latest.review.read().warnings[0]!
+    latest.review.decide({
+      ...warning.audit[0]!,
+      decisionId: 'intervening-review',
+      action: 'reopened',
+      revision: 2
+    })
+    await act(async () => container!.querySelector('button')!.click())
+    expect(container!.textContent).toContain('Decision history (2)')
+    expect(container!.querySelector('button')?.textContent).toBe('Acknowledge')
+    expect(latest.review.read().warnings[0]?.audit.map(({ decisionId }) => decisionId)).toEqual([
+      'decision-1',
+      'intervening-review'
+    ])
+    latest.retire()
+  })
+
+  it('rejects a decision when the Main reviewer changes after display', async () => {
+    const f = await fixture(true, undefined, 'owner-b')
+    await render()
+    f.setActor('unauthorized')
+    const button = container!.querySelector('button')!
+    expect(button.textContent).toBe('Reopen')
+    await act(async () => button.click())
+    expect(container!.querySelector('button')).toBeNull()
     f.durableUnchanged()
   })
 

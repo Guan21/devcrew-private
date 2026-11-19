@@ -112,9 +112,15 @@ export class ExplicitImpactReviewSession {
     }
   }
 
-  private append(entry: Snapshot['operations'][number]): void {
+  private append(entry: Snapshot['operations'][number], expectedOperationCount?: number): void {
     const previous = this.storage.read()
     const current = this.restore(previous)
+    if (
+      expectedOperationCount !== undefined &&
+      current.snapshot.operations.length !== expectedOperationCount
+    ) {
+      throw new Error('Impact review changed; reload before saving')
+    }
     const next = JSON.stringify({
       version: 1,
       operations: [...current.snapshot.operations, entry]
@@ -129,7 +135,7 @@ export class ExplicitImpactReviewSession {
     this.append({ type: 'facts', value: envelope })
   }
 
-  decide(decision: ExplicitChangeImpactDecision): void {
-    this.append({ type: 'decision', value: decision })
+  decide(decision: ExplicitChangeImpactDecision, expectedOperationCount?: number): void {
+    this.append({ type: 'decision', value: decision }, expectedOperationCount)
   }
 }

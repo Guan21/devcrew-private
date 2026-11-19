@@ -1,7 +1,9 @@
 import { z } from 'zod'
+import type { ExplicitChangeImpactWarning } from './explicit-change-impact'
 
 export const IMPACT_REVIEW_SUBSCRIBE_CHANNEL = 'devCrew:impactReview:subscribe'
 export const IMPACT_REVIEW_UNSUBSCRIBE_CHANNEL = 'devCrew:impactReview:unsubscribe'
+export const IMPACT_REVIEW_DECIDE_CHANNEL = 'devCrew:impactReview:decide'
 export const IMPACT_REVIEW_EVENT_CHANNEL = 'devCrew:impactReview:state'
 
 const id = z
@@ -9,17 +11,19 @@ const id = z
   .min(1)
   .max(256)
   .refine((value) => value.trim() === value)
+const action = z.enum(['acknowledged', 'dismissed', 'reopened'])
+const warningId = z.string().min(1).max(2048)
 const audit = z
   .object({
     decisionId: id,
     actorId: id,
-    action: z.enum(['acknowledged', 'dismissed', 'reopened']),
+    action,
     decidedAt: z.string().min(1).max(64)
   })
   .strict()
 const warning = z
   .object({
-    warningId: z.string().min(1).max(2048),
+    warningId,
     explanation: z.string().min(1).max(2000),
     ownerIds: z.array(id).min(1).max(64),
     sourceTaskId: id,
@@ -35,13 +39,49 @@ const message = z.discriminatedUnion('type', [
       ...binding,
       type: z.literal('state'),
       projectId: id,
+      canDecide: z.literal(true).optional(),
       warnings: z.array(warning).max(256)
     })
     .strict(),
   z.object({ ...binding, type: z.literal('clear') }).strict()
 ])
+const decisionRequest = z.tuple([id, binding.revision, warningId, action])
+export type ImpactReviewAction = z.infer<typeof action>
+export type RequestImpactReviewDecision = (
+  warningId: string,
+  action: ImpactReviewAction
+) => Promise<boolean>
+export type ImpactReviewListener = (
+  message: ImpactReviewDeliveryMessage,
+  decide?: RequestImpactReviewDecision
+) => void
+
+export function parseImpactReviewDecisionRequest(value: unknown) {
+  const parsed = decisionRequest.safeParse(value)
+  return parsed.success ? parsed.data : null
+}
+
 export type ImpactReviewDisplayWarning = z.infer<typeof warning>
 export type ImpactReviewDeliveryMessage = z.infer<typeof message>
+
+export function toImpactReviewDisplayWarning(
+  warning: ExplicitChangeImpactWarning
+): ImpactReviewDisplayWarning {
+  return {
+    warningId: warning.warningId,
+    explanation: warning.explanation,
+    ownerIds: [...warning.ownerIds],
+    sourceTaskId: warning.sourceTaskId,
+    impactedTaskIds: [...warning.impactedTaskIds],
+    status: warning.status,
+    audit: warning.audit.map(({ decisionId, actorId, action, decidedAt }) => ({
+      decisionId,
+      actorId,
+      action,
+      decidedAt
+    }))
+  }
+}
 
 export function parseImpactReviewDeliveryMessage(
   value: unknown
