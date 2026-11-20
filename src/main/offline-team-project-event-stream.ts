@@ -4,6 +4,64 @@ import type { OfflineTeamProjectClient } from './offline-team-project-journal'
 
 type StreamEntry = { type: 'events' | 'map'; cursor: number } | { type: 'retired' }
 
+const maxEventBodyBytes = 8 * 1024
+
+/** The local host supplies a client bound to this authenticated request. */
+export async function serveOfflineTeamProjectPublish(
+  request: IncomingMessage,
+  response: ServerResponse,
+  client: OfflineTeamProjectClient,
+  projectId: string
+): Promise<void> {
+  if (request.method !== 'POST') {
+    response.writeHead(405, { Allow: 'POST' }).end()
+    return
+  }
+  if (
+    request.headers['content-type']?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json'
+  ) {
+    response.writeHead(415, { Connection: 'close' }).end()
+    return
+  }
+  const chunks: Buffer[] = []
+  let bytes = 0
+  try {
+    for await (const chunk of request.iterator({
+      destroyOnReturn: false
+    }) as AsyncIterable<Buffer>) {
+      bytes += chunk.length
+      if (bytes > maxEventBodyBytes) {
+        response.writeHead(413, { Connection: 'close' }).end()
+        return
+      }
+      chunks.push(chunk)
+    }
+  } catch (error) {
+    if (request.destroyed || response.destroyed) {
+      return
+    }
+    throw error
+  }
+  if (!request.complete || response.destroyed) {
+    return
+  }
+  let payload: unknown
+  try {
+    payload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)))
+  } catch {
+    response.writeHead(400).end()
+    return
+  }
+  const result = client.publish(projectId, payload)
+  const status = { accepted: 201, duplicate: 200, denied: 403, invalid: 400, request_conflict: 409 }
+  response
+    .writeHead(status[result.status], {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store'
+    })
+    .end(JSON.stringify(result))
+}
+
 /** The local host routes the request and supplies a client bound to authenticated membership. */
 export async function serveOfflineTeamProjectEvents(
   request: Pick<IncomingMessage, 'method' | 'headers'>,
