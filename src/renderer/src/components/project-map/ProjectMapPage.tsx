@@ -2,7 +2,11 @@ import React, { useMemo, useState } from 'react'
 import { AlertTriangle, FolderKanban, Loader2, SearchX } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
-import { ContextHandoffExport, type ContextHandoffExportBinding } from './ContextHandoffExport'
+import {
+  ContextHandoffExport,
+  ContextHandoffPreviewRequest,
+  type ContextHandoffExportBinding
+} from './ContextHandoffExport'
 import { ContextHandoffImport, type ContextHandoffImportBinding } from './ContextHandoffImport'
 import { ProjectMapTaskDetail, lifecycleLabel } from './ProjectMapTaskDetail'
 import { ChangeImpactSection } from '../change-impact/ChangeImpactSection'
@@ -13,6 +17,7 @@ import type {
   ProjectStateSnapshot,
   ProjectTaskState
 } from '../../../../shared/project-state/project-state'
+import type { OfflineContextHandoffApi } from '../../../../shared/shared-project-context/manual-handoff-ipc'
 import type { ChangeImpactSignal } from '../../../../shared/change-impact/change-impact'
 
 type ProjectMapPageProps = {
@@ -24,6 +29,7 @@ type ProjectMapPageProps = {
   impactDeliveryProjectId?: string
   impactReview?: Omit<ImpactReviewPanelProps, 'selection'>
   contextHandoffExport?: ContextHandoffExportBinding
+  contextHandoffPreviewApi?: Pick<OfflineContextHandoffApi, 'preview' | 'save'>
   contextHandoffImport?: ContextHandoffImportBinding
 }
 
@@ -51,6 +57,7 @@ export function ProjectMapPage({
   impactReview,
   impactDeliveryProjectId,
   contextHandoffExport,
+  contextHandoffPreviewApi,
   contextHandoffImport
 }: ProjectMapPageProps): React.JSX.Element {
   useTranslation()
@@ -252,13 +259,19 @@ export function ProjectMapPage({
               {selected && snapshot ? (
                 <div className="space-y-6">
                   <ProjectMapTaskDetail task={selected} />
-                  {contextHandoffExport && (
+                  {contextHandoffExport ? (
                     <ContextHandoffExport
                       binding={contextHandoffExport}
                       projectId={snapshot.projectId}
                       taskId={selected.taskId}
                     />
-                  )}
+                  ) : contextHandoffPreviewApi ? (
+                    <ContextHandoffPreviewRequest
+                      key={taskSelectionKey(selected)}
+                      task={{ projectId: snapshot.projectId, taskId: selected.taskId }}
+                      api={contextHandoffPreviewApi}
+                    />
+                  ) : null}
                   {contextHandoffImport && (
                     <ContextHandoffImport
                       binding={contextHandoffImport}

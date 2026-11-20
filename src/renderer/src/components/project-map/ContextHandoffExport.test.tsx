@@ -2,7 +2,7 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import React from 'react'
+import React, { act } from 'react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -181,5 +181,33 @@ describe('Project Map handoff export', () => {
     } finally {
       await rm(directory, { recursive: true, force: true })
     }
+  })
+
+  it('requests the selected handoff only on demand and discards a late reply for another task', async () => {
+    const { preview, selection } = handoff()
+    const request = Promise.withResolvers<typeof preview>()
+    const api = {
+      preview: vi.fn(() => request.promise),
+      save: vi.fn()
+    }
+    const { container } = render(
+      <ProjectMapPage contextHandoffPreviewApi={api} snapshot={snapshotFor('project-a')} />
+    )
+    fireEvent.click(screen.getByRole('button', { name: /^task-a/ }))
+    expect(api.preview).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Prepare task handoff' }))
+    expect(api.preview).toHaveBeenCalledWith({
+      projectId: selection.projectId,
+      taskId: selection.taskId
+    })
+    fireEvent.click(screen.getByRole('button', { name: /^task-b/ }))
+    await act(async () => request.resolve(preview))
+    expect(container.querySelector('pre')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /^task-a/ }))
+    expect(container.querySelector('pre')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Prepare task handoff' }))
+    await screen.findByText('Review task handoff')
+    expect(container.querySelector('pre')?.textContent).toBe(preview.json)
+    expect(api.save).not.toHaveBeenCalled()
   })
 })

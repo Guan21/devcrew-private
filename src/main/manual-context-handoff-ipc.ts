@@ -1,5 +1,6 @@
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron'
 import { SHARED_CONTEXT_V1_MAX_BYTES } from '../shared/shared-project-context/context-v1'
+import { buildManualContextExportPreview } from '../shared/shared-project-context/manual-export-preview'
 import { OFFLINE_CONTEXT_HANDOFF_CHANNEL } from '../shared/shared-project-context/manual-handoff-ipc'
 import { verifyProjectSourceWindowDocument } from './github/project-source-window-document'
 import { createManualContextHandoffDialogs } from './manual-context-handoff-dialog'
@@ -21,7 +22,7 @@ export function registerOfflineContextHandoffIpc(
     readNow?: () => number
   }>
 ): (() => void) | undefined {
-  const { window, dialog, approval, readNow } = options
+  const { window, dialog, approval, readNow = Date.now } = options
   if (!approval) {
     return undefined
   }
@@ -52,6 +53,39 @@ export function registerOfflineContextHandoffIpc(
     }
     pending = true
     try {
+      if (action === 'preview') {
+        if (!payload || typeof payload !== 'object') {
+          return invalid
+        }
+        const { projectId, taskId } = payload as Record<string, unknown>
+        if (
+          typeof projectId !== 'string' ||
+          !projectId.length ||
+          typeof taskId !== 'string' ||
+          !taskId.length
+        ) {
+          return invalid
+        }
+        const current = approval.readExportSelection()
+        if (!current || !authorized(event)) {
+          return unavailable
+        }
+        const result = buildManualContextExportPreview(
+          current.selection,
+          current.candidate,
+          readNow(),
+          current.impactSession
+        )
+        if (
+          !result.ok ||
+          result.document.kind !== 'handoff' ||
+          result.document.projectId !== projectId ||
+          result.document.taskId !== taskId
+        ) {
+          return unavailable
+        }
+        return authorized(event) ? result : unavailable
+      }
       if (action === 'open' && typeof payload === 'string' && /^[a-f0-9]{64}$/.test(payload)) {
         const result = await dialogs.open(
           { sha256: payload },

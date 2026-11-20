@@ -113,6 +113,11 @@ it('transfers a handoff through an approved document and prevents after-close re
     if (!preview.ok) {
       throw new Error(preview.reason)
     }
+    await expect(api.preview({ ...selection, taskId: 'unapproved-task' })).resolves.toEqual({
+      ok: false,
+      reason: 'approval_unavailable'
+    })
+    await expect(api.preview(selection)).resolves.toEqual(preview)
     const pending = api.save(preview)
     await expect(api.save(preview)).resolves.toEqual({ ok: false, reason: 'busy' })
     const saved = await pending

@@ -1,6 +1,10 @@
 import React, { useState } from 'react'
 import { translate } from '@/i18n/i18n'
 import { Button } from '../ui/button'
+import type {
+  ContextHandoffTask,
+  OfflineContextHandoffApi
+} from '../../../../shared/shared-project-context/manual-handoff-ipc'
 import type { ManualContextExportPreview } from '../../../../shared/shared-project-context/manual-export-preview'
 
 type ApprovedPreview = Extract<ManualContextExportPreview, { ok: true }>
@@ -11,6 +15,53 @@ export type ContextHandoffExportBinding = Readonly<{
   preview: ApprovedPreview
   save: (reviewed: ReviewedBytes) => Promise<SaveOutcome>
 }>
+
+export function ContextHandoffPreviewRequest({
+  task,
+  api
+}: {
+  task: ContextHandoffTask
+  api: Pick<OfflineContextHandoffApi, 'preview' | 'save'>
+}): React.JSX.Element {
+  const [state, setState] = useState<'idle' | 'loading' | 'unavailable' | ApprovedPreview>('idle')
+  async function prepare(): Promise<void> {
+    setState('loading')
+    try {
+      const preview = await api.preview(task)
+      setState(preview.ok ? preview : 'unavailable')
+    } catch {
+      setState('unavailable')
+    }
+  }
+  return (
+    <div className="space-y-2">
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={state === 'loading'}
+        onClick={() => void prepare()}
+      >
+        {translate('auto.components.projectMap.prepareContextHandoff', 'Prepare task handoff')}
+      </Button>
+      {state === 'unavailable' && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {translate(
+            'auto.components.projectMap.contextHandoffUnavailable',
+            'No approved handoff is available for this task.'
+          )}
+        </p>
+      )}
+      {typeof state !== 'string' && (
+        <ContextHandoffExport
+          projectId={task.projectId}
+          taskId={task.taskId}
+          binding={{ preview: state, save: api.save }}
+        />
+      )}
+    </div>
+  )
+}
 
 export function ContextHandoffExport({
   binding,
