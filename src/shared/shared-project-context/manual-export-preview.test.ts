@@ -1,9 +1,13 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { parseSharedContextJsonV1, parseSharedContextV1 } from './context-v1'
 import {
   buildManualContextExportPreview,
   confirmManualContextExportPreview
 } from './manual-export-preview'
+import { readManualContextHandoff } from './manual-handoff-receiver'
 import { ExplicitImpactReviewSession } from '../change-impact/explicit-impact-review-session'
 
 const NOW = Date.parse('2026-10-16T00:00:00.000Z')
@@ -462,6 +466,64 @@ describe('#145 pure Context export preview', () => {
     expect(dismissed.document.content.decisions).toContain(
       'public_api_change dismissed at 2026-10-16T00:02:00.000Z'
     )
+
+    // Exercise both producer and receiver over the same bytes a human would hand off.
+    const confirmed = confirm(dismissed)
+    if (!confirmed.ok) {
+      throw new Error(confirmed.reason)
+    }
+    const expected = {
+      projectId: 'project-a',
+      taskId: 'task-123',
+      contextId: 'handoff-001',
+      targetProvider: 'codex' as const,
+      revision: candidate().revision
+    }
+    const directory = mkdtempSync(join(tmpdir(), 'devcrew-reviewed-handoff-'))
+    try {
+      const file = join(directory, 'handoff.json')
+      writeFileSync(file, confirmed.json)
+      const received = readFileSync(file, 'utf8')
+      expect(readManualContextHandoff(received, expected, NOW)).toEqual({
+        ok: true,
+        value: dismissed.document
+      })
+      for (const change of [
+        { projectId: 'another-project' },
+        { taskId: 'task-999' },
+        { contextId: 'another-handoff' },
+        { targetProvider: 'claude-code' as const }
+      ]) {
+        expect(readManualContextHandoff(received, { ...expected, ...change }, NOW)).toEqual({
+          ok: false,
+          reason: 'scope_mismatch'
+        })
+      }
+      expect(
+        readManualContextHandoff(received, { ...expected, revision: expected.revision + 1 }, NOW)
+      ).toEqual({
+        ok: false,
+        reason: 'revision_mismatch'
+      })
+      expect(
+        readManualContextHandoff(received, expected, Date.parse(confirmed.document.expiresAt))
+      ).toEqual({
+        ok: false,
+        reason: 'expired'
+      })
+      expect(
+        readManualContextHandoff(
+          received.replace('"schemaVersion": 1', '"schemaVersion": 2'),
+          expected,
+          NOW
+        )
+      ).toEqual({
+        ok: false,
+        reason: 'unsupported_version'
+      })
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
   })
 
   it('treats hostile natural-language content only as inert data', () => {
