@@ -8,6 +8,10 @@ import {
   confirmManualContextExportPreview
 } from './manual-export-preview'
 import { readManualContextHandoff } from './manual-handoff-receiver'
+import {
+  prepareManualContextHandoffTransfer,
+  readPinnedManualContextHandoff
+} from './manual-handoff-transfer'
 import { ExplicitImpactReviewSession } from '../change-impact/explicit-impact-review-session'
 
 const NOW = Date.parse('2026-10-16T00:00:00.000Z')
@@ -312,7 +316,7 @@ describe('#145 pure Context export preview', () => {
     })
   })
 
-  it('projects the selected offline Impact session into a scoped Context handoff across decisions', () => {
+  it('projects the selected offline Impact session into a scoped Context handoff across decisions', async () => {
     let raw: string | null = null
     const grant = {
       admission: {
@@ -479,11 +483,42 @@ describe('#145 pure Context export preview', () => {
       targetProvider: 'codex' as const,
       revision: candidate().revision
     }
+    const transfer = await prepareManualContextHandoffTransfer(
+      dismissed,
+      selection(),
+      candidate(),
+      session,
+      () => NOW
+    )
+    if (!transfer.ok) {
+      throw new Error(transfer.reason)
+    }
+    expect(transfer.json).toBe(confirmed.json)
     const directory = mkdtempSync(join(tmpdir(), 'devcrew-reviewed-handoff-'))
     try {
       const file = join(directory, 'handoff.json')
-      writeFileSync(file, confirmed.json)
-      const received = readFileSync(file, 'utf8')
+      writeFileSync(file, transfer.json)
+      const bytes = readFileSync(file)
+      const received = bytes.toString('utf8')
+      await expect(
+        readPinnedManualContextHandoff(bytes, expected, transfer.pin, () => NOW)
+      ).resolves.toEqual({
+        ok: true,
+        value: dismissed.document
+      })
+      const modified = received.replace('public_api_change dismissed', 'public_api_change reopened')
+      expect(readManualContextHandoff(modified, expected, NOW).ok).toBe(true)
+      await expect(
+        readPinnedManualContextHandoff(
+          new TextEncoder().encode(modified),
+          expected,
+          transfer.pin,
+          () => NOW
+        )
+      ).resolves.toEqual({
+        ok: false,
+        reason: 'integrity_mismatch'
+      })
       expect(readManualContextHandoff(received, expected, NOW)).toEqual({
         ok: true,
         value: dismissed.document
@@ -524,6 +559,25 @@ describe('#145 pure Context export preview', () => {
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }
+  })
+
+  it('rechecks the selection after asynchronous preparation of the handoff pin', async () => {
+    const selected = selection()
+    const draft = candidate()
+    const reviewed = buildManualContextExportPreview(selected, draft, NOW)
+    if (!reviewed.ok) {
+      throw new Error(reviewed.reason)
+    }
+    const preparation = prepareManualContextHandoffTransfer(
+      reviewed,
+      selected,
+      draft,
+      undefined,
+      () => NOW
+    )
+    selected.selectionGeneration++
+    draft.selectionGeneration++
+    await expect(preparation).resolves.toEqual({ ok: false, reason: 'stale_selection' })
   })
 
   it('treats hostile natural-language content only as inert data', () => {
