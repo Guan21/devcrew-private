@@ -1,7 +1,8 @@
+import { EventEmitter } from 'node:events'
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { parseSharedContextJsonV1, parseSharedContextV1 } from './context-v1'
 import {
   buildManualContextExportPreview,
@@ -18,6 +19,11 @@ import {
 } from '../../main/manual-context-handoff-file'
 import { createManualContextHandoffDialogs } from '../../main/manual-context-handoff-dialog'
 import { ExplicitImpactReviewSession } from '../change-impact/explicit-impact-review-session'
+
+vi.mock('electron', () => ({
+  app: { isPackaged: true },
+  BrowserWindow: { fromWebContents: (contents: { owner: unknown }) => contents.owner }
+}))
 
 const NOW = Date.parse('2026-10-16T00:00:00.000Z')
 
@@ -563,29 +569,49 @@ describe('#145 pure Context export preview', () => {
       ).resolves.toEqual({ ok: false, reason: 'file_unavailable' })
       const pickedFile = join(directory, 'picked.json')
       let destroyed = false
-      const window = { isDestroyed: () => destroyed } as Parameters<
-        typeof createManualContextHandoffDialogs
-      >[0]
+      const url = 'file:///devcrew/index.html'
+      let profile: 'personal' | 'corporate' = 'personal'
+      const contents = Object.assign(new EventEmitter(), {
+        id: 1,
+        session: {},
+        isDestroyed: () => destroyed,
+        isLoadingMainFrame: () => false,
+        mainFrame: { url, processId: 1, routingId: 1, isDestroyed: () => false }
+      })
+      const window = {
+        id: 1,
+        isDestroyed: () => destroyed,
+        webContents: contents
+      } as unknown as Parameters<typeof createManualContextHandoffDialogs>[0]
+      Object.assign(contents, { owner: window })
       let saveCancelled = true
       let savePath = pickedFile
       let approvalRevoked = false
       let revokeWhenSaving = false
+      let reloadWhenSaving = false
       let generation = 1
       let switchWhenOpening = false
-      const dialogs = createManualContextHandoffDialogs(window, {
-        showSaveDialog: async () => {
-          if (revokeWhenSaving) {
-            approvalRevoked = true
+      const dialogs = createManualContextHandoffDialogs(
+        window,
+        {
+          showSaveDialog: async () => {
+            if (revokeWhenSaving) {
+              approvalRevoked = true
+            }
+            if (reloadWhenSaving) {
+              contents.emit('did-start-navigation', {}, url, false, true)
+            }
+            return { canceled: saveCancelled, filePath: savePath }
+          },
+          showOpenDialog: async () => {
+            if (switchWhenOpening) {
+              generation += 1
+            }
+            return { canceled: false, filePaths: [pickedFile] }
           }
-          return { canceled: saveCancelled, filePath: savePath }
         },
-        showOpenDialog: async () => {
-          if (switchWhenOpening) {
-            generation += 1
-          }
-          return { canceled: false, filePaths: [pickedFile] }
-        }
-      })
+        { expectedDocumentUrl: url, currentAppProfile: () => profile }
+      )
       await expect(
         dialogs.save(
           dismissed,
@@ -618,7 +644,27 @@ describe('#145 pure Context export preview', () => {
         )
       ).resolves.toEqual({ ok: false, reason: 'approval_unavailable' })
       expect(readdirSync(directory).sort()).toEqual(['handoff.json', 'picked.json'])
+      revokeWhenSaving = false
+      reloadWhenSaving = true
+      savePath = join(directory, 'reload.json')
+      await expect(
+        dialogs.save(
+          dismissed,
+          () => approval,
+          () => NOW
+        )
+      ).resolves.toEqual({
+        ok: false,
+        reason: 'approval_unavailable'
+      })
+      expect(readdirSync(directory).sort()).toEqual(['handoff.json', 'picked.json'])
       const readRecipient = () => ({ expected, generation })
+      profile = 'corporate'
+      await expect(dialogs.open(transfer.pin, readRecipient, () => NOW)).resolves.toEqual({
+        ok: false,
+        reason: 'approval_unavailable'
+      })
+      profile = 'personal'
       await expect(dialogs.open(transfer.pin, readRecipient, () => NOW)).resolves.toEqual({
         ok: true,
         value: dismissed.document
@@ -631,6 +677,13 @@ describe('#145 pure Context export preview', () => {
           () => NOW
         )
       ).resolves.toEqual({ ok: false, reason: 'approval_unavailable' })
+      await expect(
+        dialogs.open(transfer.pin, readRecipient, () => {
+          contents.emit('render-process-gone')
+          return NOW
+        })
+      ).resolves.toEqual({ ok: false, reason: 'approval_unavailable' })
+      expect(contents.eventNames()).toEqual([])
       switchWhenOpening = true
       await expect(dialogs.open(transfer.pin, readRecipient, () => NOW)).resolves.toEqual({
         ok: false,
