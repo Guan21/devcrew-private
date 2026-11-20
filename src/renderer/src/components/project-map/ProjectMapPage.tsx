@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react'
 import { AlertTriangle, FolderKanban, Loader2, SearchX } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
+import { ContextHandoffExport, type ContextHandoffExportBinding } from './ContextHandoffExport'
 import { ProjectMapTaskDetail, lifecycleLabel } from './ProjectMapTaskDetail'
 import { ChangeImpactSection } from '../change-impact/ChangeImpactSection'
 import { ImpactReviewDelivery } from '../project-pulse/ImpactReviewDelivery'
@@ -21,6 +22,7 @@ type ProjectMapPageProps = {
   errorMessage?: string
   impactDeliveryProjectId?: string
   impactReview?: Omit<ImpactReviewPanelProps, 'selection'>
+  contextHandoffExport?: ContextHandoffExportBinding
 }
 
 const EMPTY_SIGNALS: readonly ChangeImpactSignal[] = []
@@ -45,7 +47,8 @@ export function ProjectMapPage({
   state = 'ready',
   errorMessage,
   impactReview,
-  impactDeliveryProjectId
+  impactDeliveryProjectId,
+  contextHandoffExport
 }: ProjectMapPageProps): React.JSX.Element {
   useTranslation()
   const snapshot =
@@ -246,6 +249,13 @@ export function ProjectMapPage({
               {selected && snapshot ? (
                 <div className="space-y-6">
                   <ProjectMapTaskDetail task={selected} />
+                  {contextHandoffExport && (
+                    <ContextHandoffExport
+                      binding={contextHandoffExport}
+                      projectId={snapshot.projectId}
+                      taskId={selected.taskId}
+                    />
+                  )}
                   {impactReview ? (
                     <ImpactReviewPanel
                       {...impactReview}
