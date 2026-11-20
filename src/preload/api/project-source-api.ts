@@ -1,7 +1,9 @@
+import type { OfflineContextHandoffApi } from '../../shared/shared-project-context/manual-handoff-ipc'
 import type { ProjectSourceOperationReply } from '../../shared/github/project-source-ipc-contract'
 import type { ImpactReviewListener } from '../../shared/change-impact/impact-review-delivery-contract'
 
 export type ProjectSourceApi = {
+  offlineContext?: OfflineContextHandoffApi
   subscribeImpactReview: (projectId: string, listener: ImpactReviewListener) => () => void
   /** Explicit intent only; Main performs independent registration consent. */
   registerSelected: () => Promise<ProjectSourceOperationReply>

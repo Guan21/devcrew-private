@@ -1,11 +1,14 @@
-import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron'
+import type { BrowserWindow, IpcMain, IpcMainInvokeEvent, IpcRenderer } from 'electron'
 import { EventEmitter } from 'node:events'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { buildManualContextExportPreview } from '../shared/shared-project-context/manual-export-preview'
-import { OFFLINE_CONTEXT_HANDOFF_CHANNEL } from '../shared/shared-project-context/manual-handoff-ipc'
+import {
+  OFFLINE_CONTEXT_HANDOFF_CHANNEL,
+  OFFLINE_CONTEXT_RETIRE_CHANNEL
+} from '../shared/shared-project-context/manual-handoff-ipc'
 import { createOfflineContextHandoffApi } from '../preload/manual-context-handoff-api'
 import { registerOfflineContextHandoffIpc } from './manual-context-handoff-ipc'
 
@@ -51,6 +54,7 @@ it('transfers a handoff through an approved document and prevents after-close re
       session: {},
       isDestroyed: () => false,
       isLoadingMainFrame: () => false,
+      send: vi.fn(),
       mainFrame: { url, processId: 1, routingId: 1, isDestroyed: () => false }
     })
     const window = Object.assign(new EventEmitter(), {
@@ -65,13 +69,28 @@ it('transfers a handoff through an approved document and prevents after-close re
     }
     let retireOnOpen = false
     let generation = 1
+    let invalidate: (() => void) | undefined
+    const removeInvalidation = vi.fn()
+    const snapshot = {
+      projectId: selection.projectId,
+      tasks: [],
+      summary: {
+        total: 0,
+        unknown: 0,
+        started: 0,
+        completed: 0,
+        withRequestedReviews: 0,
+        withFailedTests: 0,
+        withFailedRuns: 0
+      }
+    }
     const options = {
       window,
       dialog: {
         showSaveDialog: async () => ({ canceled: false, filePath: path }),
         showOpenDialog: async () => {
           if (retireOnOpen) {
-            window.emit('closed')
+            invalidate?.()
           }
           return { canceled: false, filePaths: [path] }
         }
@@ -86,7 +105,12 @@ it('transfers a handoff through an approved document and prevents after-close re
         expectedDocumentUrl: url,
         currentAppProfile: () => 'personal',
         readExportSelection: () => ({ selection, candidate, impactSession: undefined }),
-        readImportSelection: () => ({ expected: candidate, generation })
+        readImportSelection: () => ({ expected: candidate, generation }),
+        readMap: () => snapshot,
+        subscribeInvalidation: (retire) => {
+          invalidate = retire
+          return removeInvalidation
+        }
       }
     })
 
@@ -96,12 +120,26 @@ it('transfers a handoff through an approved document and prevents after-close re
       sender: contents,
       senderFrame: contents.mainFrame
     } as unknown as IpcMainInvokeEvent
+    const on = vi.fn<IpcRenderer['on']>()
+    const removeListener = vi.fn<IpcRenderer['removeListener']>()
     const api = createOfflineContextHandoffApi({
+      on,
+      removeListener,
       invoke: async (name, action, payload) => {
         expect(name).toBe(channel)
         return handle(event, action, payload)
       }
     })
+    const listener = vi.fn()
+    const unsubscribe = api.onRetired(listener)
+    expect(on).toHaveBeenCalledExactlyOnceWith(OFFLINE_CONTEXT_RETIRE_CHANNEL, expect.any(Function))
+    unsubscribe()
+    expect(removeListener).toHaveBeenCalledExactlyOnceWith(...on.mock.calls[0]!)
+    await expect(api.loadMap('other-project')).resolves.toBeNull()
+    await expect(api.loadMap(selection.projectId)).resolves.toEqual(snapshot)
+    await expect(
+      handle({ ...event, senderFrame: null }, 'loadMap', selection.projectId)
+    ).resolves.toBeNull()
     await expect(handle({ ...event, senderFrame: null }, 'open', 'a'.repeat(64))).resolves.toEqual({
       ok: false,
       reason: 'approval_unavailable'
@@ -152,8 +190,12 @@ it('transfers a handoff through an approved document and prevents after-close re
       ok: false,
       reason: 'approval_unavailable'
     })
+    window.emit('closed')
     dispose?.()
     expect(ipc.removeHandler).toHaveBeenCalledExactlyOnceWith(channel)
+    expect(contents.send).toHaveBeenCalledExactlyOnceWith(OFFLINE_CONTEXT_RETIRE_CHANNEL)
+    expect(removeInvalidation).toHaveBeenCalledOnce()
+    await expect(api.loadMap(selection.projectId)).resolves.toBeNull()
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

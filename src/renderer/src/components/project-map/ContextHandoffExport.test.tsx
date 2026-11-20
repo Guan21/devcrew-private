@@ -14,6 +14,7 @@ import type {
   ProjectStateSnapshot,
   ProjectTaskState
 } from '../../../../shared/project-state/project-state'
+import { OfflineProjectMapPage } from './OfflineProjectMapPage'
 import { ProjectMapPage } from './ProjectMapPage'
 
 vi.mock('@/i18n/i18n', () => ({ translate: (_key: string, fallback: string) => fallback }))
@@ -213,5 +214,36 @@ describe('Project Map handoff export', () => {
     await screen.findByText('Review task handoff')
     expect(container.querySelector('pre')?.textContent).toBe(preview.json)
     expect(api.save).not.toHaveBeenCalled()
+  })
+
+  it('mounts the approved offline map and removes its context on Main retirement', async () => {
+    const snapshot = snapshotFor('project-a')
+    const pending = Promise.withResolvers<ProjectStateSnapshot>()
+    let retire: (() => void) | undefined
+    const removeRetirement = vi.fn()
+    const api = {
+      loadMap: vi.fn(() => pending.promise),
+      onRetired: vi.fn((listener: () => void) => {
+        retire = listener
+        return removeRetirement
+      }),
+      preview: vi.fn(),
+      save: vi.fn(),
+      recipient: vi.fn(),
+      open: vi.fn()
+    }
+    const { unmount } = render(
+      <OfflineProjectMapPage repositoryId="repo" projectId="project-a" api={api} />
+    )
+    expect(screen.queryByRole('button', { name: 'Prepare task handoff' })).toBeNull()
+    expect(api.loadMap).toHaveBeenCalledExactlyOnceWith('project-a')
+    await act(async () => pending.resolve(snapshot))
+    expect(screen.getByRole('button', { name: 'Prepare task handoff' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Prepare handoff import' })).toBeTruthy()
+    await act(async () => retire?.())
+    expect(screen.queryByRole('button', { name: 'Prepare task handoff' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^task-a/ })).toBeNull()
+    unmount()
+    expect(removeRetirement).toHaveBeenCalledOnce()
   })
 })

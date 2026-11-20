@@ -1,9 +1,11 @@
+import type { ProjectStateSnapshot } from '../shared/project-state/project-state'
 import { isDeepStrictEqual } from 'node:util'
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron'
 import { SHARED_CONTEXT_V1_MAX_BYTES } from '../shared/shared-project-context/context-v1'
 import { buildManualContextExportPreview } from '../shared/shared-project-context/manual-export-preview'
 import {
   OFFLINE_CONTEXT_HANDOFF_CHANNEL,
+  OFFLINE_CONTEXT_RETIRE_CHANNEL,
   type ContextHandoffRecipient
 } from '../shared/shared-project-context/manual-handoff-ipc'
 import { verifyProjectSourceWindowDocument } from './github/project-source-window-document'
@@ -11,18 +13,19 @@ import { createManualContextHandoffDialogs } from './manual-context-handoff-dial
 
 type Dialogs = ReturnType<typeof createManualContextHandoffDialogs>
 type DialogInputs = Parameters<typeof createManualContextHandoffDialogs>
-type Approval = DialogInputs[2] &
-  Readonly<{
-    readExportSelection: Parameters<Dialogs['save']>[1]
-    readImportSelection: Parameters<Dialogs['open']>[1]
-  }>
+export type OfflineContextHandoffApproval = Readonly<{
+  readExportSelection: Parameters<Dialogs['save']>[1]
+  readImportSelection: Parameters<Dialogs['open']>[1]
+  readMap?: () => ProjectStateSnapshot | null
+  subscribeInvalidation?: (retire: () => void) => () => void
+}>
 
 export function registerOfflineContextHandoffIpc(
   ipc: Pick<IpcMain, 'handle' | 'removeHandler'>,
   options: Readonly<{
     window: BrowserWindow
     dialog: DialogInputs[1]
-    approval?: Approval
+    approval?: OfflineContextHandoffApproval & DialogInputs[2]
     readNow?: () => number
   }>
 ): (() => void) | undefined {
@@ -42,6 +45,7 @@ export function registerOfflineContextHandoffIpc(
   const invalid = { ok: false, reason: 'invalid_input' } as const
   let active = true
   let pending = false
+  let unsubscribe: (() => void) | undefined
   const authorized = (event: IpcMainInvokeEvent) =>
     active &&
     event.sender === contents &&
@@ -61,6 +65,21 @@ export function registerOfflineContextHandoffIpc(
   }
 
   ipc.handle(OFFLINE_CONTEXT_HANDOFF_CHANNEL, async (event, action: unknown, payload: unknown) => {
+    if (action === 'loadMap') {
+      if (typeof unsubscribe !== 'function' || !authorized(event) || typeof payload !== 'string') {
+        return null
+      }
+      try {
+        const snapshot = approval.readMap?.()
+        return snapshot?.projectId === payload &&
+          snapshot.tasks.every((task) => task.projectId === payload) &&
+          authorized(event)
+          ? snapshot
+          : null
+      } catch {
+        return null
+      }
+    }
     if (!authorized(event)) {
       return unavailable
     }
@@ -154,8 +173,28 @@ export function registerOfflineContextHandoffIpc(
       active = false
       window.removeListener('closed', dispose)
       ipc.removeHandler(OFFLINE_CONTEXT_HANDOFF_CHANNEL)
+      try {
+        if (!contents.isDestroyed()) {
+          contents.send(OFFLINE_CONTEXT_RETIRE_CHANNEL)
+        }
+      } catch {
+        // The renderer may already be gone.
+      } finally {
+        unsubscribe?.()
+      }
     }
   }
   window.once('closed', dispose)
+  try {
+    const detach = approval.subscribeInvalidation?.(dispose)
+    if (active) {
+      unsubscribe = detach
+    } else {
+      detach?.()
+    }
+  } catch (error) {
+    dispose()
+    throw error
+  }
   return dispose
 }

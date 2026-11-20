@@ -1,3 +1,4 @@
+import type { OfflineContextHandoffApproval } from '../manual-context-handoff-ipc'
 import { app, session, shell } from 'electron'
 import { electronApp, is } from '@electron-toolkit/utils'
 import { applyBackgroundActivationPolicy } from '../window/foreground-activation-policy'
@@ -62,7 +63,8 @@ import { createWslCliReconciliationStartupBarrier } from './wsl-cli-reconciliati
 import { isAgentStatusHooksEnabled } from '../agent-hooks/managed-agent-hook-controls'
 
 export async function initializeReadyFoundation(
-  impactReview?: MainImpactReviewApproval
+  impactReview?: MainImpactReviewApproval,
+  offlineContext?: OfflineContextHandoffApproval
 ): Promise<void> {
   logStartupMilestone('app-ready')
   // Why: a headless automated run must not claim a macOS Dock tile or the menu bar.
@@ -180,7 +182,8 @@ export async function initializeReadyFoundation(
   state.projectSourceBootstrap = new MainProjectSourceBootstrap({
     ...sourceOptions,
     producer: state.projectSourceProducer,
-    impactReview
+    impactReview,
+    offlineContext
   })
   // Why: create pending readiness before the guard can observe the default session.
   // Why parked on state instead of awaited here: Dock/Launchpad launches don't inherit shell

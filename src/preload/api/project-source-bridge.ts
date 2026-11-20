@@ -5,10 +5,14 @@ import {
   PROJECT_SOURCE_REGISTER_CHANNEL
 } from '../../shared/github/project-source-ipc-contract'
 import type { ProjectSourceApi } from './project-source-api'
+import { createOfflineContextHandoffApi } from '../manual-context-handoff-api'
 import { createImpactReviewSubscription } from './impact-review-subscription'
 
 /** Renderer never supplies Project, Repository, PR, HEAD, token or revision values. */
 export const projectSourceApi: ProjectSourceApi = {
+  ...(getOrcaBuildProfile() === 'corporate'
+    ? {}
+    : { offlineContext: createOfflineContextHandoffApi(ipcRenderer) }),
   subscribeImpactReview: (projectId, listener) =>
     getOrcaBuildProfile() === 'corporate'
       ? () => {}

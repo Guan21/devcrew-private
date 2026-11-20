@@ -1,4 +1,4 @@
-import ProjectMapPage from '../components/project-map/ProjectMapPage'
+import { OfflineProjectMapPage } from '../components/project-map/OfflineProjectMapPage'
 import SelectedPrSourcePanel from '../components/project-map/SelectedPrSourcePanel'
 import { useSelectedImpactProject } from './use-selected-impact-project'
 
@@ -12,10 +12,11 @@ export default function ProjectMapDesktopPage(): React.JSX.Element {
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       <SelectedPrSourcePanel state={{ status: 'disabled' }} />
       <div className="min-h-0 flex-1">
-        <ProjectMapPage
+        <OfflineProjectMapPage
           key={scopeKey}
-          projectId={repo?.id}
-          {...(projectId ? { impactDeliveryProjectId: projectId } : {})}
+          repositoryId={repo?.id}
+          projectId={projectId}
+          api={window.api?.projectSource?.offlineContext}
         />
       </div>
     </div>
