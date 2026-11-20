@@ -1,7 +1,11 @@
+import { isDeepStrictEqual } from 'node:util'
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron'
 import { SHARED_CONTEXT_V1_MAX_BYTES } from '../shared/shared-project-context/context-v1'
 import { buildManualContextExportPreview } from '../shared/shared-project-context/manual-export-preview'
-import { OFFLINE_CONTEXT_HANDOFF_CHANNEL } from '../shared/shared-project-context/manual-handoff-ipc'
+import {
+  OFFLINE_CONTEXT_HANDOFF_CHANNEL,
+  type ContextHandoffRecipient
+} from '../shared/shared-project-context/manual-handoff-ipc'
 import { verifyProjectSourceWindowDocument } from './github/project-source-window-document'
 import { createManualContextHandoffDialogs } from './manual-context-handoff-dialog'
 
@@ -44,6 +48,18 @@ export function registerOfflineContextHandoffIpc(
     verifyProjectSourceWindowDocument(document, event.sender, event.senderFrame) &&
     active
 
+  const readRecipient = (event: IpcMainInvokeEvent): ContextHandoffRecipient | null => {
+    const selection = authorized(event) ? approval.readImportSelection() : null
+    if (!selection || !authorized(event)) {
+      return null
+    }
+    const { projectId, taskId, contextId, revision, targetProvider } = selection.expected
+    return {
+      expected: { projectId, taskId, contextId, revision, targetProvider },
+      generation: selection.generation
+    }
+  }
+
   ipc.handle(OFFLINE_CONTEXT_HANDOFF_CHANNEL, async (event, action: unknown, payload: unknown) => {
     if (!authorized(event)) {
       return unavailable
@@ -53,7 +69,7 @@ export function registerOfflineContextHandoffIpc(
     }
     pending = true
     try {
-      if (action === 'preview') {
+      if (action === 'preview' || action === 'recipient') {
         if (!payload || typeof payload !== 'object') {
           return invalid
         }
@@ -65,6 +81,12 @@ export function registerOfflineContextHandoffIpc(
           !taskId.length
         ) {
           return invalid
+        }
+        if (action === 'recipient') {
+          const recipient = readRecipient(event)
+          return recipient?.expected.projectId === projectId && recipient.expected.taskId === taskId
+            ? { ok: true, recipient }
+            : unavailable
         }
         const current = approval.readExportSelection()
         if (!current || !authorized(event)) {
@@ -86,13 +108,20 @@ export function registerOfflineContextHandoffIpc(
         }
         return authorized(event) ? result : unavailable
       }
-      if (action === 'open' && typeof payload === 'string' && /^[a-f0-9]{64}$/.test(payload)) {
-        const result = await dialogs.open(
-          { sha256: payload },
-          () => (authorized(event) ? approval.readImportSelection() : null),
-          readNow
-        )
-        return authorized(event) ? result : unavailable
+      if (action === 'open') {
+        if (!payload || typeof payload !== 'object') {
+          return invalid
+        }
+        const { sha256, recipient } = payload as Record<string, unknown>
+        if (typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256) || !recipient) {
+          return invalid
+        }
+        const readPinnedRecipient = () => {
+          const current = readRecipient(event)
+          return current && isDeepStrictEqual(current, recipient) ? current : null
+        }
+        const result = await dialogs.open({ sha256 }, readPinnedRecipient, readNow)
+        return readPinnedRecipient() ? result : unavailable
       }
       if (action !== 'save' || payload === null || typeof payload !== 'object') {
         return invalid

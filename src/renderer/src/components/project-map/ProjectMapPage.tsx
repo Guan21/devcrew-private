@@ -7,7 +7,11 @@ import {
   ContextHandoffPreviewRequest,
   type ContextHandoffExportBinding
 } from './ContextHandoffExport'
-import { ContextHandoffImport, type ContextHandoffImportBinding } from './ContextHandoffImport'
+import {
+  ContextHandoffImport,
+  ContextHandoffRecipientRequest,
+  type ContextHandoffImportBinding
+} from './ContextHandoffImport'
 import { ProjectMapTaskDetail, lifecycleLabel } from './ProjectMapTaskDetail'
 import { ChangeImpactSection } from '../change-impact/ChangeImpactSection'
 import { ImpactReviewDelivery } from '../project-pulse/ImpactReviewDelivery'
@@ -31,6 +35,7 @@ type ProjectMapPageProps = {
   contextHandoffExport?: ContextHandoffExportBinding
   contextHandoffPreviewApi?: Pick<OfflineContextHandoffApi, 'preview' | 'save'>
   contextHandoffImport?: ContextHandoffImportBinding
+  contextHandoffImportApi?: Pick<OfflineContextHandoffApi, 'recipient' | 'open'>
 }
 
 const EMPTY_SIGNALS: readonly ChangeImpactSignal[] = []
@@ -58,7 +63,8 @@ export function ProjectMapPage({
   impactDeliveryProjectId,
   contextHandoffExport,
   contextHandoffPreviewApi,
-  contextHandoffImport
+  contextHandoffImport,
+  contextHandoffImportApi
 }: ProjectMapPageProps): React.JSX.Element {
   useTranslation()
   const snapshot =
@@ -272,13 +278,19 @@ export function ProjectMapPage({
                       api={contextHandoffPreviewApi}
                     />
                   ) : null}
-                  {contextHandoffImport && (
+                  {contextHandoffImport ? (
                     <ContextHandoffImport
                       binding={contextHandoffImport}
                       projectId={snapshot.projectId}
                       taskId={selected.taskId}
                     />
-                  )}
+                  ) : contextHandoffImportApi ? (
+                    <ContextHandoffRecipientRequest
+                      key={taskSelectionKey(selected)}
+                      task={{ projectId: snapshot.projectId, taskId: selected.taskId }}
+                      api={contextHandoffImportApi}
+                    />
+                  ) : null}
                   {impactReview ? (
                     <ImpactReviewPanel
                       {...impactReview}

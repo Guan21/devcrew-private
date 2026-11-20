@@ -13,6 +13,12 @@ export function createOfflineContextHandoffApi(
       ipc.invoke(OFFLINE_CONTEXT_HANDOFF_CHANNEL, 'preview', { projectId, taskId }),
     save: ({ json, selectionGeneration }) =>
       ipc.invoke(OFFLINE_CONTEXT_HANDOFF_CHANNEL, 'save', { json, selectionGeneration }),
-    open: ({ sha256 }) => ipc.invoke(OFFLINE_CONTEXT_HANDOFF_CHANNEL, 'open', sha256)
+    recipient: ({ projectId, taskId }) =>
+      ipc.invoke(OFFLINE_CONTEXT_HANDOFF_CHANNEL, 'recipient', { projectId, taskId }),
+    open: ({ sha256 }, { expected, generation }) =>
+      ipc.invoke(OFFLINE_CONTEXT_HANDOFF_CHANNEL, 'open', {
+        sha256,
+        recipient: { expected, generation }
+      })
   }
 }

@@ -148,15 +148,19 @@ describe('Project Map handoff export', () => {
       const open = vi.fn((pin: { sha256: string }) =>
         importSelectedManualContextHandoffFile(path, expected, pin, now)
       )
-      const binding = { expected, open, selectionGeneration: 1 }
+      const recipient = { expected, generation: 1 }
+      const api = { recipient: vi.fn(async () => ({ ok: true as const, recipient })), open }
       const snapshot = snapshotFor('project-a')
       const { container } = render(
-        <ProjectMapPage contextHandoffImport={binding} snapshot={snapshot} />
+        <ProjectMapPage contextHandoffImportApi={api} snapshot={snapshot} />
       )
 
       expect(screen.queryByText('Open task handoff')).toBeNull()
       fireEvent.click(screen.getByRole('button', { name: /^task-a/ }))
-      fireEvent.click(screen.getByText('Open task handoff'))
+      expect(api.recipient).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'Prepare handoff import' }))
+      expect(api.recipient).toHaveBeenCalledWith({ projectId: 'project-a', taskId: 'task-a' })
+      fireEvent.click(await screen.findByText('Open task handoff'))
       const chooser = screen.getByRole('button', { name: 'Choose handoff file' })
       expect((chooser as HTMLButtonElement).disabled).toBe(true)
       expect(open).not.toHaveBeenCalled()
@@ -164,7 +168,7 @@ describe('Project Map handoff export', () => {
         target: { value: saved.pin.sha256.toUpperCase() }
       })
       fireEvent.click(chooser)
-      expect(open).toHaveBeenCalledWith(saved.pin)
+      expect(open).toHaveBeenCalledWith(saved.pin, recipient)
       expect((await screen.findByRole('status')).textContent).toContain('manual and unverified')
       expect(JSON.parse(container.querySelector('pre')?.textContent ?? '')).toEqual(
         preview.document

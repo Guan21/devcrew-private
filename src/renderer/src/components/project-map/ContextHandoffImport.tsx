@@ -2,16 +2,74 @@ import React, { useId, useState } from 'react'
 import { translate } from '@/i18n/i18n'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
+import type {
+  ContextHandoffRecipient,
+  ContextHandoffTask,
+  OfflineContextHandoffApi
+} from '../../../../shared/shared-project-context/manual-handoff-ipc'
 import type { ManualHandoffReadResult } from '../../../../shared/shared-project-context/manual-handoff-receiver'
 
 type Handoff = Extract<ManualHandoffReadResult, { ok: true }>['value']
 type ImportOutcome = { ok: true; value: Handoff } | { ok: false; reason: string }
 
 export type ContextHandoffImportBinding = Readonly<{
-  expected: Pick<Handoff, 'projectId' | 'taskId' | 'contextId' | 'revision' | 'targetProvider'>
+  expected: ContextHandoffRecipient['expected']
   selectionGeneration: number
   open: (pin: { sha256: string }) => Promise<ImportOutcome>
 }>
+
+export function ContextHandoffRecipientRequest({
+  task,
+  api
+}: {
+  task: ContextHandoffTask
+  api: Pick<OfflineContextHandoffApi, 'recipient' | 'open'>
+}): React.JSX.Element {
+  const [state, setState] = useState<'idle' | 'loading' | 'unavailable' | ContextHandoffRecipient>(
+    'idle'
+  )
+  async function prepare(): Promise<void> {
+    setState('loading')
+    try {
+      const result = await api.recipient(task)
+      setState(result.ok ? result.recipient : 'unavailable')
+    } catch {
+      setState('unavailable')
+    }
+  }
+  return (
+    <div className="space-y-2">
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={state === 'loading'}
+        onClick={() => void prepare()}
+      >
+        {translate('auto.components.projectMap.prepareContextImport', 'Prepare handoff import')}
+      </Button>
+      {state === 'unavailable' && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {translate(
+            'auto.components.projectMap.contextImportUnavailable',
+            'This task has no approved handoff recipient.'
+          )}
+        </p>
+      )}
+      {typeof state !== 'string' && (
+        <ContextHandoffImport
+          projectId={task.projectId}
+          taskId={task.taskId}
+          binding={{
+            expected: state.expected,
+            selectionGeneration: state.generation,
+            open: (pin) => api.open(pin, state)
+          }}
+        />
+      )}
+    </div>
+  )
+}
 
 export function ContextHandoffImport({
   binding,

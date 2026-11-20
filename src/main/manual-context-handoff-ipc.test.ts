@@ -64,6 +64,7 @@ it('transfers a handoff through an approved document and prevents after-close re
       removeHandler: vi.fn<IpcMain['removeHandler']>()
     }
     let retireOnOpen = false
+    let generation = 1
     const options = {
       window,
       dialog: {
@@ -85,7 +86,7 @@ it('transfers a handoff through an approved document and prevents after-close re
         expectedDocumentUrl: url,
         currentAppProfile: () => 'personal',
         readExportSelection: () => ({ selection, candidate, impactSession: undefined }),
-        readImportSelection: () => ({ expected: candidate, generation: 1 })
+        readImportSelection: () => ({ expected: candidate, generation })
       }
     })
 
@@ -105,7 +106,15 @@ it('transfers a handoff through an approved document and prevents after-close re
       ok: false,
       reason: 'approval_unavailable'
     })
-    await expect(api.open({ sha256: 'invalid' })).resolves.toEqual({
+    await expect(api.recipient({ ...selection, taskId: 'unapproved-task' })).resolves.toEqual({
+      ok: false,
+      reason: 'approval_unavailable'
+    })
+    const resolved = await api.recipient(selection)
+    if (!resolved.ok) {
+      throw new Error(resolved.reason)
+    }
+    await expect(api.open({ sha256: 'invalid' }, resolved.recipient)).resolves.toEqual({
       ok: false,
       reason: 'invalid_input'
     })
@@ -125,9 +134,21 @@ it('transfers a handoff through an approved document and prevents after-close re
       throw new Error(saved.reason)
     }
     expect(await readFile(path, 'utf8')).toBe(preview.json)
-    await expect(api.open(saved.pin)).resolves.toEqual({ ok: true, value: preview.document })
+    await expect(api.open(saved.pin, resolved.recipient)).resolves.toEqual({
+      ok: true,
+      value: preview.document
+    })
+    generation = 2
+    await expect(api.open(saved.pin, resolved.recipient)).resolves.toEqual({
+      ok: false,
+      reason: 'approval_unavailable'
+    })
+    const renewed = await api.recipient(selection)
+    if (!renewed.ok) {
+      throw new Error(renewed.reason)
+    }
     retireOnOpen = true
-    await expect(api.open(saved.pin)).resolves.toEqual({
+    await expect(api.open(saved.pin, renewed.recipient)).resolves.toEqual({
       ok: false,
       reason: 'approval_unavailable'
     })
