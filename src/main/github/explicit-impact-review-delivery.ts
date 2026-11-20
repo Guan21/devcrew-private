@@ -1,11 +1,7 @@
-import { ipcMain } from 'electron'
-import type { BrowserWindow, IpcMainInvokeEvent, WebContents } from 'electron'
+import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
 import type { ExplicitImpactReviewSession } from '../../shared/change-impact/explicit-impact-review-session'
 import {
-  IMPACT_REVIEW_DECIDE_CHANNEL,
   IMPACT_REVIEW_EVENT_CHANNEL,
-  IMPACT_REVIEW_SUBSCRIBE_CHANNEL,
-  IMPACT_REVIEW_UNSUBSCRIBE_CHANNEL,
   isImpactReviewSubscriptionId,
   parseImpactReviewDecisionRequest,
   parseImpactReviewDeliveryMessage,
@@ -22,6 +18,10 @@ import {
   type DisplayedImpactReview,
   type ImpactReviewDecisions
 } from './explicit-impact-review-decision'
+import {
+  registerMainImpactReviewOwner,
+  type MainImpactReviewOwner
+} from './explicit-impact-review-responders'
 
 export type MainImpactReviewDeliveryOptions = Readonly<{
   window: BrowserWindow
@@ -37,48 +37,12 @@ export type MainImpactReviewDeliveryOptions = Readonly<{
   /** Retire the upstream producer before clearing a window-bound subscription. */
   onRetire?: () => void
 }>
-type Owner = {
-  subscribe(event: IpcMainInvokeEvent, args: unknown[]): boolean
-  decide(event: IpcMainInvokeEvent, args: unknown[]): boolean
-  unsubscribe(event: IpcMainInvokeEvent, args: unknown[]): boolean
-}
-const retireEvents = [
-  'did-start-navigation',
-  'will-navigate',
-  'did-navigate',
-  'render-process-gone'
-] as const
-const owners = new Map<WebContents, Owner>()
-let installed = false
-
-function ensureResponders(): void {
-  if (installed) {
-    return
-  }
-  const commands = {
-    [IMPACT_REVIEW_SUBSCRIBE_CHANNEL]: 'subscribe',
-    [IMPACT_REVIEW_UNSUBSCRIBE_CHANNEL]: 'unsubscribe',
-    [IMPACT_REVIEW_DECIDE_CHANNEL]: 'decide'
-  } as const
-  for (const [channel, method] of Object.entries(commands)) {
-    ipcMain.handle(
-      channel,
-      (event, ...args: unknown[]) => owners.get(event.sender)?.[method](event, args) ?? false
-    )
-  }
-  installed = true
-}
-
 /** Project-scoped delivery for a single Main-owned review binding; retirement is terminal. */
 export function registerMainImpactReviewDelivery(options: MainImpactReviewDeliveryOptions) {
   if (typeof options.subscribeInvalidation !== 'function') {
     throw new Error('Impact review lifecycle unavailable')
   }
-  ensureResponders()
   const contents = options.window.webContents
-  if (owners.has(contents)) {
-    throw new Error('Impact review delivery owner already registered')
-  }
   const origin: ProjectSourceWindowDocumentOptions = {
     approvedWindow: options.window,
     approvedSession: contents.session,
@@ -209,7 +173,7 @@ export function registerMainImpactReviewDelivery(options: MainImpactReviewDelive
       publishing = false
     }
   }
-  const owner: Owner = {
+  const owner: MainImpactReviewOwner = {
     subscribe(event, args) {
       if (
         retired ||
@@ -275,21 +239,23 @@ export function registerMainImpactReviewDelivery(options: MainImpactReviewDelive
     }
     disposed = true
     retire()
-    owners.delete(contents)
+    removeOwner()
     detach()
     options.window.removeListener('closed', dispose)
-    for (const event of retireEvents) {
-      contents.removeListener(event, retire)
-    }
+    contents.removeListener('did-start-navigation', retire)
+    contents.removeListener('will-navigate', retire)
+    contents.removeListener('did-navigate', retire)
+    contents.removeListener('render-process-gone', retire)
     contents.removeListener('destroyed', dispose)
   }
-  owners.set(contents, owner)
+  const removeOwner = registerMainImpactReviewOwner(contents, owner)
   try {
     options.window.on('closed', dispose)
     contents.on('destroyed', dispose)
-    for (const event of retireEvents) {
-      contents.on(event, retire)
-    }
+    contents.on('did-start-navigation', retire)
+    contents.on('will-navigate', retire)
+    contents.on('did-navigate', retire)
+    contents.on('render-process-gone', retire)
     const unsubscribe = options.subscribeInvalidation(retire)
     if (typeof unsubscribe !== 'function') {
       throw new Error('Impact review lifecycle unavailable')

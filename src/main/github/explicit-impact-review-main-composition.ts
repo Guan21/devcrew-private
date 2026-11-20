@@ -45,6 +45,7 @@ type ProducerOptions = MainImpactReviewCompositionOptions &
   Readonly<{
     /** Main-owned source callback. The host authenticates its upstream before returning facts. */
     readFacts(signal: AbortSignal): Promise<unknown>
+    reuseApprovedSnapshot?: boolean
   }>
 
 type Review = Pick<ExplicitImpactReviewSession, 'read' | 'decide'>
@@ -116,7 +117,11 @@ export function createMainImpactReviewProducer(options: ProducerOptions) {
       if (!readGrant()) {
         throw new Error('Impact review authorization is unavailable')
       }
-      session.ingest(parsed.value)
+      if (options.reuseApprovedSnapshot) {
+        session.ingestApprovedSnapshot(parsed.value)
+      } else {
+        session.ingest(parsed.value)
+      }
     } finally {
       pending = null
     }

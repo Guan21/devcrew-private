@@ -112,7 +112,11 @@ export class ExplicitImpactReviewSession {
     }
   }
 
-  private append(entry: Snapshot['operations'][number], expectedOperationCount?: number): void {
+  private append(
+    entry: Snapshot['operations'][number],
+    expectedOperationCount?: number,
+    reuseLatestFacts = false
+  ): void {
     const previous = this.storage.read()
     const current = this.restore(previous)
     if (
@@ -120,6 +124,12 @@ export class ExplicitImpactReviewSession {
       current.snapshot.operations.length !== expectedOperationCount
     ) {
       throw new Error('Impact review changed; reload before saving')
+    }
+    if (reuseLatestFacts && entry.type === 'facts') {
+      const latest = current.snapshot.operations.findLast((operation) => operation.type === 'facts')
+      if (latest && JSON.stringify(latest.value) === JSON.stringify(entry.value)) {
+        return
+      }
     }
     const next = JSON.stringify({
       version: 1,
@@ -133,6 +143,10 @@ export class ExplicitImpactReviewSession {
 
   ingest(envelope: unknown): void {
     this.append({ type: 'facts', value: envelope })
+  }
+
+  ingestApprovedSnapshot(envelope: unknown): void {
+    this.append({ type: 'facts', value: envelope }, undefined, true)
   }
 
   decide(decision: ExplicitChangeImpactDecision, expectedOperationCount?: number): void {

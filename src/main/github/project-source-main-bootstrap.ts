@@ -6,6 +6,10 @@ import type { MainProjectSelectionProducer } from './project-source-main-produce
 import { registerProjectSourceSelectionRetirement } from './project-source-selection-retirement'
 import { registerProjectSourceOperationOwner } from './project-source-operation-ipc'
 import { MainProjectSourceLifecycleBridge } from './project-source-production-lifecycle'
+import {
+  attachMainImpactReviewWindow,
+  type MainImpactReviewApproval
+} from './explicit-impact-review-window'
 
 type AppProfile = 'personal' | 'corporate' | 'development'
 type Options = Readonly<{
@@ -14,6 +18,7 @@ type Options = Readonly<{
   expectedDocumentUrl: string
   currentAppProfile(): AppProfile
   currentProfileIdentity(): string | null
+  impactReview?: MainImpactReviewApproval
 }>
 const windowOwners = new WeakMap<BrowserWindow, MainProjectSourceBootstrap>()
 const contentsOwners = new WeakMap<WebContents, MainProjectSourceBootstrap>()
@@ -30,6 +35,7 @@ export class MainProjectSourceBootstrap {
   private unsubscribe: (() => void) | null = null
   private retireSelectionIntent: (() => void) | null = null
   private retireOperationIntent: (() => void) | null = null
+  private retireImpactReview: (() => void) | null = null
   private disposed = false
   private attaching = false
   private detaching = false
@@ -136,6 +142,11 @@ export class MainProjectSourceBootstrap {
       }
       const credential = new MainCredentialEvidenceProvider()
       this.credential = credential
+      const windowOrigin = {
+        expectedDocumentUrl: this.options.expectedDocumentUrl,
+        currentAppProfile: () =>
+          this.isCurrentProfile() ? this.appProfile : ('development' as const)
+      }
       const integration = new MainProjectSourceIntegration({
         enabled: false,
         approvedWebContents: contents,
@@ -144,8 +155,7 @@ export class MainProjectSourceBootstrap {
         origin: {
           approvedWindow: window,
           approvedSession,
-          expectedDocumentUrl: this.options.expectedDocumentUrl,
-          currentAppProfile: () => (this.isCurrentProfile() ? this.appProfile : 'development')
+          ...windowOrigin
         },
         runner: {
           executable: { path: '', realPath: '', dev: 0, ino: 0, size: 0, mtimeMs: 0, sha256: '' },
@@ -183,13 +193,11 @@ export class MainProjectSourceBootstrap {
         this.retireSelectionIntent = registerProjectSourceSelectionRetirement({
           producer: this.options.producer,
           window,
-          expectedDocumentUrl: this.options.expectedDocumentUrl,
-          currentAppProfile: () => (this.isCurrentProfile() ? this.appProfile : 'development')
+          ...windowOrigin
         })
         this.retireOperationIntent = registerProjectSourceOperationOwner({
           window,
-          expectedDocumentUrl: this.options.expectedDocumentUrl,
-          currentAppProfile: () => (this.isCurrentProfile() ? this.appProfile : 'development'),
+          ...windowOrigin,
           // No reviewed live credential, HEAD, confinement or delivery provider exists yet.
           isEnabled: () => false,
           register: (event) => integration.register(event),
@@ -203,6 +211,14 @@ export class MainProjectSourceBootstrap {
                 : 'unavailable'
           }
         })
+      }
+      const approval = this.options.impactReview
+      if (approval) {
+        try {
+          this.retireImpactReview = attachMainImpactReviewWindow(window, windowOrigin, approval)
+        } catch {
+          // A rejected offline binding must leave the other window services available.
+        }
       }
       window.on('closed', this.detach)
       contents.on('destroyed', this.detach)
@@ -248,6 +264,9 @@ export class MainProjectSourceBootstrap {
     this.credential = null
     this.window = null
     this.contents = null
+    const retireImpactReview = this.retireImpactReview
+    this.retireImpactReview = null
+    cleanup(() => retireImpactReview?.())
     const retireSelectionIntent = this.retireSelectionIntent
     this.retireSelectionIntent = null
     cleanup(() => retireSelectionIntent?.())
