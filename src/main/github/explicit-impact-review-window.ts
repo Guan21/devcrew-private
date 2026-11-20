@@ -20,7 +20,7 @@ export function attachMainImpactReviewWindow(
   window: BrowserWindow,
   origin: Pick<HostOptions['delivery'], 'expectedDocumentUrl' | 'currentAppProfile'>,
   approval: MainImpactReviewApproval
-): () => void {
+) {
   const auditPath = approval.auditPath
   if (
     !isAbsolute(auditPath) ||
@@ -35,11 +35,13 @@ export function attachMainImpactReviewWindow(
   let disposed = false
   let documentReady = Promise.withResolvers<boolean>()
   let loaded = false
+  let imported = false
   let host: ReturnType<typeof createMainImpactReviewHost>
   let detachAuthority: (() => void) | undefined
 
   const retireDocument = () => {
     loaded = false
+    imported = false
     documentReady.resolve(false)
     const previous = host
     host = undefined
@@ -113,7 +115,14 @@ export function attachMainImpactReviewWindow(
       }
       host = active
       void active.refresh().then(
-        () => ready.resolve(host === active && !disposed),
+        () => {
+          if (host === active && !disposed) {
+            imported = true
+            ready.resolve(true)
+          } else {
+            ready.resolve(false)
+          }
+        },
         () => {
           if (host === active) {
             retireDocument()
@@ -156,5 +165,9 @@ export function attachMainImpactReviewWindow(
     dispose()
     throw new Error('Impact review window lifecycle is unavailable')
   }
-  return dispose
+  return Object.assign(dispose, {
+    readContextReview(projectId: string, taskId: string) {
+      return imported && !disposed ? host?.readContextReview(projectId, taskId) : undefined
+    }
+  })
 }

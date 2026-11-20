@@ -16,7 +16,7 @@ export async function loadApprovedOfflineProjectEvents(
   signal: AbortSignal
 ): Promise<ReturnType<typeof createOfflineProjectContextApproval>> {
   try {
-    const { projectId, handoff, recipient, readNow } = options
+    const { projectId, handoff, recipient, includeLinkedImpactReview, readNow } = options
     const approvedHandoff = handoff && {
       selection: structuredClone(handoff.selection),
       candidate: structuredClone(handoff.candidate),
@@ -42,6 +42,7 @@ export async function loadApprovedOfflineProjectEvents(
       graph,
       handoff: approvedHandoff,
       recipient: approvedRecipient,
+      includeLinkedImpactReview,
       readNow
     })
     const revoke = () => {

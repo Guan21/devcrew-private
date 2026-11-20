@@ -50,7 +50,15 @@ export function createMainImpactReviewHost(options: Options) {
     producer.retire()
     throw error
   }
+  const contextReview = Object.freeze({ read: producer.review.read })
   return {
+    readContextReview(projectId: string, taskId: string) {
+      return !retired &&
+        projectId === pinned?.admission.projectId &&
+        pinned.admission.allowedTaskIds.includes(taskId)
+        ? contextReview
+        : undefined
+    },
     async refresh(): Promise<void> {
       await producer.refresh()
       delivery?.publish()

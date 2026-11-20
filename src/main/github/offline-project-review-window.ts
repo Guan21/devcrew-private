@@ -16,7 +16,7 @@ export function attachOfflineProjectReviewWindow(
     offlineContext?: OfflineContextHandoffApproval
   }
 ): (() => void) | undefined {
-  let retireImpact: (() => void) | null = null
+  let retireImpact: ReturnType<typeof attachMainImpactReviewWindow> | undefined
   let retireContext: (() => void) | undefined
   if (options.impactReview) {
     try {
@@ -25,12 +25,34 @@ export function attachOfflineProjectReviewWindow(
       // Independent review capabilities can still attach.
     }
   }
-  if (options.offlineContext && !window.isDestroyed() && !window.webContents.isDestroyed()) {
+  const context = options.offlineContext
+  if (context && !window.isDestroyed() && !window.webContents.isDestroyed()) {
     try {
       retireContext = registerOfflineContextHandoffIpc(ipcMain, {
         window,
         dialog,
-        approval: { ...options.offlineContext, ...origin }
+        approval: {
+          ...context,
+          ...origin,
+          readExportSelection: () => {
+            const handoff = context.readExportSelection()
+            const selection = handoff?.selection
+            if (
+              !context.includeLinkedImpactReview ||
+              !handoff ||
+              !selection ||
+              typeof selection !== 'object'
+            ) {
+              return handoff
+            }
+            const { projectId, taskId } = selection as { projectId?: unknown; taskId?: unknown }
+            const review =
+              typeof projectId === 'string' && typeof taskId === 'string'
+                ? retireImpact?.readContextReview(projectId, taskId)
+                : undefined
+            return review ? { ...handoff, impactSession: review } : handoff
+          }
+        }
       })
     } catch {
       // A rejected binding leaves the Impact owner available.

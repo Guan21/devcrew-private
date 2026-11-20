@@ -14,6 +14,8 @@ import { createManualContextHandoffDialogs } from './manual-context-handoff-dial
 type Dialogs = ReturnType<typeof createManualContextHandoffDialogs>
 type DialogInputs = Parameters<typeof createManualContextHandoffDialogs>
 export type OfflineContextHandoffApproval = Readonly<{
+  /** Explicit Main consent to include separately authorized Impact evidence in the portable file. */
+  includeLinkedImpactReview?: boolean
   readExportSelection: Parameters<Dialogs['save']>[1]
   readImportSelection: Parameters<Dialogs['open']>[1]
   readMap?: () => OfflineProjectMapSnapshot | null

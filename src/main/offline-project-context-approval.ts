@@ -19,12 +19,14 @@ export function createOfflineProjectContextApproval({
   projectId,
   handoff,
   recipient,
+  includeLinkedImpactReview,
   readNow = Date.now
 }: {
   graph: ActivityGraph
   projectId: string
   handoff?: Export
   recipient?: ContextHandoffRecipient
+  includeLinkedImpactReview?: boolean
   readNow?: () => number
 }): { approval: OfflineContextHandoffApproval; revoke: () => void } {
   if (graph.version !== ACTIVITY_GRAPH_VERSION || !projectId.trim()) {
@@ -68,6 +70,7 @@ export function createOfflineProjectContextApproval({
   let active = true
   return {
     approval: {
+      includeLinkedImpactReview,
       readMap: () => (active ? structuredClone(snapshot) : null),
       readExportSelection: () =>
         active && exportData
