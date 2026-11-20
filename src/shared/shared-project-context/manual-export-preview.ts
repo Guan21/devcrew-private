@@ -45,13 +45,20 @@ export type ManualContextExportCandidate = {
 }
 
 export type ManualContextExportPreview =
-  | { readonly ok: true; readonly document: SharedContextV1; readonly json: string }
+  | {
+      readonly ok: true
+      readonly document: SharedContextV1
+      readonly json: string
+      /** Review binding only; omitted from the portable Context document. */
+      readonly selectionGeneration: number
+    }
   | {
       readonly ok: false
       readonly reason:
         | 'invalid_input'
         | 'selection_mismatch'
         | 'stale_selection'
+        | 'stale_preview'
         | 'invalid_contract'
         | 'unsupported_version'
         | 'oversized'
@@ -142,6 +149,32 @@ export function buildManualContextExportPreview(
   }
 }
 
+/**
+ * Rebuild the reviewed handoff from the current selection and session before use.
+ * This pure check does not grant export authority or write the document.
+ */
+export function confirmManualContextExportPreview(
+  reviewed: Pick<Extract<ManualContextExportPreview, { ok: true }>, 'json' | 'selectionGeneration'>,
+  selection: unknown,
+  candidate: unknown,
+  nowMs: number,
+  impactSession?: Pick<ExplicitImpactReviewSession, 'read'>
+): ManualContextExportPreview {
+  try {
+    const { json, selectionGeneration } = reviewed
+    const current = buildPreview(selection, candidate, nowMs, impactSession)
+    if (!current.ok) {
+      return current
+    }
+    if (selectionGeneration !== current.selectionGeneration) {
+      return { ok: false, reason: 'stale_selection' }
+    }
+    return json === current.json ? current : { ok: false, reason: 'stale_preview' }
+  } catch {
+    return { ok: false, reason: 'invalid_input' }
+  }
+}
+
 function buildPreview(
   selection: unknown,
   candidate: unknown,
@@ -160,8 +193,9 @@ function buildPreview(
     selectionGeneration: selection.selectionGeneration
   }
   if (
+    typeof selected.selectionGeneration !== 'number' ||
     !Number.isSafeInteger(selected.selectionGeneration) ||
-    (selected.selectionGeneration as number) < 1 ||
+    selected.selectionGeneration < 1 ||
     !Number.isSafeInteger(candidate.selectionGeneration) ||
     (candidate.selectionGeneration as number) < 1
   ) {
@@ -296,6 +330,7 @@ function buildPreview(
   return {
     ok: true,
     document,
-    json
+    json,
+    selectionGeneration: selected.selectionGeneration
   }
 }

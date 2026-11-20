@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { parseSharedContextJsonV1, parseSharedContextV1 } from './context-v1'
-import { buildManualContextExportPreview } from './manual-export-preview'
+import {
+  buildManualContextExportPreview,
+  confirmManualContextExportPreview
+} from './manual-export-preview'
 import { ExplicitImpactReviewSession } from '../change-impact/explicit-impact-review-session'
 
 const NOW = Date.parse('2026-10-16T00:00:00.000Z')
@@ -397,6 +400,20 @@ describe('#145 pure Context export preview', () => {
     expect(otherProject.ok && otherProject.document.content.risks).toEqual(
       candidate().content.risks
     )
+    const confirm = (reviewed: typeof open) =>
+      confirmManualContextExportPreview(reviewed, selection(), candidate(), NOW, session)
+    expect(confirm(open)).toEqual(open)
+    expect(JSON.parse(open.json)).not.toHaveProperty('selectionGeneration')
+    expect(
+      confirmManualContextExportPreview(
+        open,
+        { ...selection(), selectionGeneration: 12 },
+        { ...candidate(), selectionGeneration: 12 },
+        NOW,
+        session
+      )
+    ).toEqual({ ok: false, reason: 'stale_selection' })
+
     expect(open.document.projectStateSource).toBe('unavailable')
     expect(open.document.source.provenance).toBe('manual_unverified')
 
@@ -411,6 +428,7 @@ describe('#145 pure Context export preview', () => {
       decidedAt: '2026-10-16T00:01:00.000Z',
       evidenceRefs: ['pr:42']
     })
+    expect(confirm(open)).toEqual({ ok: false, reason: 'stale_preview' })
     const acknowledged = previewForCurrentSession()
     expect(acknowledged.ok).toBe(true)
     if (!acknowledged.ok) {
@@ -434,6 +452,7 @@ describe('#145 pure Context export preview', () => {
       decidedAt: '2026-10-16T00:02:00.000Z',
       evidenceRefs: ['pr:42']
     })
+    expect(confirm(acknowledged)).toEqual({ ok: false, reason: 'stale_preview' })
     const dismissed = previewForCurrentSession()
     expect(dismissed.ok).toBe(true)
     if (!dismissed.ok) {
