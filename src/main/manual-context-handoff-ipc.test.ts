@@ -1,6 +1,7 @@
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent, IpcRenderer } from 'electron'
+import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
@@ -14,6 +15,8 @@ import { activityGraphNodeId } from '../shared/activity-graph/activity-graph-ide
 import { ACTIVITY_GRAPH_VERSION, type ActivityGraph } from '../shared/activity-graph/activity-graph'
 import { registerOfflineContextHandoffIpc } from './manual-context-handoff-ipc'
 import { createOfflineProjectContextApproval } from './offline-project-context-approval'
+import { loadApprovedOfflineProjectEvents } from './offline-project-event-approval'
+import { DEVELOPMENT_EVENT_VERSION } from '../shared/development-event-schema'
 
 vi.mock('electron', () => ({
   app: { isPackaged: true },
@@ -97,7 +100,57 @@ it('rejects foreign handoff authority and revokes a previously issued project sn
   expect(owner.approval.readImportSelection()).toBeNull()
 })
 
-it('transfers a handoff from an approved graph and prevents replies after revocation', async () => {
+const startedEvent = {
+  version: DEVELOPMENT_EVENT_VERSION,
+  eventId: 'task-start',
+  eventType: 'task.started',
+  occurredAt: candidate.generatedAt,
+  projectId: selection.projectId,
+  taskId: selection.taskId,
+  actor: { type: 'human', id: 'owner' },
+  source: 'approved-offline-test',
+  payload: {}
+}
+
+async function writeReplay(filePath: string, events: unknown[]) {
+  const bytes = JSON.stringify(events)
+  await writeFile(filePath, bytes, 'utf8')
+  return { filePath, sha256: createHash('sha256').update(bytes).digest('hex') }
+}
+
+it('rejects an approved replay with a different digest, a foreign event, or a revoked lifetime', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'offline-event-pin-'))
+  try {
+    const path = join(directory, 'approved-events.json')
+    const pin = await writeReplay(path, [startedEvent])
+    const controller = new AbortController()
+    const options = { projectId: selection.projectId }
+    const denied = 'Approved offline project events are unavailable'
+    const mixed = await writeReplay(path, [
+      startedEvent,
+      { ...startedEvent, eventId: 'task-foreign', projectId: otherProjectId }
+    ])
+    await expect(loadApprovedOfflineProjectEvents(pin, options, controller.signal)).rejects.toThrow(
+      denied
+    )
+    await expect(
+      loadApprovedOfflineProjectEvents(mixed, options, controller.signal)
+    ).rejects.toThrow(denied)
+    const malformed = await writeReplay(path, [startedEvent, { ...startedEvent, version: -1 }])
+    await expect(
+      loadApprovedOfflineProjectEvents(malformed, options, controller.signal)
+    ).rejects.toThrow(denied)
+    const valid = await writeReplay(path, [startedEvent])
+    controller.abort()
+    await expect(
+      loadApprovedOfflineProjectEvents(valid, options, controller.signal)
+    ).rejects.toThrow(denied)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+it('transfers a handoff from an approved event file and prevents replies after revocation', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'offline-handoff-ipc-'))
   try {
     const path = join(directory, 'handoff.json')
@@ -121,7 +174,18 @@ it('transfers a handoff from an approved graph and prevents replies after revoca
       removeHandler: vi.fn<IpcMain['removeHandler']>()
     }
     let retireOnOpen = false
-    const owner = createOfflineProjectContextApproval(approvedInput())
+    const pin = await writeReplay(join(directory, 'approved-events.json'), [
+      startedEvent,
+      {
+        ...startedEvent,
+        eventId: 'test-failed',
+        eventType: 'test.completed',
+        occurredAt: candidate.expiresAt,
+        payload: { status: 'failed', suite: 'app' }
+      }
+    ])
+    const lifetime = new AbortController()
+    const owner = await loadApprovedOfflineProjectEvents(pin, approvedInput(), lifetime.signal)
     const removeInvalidation = vi.fn()
     const options = {
       window,
@@ -129,7 +193,7 @@ it('transfers a handoff from an approved graph and prevents replies after revoca
         showSaveDialog: async () => ({ canceled: false, filePath: path }),
         showOpenDialog: async () => {
           if (retireOnOpen) {
-            owner.revoke()
+            lifetime.abort()
           }
           return { canceled: false, filePaths: [path] }
         }
@@ -178,8 +242,15 @@ it('transfers a handoff from an approved graph and prevents replies after revoca
     await expect(api.loadMap('other-project')).resolves.toBeNull()
     await expect(api.loadMap(selection.projectId)).resolves.toMatchObject({
       projectId: selection.projectId,
-      tasks: [{ projectId: selection.projectId, taskId: selection.taskId, lifecycle: 'started' }],
-      summary: { total: 1, started: 1 }
+      tasks: [
+        {
+          projectId: selection.projectId,
+          taskId: selection.taskId,
+          lifecycle: 'started',
+          observedSignals: { failedTest: true }
+        }
+      ],
+      summary: { total: 1, started: 1, withFailedTests: 1 }
     })
     await expect(
       handle({ ...event, senderFrame: null }, 'loadMap', selection.projectId)
