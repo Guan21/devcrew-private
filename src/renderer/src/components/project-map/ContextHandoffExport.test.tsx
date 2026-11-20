@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import React from 'react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { exportApprovedManualContextHandoffFile } from '../../../../main/manual-context-handoff-file'
+import {
+  exportApprovedManualContextHandoffFile,
+  importSelectedManualContextHandoffFile
+} from '../../../../main/manual-context-handoff-file'
 import { buildManualContextExportPreview } from '../../../../shared/shared-project-context/manual-export-preview'
 import type {
   ProjectStateSnapshot,
@@ -119,6 +122,62 @@ describe('Project Map handoff export', () => {
 
       fireEvent.click(screen.getByRole('button', { name: /^task-b/ }))
       expect(screen.queryByRole('status')).toBeNull()
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('reviews a digest-verified file for the selected task without changing Map state', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'context-handoff-import-'))
+    try {
+      const path = join(directory, 'handoff.json')
+      const { preview, selection, candidate } = handoff()
+      const saved = await exportApprovedManualContextHandoffFile(
+        preview,
+        () => ({ path, selection, candidate, impactSession: undefined }),
+        now
+      )
+      if (!saved.ok) {
+        throw new Error(saved.reason)
+      }
+      const expected = {
+        ...selection,
+        contextId: candidate.contextId,
+        revision: candidate.revision
+      }
+      const open = vi.fn((pin: { sha256: string }) =>
+        importSelectedManualContextHandoffFile(path, expected, pin, now)
+      )
+      const binding = { expected, open, selectionGeneration: 1 }
+      const snapshot = snapshotFor('project-a')
+      const { container } = render(
+        <ProjectMapPage contextHandoffImport={binding} snapshot={snapshot} />
+      )
+
+      expect(screen.queryByText('Open task handoff')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: /^task-a/ }))
+      fireEvent.click(screen.getByText('Open task handoff'))
+      const chooser = screen.getByRole('button', { name: 'Choose handoff file' })
+      expect((chooser as HTMLButtonElement).disabled).toBe(true)
+      expect(open).not.toHaveBeenCalled()
+      fireEvent.change(screen.getByLabelText('SHA-256 received separately from the file'), {
+        target: { value: saved.pin.sha256.toUpperCase() }
+      })
+      fireEvent.click(chooser)
+      expect(open).toHaveBeenCalledWith(saved.pin)
+      expect((await screen.findByRole('status')).textContent).toContain('manual and unverified')
+      expect(JSON.parse(container.querySelector('pre')?.textContent ?? '')).toEqual(
+        preview.document
+      )
+      expect(snapshot.tasks[1]?.lifecycle).toBe('unknown')
+
+      await writeFile(path, preview.json.replace('Review changed login behavior', 'Other goal'))
+      fireEvent.click(chooser)
+      expect((await screen.findByRole('alert')).textContent).toContain('could not be verified')
+      expect(container.querySelector('pre')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: /^task-b/ }))
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(screen.queryByText('Open task handoff')).toBeNull()
     } finally {
       await rm(directory, { recursive: true, force: true })
     }

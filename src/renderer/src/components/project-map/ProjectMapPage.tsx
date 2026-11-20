@@ -3,6 +3,7 @@ import { AlertTriangle, FolderKanban, Loader2, SearchX } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { ContextHandoffExport, type ContextHandoffExportBinding } from './ContextHandoffExport'
+import { ContextHandoffImport, type ContextHandoffImportBinding } from './ContextHandoffImport'
 import { ProjectMapTaskDetail, lifecycleLabel } from './ProjectMapTaskDetail'
 import { ChangeImpactSection } from '../change-impact/ChangeImpactSection'
 import { ImpactReviewDelivery } from '../project-pulse/ImpactReviewDelivery'
@@ -23,6 +24,7 @@ type ProjectMapPageProps = {
   impactDeliveryProjectId?: string
   impactReview?: Omit<ImpactReviewPanelProps, 'selection'>
   contextHandoffExport?: ContextHandoffExportBinding
+  contextHandoffImport?: ContextHandoffImportBinding
 }
 
 const EMPTY_SIGNALS: readonly ChangeImpactSignal[] = []
@@ -48,7 +50,8 @@ export function ProjectMapPage({
   errorMessage,
   impactReview,
   impactDeliveryProjectId,
-  contextHandoffExport
+  contextHandoffExport,
+  contextHandoffImport
 }: ProjectMapPageProps): React.JSX.Element {
   useTranslation()
   const snapshot =
@@ -252,6 +255,13 @@ export function ProjectMapPage({
                   {contextHandoffExport && (
                     <ContextHandoffExport
                       binding={contextHandoffExport}
+                      projectId={snapshot.projectId}
+                      taskId={selected.taskId}
+                    />
+                  )}
+                  {contextHandoffImport && (
+                    <ContextHandoffImport
+                      binding={contextHandoffImport}
                       projectId={snapshot.projectId}
                       taskId={selected.taskId}
                     />
