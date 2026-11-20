@@ -1,0 +1,84 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import {
+  serveOfflineTeamProjectEvents,
+  serveOfflineTeamProjectMap,
+  serveOfflineTeamProjectPublish
+} from './offline-team-project-event-stream'
+import type { OfflineTeamProjectClient } from './offline-team-project-journal'
+
+const loopback = '127.0.0.1'
+const projectRoute = /^\/projects\/([^/?#]+)\/(events|map|publish)$/
+
+/** Opt-in local host. Authentication must return a client bound to the request principal. */
+export async function startOfflineTeamProjectHttpHost(
+  authenticate: (request: IncomingMessage) => OfflineTeamProjectClient | undefined
+) {
+  let authority = ''
+  const server = createServer((request, response) => {
+    void serve(request, response).catch(() => {
+      if (response.headersSent) {
+        response.destroy()
+      } else {
+        response.writeHead(500, { Connection: 'close' }).end()
+      }
+    })
+  })
+
+  async function serve(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    if (request.headers.host !== authority) {
+      response.writeHead(400, { Connection: 'close' }).end()
+      return
+    }
+    const match = projectRoute.exec(request.url ?? '')
+    if (!match) {
+      response.writeHead(404, { Connection: 'close' }).end()
+      return
+    }
+    let projectId: string
+    try {
+      projectId = decodeURIComponent(match[1])
+    } catch {
+      response.writeHead(400, { Connection: 'close' }).end()
+      return
+    }
+    const client = authenticate(request)
+    if (!client) {
+      response.writeHead(401, { Connection: 'close', 'Cache-Control': 'no-store' }).end()
+      return
+    }
+    switch (match[2]) {
+      case 'events':
+        return serveOfflineTeamProjectEvents(request, response, client, projectId)
+      case 'map':
+        return serveOfflineTeamProjectMap(request, response, client, projectId)
+      case 'publish':
+        return serveOfflineTeamProjectPublish(request, response, client, projectId)
+    }
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, loopback, () => {
+      server.removeListener('error', reject)
+      resolve()
+    })
+  })
+  const address = server.address()
+  if (!address || typeof address === 'string') {
+    server.close()
+    throw new Error('Expected an IP address for the offline Team host')
+  }
+  authority = `${loopback}:${address.port}`
+
+  let closing: Promise<void> | undefined
+  return {
+    origin: `http://${authority}`,
+    close(): Promise<void> {
+      closing ??= new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()))
+        server.closeAllConnections()
+      })
+      return closing
+    }
+  }
+}

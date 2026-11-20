@@ -1,15 +1,9 @@
-import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { DEVELOPMENT_EVENT_VERSION } from '../shared/development-event-schema'
-import {
-  serveOfflineTeamProjectEvents,
-  serveOfflineTeamProjectMap,
-  serveOfflineTeamProjectPublish
-} from './offline-team-project-event-stream'
+import { startOfflineTeamProjectHttpHost } from './offline-team-project-http-host'
 import { openOfflineTeamProjectJournal } from './offline-team-project-journal'
 
 function readFrames(response: Response) {
@@ -52,16 +46,13 @@ it('streams committed events to a second client, resumes over HTTP and retires r
       ? { projectId, actorId: 'bob', clientId: 'reader', canPublish: false }
       : undefined
   )
-  const server = createServer((req, res) => {
-    const [requested = '', route] = req.url?.slice(1).split('/') ?? []
-    if (route === 'publish' || route === 'read-only-publish') {
-      const client = route === 'publish' ? writer : subscriber
-      void serveOfflineTeamProjectPublish(req, res, client, requested).catch(() => res.destroy())
-      return
-    }
-    const serve = route === 'map' ? serveOfflineTeamProjectMap : serveOfflineTeamProjectEvents
-    void serve(req, res, subscriber, requested).catch(() => res.destroy())
-  })
+  const clients = new Map([
+    ['Bearer writer-test', writer],
+    ['Bearer reader-test', subscriber]
+  ])
+  const authenticate = ({ headers }: { headers: { authorization?: string } }) =>
+    clients.get(headers.authorization ?? '')
+  let host: Awaited<ReturnType<typeof startOfflineTeamProjectHttpHost>> | undefined
   const event = (revision: number, eventType: 'task.started' | 'task.completed') => ({
     version: DEVELOPMENT_EVENT_VERSION,
     eventId: `request-${revision}`,
@@ -75,34 +66,43 @@ it('streams committed events to a second client, resumes over HTTP and retires r
   })
 
   try {
-    server.listen(0, '127.0.0.1')
-    await once(server, 'listening')
-    const address = server.address()
-    if (!address || typeof address === 'string') {
-      throw new Error('Expected a local HTTP address')
+    host = await startOfflineTeamProjectHttpHost(authenticate)
+    const root = `${host.origin}/projects`
+    const url = `${root}/${projectId}/events`
+    const mapUrl = `${root}/${projectId}/map`
+    const publishUrl = `${root}/${projectId}/publish`
+    const read = (path: string, options?: RequestInit) => {
+      const headers = new Headers(options?.headers)
+      headers.set('Authorization', 'Bearer reader-test')
+      return fetch(path, { ...options, headers })
     }
-    const root = `http://127.0.0.1:${address.port}`
-    const url = `${root}/${projectId}`
-    const mapUrl = `${url}/map`
-    const post = (body: string, path = `${url}/publish`) =>
-      fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })
+    const post = (body: string, path = publishUrl, token = 'writer-test') =>
+      fetch(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body
+      })
+    expect((await fetch(mapUrl)).status).toBe(401)
+    expect((await post('{}', publishUrl, 'unknown-test')).status).toBe(401)
+    expect((await read(`${mapUrl}/extra`)).status).toBe(404)
+    expect((await read(`${root}/%ZZ/map`)).status).toBe(400)
+    expect((await read(publishUrl)).headers.get('allow')).toBe('POST')
+    expect((await read(publishUrl, { method: 'POST', body: '{}' })).status).toBe(415)
     const start = event(1, 'task.started')
-    expect((await fetch(`${url}/publish`)).headers.get('allow')).toBe('POST')
-    expect((await fetch(`${url}/publish`, { method: 'POST', body: '{}' })).status).toBe(415)
     expect((await post('{')).status).toBe(400)
     expect((await post(' '.repeat(8193))).status).toBe(413)
-    expect((await post(JSON.stringify(start), `${url}/read-only-publish`)).status).toBe(403)
+    expect((await post(JSON.stringify(start), publishUrl, 'reader-test')).status).toBe(403)
     expect((await post(JSON.stringify(start), `${root}/project-b/publish`)).status).toBe(403)
     expect(
       (await post(JSON.stringify({ ...start, actor: { type: 'human', id: 'bob' } }))).status
     ).toBe(400)
-    expect((await fetch(`${root}/project-b/map`)).status).toBe(403)
-    const map = readFrames(await fetch(mapUrl))
+    expect((await read(`${root}/project-b/map`)).status).toBe(403)
+    const map = readFrames(await read(mapUrl))
     expect(await map.next()).toMatch(/^id: 0\nevent: project-map\ndata: .*"tasks":\[\]/)
-    expect((await fetch(`${root}/project-b`)).status).toBe(403)
-    expect((await fetch(url, { headers: { 'Last-Event-ID': '1.5' } })).status).toBe(400)
-    expect((await fetch(url, { method: 'POST' })).status).toBe(405)
-    const connected = await fetch(url)
+    expect((await read(`${root}/project-b/events`)).status).toBe(403)
+    expect((await read(url, { headers: { 'Last-Event-ID': '1.5' } })).status).toBe(400)
+    expect((await read(url, { method: 'POST' })).status).toBe(405)
+    const connected = await read(url)
     expect(connected.headers.get('content-type')).toBe('text/event-stream; charset=utf-8')
     const first = readFrames(connected)
     const accepted = await post(JSON.stringify(start))
@@ -127,11 +127,11 @@ it('streams committed events to a second client, resumes over HTTP and retires r
     const completed = await post(JSON.stringify(event(2, 'task.completed')))
     expect(completed.status).toBe(201)
     expect(await completed.json()).toMatchObject({ status: 'accepted', sequence: 2 })
-    const resumed = readFrames(await fetch(url, { headers: { 'Last-Event-ID': '1' } }))
+    const resumed = readFrames(await read(url, { headers: { 'Last-Event-ID': '1' } }))
     expect(await resumed.next()).toMatch(
       /^id: 2\nevent: project-events\ndata: .*"eventType":"task.completed"/
     )
-    const resumedMap = readFrames(await fetch(mapUrl, { headers: { 'Last-Event-ID': '1' } }))
+    const resumedMap = readFrames(await read(mapUrl, { headers: { 'Last-Event-ID': '1' } }))
     expect(await resumedMap.next()).toMatch(
       /^id: 2\nevent: project-map\ndata: .*"lifecycle":"completed"/
     )
@@ -144,11 +144,22 @@ it('streams committed events to a second client, resumes over HTTP and retires r
     expect(await resumed.next()).toBeNull()
     expect(await resumedMap.next()).toBe('event: retired\ndata: {}')
     expect(await resumedMap.next()).toBeNull()
-    expect((await fetch(mapUrl)).status).toBe(403)
-    expect((await fetch(url, { headers: { 'Last-Event-ID': '2' } })).status).toBe(403)
+    expect((await read(mapUrl)).status).toBe(403)
+    expect((await read(url, { headers: { 'Last-Event-ID': '2' } })).status).toBe(403)
+    readerActive = true
+    const active = readFrames(await read(mapUrl))
+    expect(await active.next()).toMatch(/^id: 2/)
+    const pending = active.next()
+    const close = host.close()
+    expect(host.close()).toBe(close)
+    await expect(pending).rejects.toThrow()
+    await close
+    host = await startOfflineTeamProjectHttpHost(authenticate)
+    const restarted = readFrames(await read(`${host.origin}/projects/${projectId}/map`))
+    expect(await restarted.next()).toMatch(/^id: 2.*$/m)
+    await restarted.cancel()
   } finally {
-    server.closeAllConnections()
-    await new Promise<void>((resolve) => server.close(() => resolve()))
+    await host?.close()
     consumer.close()
     producer.close()
     rmSync(directory, { recursive: true, force: true })
