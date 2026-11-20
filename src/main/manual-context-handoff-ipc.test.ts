@@ -1,0 +1,134 @@
+import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron'
+import { EventEmitter } from 'node:events'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, it, vi } from 'vitest'
+import { buildManualContextExportPreview } from '../shared/shared-project-context/manual-export-preview'
+import { OFFLINE_CONTEXT_HANDOFF_CHANNEL } from '../shared/shared-project-context/manual-handoff-ipc'
+import { createOfflineContextHandoffApi } from '../preload/manual-context-handoff-api'
+import { registerOfflineContextHandoffIpc } from './manual-context-handoff-ipc'
+
+vi.mock('electron', () => ({
+  app: { isPackaged: true },
+  BrowserWindow: { fromWebContents: (contents: { owner: unknown }) => contents.owner }
+}))
+
+const now = () => Date.parse('2026-11-20T08:00:00.000Z')
+const selection = {
+  projectId: 'project-a',
+  taskId: 'task-a',
+  kind: 'handoff' as const,
+  targetProvider: 'codex' as const,
+  selectionGeneration: 1
+}
+const candidate = {
+  ...selection,
+  contextId: 'handoff-a',
+  revision: 1,
+  generatedAt: '2026-11-20T07:00:00.000Z',
+  expiresAt: '2026-11-21T07:00:00.000Z',
+  source: { provider: 'claude-code', runId: 'run-a' },
+  content: {
+    goal: 'Review changed login behavior',
+    completedClaims: [],
+    decisions: [],
+    relevantFiles: [],
+    evidenceRefs: [],
+    risks: [],
+    remainingWork: [],
+    nextAction: 'Review the diff'
+  }
+}
+
+it('transfers a handoff through an approved document and prevents after-close replies', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'offline-handoff-ipc-'))
+  try {
+    const path = join(directory, 'handoff.json')
+    const url = 'file:///devcrew/index.html'
+    const contents = Object.assign(new EventEmitter(), {
+      id: 1,
+      session: {},
+      isDestroyed: () => false,
+      isLoadingMainFrame: () => false,
+      mainFrame: { url, processId: 1, routingId: 1, isDestroyed: () => false }
+    })
+    const window = Object.assign(new EventEmitter(), {
+      id: 1,
+      isDestroyed: () => false,
+      webContents: contents
+    }) as unknown as BrowserWindow
+    Object.assign(contents, { owner: window })
+    const ipc = {
+      handle: vi.fn<IpcMain['handle']>(),
+      removeHandler: vi.fn<IpcMain['removeHandler']>()
+    }
+    let retireOnOpen = false
+    const options = {
+      window,
+      dialog: {
+        showSaveDialog: async () => ({ canceled: false, filePath: path }),
+        showOpenDialog: async () => {
+          if (retireOnOpen) {
+            window.emit('closed')
+          }
+          return { canceled: false, filePaths: [path] }
+        }
+      },
+      readNow: now
+    }
+    expect(registerOfflineContextHandoffIpc(ipc, options)).toBeUndefined()
+    expect(ipc.handle).not.toHaveBeenCalled()
+    const dispose = registerOfflineContextHandoffIpc(ipc, {
+      ...options,
+      approval: {
+        expectedDocumentUrl: url,
+        currentAppProfile: () => 'personal',
+        readExportSelection: () => ({ selection, candidate, impactSession: undefined }),
+        readImportSelection: () => ({ expected: candidate, generation: 1 })
+      }
+    })
+
+    const [channel, handle] = ipc.handle.mock.calls[0]!
+    expect(channel).toBe(OFFLINE_CONTEXT_HANDOFF_CHANNEL)
+    const event = {
+      sender: contents,
+      senderFrame: contents.mainFrame
+    } as unknown as IpcMainInvokeEvent
+    const api = createOfflineContextHandoffApi({
+      invoke: async (name, action, payload) => {
+        expect(name).toBe(channel)
+        return handle(event, action, payload)
+      }
+    })
+    await expect(handle({ ...event, senderFrame: null }, 'open', 'a'.repeat(64))).resolves.toEqual({
+      ok: false,
+      reason: 'approval_unavailable'
+    })
+    await expect(api.open({ sha256: 'invalid' })).resolves.toEqual({
+      ok: false,
+      reason: 'invalid_input'
+    })
+    const preview = buildManualContextExportPreview(selection, candidate, now())
+    if (!preview.ok) {
+      throw new Error(preview.reason)
+    }
+    const pending = api.save(preview)
+    await expect(api.save(preview)).resolves.toEqual({ ok: false, reason: 'busy' })
+    const saved = await pending
+    if (!saved.ok) {
+      throw new Error(saved.reason)
+    }
+    expect(await readFile(path, 'utf8')).toBe(preview.json)
+    await expect(api.open(saved.pin)).resolves.toEqual({ ok: true, value: preview.document })
+    retireOnOpen = true
+    await expect(api.open(saved.pin)).resolves.toEqual({
+      ok: false,
+      reason: 'approval_unavailable'
+    })
+    dispose?.()
+    expect(ipc.removeHandler).toHaveBeenCalledExactlyOnceWith(channel)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
