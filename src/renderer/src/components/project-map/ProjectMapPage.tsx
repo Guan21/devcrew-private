@@ -273,7 +273,7 @@ export function ProjectMapPage({
                     />
                   ) : contextHandoffPreviewApi ? (
                     <ContextHandoffPreviewRequest
-                      key={taskSelectionKey(selected)}
+                      key={`export:${taskSelectionKey(selected)}`}
                       task={{ projectId: snapshot.projectId, taskId: selected.taskId }}
                       api={contextHandoffPreviewApi}
                     />
@@ -286,7 +286,7 @@ export function ProjectMapPage({
                     />
                   ) : contextHandoffImportApi ? (
                     <ContextHandoffRecipientRequest
-                      key={taskSelectionKey(selected)}
+                      key={`import:${taskSelectionKey(selected)}`}
                       task={{ projectId: snapshot.projectId, taskId: selected.taskId }}
                       api={contextHandoffImportApi}
                     />

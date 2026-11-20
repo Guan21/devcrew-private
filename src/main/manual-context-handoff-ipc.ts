@@ -1,4 +1,3 @@
-import type { ProjectStateSnapshot } from '../shared/project-state/project-state'
 import { isDeepStrictEqual } from 'node:util'
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron'
 import { SHARED_CONTEXT_V1_MAX_BYTES } from '../shared/shared-project-context/context-v1'
@@ -6,7 +5,8 @@ import { buildManualContextExportPreview } from '../shared/shared-project-contex
 import {
   OFFLINE_CONTEXT_HANDOFF_CHANNEL,
   OFFLINE_CONTEXT_RETIRE_CHANNEL,
-  type ContextHandoffRecipient
+  type ContextHandoffRecipient,
+  type OfflineProjectMapSnapshot
 } from '../shared/shared-project-context/manual-handoff-ipc'
 import { verifyProjectSourceWindowDocument } from './github/project-source-window-document'
 import { createManualContextHandoffDialogs } from './manual-context-handoff-dialog'
@@ -16,7 +16,7 @@ type DialogInputs = Parameters<typeof createManualContextHandoffDialogs>
 export type OfflineContextHandoffApproval = Readonly<{
   readExportSelection: Parameters<Dialogs['save']>[1]
   readImportSelection: Parameters<Dialogs['open']>[1]
-  readMap?: () => ProjectStateSnapshot | null
+  readMap?: () => OfflineProjectMapSnapshot | null
   subscribeInvalidation?: (retire: () => void) => () => void
 }>
 
@@ -73,6 +73,7 @@ export function registerOfflineContextHandoffIpc(
         const snapshot = approval.readMap?.()
         return snapshot?.projectId === payload &&
           snapshot.tasks.every((task) => task.projectId === payload) &&
+          snapshot.impactSignals?.every((signal) => signal.projectId === payload) !== false &&
           authorized(event)
           ? snapshot
           : null

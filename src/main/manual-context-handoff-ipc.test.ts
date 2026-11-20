@@ -176,6 +176,13 @@ it('transfers a handoff from an approved event file and prevents replies after r
     let retireOnOpen = false
     const pin = await writeReplay(join(directory, 'approved-events.json'), [
       startedEvent,
+      ...['task-a', 'task-b'].map((taskId) => ({
+        ...startedEvent,
+        eventId: `file-changed-${taskId}`,
+        eventType: 'file.changed',
+        taskId,
+        payload: { path: 'src/login.ts', changeType: 'modified' }
+      })),
       {
         ...startedEvent,
         eventId: 'test-failed',
@@ -248,9 +255,19 @@ it('transfers a handoff from an approved event file and prevents replies after r
           taskId: selection.taskId,
           lifecycle: 'started',
           observedSignals: { failedTest: true }
-        }
+        },
+        { projectId: selection.projectId, taskId: 'task-b' }
       ],
-      summary: { total: 1, started: 1, withFailedTests: 1 }
+      summary: { total: 2, started: 1, withFailedTests: 1 },
+      impactSignals: [
+        {
+          projectId: selection.projectId,
+          signalType: 'potential_file_overlap',
+          affectedFiles: ['src/login.ts'],
+          taskIds: ['task-a', 'task-b'],
+          evidenceRefs: ['file-changed-task-a', 'file-changed-task-b']
+        }
+      ]
     })
     await expect(
       handle({ ...event, senderFrame: null }, 'loadMap', selection.projectId)

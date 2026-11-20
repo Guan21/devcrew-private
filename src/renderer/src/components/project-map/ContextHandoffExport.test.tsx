@@ -2,14 +2,21 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import React, { act } from 'react'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import React from 'react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   exportApprovedManualContextHandoffFile,
   importSelectedManualContextHandoffFile
 } from '../../../../main/manual-context-handoff-file'
 import { buildManualContextExportPreview } from '../../../../shared/shared-project-context/manual-export-preview'
+import { createOfflineProjectContextApproval } from '../../../../main/offline-project-context-approval'
+import {
+  applyActivityGraphUpdate,
+  createActivityGraph
+} from '../../../../shared/activity-graph/activity-graph-reducer'
+import { projectDevelopmentEventToGraphUpdates } from '../../../../shared/activity-graph/development-event-to-activity-graph'
+import type { OfflineProjectMapSnapshot } from '../../../../shared/shared-project-context/manual-handoff-ipc'
 import type {
   ProjectStateSnapshot,
   ProjectTaskState
@@ -19,7 +26,6 @@ import { ProjectMapPage } from './ProjectMapPage'
 
 vi.mock('@/i18n/i18n', () => ({ translate: (_key: string, fallback: string) => fallback }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({}) }))
-vi.mock('../change-impact/ChangeImpactSection', () => ({ ChangeImpactSection: () => null }))
 vi.mock('../project-pulse/ImpactReviewDelivery', () => ({ ImpactReviewDelivery: () => null }))
 vi.mock('../project-pulse/ImpactReviewPanel', () => ({ ImpactReviewPanel: () => null }))
 afterEach(cleanup)
@@ -216,9 +222,31 @@ describe('Project Map handoff export', () => {
     expect(api.save).not.toHaveBeenCalled()
   })
 
-  it('mounts the approved offline map and removes its context on Main retirement', async () => {
-    const snapshot = snapshotFor('project-a')
-    const pending = Promise.withResolvers<ProjectStateSnapshot>()
+  it('shows evidence-backed offline overlap for the selected task and removes it on retirement', async () => {
+    const projectId = 'project-a'
+    let graph = createActivityGraph()
+    for (const taskId of ['task-a', 'task-b', 'task-c']) {
+      const update = projectDevelopmentEventToGraphUpdates({
+        version: 1,
+        eventId: `file-changed-${taskId}`,
+        eventType: 'file.changed',
+        occurredAt: '2026-11-20T07:00:00Z',
+        projectId,
+        taskId,
+        actor: { type: 'human', id: 'owner' },
+        source: 'approved-offline-test',
+        payload: {
+          path: taskId === 'task-c' ? 'src/other.ts' : 'src/login.ts',
+          changeType: 'modified'
+        }
+      })
+      if (!update) {
+        throw new Error('Expected file-change observation')
+      }
+      graph = applyActivityGraphUpdate(graph, update)
+    }
+    const { approval } = createOfflineProjectContextApproval({ graph, projectId })
+    const pending = Promise.withResolvers<OfflineProjectMapSnapshot | null>()
     let retire: (() => void) | undefined
     const removeRetirement = vi.fn()
     const api = {
@@ -237,10 +265,18 @@ describe('Project Map handoff export', () => {
     )
     expect(screen.queryByRole('button', { name: 'Prepare task handoff' })).toBeNull()
     expect(api.loadMap).toHaveBeenCalledExactlyOnceWith('project-a')
-    await act(async () => pending.resolve(snapshot))
+    await act(async () => pending.resolve(approval.readMap?.() ?? null))
     expect(screen.getByRole('button', { name: 'Prepare task handoff' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Prepare handoff import' })).toBeTruthy()
+    expect(
+      within(screen.getByRole('list', { name: 'Overlap candidates' })).getByText('src/login.ts')
+    ).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /^task-c/ }))
+    expect(screen.queryByRole('heading', { name: 'Change Impact' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /^task-b/ }))
+    expect(screen.getByRole('heading', { name: 'Change Impact' })).toBeTruthy()
     await act(async () => retire?.())
+    expect(screen.queryByRole('heading', { name: 'Change Impact' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Prepare task handoff' })).toBeNull()
     expect(screen.queryByRole('button', { name: /^task-a/ })).toBeNull()
     unmount()

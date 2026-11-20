@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react'
-import type { OfflineContextHandoffApi } from '../../../../shared/shared-project-context/manual-handoff-ipc'
-import type { ProjectStateSnapshot } from '../../../../shared/project-state/project-state'
+import type {
+  OfflineContextHandoffApi,
+  OfflineProjectMapSnapshot
+} from '../../../../shared/shared-project-context/manual-handoff-ipc'
 import ProjectMapPage from './ProjectMapPage'
 
 export function OfflineProjectMapPage({
@@ -14,7 +16,7 @@ export function OfflineProjectMapPage({
 }): React.JSX.Element {
   const [approval, setApproval] = useState<{
     api: OfflineContextHandoffApi
-    snapshot: ProjectStateSnapshot
+    snapshot: OfflineProjectMapSnapshot
   }>()
   useEffect(() => {
     if (!api || !projectId) {
@@ -48,6 +50,7 @@ export function OfflineProjectMapPage({
       projectId={current ? projectId : repositoryId}
       impactDeliveryProjectId={projectId}
       snapshot={current?.snapshot}
+      impactSignals={current?.snapshot.impactSignals}
       contextHandoffPreviewApi={current?.api}
       contextHandoffImportApi={current?.api}
     />

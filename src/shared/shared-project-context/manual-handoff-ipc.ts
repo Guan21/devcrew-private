@@ -1,3 +1,4 @@
+import type { ChangeImpactSignal } from '../change-impact/change-impact'
 import type { ProjectStateSnapshot } from '../project-state/project-state'
 import type { ManualContextExportPreview } from './manual-export-preview'
 import type { ManualHandoffReadResult } from './manual-handoff-receiver'
@@ -16,8 +17,12 @@ export type ContextHandoffRecipient = Readonly<{
   >
   generation: number
 }>
+export type OfflineProjectMapSnapshot = ProjectStateSnapshot & {
+  impactSignals?: readonly ChangeImpactSignal[]
+}
+
 export type OfflineContextHandoffApi = {
-  loadMap(projectId: string): Promise<ProjectStateSnapshot | null>
+  loadMap(projectId: string): Promise<OfflineProjectMapSnapshot | null>
   onRetired(listener: () => void): () => void
   preview(
     scope: ContextHandoffTask
