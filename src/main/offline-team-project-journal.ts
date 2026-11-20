@@ -6,6 +6,7 @@ import {
   applyActivityGraphUpdate,
   createActivityGraph
 } from '../shared/activity-graph/activity-graph-reducer'
+import type { ActivityGraph } from '../shared/activity-graph/activity-graph'
 import { projectDevelopmentEventToGraphUpdates } from '../shared/activity-graph/development-event-to-activity-graph'
 import {
   assertDevelopmentEvent,
@@ -34,10 +35,15 @@ function isCursor(value: number): boolean {
 }
 
 function readRow(row: JournalRow) {
-  return {
-    sequence: row.sequence,
-    event: assertDevelopmentEvent(JSON.parse(row.event_json))
+  return { sequence: row.sequence, event: assertDevelopmentEvent(JSON.parse(row.event_json)) }
+}
+
+function applyEvent(graph: ActivityGraph, event: DevelopmentEvent, projectId: string) {
+  const update = projectDevelopmentEventToGraphUpdates(event)
+  if (!update || update.projectId !== projectId) {
+    throw new Error('Project event journal contains an invalid entry')
   }
+  return applyActivityGraphUpdate(graph, update)
 }
 
 /** A private, explicitly opened journal for offline coordination. The host owns membership checks. */
@@ -94,6 +100,41 @@ export function openOfflineTeamProjectJournal(filePath: string) {
       }
     }
 
+    function readGraph(projectId: string) {
+      const rows = readAll.all(projectId) as JournalRow[]
+      const graph = rows.reduce(
+        (current, row) => applyEvent(current, readRow(row).event, projectId),
+        createActivityGraph()
+      )
+      return { graph, cursor: rows.at(-1)?.sequence ?? 0 }
+    }
+
+    async function* stream(
+      projectId: string,
+      cursor: number,
+      binding: { signal: AbortSignal; isCurrent: () => boolean }
+    ) {
+      while (!binding.signal.aborted) {
+        if (!binding.isCurrent()) {
+          yield { type: 'retired' } as const
+          return
+        }
+        const batch = page(projectId, cursor)
+        if (batch.entries.length) {
+          cursor = batch.cursor
+          yield { type: 'events', ...batch } as const
+          if (batch.hasMore) {
+            continue
+          }
+        }
+        await wait(250, undefined, { signal: binding.signal }).catch((error) => {
+          if (!binding.signal.aborted) {
+            throw error
+          }
+        })
+      }
+    }
+
     return {
       connect(readMembership: ReadMembership) {
         const authorize = (projectId: string): Membership | undefined => {
@@ -101,6 +142,22 @@ export function openOfflineTeamProjectJournal(filePath: string) {
           return membership?.projectId === projectId && membership.actorId && membership.clientId
             ? membership
             : undefined
+        }
+
+        const bind = (projectId: string, disconnected: AbortSignal) => {
+          const member = authorize(projectId)
+          const signal = AbortSignal.any([disconnected, lifetime.signal])
+          if (!member || signal.aborted) {
+            return null
+          }
+          const { actorId, clientId } = member
+          return {
+            signal,
+            isCurrent: () => {
+              const current = authorize(projectId)
+              return current?.actorId === actorId && current.clientId === clientId
+            }
+          }
         }
 
         return {
@@ -193,61 +250,55 @@ export function openOfflineTeamProjectJournal(filePath: string) {
           },
 
           subscribe(projectId: string, afterSequence: number, disconnected: AbortSignal) {
-            const member = authorize(projectId)
-            if (
-              !member ||
-              !isCursor(afterSequence) ||
-              disconnected.aborted ||
-              lifetime.signal.aborted
-            ) {
+            const binding = isCursor(afterSequence) ? bind(projectId, disconnected) : null
+            return binding && stream(projectId, afterSequence, binding)
+          },
+
+          subscribeMap(projectId: string, disconnected: AbortSignal) {
+            const binding = bind(projectId, disconnected)
+            if (!binding) {
               return null
             }
-            const { actorId, clientId } = member
-            const signal = AbortSignal.any([disconnected, lifetime.signal])
             return (async function* () {
-              let cursor = afterSequence
-              while (!signal.aborted) {
-                const current = authorize(projectId)
-                if (current?.actorId !== actorId || current.clientId !== clientId) {
+              if (binding.signal.aborted) {
+                return
+              }
+              if (!binding.isCurrent()) {
+                yield { type: 'retired' } as const
+                return
+              }
+              let { graph, cursor } = readGraph(projectId)
+              const snapshot = () => ({
+                type: 'map' as const,
+                cursor,
+                snapshot: projectActivityGraphState(graph, projectId)
+              })
+              yield snapshot()
+              for await (const batch of stream(projectId, cursor, binding)) {
+                if (binding.signal.aborted) {
+                  return
+                }
+                if (batch.type === 'retired' || !binding.isCurrent()) {
                   yield { type: 'retired' } as const
                   return
                 }
-                const batch = page(projectId, cursor)
-                if (batch.entries.length) {
-                  cursor = batch.cursor
-                  yield { type: 'events', ...batch } as const
-                  if (batch.hasMore) {
-                    continue
-                  }
+                for (const { event } of batch.entries) {
+                  graph = applyEvent(graph, event, projectId)
                 }
-                try {
-                  await wait(250, undefined, { signal })
-                } catch (error) {
-                  if (!signal.aborted) {
-                    throw error
-                  }
-                }
+                cursor = batch.cursor
+                yield snapshot()
               }
             })()
           },
 
           readMap(projectId: string) {
-            if (!authorize(projectId)) {
-              return null
-            }
-            const rows = readAll.all(projectId) as JournalRow[]
-            let graph = createActivityGraph()
-            for (const row of rows) {
-              const update = projectDevelopmentEventToGraphUpdates(readRow(row).event)
-              if (!update || update.projectId !== projectId) {
-                throw new Error('Project event journal contains an invalid entry')
-              }
-              graph = applyActivityGraphUpdate(graph, update)
-            }
-            return {
-              cursor: rows.at(-1)?.sequence ?? 0,
-              snapshot: projectActivityGraphState(graph, projectId)
-            }
+            const current = authorize(projectId) && readGraph(projectId)
+            return current
+              ? {
+                  cursor: current.cursor,
+                  snapshot: projectActivityGraphState(current.graph, projectId)
+                }
+              : null
           }
         }
       },

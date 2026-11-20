@@ -2,6 +2,8 @@ import { once } from 'node:events'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { OfflineTeamProjectClient } from './offline-team-project-journal'
 
+type StreamEntry = { type: 'events' | 'map'; cursor: number } | { type: 'retired' }
+
 /** The local host routes the request and supplies a client bound to authenticated membership. */
 export async function serveOfflineTeamProjectEvents(
   request: Pick<IncomingMessage, 'method' | 'headers'>,
@@ -9,24 +11,43 @@ export async function serveOfflineTeamProjectEvents(
   client: OfflineTeamProjectClient,
   projectId: string
 ): Promise<void> {
-  if (request.method !== 'GET') {
-    response.writeHead(405, { Allow: 'GET' }).end()
-    return
-  }
   const cursor = request.headers['last-event-id'] ?? '0'
   if (
-    typeof cursor !== 'string' ||
-    !/^\d+$/.test(cursor) ||
-    !Number.isSafeInteger(Number(cursor))
+    request.method === 'GET' &&
+    (typeof cursor !== 'string' || !/^\d+$/.test(cursor) || !Number.isSafeInteger(Number(cursor)))
   ) {
     response.writeHead(400).end()
+    return
+  }
+  await serveStream(request.method, response, (signal) =>
+    client.subscribe(projectId, Number(cursor), signal)
+  )
+}
+
+/** Each Map connection starts with one current snapshot, then advances over the same event stream. */
+export async function serveOfflineTeamProjectMap(
+  request: Pick<IncomingMessage, 'method'>,
+  response: ServerResponse,
+  client: OfflineTeamProjectClient,
+  projectId: string
+): Promise<void> {
+  await serveStream(request.method, response, (signal) => client.subscribeMap(projectId, signal))
+}
+
+async function serveStream(
+  method: string | undefined,
+  response: ServerResponse,
+  subscribe: (signal: AbortSignal) => AsyncIterable<StreamEntry> | null
+): Promise<void> {
+  if (method !== 'GET') {
+    response.writeHead(405, { Allow: 'GET' }).end()
     return
   }
   const connection = new AbortController()
   const disconnect = () => connection.abort()
   response.once('close', disconnect)
   try {
-    const events = client.subscribe(projectId, Number(cursor), connection.signal)
+    const events = subscribe(connection.signal)
     if (!events) {
       response.writeHead(403)
       return
@@ -40,10 +61,11 @@ export async function serveOfflineTeamProjectEvents(
       if (connection.signal.aborted) {
         break
       }
+      const eventName = entry.type === 'map' ? 'project-map' : 'project-events'
       const frame =
-        entry.type === 'events'
-          ? `id: ${entry.cursor}\nevent: project-events\ndata: ${JSON.stringify(entry)}\n\n`
-          : 'event: retired\ndata: {}\n\n'
+        entry.type === 'retired'
+          ? 'event: retired\ndata: {}\n\n'
+          : `id: ${entry.cursor}\nevent: ${eventName}\ndata: ${JSON.stringify(entry)}\n\n`
       if (!response.write(frame)) {
         await once(response, 'drain', { signal: connection.signal })
       }
