@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -12,6 +12,10 @@ import {
   prepareManualContextHandoffTransfer,
   readPinnedManualContextHandoff
 } from './manual-handoff-transfer'
+import {
+  exportApprovedManualContextHandoffFile,
+  importSelectedManualContextHandoffFile
+} from '../../main/manual-context-handoff-file'
 import { ExplicitImpactReviewSession } from '../change-impact/explicit-impact-review-session'
 
 const NOW = Date.parse('2026-10-16T00:00:00.000Z')
@@ -497,9 +501,68 @@ describe('#145 pure Context export preview', () => {
     const directory = mkdtempSync(join(tmpdir(), 'devcrew-reviewed-handoff-'))
     try {
       const file = join(directory, 'handoff.json')
-      writeFileSync(file, transfer.json)
+      const approval = {
+        path: file,
+        selection: selection(),
+        candidate: candidate(),
+        impactSession: session
+      }
+      let approvalReads = 0
+      await expect(
+        exportApprovedManualContextHandoffFile(
+          dismissed,
+          () => (++approvalReads === 1 ? approval : null),
+          () => NOW
+        )
+      ).resolves.toEqual({ ok: false, reason: 'approval_unavailable' })
+      expect(readdirSync(directory)).toEqual([])
+
+      let selectionReads = 0
+      await expect(
+        exportApprovedManualContextHandoffFile(
+          dismissed,
+          () =>
+            ++selectionReads === 1
+              ? approval
+              : {
+                  ...approval,
+                  selection: { ...selection(), selectionGeneration: 11 },
+                  candidate: { ...candidate(), selectionGeneration: 11 }
+                },
+          () => NOW
+        )
+      ).resolves.toEqual({ ok: false, reason: 'stale_selection' })
+      expect(readdirSync(directory)).toEqual([])
+
+      const exports = await Promise.all(
+        [1, 2].map(() =>
+          exportApprovedManualContextHandoffFile(
+            dismissed,
+            () => approval,
+            () => NOW
+          )
+        )
+      )
+      expect(exports).toContainEqual({ ok: true, pin: transfer.pin })
+      expect(exports).toContainEqual({ ok: false, reason: 'destination_exists' })
+      expect(readdirSync(directory)).toEqual(['handoff.json'])
+      await expect(
+        importSelectedManualContextHandoffFile(file, expected, transfer.pin, () => NOW)
+      ).resolves.toEqual({ ok: true, value: dismissed.document })
+      await expect(
+        importSelectedManualContextHandoffFile(
+          file,
+          { ...expected, taskId: 'task-999' },
+          transfer.pin,
+          () => NOW
+        )
+      ).resolves.toEqual({ ok: false, reason: 'scope_mismatch' })
+      await expect(
+        importSelectedManualContextHandoffFile(directory, expected, transfer.pin, () => NOW)
+      ).resolves.toEqual({ ok: false, reason: 'file_unavailable' })
       const bytes = readFileSync(file)
       const received = bytes.toString('utf8')
+      expect(received).toBe(confirmed.json)
       await expect(
         readPinnedManualContextHandoff(bytes, expected, transfer.pin, () => NOW)
       ).resolves.toEqual({
@@ -508,6 +571,15 @@ describe('#145 pure Context export preview', () => {
       })
       const modified = received.replace('public_api_change dismissed', 'public_api_change reopened')
       expect(readManualContextHandoff(modified, expected, NOW).ok).toBe(true)
+      const foreign = join(directory, 'foreign.json')
+      writeFileSync(foreign, modified)
+      await expect(
+        importSelectedManualContextHandoffFile(foreign, expected, transfer.pin, () => NOW)
+      ).resolves.toEqual({ ok: false, reason: 'integrity_mismatch' })
+      writeFileSync(foreign, Buffer.alloc(32 * 1024 + 1))
+      await expect(
+        importSelectedManualContextHandoffFile(foreign, expected, transfer.pin, () => NOW)
+      ).resolves.toEqual({ ok: false, reason: 'oversized' })
       await expect(
         readPinnedManualContextHandoff(
           new TextEncoder().encode(modified),
