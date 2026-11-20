@@ -16,6 +16,7 @@ import {
   exportApprovedManualContextHandoffFile,
   importSelectedManualContextHandoffFile
 } from '../../main/manual-context-handoff-file'
+import { createManualContextHandoffDialogs } from '../../main/manual-context-handoff-dialog'
 import { ExplicitImpactReviewSession } from '../change-impact/explicit-impact-review-session'
 
 const NOW = Date.parse('2026-10-16T00:00:00.000Z')
@@ -560,6 +561,92 @@ describe('#145 pure Context export preview', () => {
       await expect(
         importSelectedManualContextHandoffFile(directory, expected, transfer.pin, () => NOW)
       ).resolves.toEqual({ ok: false, reason: 'file_unavailable' })
+      const pickedFile = join(directory, 'picked.json')
+      let destroyed = false
+      const window = { isDestroyed: () => destroyed } as Parameters<
+        typeof createManualContextHandoffDialogs
+      >[0]
+      let saveCancelled = true
+      let savePath = pickedFile
+      let approvalRevoked = false
+      let revokeWhenSaving = false
+      let generation = 1
+      let switchWhenOpening = false
+      const dialogs = createManualContextHandoffDialogs(window, {
+        showSaveDialog: async () => {
+          if (revokeWhenSaving) {
+            approvalRevoked = true
+          }
+          return { canceled: saveCancelled, filePath: savePath }
+        },
+        showOpenDialog: async () => {
+          if (switchWhenOpening) {
+            generation += 1
+          }
+          return { canceled: false, filePaths: [pickedFile] }
+        }
+      })
+      await expect(
+        dialogs.save(
+          dismissed,
+          () => approval,
+          () => NOW
+        )
+      ).resolves.toEqual({
+        ok: false,
+        reason: 'cancelled'
+      })
+      expect(readdirSync(directory)).toEqual(['handoff.json'])
+      saveCancelled = false
+      await expect(
+        dialogs.save(
+          dismissed,
+          () => approval,
+          () => NOW
+        )
+      ).resolves.toEqual({
+        ok: true,
+        pin: transfer.pin
+      })
+      revokeWhenSaving = true
+      savePath = join(directory, 'revoked.json')
+      await expect(
+        dialogs.save(
+          dismissed,
+          () => (approvalRevoked ? null : approval),
+          () => NOW
+        )
+      ).resolves.toEqual({ ok: false, reason: 'approval_unavailable' })
+      expect(readdirSync(directory).sort()).toEqual(['handoff.json', 'picked.json'])
+      const readRecipient = () => ({ expected, generation })
+      await expect(dialogs.open(transfer.pin, readRecipient, () => NOW)).resolves.toEqual({
+        ok: true,
+        value: dismissed.document
+      })
+      let scopeReads = 0
+      await expect(
+        dialogs.open(
+          transfer.pin,
+          () => ({ expected, generation: ++scopeReads < 3 ? 1 : 2 }),
+          () => NOW
+        )
+      ).resolves.toEqual({ ok: false, reason: 'approval_unavailable' })
+      switchWhenOpening = true
+      await expect(dialogs.open(transfer.pin, readRecipient, () => NOW)).resolves.toEqual({
+        ok: false,
+        reason: 'approval_unavailable'
+      })
+      destroyed = true
+      await expect(
+        dialogs.save(
+          dismissed,
+          () => approval,
+          () => NOW
+        )
+      ).resolves.toEqual({
+        ok: false,
+        reason: 'approval_unavailable'
+      })
       const bytes = readFileSync(file)
       const received = bytes.toString('utf8')
       expect(received).toBe(confirmed.json)
