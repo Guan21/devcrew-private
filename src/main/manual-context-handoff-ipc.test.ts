@@ -10,7 +10,10 @@ import {
   OFFLINE_CONTEXT_RETIRE_CHANNEL
 } from '../shared/shared-project-context/manual-handoff-ipc'
 import { createOfflineContextHandoffApi } from '../preload/manual-context-handoff-api'
+import { activityGraphNodeId } from '../shared/activity-graph/activity-graph-identities'
+import { ACTIVITY_GRAPH_VERSION, type ActivityGraph } from '../shared/activity-graph/activity-graph'
 import { registerOfflineContextHandoffIpc } from './manual-context-handoff-ipc'
+import { createOfflineProjectContextApproval } from './offline-project-context-approval'
 
 vi.mock('electron', () => ({
   app: { isPackaged: true },
@@ -31,7 +34,7 @@ const candidate = {
   revision: 1,
   generatedAt: '2026-11-20T07:00:00.000Z',
   expiresAt: '2026-11-21T07:00:00.000Z',
-  source: { provider: 'claude-code', runId: 'run-a' },
+  source: { provider: 'claude-code' as const, runId: 'run-a' },
   content: {
     goal: 'Review changed login behavior',
     completedClaims: [],
@@ -44,7 +47,57 @@ const candidate = {
   }
 }
 
-it('transfers a handoff through an approved document and prevents after-close replies', async () => {
+const otherProjectId = 'project-b'
+const taskNode = (projectId: string): ActivityGraph['nodes'][number] => ({
+  id: activityGraphNodeId(projectId, 'task', selection.taskId),
+  type: 'task',
+  projectId,
+  createdAt: candidate.generatedAt,
+  updatedAt: candidate.generatedAt,
+  sourceEventId: 'observed-start',
+  evidenceRefs: [],
+  metadata: { taskId: selection.taskId, status: 'started' }
+})
+
+const approvedInput = () => ({
+  graph: {
+    version: ACTIVITY_GRAPH_VERSION,
+    nodes: [taskNode(selection.projectId), taskNode(otherProjectId)],
+    edges: []
+  },
+  projectId: selection.projectId,
+  handoff: { selection, candidate, impactSession: undefined },
+  recipient: { expected: candidate, generation: 1 },
+  readNow: now
+})
+
+it('rejects foreign handoff authority and revokes a previously issued project snapshot', () => {
+  const input = approvedInput()
+  expect(() =>
+    createOfflineProjectContextApproval({ ...input, projectId: otherProjectId })
+  ).toThrow('The approved handoff must match an observed project task')
+  expect(() =>
+    createOfflineProjectContextApproval({ ...input, handoff: undefined, projectId: otherProjectId })
+  ).toThrow('The approved recipient must match an observed project task')
+  const receiveOnly = createOfflineProjectContextApproval({ ...input, handoff: undefined })
+  expect(receiveOnly.approval.readExportSelection()).toBeNull()
+  expect(receiveOnly.approval.readImportSelection()?.expected.taskId).toBe(selection.taskId)
+  const owner = createOfflineProjectContextApproval(input)
+  const map = owner.approval.readMap?.()
+  expect(map?.tasks).toHaveLength(1)
+  map?.tasks.pop()
+  input.graph.nodes.length = 0
+  expect(owner.approval.readMap?.()?.tasks).toHaveLength(1)
+  const retire = vi.fn()
+  owner.revoke()
+  owner.approval.subscribeInvalidation?.(retire)
+  expect(retire).toHaveBeenCalledOnce()
+  expect(owner.approval.readMap?.()).toBeNull()
+  expect(owner.approval.readExportSelection()).toBeNull()
+  expect(owner.approval.readImportSelection()).toBeNull()
+})
+
+it('transfers a handoff from an approved graph and prevents replies after revocation', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'offline-handoff-ipc-'))
   try {
     const path = join(directory, 'handoff.json')
@@ -68,29 +121,15 @@ it('transfers a handoff through an approved document and prevents after-close re
       removeHandler: vi.fn<IpcMain['removeHandler']>()
     }
     let retireOnOpen = false
-    let generation = 1
-    let invalidate: (() => void) | undefined
+    const owner = createOfflineProjectContextApproval(approvedInput())
     const removeInvalidation = vi.fn()
-    const snapshot = {
-      projectId: selection.projectId,
-      tasks: [],
-      summary: {
-        total: 0,
-        unknown: 0,
-        started: 0,
-        completed: 0,
-        withRequestedReviews: 0,
-        withFailedTests: 0,
-        withFailedRuns: 0
-      }
-    }
     const options = {
       window,
       dialog: {
         showSaveDialog: async () => ({ canceled: false, filePath: path }),
         showOpenDialog: async () => {
           if (retireOnOpen) {
-            invalidate?.()
+            owner.revoke()
           }
           return { canceled: false, filePaths: [path] }
         }
@@ -104,12 +143,13 @@ it('transfers a handoff through an approved document and prevents after-close re
       approval: {
         expectedDocumentUrl: url,
         currentAppProfile: () => 'personal',
-        readExportSelection: () => ({ selection, candidate, impactSession: undefined }),
-        readImportSelection: () => ({ expected: candidate, generation }),
-        readMap: () => snapshot,
+        ...owner.approval,
         subscribeInvalidation: (retire) => {
-          invalidate = retire
-          return removeInvalidation
+          const remove = owner.approval.subscribeInvalidation!(retire)
+          return () => {
+            remove()
+            removeInvalidation()
+          }
         }
       }
     })
@@ -136,7 +176,11 @@ it('transfers a handoff through an approved document and prevents after-close re
     unsubscribe()
     expect(removeListener).toHaveBeenCalledExactlyOnceWith(...on.mock.calls[0]!)
     await expect(api.loadMap('other-project')).resolves.toBeNull()
-    await expect(api.loadMap(selection.projectId)).resolves.toEqual(snapshot)
+    await expect(api.loadMap(selection.projectId)).resolves.toMatchObject({
+      projectId: selection.projectId,
+      tasks: [{ projectId: selection.projectId, taskId: selection.taskId, lifecycle: 'started' }],
+      summary: { total: 1, started: 1 }
+    })
     await expect(
       handle({ ...event, senderFrame: null }, 'loadMap', selection.projectId)
     ).resolves.toBeNull()
@@ -176,17 +220,12 @@ it('transfers a handoff through an approved document and prevents after-close re
       ok: true,
       value: preview.document
     })
-    generation = 2
-    await expect(api.open(saved.pin, resolved.recipient)).resolves.toEqual({
+    await expect(api.open(saved.pin, { ...resolved.recipient, generation: 2 })).resolves.toEqual({
       ok: false,
       reason: 'approval_unavailable'
     })
-    const renewed = await api.recipient(selection)
-    if (!renewed.ok) {
-      throw new Error(renewed.reason)
-    }
     retireOnOpen = true
-    await expect(api.open(saved.pin, renewed.recipient)).resolves.toEqual({
+    await expect(api.open(saved.pin, resolved.recipient)).resolves.toEqual({
       ok: false,
       reason: 'approval_unavailable'
     })
