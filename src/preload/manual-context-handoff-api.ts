@@ -2,6 +2,8 @@ import type { IpcRenderer } from 'electron'
 import {
   OFFLINE_CONTEXT_HANDOFF_CHANNEL,
   OFFLINE_CONTEXT_RETIRE_CHANNEL,
+  OFFLINE_TEAM_MAP_CHANNEL,
+  type OfflineProjectMapSnapshot,
   type OfflineContextHandoffApi
 } from '../shared/shared-project-context/manual-handoff-ipc'
 
@@ -9,7 +11,41 @@ import {
 export function createOfflineContextHandoffApi(
   ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListener'>
 ): OfflineContextHandoffApi {
+  let nextMapId = 0
   return {
+    watchMap: (projectId, listener) => {
+      const id = ++nextMapId
+      let active = true
+      const onMap = (
+        _event: unknown,
+        receivedId: number,
+        snapshot: OfflineProjectMapSnapshot | null
+      ) => {
+        if (
+          active &&
+          receivedId === id &&
+          (snapshot === null || snapshot.projectId === projectId)
+        ) {
+          listener(snapshot)
+        }
+      }
+      ipc.on(OFFLINE_TEAM_MAP_CHANNEL, onMap)
+      const stop = () =>
+        ipc.invoke(OFFLINE_CONTEXT_HANDOFF_CHANNEL, 'stopTeamMap', id).catch(() => {})
+      void ipc.invoke(OFFLINE_CONTEXT_HANDOFF_CHANNEL, 'watchTeamMap', { id, projectId }).then(
+        () => {
+          if (!active) {
+            void stop()
+          }
+        },
+        () => {}
+      )
+      return () => {
+        active = false
+        ipc.removeListener(OFFLINE_TEAM_MAP_CHANNEL, onMap)
+        void stop()
+      }
+    },
     loadMap: (projectId) => ipc.invoke(OFFLINE_CONTEXT_HANDOFF_CHANNEL, 'loadMap', projectId),
     onRetired: (listener) => {
       const onRetired = () => listener()

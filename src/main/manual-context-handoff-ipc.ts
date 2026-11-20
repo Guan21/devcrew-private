@@ -1,10 +1,11 @@
 import { isDeepStrictEqual } from 'node:util'
-import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron'
+import type { BrowserWindow, Event, IpcMain, IpcMainInvokeEvent } from 'electron'
 import { SHARED_CONTEXT_V1_MAX_BYTES } from '../shared/shared-project-context/context-v1'
 import { buildManualContextExportPreview } from '../shared/shared-project-context/manual-export-preview'
 import {
   OFFLINE_CONTEXT_HANDOFF_CHANNEL,
   OFFLINE_CONTEXT_RETIRE_CHANNEL,
+  OFFLINE_TEAM_MAP_CHANNEL,
   type ContextHandoffRecipient,
   type OfflineProjectMapSnapshot
 } from '../shared/shared-project-context/manual-handoff-ipc'
@@ -19,6 +20,12 @@ export type OfflineContextHandoffApproval = Readonly<{
   readExportSelection: Parameters<Dialogs['save']>[1]
   readImportSelection: Parameters<Dialogs['open']>[1]
   readMap?: () => OfflineProjectMapSnapshot | null
+  watchTeamMap?: (
+    projectId: string,
+    signal: AbortSignal
+  ) => AsyncIterable<
+    { type: 'map'; snapshot: OfflineProjectMapSnapshot } | { type: 'retired' }
+  > | null
   subscribeInvalidation?: (retire: () => void) => () => void
 }>
 
@@ -47,12 +54,36 @@ export function registerOfflineContextHandoffIpc(
   const invalid = { ok: false, reason: 'invalid_input' } as const
   let active = true
   let pending = false
+  let mapWatch: { id: number; controller: AbortController } | undefined
   let unsubscribe: (() => void) | undefined
   const authorized = (event: IpcMainInvokeEvent) =>
     active &&
     event.sender === contents &&
     verifyProjectSourceWindowDocument(document, event.sender, event.senderFrame) &&
     active
+
+  function stopWatching() {
+    const previous = mapWatch
+    mapWatch = undefined
+    previous?.controller.abort()
+  }
+
+  function retireDocumentMap(_event: Event, _url: string, inPlace: boolean, mainFrame: boolean) {
+    if (mainFrame && !inPlace) {
+      stopWatching()
+    }
+  }
+
+  function mapMatches(
+    snapshot: OfflineProjectMapSnapshot | null | undefined,
+    projectId: string
+  ): snapshot is OfflineProjectMapSnapshot {
+    return (
+      snapshot?.projectId === projectId &&
+      snapshot.tasks.every((task) => task.projectId === projectId) &&
+      snapshot.impactSignals?.every((signal) => signal.projectId === projectId) !== false
+    )
+  }
 
   const readRecipient = (event: IpcMainInvokeEvent): ContextHandoffRecipient | null => {
     const selection = authorized(event) ? approval.readImportSelection() : null
@@ -73,14 +104,81 @@ export function registerOfflineContextHandoffIpc(
       }
       try {
         const snapshot = approval.readMap?.()
-        return snapshot?.projectId === payload &&
-          snapshot.tasks.every((task) => task.projectId === payload) &&
-          snapshot.impactSignals?.every((signal) => signal.projectId === payload) !== false &&
-          authorized(event)
-          ? snapshot
-          : null
+        return mapMatches(snapshot, payload) && authorized(event) ? snapshot : null
       } catch {
         return null
+      }
+    }
+    if (action === 'stopTeamMap') {
+      if (mapWatch?.id === payload && authorized(event)) {
+        stopWatching()
+      }
+      return false
+    }
+    if (action === 'watchTeamMap') {
+      if (
+        !approval.watchTeamMap ||
+        typeof unsubscribe !== 'function' ||
+        !authorized(event) ||
+        !payload ||
+        typeof payload !== 'object'
+      ) {
+        return false
+      }
+      const { id, projectId } = payload as Record<string, unknown>
+      if (
+        typeof id !== 'number' ||
+        !Number.isSafeInteger(id) ||
+        id < 1 ||
+        typeof projectId !== 'string'
+      ) {
+        return false
+      }
+      stopWatching()
+      const controller = new AbortController()
+      try {
+        const stream = approval.watchTeamMap(projectId, controller.signal)
+        if (!stream || !authorized(event)) {
+          controller.abort()
+          return false
+        }
+        const watch = { id, controller }
+        mapWatch = watch
+        const current = () => authorized(event) && mapWatch === watch && !controller.signal.aborted
+        void (async () => {
+          try {
+            for await (const update of stream) {
+              if (
+                !current() ||
+                update.type === 'retired' ||
+                !mapMatches(update.snapshot, projectId)
+              ) {
+                break
+              }
+              contents.send(OFFLINE_TEAM_MAP_CHANNEL, id, update.snapshot)
+            }
+          } catch {
+            // A failed source clears the current Map.
+          } finally {
+            if (mapWatch === watch) {
+              try {
+                if (current()) {
+                  contents.send(OFFLINE_TEAM_MAP_CHANNEL, id, null)
+                }
+              } catch {
+                // The document may have closed.
+              } finally {
+                if (mapWatch === watch) {
+                  stopWatching()
+                }
+              }
+            }
+          }
+        })()
+        return true
+      } catch {
+        controller.abort()
+        return false
       }
     }
     if (!authorized(event)) {
@@ -174,7 +272,10 @@ export function registerOfflineContextHandoffIpc(
   function dispose(): void {
     if (active) {
       active = false
+      stopWatching()
       window.removeListener('closed', dispose)
+      contents.removeListener('did-start-navigation', retireDocumentMap)
+      contents.removeListener('render-process-gone', stopWatching)
       ipc.removeHandler(OFFLINE_CONTEXT_HANDOFF_CHANNEL)
       try {
         if (!contents.isDestroyed()) {
@@ -188,6 +289,8 @@ export function registerOfflineContextHandoffIpc(
     }
   }
   window.once('closed', dispose)
+  contents.on('did-start-navigation', retireDocumentMap)
+  contents.on('render-process-gone', stopWatching)
   try {
     const detach = approval.subscribeInvalidation?.(dispose)
     if (active) {

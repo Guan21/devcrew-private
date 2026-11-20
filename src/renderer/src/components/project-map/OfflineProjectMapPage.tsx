@@ -17,19 +17,27 @@ export function OfflineProjectMapPage({
   const [approval, setApproval] = useState<{
     api: OfflineContextHandoffApi
     snapshot: OfflineProjectMapSnapshot
+    live?: boolean
   }>()
   useEffect(() => {
     if (!api || !projectId) {
       return
     }
     let retired = false
+    let live = false
     const unsubscribe = api.onRetired(() => {
       retired = true
       setApproval(undefined)
     })
+    const unwatch = api.watchMap?.(projectId, (snapshot) => {
+      if (!retired) {
+        live = true
+        setApproval(snapshot?.projectId === projectId ? { api, snapshot, live: true } : undefined)
+      }
+    })
     void api.loadMap(projectId).then(
       (snapshot) => {
-        if (!retired && snapshot?.projectId === projectId) {
+        if (!retired && !live && snapshot?.projectId === projectId) {
           setApproval({ api, snapshot })
         }
       },
@@ -39,6 +47,7 @@ export function OfflineProjectMapPage({
     )
     return () => {
       retired = true
+      unwatch?.()
       unsubscribe()
     }
   }, [api, projectId])
@@ -51,8 +60,8 @@ export function OfflineProjectMapPage({
       impactDeliveryProjectId={projectId}
       snapshot={current?.snapshot}
       impactSignals={current?.snapshot.impactSignals}
-      contextHandoffPreviewApi={current?.api}
-      contextHandoffImportApi={current?.api}
+      contextHandoffPreviewApi={current?.live ? undefined : current?.api}
+      contextHandoffImportApi={current?.live ? undefined : current?.api}
     />
   )
 }

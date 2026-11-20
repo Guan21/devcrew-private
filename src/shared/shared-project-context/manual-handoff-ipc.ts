@@ -4,6 +4,7 @@ import type { ManualContextExportPreview } from './manual-export-preview'
 import type { ManualHandoffReadResult } from './manual-handoff-receiver'
 
 export const OFFLINE_CONTEXT_HANDOFF_CHANNEL = 'offline-context:handoff'
+export const OFFLINE_TEAM_MAP_CHANNEL = 'offline-context:team-map'
 export const OFFLINE_CONTEXT_RETIRE_CHANNEL = 'offline-context:retired'
 
 export type ReviewedContextHandoff = Readonly<{ json: string; selectionGeneration: number }>
@@ -23,6 +24,10 @@ export type OfflineProjectMapSnapshot = ProjectStateSnapshot & {
 
 export type OfflineContextHandoffApi = {
   loadMap(projectId: string): Promise<OfflineProjectMapSnapshot | null>
+  watchMap?(
+    projectId: string,
+    listener: (snapshot: OfflineProjectMapSnapshot | null) => void
+  ): () => void
   onRetired(listener: () => void): () => void
   preview(
     scope: ContextHandoffTask
