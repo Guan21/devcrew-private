@@ -1,6 +1,18 @@
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const { testApp, testProfile, startupState } = vi.hoisted(() => ({
+  testApp: { isPackaged: true },
+  testProfile: vi.fn<() => 'default' | 'corporate'>(() => 'default'),
+  startupState: { isServeMode: false, mainProcessI18nReady: Promise.resolve() }
+}))
+vi.mock('electron', () => ({ app: testApp }))
+vi.mock('../../shared/corporate-build-profile', () => ({ getOrcaBuildProfile: testProfile }))
+vi.mock('./main-process-state', () => ({ mainProcessState: startupState }))
 
 const phaseEvents: string[] = []
 let releaseI18n: (() => void) | null = null
@@ -87,6 +99,128 @@ describe('ready-phase concurrency', () => {
     releaseI18n?.()
     await ready
     expect(settled).toBe(true)
+  })
+})
+
+describe('explicit offline Project Context startup', () => {
+  const options = {
+    openMainWindow: vi.fn(),
+    handleMacAppActivation: vi.fn()
+  } as unknown as Parameters<typeof initializeMainProcessReady>[0]
+  const runWithReplay = async (
+    check: (
+      replay: {
+        pin: { filePath: string; sha256: string }
+        project: { projectId: string }
+        signal: AbortSignal
+      },
+      lifetime: AbortController
+    ) => Promise<void>
+  ) => {
+    const directory = await mkdtemp(join(tmpdir(), 'offline-context-startup-'))
+    const lifetime = new AbortController()
+    const projectId = 'project-a'
+    const bytes = JSON.stringify([
+      {
+        version: 1,
+        eventId: 'task-start',
+        eventType: 'task.started',
+        occurredAt: '2026-11-20T08:00:00Z',
+        projectId,
+        taskId: 'task-a',
+        actor: { type: 'human', id: 'owner-a' },
+        source: 'approved-offline-test',
+        payload: {}
+      }
+    ])
+    const filePath = join(directory, 'replay.json')
+    try {
+      await writeFile(filePath, bytes)
+      await check(
+        {
+          pin: { filePath, sha256: createHash('sha256').update(bytes).digest('hex') },
+          project: { projectId },
+          signal: lifetime.signal
+        },
+        lifetime
+      )
+    } finally {
+      lifetime.abort()
+      await rm(directory, { recursive: true, force: true })
+    }
+  }
+
+  it('passes the pinned file projection into the normal foundation and retires it on abort', async () => {
+    const { initializeReadyFoundation } = await import('./main-process-ready-foundation')
+    const { initializeMainProcessI18nAndMenu } = await import('./main-process-i18n-menu')
+    vi.mocked(initializeMainProcessI18nAndMenu).mockResolvedValueOnce(undefined)
+    await runWithReplay(async (approvedEventReplay, lifetime) => {
+      await initializeMainProcessReady(options, undefined, { approvedEventReplay })
+      const approval = vi.mocked(initializeReadyFoundation).mock.lastCall?.[1]
+      expect(approval?.readMap?.()).toMatchObject({
+        projectId: 'project-a',
+        tasks: [{ taskId: 'task-a', lifecycle: 'started' }]
+      })
+      lifetime.abort()
+      expect(approval?.readMap?.()).toBeNull()
+    })
+  })
+
+  it('recovers from a bad digest and skips replay reads outside packaged personal desktop startup', async () => {
+    const { initializeReadyFoundation } = await import('./main-process-ready-foundation')
+    const { initializeMainProcessI18nAndMenu } = await import('./main-process-i18n-menu')
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await runWithReplay(async (approvedEventReplay) => {
+        vi.mocked(initializeMainProcessI18nAndMenu).mockResolvedValueOnce(undefined)
+        await initializeMainProcessReady(options, undefined, {
+          approvedEventReplay: {
+            ...approvedEventReplay,
+            pin: { ...approvedEventReplay.pin, sha256: '0'.repeat(64) }
+          }
+        })
+        expect(initializeReadyFoundation).toHaveBeenLastCalledWith(undefined, undefined)
+        expect(warning).toHaveBeenCalledExactlyOnceWith(
+          'Approved offline Project Context is unavailable'
+        )
+        warning.mockClear()
+        testProfile.mockReturnValueOnce('corporate')
+        vi.mocked(initializeMainProcessI18nAndMenu).mockResolvedValueOnce(undefined)
+        await initializeMainProcessReady(options, undefined, { approvedEventReplay })
+        expect(initializeReadyFoundation).toHaveBeenLastCalledWith(undefined, undefined)
+        expect(warning).not.toHaveBeenCalled()
+
+        testApp.isPackaged = false
+        vi.mocked(initializeMainProcessI18nAndMenu).mockResolvedValueOnce(undefined)
+        await initializeMainProcessReady(options, undefined, { approvedEventReplay })
+        expect(initializeReadyFoundation).toHaveBeenLastCalledWith(undefined, undefined)
+
+        testApp.isPackaged = true
+        startupState.isServeMode = true
+        vi.mocked(initializeMainProcessI18nAndMenu).mockResolvedValueOnce(undefined)
+        await initializeMainProcessReady(options, undefined, { approvedEventReplay })
+        expect(initializeReadyFoundation).toHaveBeenLastCalledWith(undefined, undefined)
+      })
+    } finally {
+      testApp.isPackaged = true
+      startupState.isServeMode = false
+      warning.mockRestore()
+    }
+  })
+
+  it('retires an approval already handed to foundation when window launch fails', async () => {
+    const { initializeReadyFoundation } = await import('./main-process-ready-foundation')
+    const { initializeMainProcessI18nAndMenu } = await import('./main-process-i18n-menu')
+    const { initializeMainProcessRuntimeLaunch } = await import('./main-process-runtime-launch')
+    vi.mocked(initializeMainProcessI18nAndMenu).mockResolvedValueOnce(undefined)
+    vi.mocked(initializeMainProcessRuntimeLaunch).mockRejectedValueOnce(new Error('launch failed'))
+    await runWithReplay(async (approvedEventReplay) => {
+      await expect(
+        initializeMainProcessReady(options, undefined, { approvedEventReplay })
+      ).rejects.toThrow('launch failed')
+      const approval = vi.mocked(initializeReadyFoundation).mock.lastCall?.[1]
+      expect(approval?.readMap?.()).toBeNull()
+    })
   })
 })
 
