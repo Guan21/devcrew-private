@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { setTimeout as wait } from 'node:timers/promises'
 import {
   applyActivityGraphUpdate,
   createActivityGraph
@@ -27,6 +28,10 @@ type PublishResult =
   | { status: 'denied' | 'invalid' | 'request_conflict' }
 
 const batchSize = 100
+
+function isCursor(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0
+}
 
 function readRow(row: JournalRow) {
   return {
@@ -76,6 +81,18 @@ export function openOfflineTeamProjectJournal(filePath: string) {
     const readAll = database.prepare(`
       SELECT sequence, event_json FROM team_project_events WHERE project_id = ? ORDER BY sequence
     `)
+
+    const lifetime = new AbortController()
+
+    function page(projectId: string, afterSequence: number) {
+      const rows = readBatch.all(projectId, afterSequence, batchSize + 1) as JournalRow[]
+      const entries = rows.slice(0, batchSize).map(readRow)
+      return {
+        entries,
+        cursor: entries.at(-1)?.sequence ?? afterSequence,
+        hasMore: rows.length > batchSize
+      }
+    }
 
     return {
       connect(readMembership: ReadMembership) {
@@ -170,20 +187,48 @@ export function openOfflineTeamProjectJournal(filePath: string) {
           },
 
           pull(projectId: string, afterSequence: number) {
+            return authorize(projectId) && isCursor(afterSequence)
+              ? page(projectId, afterSequence)
+              : null
+          },
+
+          subscribe(projectId: string, afterSequence: number, disconnected: AbortSignal) {
+            const member = authorize(projectId)
             if (
-              !authorize(projectId) ||
-              !Number.isSafeInteger(afterSequence) ||
-              afterSequence < 0
+              !member ||
+              !isCursor(afterSequence) ||
+              disconnected.aborted ||
+              lifetime.signal.aborted
             ) {
               return null
             }
-            const rows = readBatch.all(projectId, afterSequence, batchSize + 1) as JournalRow[]
-            const entries = rows.slice(0, batchSize).map(readRow)
-            return {
-              entries,
-              cursor: entries.at(-1)?.sequence ?? afterSequence,
-              hasMore: rows.length > batchSize
-            }
+            const { actorId, clientId } = member
+            const signal = AbortSignal.any([disconnected, lifetime.signal])
+            return (async function* () {
+              let cursor = afterSequence
+              while (!signal.aborted) {
+                const current = authorize(projectId)
+                if (current?.actorId !== actorId || current.clientId !== clientId) {
+                  yield { type: 'retired' } as const
+                  return
+                }
+                const batch = page(projectId, cursor)
+                if (batch.entries.length) {
+                  cursor = batch.cursor
+                  yield { type: 'events', ...batch } as const
+                  if (batch.hasMore) {
+                    continue
+                  }
+                }
+                try {
+                  await wait(250, undefined, { signal })
+                } catch (error) {
+                  if (!signal.aborted) {
+                    throw error
+                  }
+                }
+              }
+            })()
           },
 
           readMap(projectId: string) {
@@ -206,10 +251,17 @@ export function openOfflineTeamProjectJournal(filePath: string) {
           }
         }
       },
-      close: () => database.close()
+      close: () => {
+        lifetime.abort()
+        database.close()
+      }
     }
   } catch (error) {
     database.close()
     throw error
   }
 }
+
+export type OfflineTeamProjectClient = ReturnType<
+  ReturnType<typeof openOfflineTeamProjectJournal>['connect']
+>
