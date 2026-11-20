@@ -1,0 +1,215 @@
+import { randomUUID } from 'node:crypto'
+import { isAbsolute } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import {
+  applyActivityGraphUpdate,
+  createActivityGraph
+} from '../shared/activity-graph/activity-graph-reducer'
+import { projectDevelopmentEventToGraphUpdates } from '../shared/activity-graph/development-event-to-activity-graph'
+import {
+  assertDevelopmentEvent,
+  parseDevelopmentEvent,
+  type DevelopmentEvent
+} from '../shared/development-event-schema'
+import { projectActivityGraphState } from '../shared/project-state/project-state'
+
+type Membership = Readonly<{
+  projectId: string
+  actorId: string
+  clientId: string
+  canPublish: boolean
+}>
+type ReadMembership = (projectId: string) => Membership | undefined
+type JournalRow = { sequence: number; event_json: string }
+type StoredRequest = JournalRow & { request_json: string }
+type PublishResult =
+  | { status: 'accepted' | 'duplicate'; sequence: number; event: DevelopmentEvent }
+  | { status: 'denied' | 'invalid' | 'request_conflict' }
+
+const batchSize = 100
+
+function readRow(row: JournalRow) {
+  return {
+    sequence: row.sequence,
+    event: assertDevelopmentEvent(JSON.parse(row.event_json))
+  }
+}
+
+/** A private, explicitly opened journal for offline coordination. The host owns membership checks. */
+export function openOfflineTeamProjectJournal(filePath: string) {
+  if (!isAbsolute(filePath) || /^[\\/]{2}/.test(filePath)) {
+    throw new Error('A private local journal path is required')
+  }
+  const database = new DatabaseSync(filePath)
+  try {
+    database.exec(`
+      PRAGMA busy_timeout = 5000;
+      PRAGMA synchronous = FULL;
+      CREATE TABLE IF NOT EXISTS team_project_events (
+        project_id TEXT NOT NULL,
+        sequence INTEGER NOT NULL,
+        actor_id TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        request_id TEXT NOT NULL,
+        request_json TEXT NOT NULL,
+        event_json TEXT NOT NULL,
+        PRIMARY KEY (project_id, sequence),
+        UNIQUE (project_id, actor_id, client_id, request_id)
+      ) STRICT;
+    `)
+    const findRequest = database.prepare(`
+      SELECT sequence, event_json, request_json FROM team_project_events
+      WHERE project_id = ? AND actor_id = ? AND client_id = ? AND request_id = ?
+    `)
+    const nextSequence = database.prepare(`
+      SELECT COALESCE(MAX(sequence), 0) + 1 AS sequence FROM team_project_events WHERE project_id = ?
+    `)
+    const insert = database.prepare(`
+      INSERT INTO team_project_events
+      (project_id, sequence, actor_id, client_id, request_id, request_json, event_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `)
+    const readBatch = database.prepare(`
+      SELECT sequence, event_json FROM team_project_events
+      WHERE project_id = ? AND sequence > ? ORDER BY sequence LIMIT ?
+    `)
+    const readAll = database.prepare(`
+      SELECT sequence, event_json FROM team_project_events WHERE project_id = ? ORDER BY sequence
+    `)
+
+    return {
+      connect(readMembership: ReadMembership) {
+        const authorize = (projectId: string): Membership | undefined => {
+          const membership = readMembership(projectId)
+          return membership?.projectId === projectId && membership.actorId && membership.clientId
+            ? membership
+            : undefined
+        }
+
+        return {
+          publish(projectId: string, request: unknown): PublishResult {
+            const member = authorize(projectId)
+            if (!member?.canPublish) {
+              return { status: 'denied' }
+            }
+            const parsed = parseDevelopmentEvent(request)
+            if (!parsed.ok) {
+              return { status: 'invalid' }
+            }
+            const event = parsed.value
+            // Pilot permits direct human task observations. Free-form payloads and run data stay local.
+            if (
+              event.projectId !== projectId ||
+              event.actor.type !== 'human' ||
+              event.actor.id !== member.actorId ||
+              !event.actor.id.isWellFormed() ||
+              !event.taskId?.isWellFormed() ||
+              !event.projectId.isWellFormed() ||
+              (event.eventType !== 'task.started' && event.eventType !== 'task.completed') ||
+              Object.keys(event.payload).length !== 0
+            ) {
+              return { status: 'invalid' }
+            }
+            const current = authorize(projectId)
+            if (
+              !current?.canPublish ||
+              current.actorId !== member.actorId ||
+              current.clientId !== member.clientId
+            ) {
+              return { status: 'denied' }
+            }
+            const observed: DevelopmentEvent = {
+              version: event.version,
+              eventId: event.eventId,
+              eventType: event.eventType,
+              occurredAt: event.occurredAt,
+              projectId,
+              taskId: event.taskId,
+              actor: { type: 'human', id: member.actorId },
+              source: 'offline-team-journal',
+              payload: {}
+            }
+            const requestJson = JSON.stringify(observed)
+            database.exec('BEGIN IMMEDIATE')
+            try {
+              const old = findRequest.get(
+                projectId,
+                member.actorId,
+                member.clientId,
+                event.eventId
+              ) as StoredRequest | undefined
+              let result: PublishResult
+              if (old) {
+                result =
+                  old.request_json === requestJson
+                    ? { status: 'duplicate', ...readRow(old) }
+                    : { status: 'request_conflict' }
+              } else {
+                const sequence = Number(nextSequence.get(projectId)?.sequence)
+                if (!Number.isSafeInteger(sequence)) {
+                  throw new Error('Project event sequence exhausted')
+                }
+                const record = { ...observed, eventId: randomUUID() }
+                insert.run(
+                  projectId,
+                  sequence,
+                  member.actorId,
+                  member.clientId,
+                  event.eventId,
+                  requestJson,
+                  JSON.stringify(record)
+                )
+                result = { status: 'accepted', sequence, event: record }
+              }
+              database.exec('COMMIT')
+              return result
+            } catch (error) {
+              database.exec('ROLLBACK')
+              throw error
+            }
+          },
+
+          pull(projectId: string, afterSequence: number) {
+            if (
+              !authorize(projectId) ||
+              !Number.isSafeInteger(afterSequence) ||
+              afterSequence < 0
+            ) {
+              return null
+            }
+            const rows = readBatch.all(projectId, afterSequence, batchSize + 1) as JournalRow[]
+            const entries = rows.slice(0, batchSize).map(readRow)
+            return {
+              entries,
+              cursor: entries.at(-1)?.sequence ?? afterSequence,
+              hasMore: rows.length > batchSize
+            }
+          },
+
+          readMap(projectId: string) {
+            if (!authorize(projectId)) {
+              return null
+            }
+            const rows = readAll.all(projectId) as JournalRow[]
+            let graph = createActivityGraph()
+            for (const row of rows) {
+              const update = projectDevelopmentEventToGraphUpdates(readRow(row).event)
+              if (!update || update.projectId !== projectId) {
+                throw new Error('Project event journal contains an invalid entry')
+              }
+              graph = applyActivityGraphUpdate(graph, update)
+            }
+            return {
+              cursor: rows.at(-1)?.sequence ?? 0,
+              snapshot: projectActivityGraphState(graph, projectId)
+            }
+          }
+        }
+      },
+      close: () => database.close()
+    }
+  } catch (error) {
+    database.close()
+    throw error
+  }
+}
