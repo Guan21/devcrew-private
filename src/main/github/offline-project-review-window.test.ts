@@ -117,7 +117,8 @@ it('links explicitly approved portable context to the current window review and 
     const contextApproval = {
       includeLinkedImpactReview: false,
       readExportSelection: () => ({ selection, candidate, impactSession: undefined }),
-      readImportSelection: () => null
+      readImportSelection: () => null,
+      subscribeInvalidation: () => () => {}
     }
     dispose = attachOfflineProjectReviewWindow(
       window,

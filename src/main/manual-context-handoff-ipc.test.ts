@@ -74,6 +74,30 @@ const approvedInput = () => ({
   readNow: now
 })
 
+it('does not register Context actions without a revocation subscription', () => {
+  const window = Object.assign(new EventEmitter(), {
+    webContents: Object.assign(new EventEmitter(), { session: {} })
+  }) as unknown as BrowserWindow
+  const ipc = {
+    handle: vi.fn<IpcMain['handle']>(),
+    removeHandler: vi.fn<IpcMain['removeHandler']>()
+  }
+
+  expect(
+    registerOfflineContextHandoffIpc(ipc, {
+      window,
+      dialog: { showSaveDialog: vi.fn(), showOpenDialog: vi.fn() },
+      approval: {
+        expectedDocumentUrl: 'file:///approved/index.html',
+        currentAppProfile: () => 'personal',
+        readExportSelection: () => null,
+        readImportSelection: () => null
+      }
+    })
+  ).toBeUndefined()
+  expect(ipc.handle).not.toHaveBeenCalled()
+})
+
 it('rejects foreign handoff authority and revokes a previously issued project snapshot', () => {
   const input = approvedInput()
   expect(() =>

@@ -39,7 +39,7 @@ export function registerOfflineContextHandoffIpc(
   }>
 ): (() => void) | undefined {
   const { window, dialog, approval, readNow = Date.now } = options
-  if (!approval) {
+  if (!approval || typeof approval.subscribeInvalidation !== 'function') {
     return undefined
   }
   const contents = window.webContents
@@ -292,7 +292,7 @@ export function registerOfflineContextHandoffIpc(
   contents.on('did-start-navigation', retireDocumentMap)
   contents.on('render-process-gone', stopWatching)
   try {
-    const detach = approval.subscribeInvalidation?.(dispose)
+    const detach = approval.subscribeInvalidation(dispose)
     if (active) {
       unsubscribe = detach
     } else {

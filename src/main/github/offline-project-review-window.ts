@@ -67,4 +67,5 @@ export function attachOfflineProjectReviewWindow(
       }
     }
   }
+  return undefined
 }
