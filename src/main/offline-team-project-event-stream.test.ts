@@ -32,26 +32,21 @@ it('streams committed events to a second client, resumes over HTTP and retires r
   const directory = mkdtempSync(join(tmpdir(), 'offline-team-sse-'))
   const file = join(directory, 'events.db')
   const producer = openOfflineTeamProjectJournal(file)
-  const consumer = openOfflineTeamProjectJournal(file)
+  let consumer = openOfflineTeamProjectJournal(file)
   const projectId = 'project-a'
-  let writerActive = true
-  const writer = producer.connect((id) =>
-    writerActive && id === projectId
-      ? { projectId, actorId: 'alice', clientId: 'writer', canPublish: true }
-      : undefined
-  )
-  let readerActive = true
-  const subscriber = consumer.connect((id) =>
-    readerActive && id === projectId
-      ? { projectId, actorId: 'bob', clientId: 'reader', canPublish: false }
-      : undefined
-  )
-  const clients = new Map([
-    ['Bearer writer-test', writer],
-    ['Bearer reader-test', subscriber]
-  ])
-  const authenticate = ({ headers }: { headers: { authorization?: string } }) =>
-    clients.get(headers.authorization ?? '')
+  const writer = { actorId: 'alice', clientId: 'writer' }
+  const reader = { actorId: 'bob', clientId: 'reader' }
+  const authenticate = (
+    { headers }: { headers: { authorization?: string } },
+    requestedProject: string
+  ) => {
+    switch (headers.authorization) {
+      case 'Bearer writer-test':
+        return producer.connectMember(requestedProject, writer)
+      case 'Bearer reader-test':
+        return consumer.connectMember(requestedProject, reader)
+    }
+  }
   let host: Awaited<ReturnType<typeof startOfflineTeamProjectHttpHost>> | undefined
   const event = (revision: number, eventType: 'task.started' | 'task.completed') => ({
     version: DEVELOPMENT_EVENT_VERSION,
@@ -66,6 +61,8 @@ it('streams committed events to a second client, resumes over HTTP and retires r
   })
 
   try {
+    producer.setMembership(projectId, writer, 'publish')
+    producer.setMembership(projectId, reader, 'read')
     host = await startOfflineTeamProjectHttpHost(authenticate)
     const root = `${host.origin}/projects`
     const url = `${root}/${projectId}/events`
@@ -136,17 +133,20 @@ it('streams committed events to a second client, resumes over HTTP and retires r
       /^id: 2\nevent: project-map\ndata: .*"lifecycle":"completed"/
     )
 
-    writerActive = false
+    const originalWriter = producer.connectMember(projectId, writer)!
+    producer.setMembership(projectId, writer, 'read')
+    expect(originalWriter.pull(projectId, 0)).toBeNull()
     expect((await post(JSON.stringify(event(3, 'task.started')))).status).toBe(403)
-    expect(subscriber.pull(projectId, 0)?.cursor).toBe(2)
-    readerActive = false
+    expect(consumer.connectMember(projectId, reader)?.pull(projectId, 0)?.cursor).toBe(2)
+
+    producer.setMembership(projectId, reader, 'revoked')
+    expect((await read(mapUrl)).status).toBe(403)
+    expect((await read(url, { headers: { 'Last-Event-ID': '2' } })).status).toBe(403)
+    producer.setMembership(projectId, reader, 'read')
     expect(await resumed.next()).toBe('event: retired\ndata: {}')
     expect(await resumed.next()).toBeNull()
     expect(await resumedMap.next()).toBe('event: retired\ndata: {}')
     expect(await resumedMap.next()).toBeNull()
-    expect((await read(mapUrl)).status).toBe(403)
-    expect((await read(url, { headers: { 'Last-Event-ID': '2' } })).status).toBe(403)
-    readerActive = true
     const active = readFrames(await read(mapUrl))
     expect(await active.next()).toMatch(/^id: 2/)
     const pending = active.next()
@@ -154,6 +154,8 @@ it('streams committed events to a second client, resumes over HTTP and retires r
     expect(host.close()).toBe(close)
     await expect(pending).rejects.toThrow()
     await close
+    consumer.close()
+    consumer = openOfflineTeamProjectJournal(file)
     host = await startOfflineTeamProjectHttpHost(authenticate)
     const restarted = readFrames(await read(`${host.origin}/projects/${projectId}/map`))
     expect(await restarted.next()).toMatch(/^id: 2.*$/m)

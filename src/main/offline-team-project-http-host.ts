@@ -9,9 +9,12 @@ import type { OfflineTeamProjectClient } from './offline-team-project-journal'
 const loopback = '127.0.0.1'
 const projectRoute = /^\/projects\/([^/?#]+)\/(events|map|publish)$/
 
-/** Opt-in local host. Authentication must return a client bound to the request principal. */
+/** Return a bound client, null for denied membership, or undefined for unknown identity. */
 export async function startOfflineTeamProjectHttpHost(
-  authenticate: (request: IncomingMessage) => OfflineTeamProjectClient | undefined
+  authenticate: (
+    request: IncomingMessage,
+    projectId: string
+  ) => OfflineTeamProjectClient | null | undefined
 ) {
   let authority = ''
   const server = createServer((request, response) => {
@@ -41,9 +44,14 @@ export async function startOfflineTeamProjectHttpHost(
       response.writeHead(400, { Connection: 'close' }).end()
       return
     }
-    const client = authenticate(request)
+    const client = authenticate(request, projectId)
     if (!client) {
-      response.writeHead(401, { Connection: 'close', 'Cache-Control': 'no-store' }).end()
+      response
+        .writeHead(client === null ? 403 : 401, {
+          Connection: 'close',
+          'Cache-Control': 'no-store'
+        })
+        .end()
       return
     }
     switch (match[2]) {

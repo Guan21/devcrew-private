@@ -15,13 +15,11 @@ import {
 } from '../shared/development-event-schema'
 import { projectActivityGraphState } from '../shared/project-state/project-state'
 
-type Membership = Readonly<{
-  projectId: string
-  actorId: string
-  clientId: string
-  canPublish: boolean
-}>
-type ReadMembership = (projectId: string) => Membership | undefined
+import {
+  prepareOfflineTeamMembership,
+  type ReadMembership
+} from './offline-team-project-membership'
+
 type JournalRow = { sequence: number; event_json: string }
 type StoredRequest = JournalRow & { request_json: string }
 type PublishResult =
@@ -30,9 +28,7 @@ type PublishResult =
 
 const batchSize = 100
 
-function isCursor(value: number): boolean {
-  return Number.isSafeInteger(value) && value >= 0
-}
+const isCursor = (value: number) => Number.isSafeInteger(value) && value >= 0
 
 function readRow(row: JournalRow) {
   return { sequence: row.sequence, event: assertDevelopmentEvent(JSON.parse(row.event_json)) }
@@ -68,6 +64,8 @@ export function openOfflineTeamProjectJournal(filePath: string) {
         UNIQUE (project_id, actor_id, client_id, request_id)
       ) STRICT;
     `)
+    const lifetime = new AbortController()
+    const memberships = prepareOfflineTeamMembership(database, lifetime.signal)
     const findRequest = database.prepare(`
       SELECT sequence, event_json, request_json FROM team_project_events
       WHERE project_id = ? AND actor_id = ? AND client_id = ? AND request_id = ?
@@ -87,8 +85,6 @@ export function openOfflineTeamProjectJournal(filePath: string) {
     const readAll = database.prepare(`
       SELECT sequence, event_json FROM team_project_events WHERE project_id = ? ORDER BY sequence
     `)
-
-    const lifetime = new AbortController()
 
     function page(projectId: string, afterSequence: number) {
       const rows = readBatch.all(projectId, afterSequence, batchSize + 1) as JournalRow[]
@@ -135,9 +131,9 @@ export function openOfflineTeamProjectJournal(filePath: string) {
       }
     }
 
-    return {
+    const clientMethods = {
       connect(readMembership: ReadMembership) {
-        const authorize = (projectId: string): Membership | undefined => {
+        const authorize: ReadMembership = (projectId) => {
           const membership = readMembership(projectId)
           return membership?.projectId === projectId && membership.actorId && membership.clientId
             ? membership
@@ -150,12 +146,11 @@ export function openOfflineTeamProjectJournal(filePath: string) {
           if (!member || signal.aborted) {
             return null
           }
-          const { actorId, clientId } = member
           return {
             signal,
             isCurrent: () => {
               const current = authorize(projectId)
-              return current?.actorId === actorId && current.clientId === clientId
+              return current?.actorId === member.actorId && current.clientId === member.clientId
             }
           }
         }
@@ -184,14 +179,6 @@ export function openOfflineTeamProjectJournal(filePath: string) {
             ) {
               return { status: 'invalid' }
             }
-            const current = authorize(projectId)
-            if (
-              !current?.canPublish ||
-              current.actorId !== member.actorId ||
-              current.clientId !== member.clientId
-            ) {
-              return { status: 'denied' }
-            }
             const observed: DevelopmentEvent = {
               version: event.version,
               eventId: event.eventId,
@@ -206,6 +193,15 @@ export function openOfflineTeamProjectJournal(filePath: string) {
             const requestJson = JSON.stringify(observed)
             database.exec('BEGIN IMMEDIATE')
             try {
+              const current = authorize(projectId)
+              if (
+                !current?.canPublish ||
+                current.actorId !== member.actorId ||
+                current.clientId !== member.clientId
+              ) {
+                database.exec('ROLLBACK')
+                return { status: 'denied' }
+              }
               const old = findRequest.get(
                 projectId,
                 member.actorId,
@@ -292,15 +288,22 @@ export function openOfflineTeamProjectJournal(filePath: string) {
           },
 
           readMap(projectId: string) {
-            const current = authorize(projectId) && readGraph(projectId)
-            return current
-              ? {
-                  cursor: current.cursor,
-                  snapshot: projectActivityGraphState(current.graph, projectId)
-                }
-              : null
+            if (!authorize(projectId)) {
+              return null
+            }
+            const { graph, cursor } = readGraph(projectId)
+            return { cursor, snapshot: projectActivityGraphState(graph, projectId) }
           }
         }
+      }
+    }
+
+    return {
+      ...clientMethods,
+      setMembership: memberships.set,
+      connectMember(...args: Parameters<typeof memberships.bind>) {
+        const bound = memberships.bind(...args)
+        return bound && clientMethods.connect(bound)
       },
       close: () => {
         lifetime.abort()
