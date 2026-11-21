@@ -38,7 +38,11 @@ export function prepareOfflineTeamMembership(database: DatabaseSync, lifetime: A
       }
       store.run(projectId, actorId, clientId, access)
     },
-    bind(projectId: string, { actorId, clientId }: ProjectPrincipal): ReadMembership | null {
+    bind(
+      projectId: string,
+      { actorId, clientId }: ProjectPrincipal,
+      isSessionCurrent?: () => boolean
+    ): ReadMembership | null {
       if (lifetime.aborted) {
         return null
       }
@@ -47,7 +51,7 @@ export function prepareOfflineTeamMembership(database: DatabaseSync, lifetime: A
         return null
       }
       return (requested) => {
-        if (lifetime.aborted || requested !== projectId) {
+        if (lifetime.aborted || requested !== projectId || isSessionCurrent?.() === false) {
           return undefined
         }
         const current = find.get(projectId, actorId, clientId) as StoredMembership | undefined

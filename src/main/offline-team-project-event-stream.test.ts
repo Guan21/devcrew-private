@@ -1,9 +1,9 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { DEVELOPMENT_EVENT_VERSION } from '../shared/development-event-schema'
-import { startOfflineTeamProjectHttpHost } from './offline-team-project-http-host'
+import { startOfflineTeamProjectSessionHost } from './offline-team-project-session-host'
 import { openOfflineTeamProjectJournal } from './offline-team-project-journal'
 
 function readFrames(response: Response) {
@@ -36,18 +36,7 @@ it('streams committed events to a second client, resumes over HTTP and retires r
   const projectId = 'project-a'
   const writer = { actorId: 'alice', clientId: 'writer' }
   const reader = { actorId: 'bob', clientId: 'reader' }
-  const authenticate = (
-    { headers }: { headers: { authorization?: string } },
-    requestedProject: string
-  ) => {
-    switch (headers.authorization) {
-      case 'Bearer writer-test':
-        return producer.connectMember(requestedProject, writer)
-      case 'Bearer reader-test':
-        return consumer.connectMember(requestedProject, reader)
-    }
-  }
-  let host: Awaited<ReturnType<typeof startOfflineTeamProjectHttpHost>> | undefined
+  let host: Awaited<ReturnType<typeof startOfflineTeamProjectSessionHost>> | undefined
   const event = (revision: number, eventType: 'task.started' | 'task.completed') => ({
     version: DEVELOPMENT_EVENT_VERSION,
     eventId: `request-${revision}`,
@@ -63,17 +52,21 @@ it('streams committed events to a second client, resumes over HTTP and retires r
   try {
     producer.setMembership(projectId, writer, 'publish')
     producer.setMembership(projectId, reader, 'read')
-    host = await startOfflineTeamProjectHttpHost(authenticate)
+    host = await startOfflineTeamProjectSessionHost(consumer)
+    const writerSession = host.issue(projectId, writer)!
+    let readerSession = host.issue(projectId, reader)!
+    expect(host.issue('project-b', writer)).toBeNull()
+    expect(host.issue(projectId, { ...reader, clientId: 'unregistered' })).toBeNull()
     const root = `${host.origin}/projects`
     const url = `${root}/${projectId}/events`
     const mapUrl = `${root}/${projectId}/map`
     const publishUrl = `${root}/${projectId}/publish`
     const read = (path: string, options?: RequestInit) => {
       const headers = new Headers(options?.headers)
-      headers.set('Authorization', 'Bearer reader-test')
+      headers.set('Authorization', `Bearer ${readerSession.token}`)
       return fetch(path, { ...options, headers })
     }
-    const post = (body: string, path = publishUrl, token = 'writer-test') =>
+    const post = (body: string, path = publishUrl, token = writerSession.token) =>
       fetch(path, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -88,7 +81,7 @@ it('streams committed events to a second client, resumes over HTTP and retires r
     const start = event(1, 'task.started')
     expect((await post('{')).status).toBe(400)
     expect((await post(' '.repeat(8193))).status).toBe(413)
-    expect((await post(JSON.stringify(start), publishUrl, 'reader-test')).status).toBe(403)
+    expect((await post(JSON.stringify(start), publishUrl, readerSession.token)).status).toBe(403)
     expect((await post(JSON.stringify(start), `${root}/project-b/publish`)).status).toBe(403)
     expect(
       (await post(JSON.stringify({ ...start, actor: { type: 'human', id: 'bob' } }))).status
@@ -147,6 +140,15 @@ it('streams committed events to a second client, resumes over HTTP and retires r
     expect(await resumed.next()).toBeNull()
     expect(await resumedMap.next()).toBe('event: retired\ndata: {}')
     expect(await resumedMap.next()).toBeNull()
+    expect((await read(mapUrl)).status).toBe(403)
+    readerSession = host.issue(projectId, reader)!
+    const revoked = readFrames(await read(mapUrl))
+    expect(await revoked.next()).toMatch(/^id: 2/)
+    readerSession.revoke()
+    expect(await revoked.next()).toBe('event: retired\ndata: {}')
+    expect(await revoked.next()).toBeNull()
+    expect((await read(mapUrl)).status).toBe(401)
+    readerSession = host.issue(projectId, reader)!
     const active = readFrames(await read(mapUrl))
     expect(await active.next()).toMatch(/^id: 2/)
     const pending = active.next()
@@ -156,10 +158,21 @@ it('streams committed events to a second client, resumes over HTTP and retires r
     await close
     consumer.close()
     consumer = openOfflineTeamProjectJournal(file)
-    host = await startOfflineTeamProjectHttpHost(authenticate)
-    const restarted = readFrames(await read(`${host.origin}/projects/${projectId}/map`))
+    expect(host.issue(projectId, reader)).toBeNull()
+    host = await startOfflineTeamProjectSessionHost(consumer)
+    const restartedMapUrl = `${host.origin}/projects/${projectId}/map`
+    expect((await read(restartedMapUrl)).status).toBe(401)
+    readerSession = host.issue(projectId, reader)!
+    const restarted = readFrames(await read(restartedMapUrl))
     expect(await restarted.next()).toMatch(/^id: 2.*$/m)
-    await restarted.cancel()
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 16 * 60 * 1000)
+    try {
+      expect(await restarted.next()).toBe('event: retired\ndata: {}')
+      expect(await restarted.next()).toBeNull()
+      expect((await read(restartedMapUrl)).status).toBe(401)
+    } finally {
+      clock.mockRestore()
+    }
   } finally {
     await host?.close()
     consumer.close()
