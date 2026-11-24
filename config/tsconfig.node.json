@@ -6,6 +6,28 @@
     "./scripts/vitest-host-ports-setup.ts",
     "../src/main/**/*",
     "../src/renderer/src/lib/skill-freshness-display-status.ts",
+    "../src/renderer/src/components/project-map/ProjectMapPage.tsx",
+    "../src/renderer/src/components/project-map/ProjectMapTaskDetail.tsx",
+    "../src/renderer/src/components/project-map/ContextHandoffExport.tsx",
+    "../src/renderer/src/components/project-map/ContextHandoffImport.tsx",
+    "../src/renderer/src/components/project-pulse/ProjectPulsePage.tsx",
+    "../src/renderer/src/components/project-pulse/ImpactReviewDelivery.tsx",
+    "../src/renderer/src/components/project-pulse/ImpactReviewPanel.tsx",
+    "../src/renderer/src/components/project-pulse/project-pulse-demo-events.ts",
+    "../src/renderer/src/components/project-pulse/project-pulse-projection.ts",
+    "../src/renderer/src/components/project-pulse/project-pulse-item-copy.ts",
+    "../src/renderer/src/components/project-pulse/project-pulse-item-projection.ts",
+    "../src/renderer/src/components/project-pulse/project-pulse-types.ts",
+    "../src/renderer/src/components/change-impact/ChangeImpactDetail.tsx",
+    "../src/renderer/src/components/change-impact/ChangeImpactSection.tsx",
+    "../src/renderer/src/components/change-impact/change-impact-presentation.ts",
+    "../src/renderer/src/components/ui/badge.tsx",
+    "../src/renderer/src/components/ui/button.tsx",
+    "../src/renderer/src/components/ui/input.tsx",
+    "../src/renderer/src/i18n/i18n.ts",
+    "../src/renderer/src/i18n/pseudo-localization.ts",
+    "../src/renderer/src/i18n/supported-languages.ts",
+    "../src/renderer/src/lib/utils.ts",
     "../src/preload/**/*",
     "../src/shared/**/*",
     "../src/relay/**/*",
@@ -13,6 +35,11 @@
   ],
   "compilerOptions": {
     "composite": true,
-    "types": ["electron-vite/node"]
+    "types": ["electron-vite/node"],
+    "jsx": "react-jsx",
+    "paths": {
+      "@renderer/*": ["../src/renderer/src/*"],
+      "@/*": ["../src/renderer/src/*"]
+    }
   }
 }
