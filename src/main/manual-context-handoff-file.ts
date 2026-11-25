@@ -1,5 +1,15 @@
-import { constants, linkSync } from 'node:fs'
-import { mkdtemp, open, rm, rmdir } from 'node:fs/promises'
+import {
+  constants,
+  linkSync,
+  mkdtempSync,
+  openSync,
+  writeFileSync,
+  fsyncSync,
+  closeSync,
+  rmSync,
+  rmdirSync
+} from 'node:fs'
+import { open } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
 import {
   NodeFileReadTooLargeError,
@@ -18,6 +28,7 @@ type ExportApproval = Readonly<{
   selection: ReviewInput[1]
   candidate: ReviewInput[2]
   impactSession: ReviewInput[4]
+  validateDestination?: () => boolean
 }>
 type ImportInput = Parameters<typeof readPinnedManualContextHandoff>
 
@@ -43,16 +54,23 @@ export async function exportApprovedManualContextHandoffFile(
   if (!transfer.ok) {
     return transfer
   }
+  const destinationCurrent = () => approval.validateDestination?.() !== false
   let staging: string | undefined
   try {
-    staging = await mkdtemp(join(dirname(path), '.context-handoff-'))
+    if (!destinationCurrent()) {
+      return { ok: false, reason: 'approval_unavailable' } as const
+    }
+    staging = mkdtempSync(join(dirname(path), '.context-handoff-'))
     const temporary = join(staging, 'handoff.json')
-    const handle = await open(temporary, 'wx', 0o600)
+    if (!destinationCurrent()) {
+      return { ok: false, reason: 'approval_unavailable' } as const
+    }
+    const handle = openSync(temporary, 'wx', 0o600)
     try {
-      await handle.writeFile(transfer.json, 'utf8')
-      await handle.sync()
+      writeFileSync(handle, transfer.json, 'utf8')
+      fsyncSync(handle)
     } finally {
-      await handle.close()
+      closeSync(handle)
     }
 
     const current = readApproval()
@@ -71,6 +89,9 @@ export async function exportApprovedManualContextHandoffFile(
     }
 
     // Link synchronously after confirmation so no revocation can interleave before publication.
+    if (!destinationCurrent()) {
+      return { ok: false, reason: 'approval_unavailable' } as const
+    }
     linkSync(temporary, path)
     return { ok: true, pin: transfer.pin } as const
   } catch (error) {
@@ -79,8 +100,12 @@ export async function exportApprovedManualContextHandoffFile(
     return { ok: false, reason } as const
   } finally {
     if (staging) {
-      await rm(join(staging, 'handoff.json'), { force: true }).catch(() => {})
-      await rmdir(staging).catch(() => {})
+      try {
+        rmSync(join(staging, 'handoff.json'), { force: true })
+        rmdirSync(staging)
+      } catch {
+        /* A failed cleanup must not expose paths or change the publication result. */
+      }
     }
   }
 }

@@ -4,13 +4,32 @@ export function projectSourceSelectionMenuItems(
   options: RegisterAppMenuOptions,
   corporate: boolean
 ): Electron.MenuItemConstructorOptions[] {
-  if (corporate || !options.onSelectProjectSource) {
+  if (corporate) {
     return []
   }
   return [
-    {
-      label: 'Select GitHub Project Source...',
-      click: (_item, window) => options.onSelectProjectSource?.(window)
-    }
+    ...(options.onSelectProjectSource
+      ? [
+          {
+            label: 'Select GitHub Project Source...',
+            click: (_item: Electron.MenuItem, window: Electron.BaseWindow | undefined) =>
+              options.onSelectProjectSource?.(window)
+          }
+        ]
+      : []),
+    ...(options.onExportOfflineContext
+      ? [
+          {
+            label: 'Export Offline Task Context...',
+            click: (_item: Electron.MenuItem, window: Electron.BaseWindow | undefined) =>
+              options.onExportOfflineContext?.(window)
+          },
+          {
+            label: 'Revoke Context Export',
+            click: (_item: Electron.MenuItem, window: Electron.BaseWindow | undefined) =>
+              options.onRevokeOfflineContext?.(window)
+          }
+        ]
+      : [])
   ]
 }
