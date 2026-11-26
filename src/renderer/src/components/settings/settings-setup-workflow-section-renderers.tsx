@@ -1,3 +1,4 @@
+import { RunProjectAssignmentSection } from '../run-project-assignment/RunProjectAssignmentSection'
 import { ArtifactsSettingsPane } from './ArtifactsSettingsPane'
 import { AutomationsSettingsPane } from './AutomationsSettingsPane'
 import { GeneralPane } from './GeneralPane'
@@ -64,17 +65,22 @@ export function renderGeneralSettingsSection(context: SettingsRenderContext): Re
       searchEntries={navigation.getSectionSearchEntries('general')}
     >
       {view.isSectionMounted('general') ? (
-        <GeneralPane
-          settings={model.settings}
-          updateSettings={model.updateSettings}
-          updateSettingsOrThrow={model.updateSettingsOrThrow}
-          fontSuggestions={model.terminalFontSuggestions}
-          onRequestFontSuggestions={interactions.requestFontSuggestions}
-          wslSupportedPlatform={terminal.localWslSupportedPlatform}
-          wslAvailable={terminal.localWindowsRuntimeCapabilities.wslAvailable}
-          wslDistros={terminal.localWindowsRuntimeCapabilities.wslDistros}
-          wslCapabilitiesLoading={terminal.localWindowsRuntimeCapabilities.isLoading}
-        />
+        <>
+          <GeneralPane
+            settings={model.settings}
+            updateSettings={model.updateSettings}
+            updateSettingsOrThrow={model.updateSettingsOrThrow}
+            fontSuggestions={model.terminalFontSuggestions}
+            onRequestFontSuggestions={interactions.requestFontSuggestions}
+            wslSupportedPlatform={terminal.localWslSupportedPlatform}
+            wslAvailable={terminal.localWindowsRuntimeCapabilities.wslAvailable}
+            wslDistros={terminal.localWindowsRuntimeCapabilities.wslDistros}
+            wslCapabilitiesLoading={terminal.localWindowsRuntimeCapabilities.isLoading}
+          />
+          <RunProjectAssignmentSection
+            local={model.showDesktopOnlySettings && !model.settings.activeRuntimeEnvironmentId}
+          />
+        </>
       ) : null}
     </SettingsSection>
   )

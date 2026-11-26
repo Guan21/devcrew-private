@@ -1,3 +1,4 @@
+import { runProjectAssignmentApi } from './api/run-project-assignment-bridge'
 import { contextBridge, ipcRenderer } from 'electron'
 import type { PreloadApi } from './api-types'
 import { filterPreloadApiForBuildProfile } from './corporate-preload-api-filter'
@@ -110,6 +111,7 @@ const rawApi = {
   repos: reposApi,
   projects: projectsApi,
   projectSource: projectSourceApi,
+  runProjectAssignment: runProjectAssignmentApi,
   projectGroups: projectGroupsApi,
   folderWorkspaces: folderWorkspacesApi,
   sparsePresets: sparsePresetsApi,

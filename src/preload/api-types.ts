@@ -1,3 +1,4 @@
+import type { RunProjectAssignmentApi } from './api/run-project-assignment-api'
 import type {
   ClaudeAccountsApi,
   CodexAccountsApi,
@@ -74,6 +75,7 @@ export type PreloadApi = {
   repos: RepositoryApi
   projects: ProjectsApi
   projectSource: ProjectSourceApi
+  runProjectAssignment: RunProjectAssignmentApi
   projectGroups: ProjectGroupsApi
   folderWorkspaces: FolderWorkspacesApi
   sparsePresets: SparsePresetsApi

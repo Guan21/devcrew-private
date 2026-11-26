@@ -1,0 +1,30 @@
+export type RunAssignmentView = {
+  runId: string
+  projectId: string | null
+  projectLabel: string | null
+  revision: number
+  status: 'unassigned' | 'user_declared' | 'revoked' | 'needs_reconfirmation'
+  provenance: 'user_declared'
+  trustedExecution: 'unavailable'
+}
+
+export type RunAssignmentSelection = {
+  selectionId: string
+  view: RunAssignmentView
+}
+
+export type RunAssignmentOptions = {
+  enabled: boolean
+  profile: 'isolated-development' | 'personal'
+  runs: { id: string }[]
+  projects: { id: string; label: string }[]
+}
+
+export type RunProjectAssignmentApi = {
+  options(): Promise<RunAssignmentOptions>
+  select(args: { runId: string; projectId: string | null }): Promise<RunAssignmentSelection>
+  mutate(args: {
+    selectionId: string
+    action: 'assign' | 'revoke' | 'clear_history'
+  }): Promise<{ status: 'committed' | 'cancelled'; view: RunAssignmentView }>
+}

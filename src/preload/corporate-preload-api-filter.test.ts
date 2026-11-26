@@ -107,3 +107,15 @@ describe('corporate preload API filter', () => {
     )
   })
 })
+
+it('blocks Run assignment in Corporate builds before reaching Main', async () => {
+  const call = vi.fn().mockResolvedValue({})
+  const filtered = filterPreloadApiForBuildProfile(
+    { runProjectAssignment: { options: call, select: call, mutate: call } },
+    'corporate'
+  )
+  await expect(filtered.runProjectAssignment.options()).rejects.toThrow('disabled in corporate')
+  await expect(filtered.runProjectAssignment.select()).rejects.toThrow('disabled in corporate')
+  await expect(filtered.runProjectAssignment.mutate()).rejects.toThrow('disabled in corporate')
+  expect(call).not.toHaveBeenCalled()
+})
