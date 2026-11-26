@@ -39,6 +39,7 @@ export function createNativeRunLaunchObserver(
     source && {
       ...source,
       resolve: source.resolve.bind(source),
+      reserve: source.reserve?.bind(source),
       subscribe: (callback) =>
         source.subscribe(() => {
           revision++
@@ -46,7 +47,8 @@ export function createNativeRunLaunchObserver(
           invalidated()
         })
     },
-    now
+    now,
+    invalidated
   )
   return {
     capture(input: NativeRunLaunchRequest): NativeRunLaunchAttempt | null {

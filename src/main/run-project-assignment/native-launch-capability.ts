@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { realpathSync, statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import type { OrchestrationCompatibilityTerminalAuthority } from '../runtime/runtime-terminal-contracts'
+import { NativeLaunchCapabilityExpiry } from './native-launch-capability-expiry'
+import { validateProjectResourceAuthorization } from './project-resource-authorization'
 import type {
   ProjectResourceAuthorization,
   ProjectResourceAuthorizationRequest,
@@ -22,7 +23,6 @@ type Binding = Pending & {
   fingerprint: string
 }
 const CAPACITY = 256
-const TTL_MS = 60_000
 const text = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0
 
@@ -34,15 +34,20 @@ export class NativeLaunchCapabilityGate {
   private lastTime = -Infinity
   private disposed = false
   private readonly resolve?: ProjectResourceAuthorizationResolver
+  private readonly reserve?: ProjectResourceAuthorizationSource['reserve']
+  private preparing = false
+  private readonly expiry = new NativeLaunchCapabilityExpiry()
   private unsubscribe?: () => void
   constructor(
     private readonly runtimeId: string,
     source?: ProjectResourceAuthorizationSource | ProjectResourceAuthorizationResolver,
-    private readonly now: () => number = () => performance.now()
+    private readonly now: () => number = () => performance.now(),
+    private readonly expired: () => void = () => {}
   ) {
     try {
       this.resolve = typeof source === 'function' ? source : source?.resolve.bind(source)
       if (source && typeof source !== 'function') {
+        this.reserve = source.reserve?.bind(source)
         this.unsubscribe = source.subscribe(() => this.invalidate())
       }
     } catch {
@@ -51,58 +56,35 @@ export class NativeLaunchCapabilityGate {
     }
   }
   private time(): number {
-    const value = this.now()
-    if (!Number.isFinite(value) || value < this.lastTime) {
-      this.invalidate()
-      throw new Error('Invalid monotonic clock')
+    try {
+      const value = this.now()
+      if (!Number.isFinite(value) || value < this.lastTime) {
+        throw new Error('Invalid monotonic clock')
+      }
+      this.lastTime = value
+      return value
+    } catch (error) {
+      this.retireAndNotify()
+      throw error
     }
-    this.lastTime = value
-    return value
   }
-  private lease(request: ProjectResourceAuthorizationRequest): ProjectResourceAuthorization | null {
+  private lease(
+    request: ProjectResourceAuthorizationRequest,
+    value: ProjectResourceAuthorization | null | undefined
+  ): ProjectResourceAuthorization | null {
     if (this.disposed || !this.resolve) {
       return null
     }
-    const value = this.resolve(request)
     if (!value) {
       return null
     }
-    const copy = Object.freeze({
-      projectId: value.projectId,
-      worktreeId: value.worktreeId,
-      canonicalRoot: value.canonicalRoot,
-      resourceId: value.resourceId,
-      realm: value.realm,
-      hostId: value.hostId,
-      ownershipEpoch: value.ownershipEpoch,
-      expiresAt: value.expiresAt
-    })
-    const now = this.time()
-    if (
-      !Object.entries(copy).every(([key, field]) => key === 'expiresAt' || text(field)) ||
-      copy.projectId !== request.projectId ||
-      copy.worktreeId !== request.worktreeId ||
-      copy.realm !== 'native' ||
-      copy.hostId !== 'local' ||
-      !Number.isFinite(copy.expiresAt) ||
-      copy.expiresAt <= now ||
-      copy.expiresAt - now > TTL_MS ||
-      !isAbsolute(copy.canonicalRoot)
-    ) {
-      return null
-    }
-    const root = realpathSync.native(request.root)
-    if (root !== copy.canonicalRoot || realpathSync.native(request.cwd) !== root) {
-      return null
-    }
-    const stat = statSync(root, { bigint: true })
-    return stat.isDirectory() && `${stat.dev}:${stat.ino}` === copy.resourceId ? copy : null
+    return validateProjectResourceAuthorization(request, value, () => this.time())
   }
   private current(entry: Pending): boolean {
     if (entry.generation !== this.generation || this.time() >= entry.lease.expiresAt) {
       return false
     }
-    const lease = this.lease(entry.request)
+    const lease = this.lease(entry.request, this.resolve?.(entry.request))
     return (
       entry.generation === this.generation &&
       lease !== null &&
@@ -114,9 +96,10 @@ export class NativeLaunchCapabilityGate {
     )
   }
   prepare(request: ProjectResourceAuthorizationRequest): object | null {
-    if (this.disposed || !this.resolve) {
+    if (this.disposed || !this.resolve || this.preparing) {
       return null
     }
+    this.preparing = true
     try {
       const generation = this.generation
       const launchRevision = this.launchRevision
@@ -142,15 +125,18 @@ export class NativeLaunchCapabilityGate {
       if (this.pending.size >= CAPACITY) {
         return null
       }
-      const lease = this.lease(copy)
+      const token = Object.freeze(Object.create(null)) as object
+      const lease = this.lease(copy, this.reserve ? this.reserve(copy, token) : this.resolve(copy))
       if (!lease || generation !== this.generation || launchRevision !== this.launchRevision) {
         return null
       }
-      const token = Object.freeze(Object.create(null)) as object
       this.pending.set(token, { request: copy, lease, generation, launchRevision })
-      return token
+      this.scheduleExpiry()
+      return this.pending.has(token) ? token : null
     } catch {
       return null
+    } finally {
+      this.preparing = false
     }
   }
   private signature(terminal: OrchestrationCompatibilityTerminalAuthority): string | null {
@@ -240,21 +226,26 @@ export class NativeLaunchCapabilityGate {
     } catch {
       // Unavailable ownership is never current authority.
     }
-    this.bindings.delete(terminal.ptyId)
+    if (this.bindings.get(terminal.ptyId) === entry) {
+      this.bindings.delete(terminal.ptyId)
+    }
     return null
   }
   discard(token: unknown): void {
     this.pending.delete(token as object)
+    this.scheduleExpiry()
   }
   invalidate(ptyId?: string): void {
     this.launchRevision++
     this.pending.clear()
     if (ptyId !== undefined) {
       this.bindings.delete(ptyId)
+      this.scheduleExpiry()
       return
     }
     this.generation++
     this.bindings.clear()
+    this.scheduleExpiry()
   }
   dispose(): void {
     this.disposed = true
@@ -278,6 +269,33 @@ export class NativeLaunchCapabilityGate {
       if (entry.lease.expiresAt <= now) {
         this.bindings.delete(ptyId)
       }
+    }
+  }
+  private scheduleExpiry(): void {
+    const entries = [...this.pending.values(), ...this.bindings.values()]
+    this.expiry.reset(
+      entries.map((entry) => entry.lease.expiresAt),
+      () => this.time(),
+      () => {
+        const before = this.pending.size + this.bindings.size
+        this.prune()
+        if (this.pending.size + this.bindings.size < before) {
+          this.notifyInvalidation()
+        }
+        this.scheduleExpiry()
+      },
+      () => this.retireAndNotify()
+    )
+  }
+  private retireAndNotify(): void {
+    this.invalidate()
+    this.notifyInvalidation()
+  }
+  private notifyInvalidation(): void {
+    try {
+      this.expired()
+    } catch {
+      // A notification failure cannot restore retired authority.
     }
   }
 }
