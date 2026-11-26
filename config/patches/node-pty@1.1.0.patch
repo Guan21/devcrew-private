@@ -719,7 +719,17 @@ index 7b286d3d644c26141df516929703aa6e129df4b2..4b06d18576c807c3d1181a7bd714140c
    } else {
      throw Napi::Error::New(env, "Cannot launch conpty");
    }
-@@ -409,6 +476,15 @@ static Napi::Value PtyConnect(const Napi::CallbackInfo& info) {
+@@ -394,2 +461,2 @@ static Napi::Value PtyConnect(const Napi::CallbackInfo& info) {
+-  BYTE *attrList = new BYTE[size];
+-  siEx.lpAttributeList = reinterpret_cast<PPROC_THREAD_ATTRIBUTE_LIST>(attrList);
++  auto attrList = std::make_unique<BYTE[]>(size);
++  siEx.lpAttributeList = reinterpret_cast<PPROC_THREAD_ATTRIBUTE_LIST>(attrList.get());
+@@ -401,2 +468,4 @@ static Napi::Value PtyConnect(const Napi::CallbackInfo& info) {
++  std::unique_ptr<_PROC_THREAD_ATTRIBUTE_LIST, decltype(&DeleteProcThreadAttributeList)>
++      initializedAttributes(siEx.lpAttributeList, DeleteProcThreadAttributeList);
+   fSuccess = UpdateProcThreadAttribute(siEx.lpAttributeList,
+                                        0,
+@@ -409,6 +478,15 @@ static Napi::Value PtyConnect(const Napi::CallbackInfo& info) {
      throw errorWithCode(info, "UpdateProcThreadAttribute failed");
    }
  
@@ -735,7 +745,7 @@ index 7b286d3d644c26141df516929703aa6e129df4b2..4b06d18576c807c3d1181a7bd714140c
    PROCESS_INFORMATION piClient{};
    fSuccess = !!CreateProcessW(
        nullptr,
-@@ -416,7 +492,10 @@ static Napi::Value PtyConnect(const Napi::CallbackInfo& info) {
+@@ -416,7 +494,10 @@ static Napi::Value PtyConnect(const Napi::CallbackInfo& info) {
        nullptr,                      // lpProcessAttributes
        nullptr,                      // lpThreadAttributes
        false,                        // bInheritHandles VERY IMPORTANT that this is false
@@ -747,7 +757,7 @@ index 7b286d3d644c26141df516929703aa6e129df4b2..4b06d18576c807c3d1181a7bd714140c
        envArg,                       // lpEnvironment
        mutableCwd.get(),             // lpCurrentDirectory
        &siEx.StartupInfo,            // lpStartupInfo
-@@ -426,8 +505,48 @@ static Napi::Value PtyConnect(const Napi::CallbackInfo& info) {
+@@ -426,8 +507,48 @@ static Napi::Value PtyConnect(const Napi::CallbackInfo& info) {
      throw errorWithCode(info, "Cannot create process");
    }
  
@@ -798,7 +808,7 @@ index 7b286d3d644c26141df516929703aa6e129df4b2..4b06d18576c807c3d1181a7bd714140c
    if (useConptyDll && fLoadedDll)
    {
      PFNRELEASEPSEUDOCONSOLE const pfnReleasePseudoConsole = (PFNRELEASEPSEUDOCONSOLE)GetProcAddress(
-@@ -440,6 +559,8 @@ static Napi::Value PtyConnect(const Napi::CallbackInfo& info) {
+@@ -440,6 +561,8 @@ static Napi::Value PtyConnect(const Napi::CallbackInfo& info) {
  
    // Update handle
    handle->hShell = piClient.hProcess;
@@ -807,7 +817,7 @@ index 7b286d3d644c26141df516929703aa6e129df4b2..4b06d18576c807c3d1181a7bd714140c
  
    // Close the thread handle to avoid resource leak
    CloseHandle(piClient.hThread);
-@@ -544,27 +665,213 @@ static Napi::Value PtyKill(const Napi::CallbackInfo& info) {
+@@ -544,27 +667,219 @@ static Napi::Value PtyKill(const Napi::CallbackInfo& info) {
    int id = info[0].As<Napi::Number>().Int32Value();
    const bool useConptyDll = info[1].As<Napi::Boolean>().Value();
  
@@ -861,6 +871,12 @@ index 7b286d3d644c26141df516929703aa6e129df4b2..4b06d18576c807c3d1181a7bd714140c
 +          hShellDup = nullptr;
 +          TerminateProcess(handle->hShell, 1);
 +        }
++      }
++      // No process was connected, so no exit watcher will release these handles.
++      if (handle->shellPid == 0) {
++        CloseHandle(handle->hIn);
++        CloseHandle(handle->hOut);
++        handle->shellExited = true;
 +      }
 +      if (handle->shellExited) {
 +        const bool removed = remove_pty_baton(id);
@@ -1037,7 +1053,7 @@ index 7b286d3d644c26141df516929703aa6e129df4b2..4b06d18576c807c3d1181a7bd714140c
  }
  
  /**
-@@ -577,6 +884,9 @@ Napi::Object init(Napi::Env env, Napi::Object exports) {
+@@ -577,6 +892,9 @@ Napi::Object init(Napi::Env env, Napi::Object exports) {
    exports.Set("resize", Napi::Function::New(env, PtyResize));
    exports.Set("clear", Napi::Function::New(env, PtyClear));
    exports.Set("kill", Napi::Function::New(env, PtyKill));
@@ -1051,7 +1067,49 @@ diff --git a/lib/windowsPtyAgent.js b/lib/windowsPtyAgent.js
 index a358ffb177357e177661033c1b092f9c9d0e5f5a..26c2a4c58799ce649f5113131e4c52f7ed2d87ad 100644
 --- a/lib/windowsPtyAgent.js
 +++ b/lib/windowsPtyAgent.js
-@@ -136,6 +136,9 @@ var WindowsPtyAgent = /** @class */ (function () {
+@@ -71,9 +71,12 @@
+         this._outSocket = new net_1.Socket();
+         this._outSocket.setEncoding('utf8');
+         // The conout socket must be ready out on another thread to avoid deadlocks
++        var connectFailed = false;
+         this._conoutSocketWorker = new windowsConoutConnection_1.ConoutConnection(term.conout, this._useConptyDll);
+         this._conoutSocketWorker.onReady(function () {
+-            _this._conoutSocketWorker.connectSocket(_this._outSocket);
++            if (!connectFailed) {
++                _this._conoutSocketWorker.connectSocket(_this._outSocket);
++            }
+         });
+         this._outSocket.on('connect', function () {
+             _this._outSocket.emit('ready_datapipe');
+@@ -86,8 +89,25 @@
+         });
+         this._inSocket.setEncoding('utf8');
+         if (this._useConpty) {
+-            var connect = this._ptyNative.connect(this._pty, commandLine, cwd, env, this._useConptyDll, function (c) { return _this._$onProcessExit(c); });
+-            this._innerPid = connect.pid;
++            try {
++                var connect = this._ptyNative.connect(this._pty, commandLine, cwd, env, this._useConptyDll, function (c) { return _this._$onProcessExit(c); });
++                this._innerPid = connect.pid;
++            }
++            catch (error) {
++                connectFailed = true;
++                // Keep the original spawn error even if a resource was already retired.
++                for (var _i = 0, _a = [
++                    function () { return _this._inSocket.destroy(); },
++                    function () { return _this._ptyNative.kill(_this._pty, _this._useConptyDll); },
++                    function () { return _this._outSocket.destroy(); },
++                    function () { return _this._conoutSocketWorker.dispose(); }
++                ]; _i < _a.length; _i++) {
++                    var cleanup = _a[_i];
++                    try { cleanup(); }
++                    catch (_b) { }
++                }
++                throw error;
++            }
+         }
+     }
+     Object.defineProperty(WindowsPtyAgent.prototype, "inSocket", {
+@@ -136,6 +156,9 @@
          if (this._useConpty) {
              if (!this._useConptyDll) {
                  this._inSocket.readable = false;
@@ -1061,7 +1119,7 @@ index a358ffb177357e177661033c1b092f9c9d0e5f5a..26c2a4c58799ce649f5113131e4c52f7
                  this._outSocket.readable = false;
                  this._getConsoleProcessList().then(function (consoleProcessList) {
                      consoleProcessList.forEach(function (pid) {
-@@ -154,9 +157,10 @@ var WindowsPtyAgent = /** @class */ (function () {
+@@ -154,9 +177,10 @@
                  // Close the input write handle to signal the end of session.
                  this._inSocket.destroy();
                  this._ptyNative.kill(this._pty, this._useConptyDll);
@@ -1163,7 +1221,43 @@ diff --git a/src/windowsPtyAgent.ts b/src/windowsPtyAgent.ts
 index d7054449516f0c9a62af351c2caa17331206d530..0c28a32e2e1db2b3f208ddde8443cd4e67bb1ad6 100644
 --- a/src/windowsPtyAgent.ts
 +++ b/src/windowsPtyAgent.ts
-@@ -143,6 +143,9 @@ export class WindowsPtyAgent {
+@@ -99,9 +99,12 @@
+     this._outSocket = new Socket();
+     this._outSocket.setEncoding('utf8');
+     // The conout socket must be ready out on another thread to avoid deadlocks
++    let connectFailed = false;
+     this._conoutSocketWorker = new ConoutConnection(term.conout, this._useConptyDll);
+     this._conoutSocketWorker.onReady(() => {
+-      this._conoutSocketWorker.connectSocket(this._outSocket);
++      if (!connectFailed) {
++        this._conoutSocketWorker.connectSocket(this._outSocket);
++      }
+     });
+     this._outSocket.on('connect', () => {
+       this._outSocket.emit('ready_datapipe');
+@@ -118,5 +121,19 @@
+     if (this._useConpty) {
+-      const connect = (this._ptyNative as IConptyNative).connect(this._pty, commandLine, cwd, env, this._useConptyDll, c => this._$onProcessExit(c));
+-      this._innerPid = connect.pid;
++      try {
++        const connect = (this._ptyNative as IConptyNative).connect(this._pty, commandLine, cwd, env, this._useConptyDll, c => this._$onProcessExit(c));
++        this._innerPid = connect.pid;
++      } catch (error) {
++        connectFailed = true;
++        // Keep the original spawn error even if a resource was already retired.
++        for (const cleanup of [
++          () => this._inSocket.destroy(),
++          () => (this._ptyNative as IConptyNative).kill(this._pty, this._useConptyDll),
++          () => this._outSocket.destroy(),
++          () => this._conoutSocketWorker.dispose()
++        ]) {
++          try { cleanup(); } catch { }
++        }
++        throw error;
++      }
+     }
+   }
+@@ -143,6 +160,9 @@
      if (this._useConpty) {
        if (!this._useConptyDll) {
          this._inSocket.readable = false;
@@ -1173,7 +1267,7 @@ index d7054449516f0c9a62af351c2caa17331206d530..0c28a32e2e1db2b3f208ddde8443cd4e
          this._outSocket.readable = false;
          this._getConsoleProcessList().then(consoleProcessList => {
            consoleProcessList.forEach((pid: number) => {
-@@ -159,9 +162,10 @@ export class WindowsPtyAgent {
+@@ -159,9 +179,10 @@
          // Close the input write handle to signal the end of session.
          this._inSocket.destroy();
          (this._ptyNative as IConptyNative).kill(this._pty, this._useConptyDll);
