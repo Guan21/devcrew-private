@@ -5,6 +5,7 @@ import { ORCHESTRATION_RUN_PAGE_LIMIT } from '../../../../../../shared/orchestra
 import { OrchestrationError } from '../../../../orchestration/orchestration-error'
 import { assertCallerHandleMatchesEvidence, resolveOrchestrationCaller } from './run-scope'
 import { exposeRun } from './run-receipt'
+import { recordNativeRunAdmission } from '../../../../../run-project-assignment/native-run-admission'
 
 const RunCreateParams = z.object({
   objective: requiredString('Missing --objective'),
@@ -41,6 +42,7 @@ export const ORCHESTRATION_RUN_METHODS: RpcMethod[] = [
         coordinatorHandle: params.from,
         coordinatorPaneKey: paneKey
       })
+      recordNativeRunAdmission(runtime, run.id, orchestrationCompatibilityEvidence)
       runtime.cancelMessageWaiters(params.from)
       if (priorRun) {
         runtime.cancelMessageWaiters(`run:${priorRun.id}`)
@@ -93,6 +95,7 @@ export const ORCHESTRATION_RUN_METHODS: RpcMethod[] = [
           `Run ${params.id} was not found or is inspect-only.`
         )
       }
+      recordNativeRunAdmission(runtime, run.id, orchestrationCompatibilityEvidence)
       runtime.cancelMessageWaiters(params.from)
       runtime.cancelMessageWaiters(`run:${params.id}`)
       if (priorRun && priorRun.id !== params.id) {

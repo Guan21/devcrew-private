@@ -1,3 +1,8 @@
+export type RunExecutionIdentity = {
+  availability: 'unavailable'
+  reason: 'missing_native_admission' | 'missing_authorized_project_root'
+}
+
 export type RunAssignmentView = {
   runId: string
   projectId: string | null
@@ -6,6 +11,7 @@ export type RunAssignmentView = {
   status: 'unassigned' | 'user_declared' | 'revoked' | 'needs_reconfirmation'
   provenance: 'user_declared'
   trustedExecution: 'unavailable'
+  executionIdentity?: RunExecutionIdentity
 }
 
 export type RunAssignmentSelection = {

@@ -1,31 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
+import type { IpcMainInvokeEvent } from 'electron'
 import type { RunAssignmentOptions, RunAssignmentView } from '../../shared/run-project-assignment'
-import type { RunProjectAssignmentLedger } from '../runtime/orchestration/db/run-project-assignment-ledger'
-
-type Dependencies = {
-  window: BrowserWindow
-  exactURL: string
-  enabled: () => boolean
-  profile: RunAssignmentOptions['profile']
-  ledger: Pick<RunProjectAssignmentLedger, 'state' | 'append' | 'clearHistory'>
-  listRunIds: () => string[]
-  inspectRun: (id: string) => string | null
-  projects: () => { id: string; label: string }[]
-  subscribeCatalog: (listener: () => void) => () => void
-  confirm: (detail: string) => Promise<boolean>
-  now?: () => number
-}
-type Selection = {
-  id: string
-  runId: string
-  projectId: string | null
-  revision: number
-  epoch: number
-  runIdentity: string
-  runIncarnation: string
-  expires: number
-}
+import type { Dependencies, Selection } from './assignment-controller-contracts'
 function args(value: unknown, keys: string[]): Record<string, unknown> {
   if (
     !value ||
@@ -54,7 +30,10 @@ export class RunAssignmentController {
   private selection: Selection | null = null
   private selectionGeneration = 0
   private readonly sessionId = randomUUID()
-  private readonly confirmed = new Map<string, number>()
+  private readonly confirmed = new Map<
+    string,
+    { revision: number; runIdentity: string; runIncarnation: string }
+  >()
   private readonly session: Electron.Session
   private readonly contents: Electron.WebContents
   private frame: Electron.WebFrameMain | null = null
@@ -167,6 +146,16 @@ export class RunAssignmentController {
 
   private view(runId: string): RunAssignmentView {
     const state = this.d.ledger.state(runId)
+    const confirmed = this.confirmed.get(runId)
+    const currentIdentity = this.d.inspectRun(runId)
+    if (
+      confirmed &&
+      (confirmed.revision !== state?.revision ||
+        confirmed.runIdentity !== currentIdentity ||
+        confirmed.runIncarnation !== state?.runIncarnation)
+    ) {
+      this.confirmed.delete(runId)
+    }
     const project = state?.currentProjectId
       ? this.d.projects().find((p) => p.id === state.currentProjectId)
       : undefined
@@ -176,7 +165,7 @@ export class RunAssignmentController {
       projectLabel: project ? display(project.label) : null,
       revision: state?.revision ?? 0,
       status: state?.currentProjectId
-        ? project && this.confirmed.get(runId) === state.revision
+        ? project && this.confirmed.has(runId)
           ? 'user_declared'
           : 'needs_reconfirmation'
         : !state || !state.historyKnown
@@ -185,7 +174,11 @@ export class RunAssignmentController {
             ? 'revoked'
             : 'unassigned',
       provenance: 'user_declared',
-      trustedExecution: 'unavailable'
+      trustedExecution: 'unavailable',
+      executionIdentity: this.d.executionIdentity?.(runId) ?? {
+        availability: 'unavailable',
+        reason: 'missing_native_admission'
+      }
     }
   }
 
@@ -273,6 +266,7 @@ export class RunAssignmentController {
     }
     if (a.action === 'clear_history') {
       this.d.ledger.clearHistory(s.runId, s.revision, s.runIncarnation)
+      this.confirmed.delete(s.runId)
     } else {
       const issuedAt = this.now()
       this.d.ledger.append({
@@ -286,7 +280,15 @@ export class RunAssignmentController {
         issuedAt: new Date(issuedAt).toISOString(),
         expiresAt: new Date(issuedAt + 60_000).toISOString()
       })
-      this.confirmed.set(s.runId, s.revision + 1)
+      if (a.action === 'assign') {
+        this.confirmed.set(s.runId, {
+          revision: s.revision + 1,
+          runIdentity: s.runIdentity,
+          runIncarnation: s.runIncarnation
+        })
+      } else {
+        this.confirmed.delete(s.runId)
+      }
     }
     return { status: 'committed', view: this.view(s.runId) }
   }

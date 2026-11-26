@@ -11,6 +11,11 @@ import { inspectAssignmentRun, type LocalRuntimeInspection } from './run-eligibi
 import { candidatePolicy } from './candidate-policy'
 import { RunAssignmentController } from './controller'
 import { eligibleAssignmentProjects } from './project-eligibility'
+import {
+  attachNativeRunAdmissions,
+  inspectNativeRunAdmission,
+  nativeRunExecutionIdentity
+} from './native-run-admission'
 
 export const RUN_ASSIGNMENT_CANDIDATE_ROOT =
   'E:/AgentData/Codex/task-work/devcrew-item3-20261126/userData'
@@ -92,8 +97,13 @@ export function attachRunProjectAssignment(window: BrowserWindow): void {
       const ledger = new RunProjectAssignmentLedger(db)
       ledger.maintenance()
       let healthy = true
-      const inspectRun = (id: string): string | null =>
-        inspectAssignmentRun(db, runtime as unknown as LocalRuntimeInspection, id)
+      cleanups.push(attachNativeRunAdmissions(runtime, () => healthy && policy()))
+      const inspectRun = (id: string): string | null => {
+        const eligible = inspectAssignmentRun(db, runtime as unknown as LocalRuntimeInspection, id)
+        return eligible === null
+          ? null
+          : JSON.stringify([eligible, inspectNativeRunAdmission(runtime, id)?.epoch ?? null])
+      }
       const currentIds = (): Set<string> => new Set(state.store!.getProjects().map((p) => p.id))
       let projects = currentIds()
       const staleProjects = db
@@ -148,6 +158,7 @@ export function attachRunProjectAssignment(window: BrowserWindow): void {
               .all() as { id: string }[]
           ).map((run) => run.id),
         inspectRun,
+        executionIdentity: (id) => nativeRunExecutionIdentity(runtime, id),
         projects: () =>
           eligibleAssignmentProjects(
             catalog.readCatalog(),

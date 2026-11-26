@@ -106,6 +106,15 @@ function fixture() {
 }
 
 describe('Run Assignment Main document authority', () => {
+  it('requires fresh confirmation after the native coordinator identity changes', async () => {
+    const f = fixture()
+    const token = f.controller.select(f.event, { runId: 'run', projectId: 'project' })
+    await f.controller.mutate(f.event, { selectionId: token.selectionId, action: 'assign' })
+    f.replaceRun()
+    const selected = f.controller.select(f.event, { runId: 'run', projectId: 'project' })
+    expect(selected.view.status).toBe('needs_reconfirmation')
+    expect(selected.view.trustedExecution).toBe('unavailable')
+  })
   it('disposes through a stable WebContents after its BrowserWindow getter becomes unusable', () => {
     const f = fixture()
     expect(() => f.destroy()).not.toThrow()
