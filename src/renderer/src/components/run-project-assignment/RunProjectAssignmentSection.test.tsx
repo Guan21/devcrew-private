@@ -12,6 +12,46 @@ afterEach(() => {
   delete globalThis.__ORCA_BUILD_PROFILE__
 })
 describe('Run Project assignment presentation', () => {
+  it.each([
+    ['missing_native_admission', 'No current local Run admission is available.'],
+    ['missing_authorized_project_root', 'Project folder execution authorization is unavailable.'],
+    ['unknown secret path', null]
+  ])('explains %s using bounded unavailable copy', async (reason, explanation) => {
+    const controller = new RunAssignmentController({
+      options: async () => ({
+        enabled: true,
+        profile: 'personal',
+        runs: [{ id: 'r' }],
+        projects: []
+      }),
+      select: async () => ({
+        selectionId: 't',
+        view: {
+          runId: 'r',
+          projectId: null,
+          projectLabel: null,
+          revision: 0,
+          status: 'unassigned',
+          executionIdentity: { availability: 'unavailable', reason }
+        }
+      })
+    } as unknown as RunProjectAssignmentApi)
+    await controller.load()
+    await controller.select('r', null)
+    const html = renderToStaticMarkup(<RunProjectAssignmentView controller={controller} />)
+    expect(html).toContain('Trusted execution is unavailable')
+    expect(html).not.toContain('unknown secret path')
+    if (explanation) {
+      expect(html).toContain(explanation)
+      await controller.select(null, null)
+      expect(
+        renderToStaticMarkup(<RunProjectAssignmentView controller={controller} />)
+      ).not.toContain(explanation)
+    }
+    controller.dispose()
+    expect(renderToStaticMarkup(<RunProjectAssignmentView controller={controller} />)).toBe('')
+  })
+
   it('hides Corporate and remote contexts', () => {
     globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
     expect(renderToStaticMarkup(<RunProjectAssignmentSection local />)).toBe('')

@@ -22,6 +22,39 @@ function loaded() {
 }
 
 describe('unmounted Run assignment presentation model', () => {
+  it.each(['missing_native_admission', 'missing_authorized_project_root'] as const)(
+    'preserves only unavailable identity %s and clears it before stale reads',
+    (reason) => {
+      const state = selectAssignment(createAssignmentSelection(), 'run-a', null)
+      const response = {
+        ...summary,
+        executionIdentity: { availability: 'unavailable' as const, reason }
+      }
+      const received = receiveAssignment(state, state.generation, response)
+      expect(received.summary?.executionIdentity).toEqual(response.executionIdentity)
+      const refreshed = beginAssignmentRead(received)
+      expect(refreshed.summary).toBeNull()
+      expect(receiveAssignment(refreshed, state.generation, response)).toBe(refreshed)
+      const switched = selectAssignment(received, 'run-b', null)
+      expect(switched.summary).toBeNull()
+      expect(receiveAssignment(switched, switched.generation, response)).toBe(switched)
+    }
+  )
+
+  it.each([
+    { availability: 'trusted', reason: 'missing_native_admission' },
+    { availability: 'unavailable', reason: 'raw secret path' },
+    null
+  ])('drops unknown execution identity without promoting it', (executionIdentity) => {
+    const state = selectAssignment(createAssignmentSelection(), 'run-a', null)
+    const received = receiveAssignment(state, state.generation, {
+      ...summary,
+      executionIdentity
+    } as unknown as AssignmentSummary)
+    expect(received.summary?.executionIdentity).toBeUndefined()
+    expect(received.summary?.status).toBe('user_declared')
+  })
+
   it('starts with explicit empty selections and no mutation intent', () => {
     const state = createAssignmentSelection()
     expect(state.runId).toBeNull()

@@ -1,9 +1,12 @@
+import type { RunExecutionIdentity } from '../../../../shared/run-project-assignment'
+
 export type AssignmentSummary = {
   runId: string
   projectId: string | null
   projectLabel: string | null
   status: 'unassigned' | 'user_declared' | 'needs_reconfirmation' | 'revoked' | 'unavailable'
   revision: number
+  executionIdentity?: RunExecutionIdentity
 }
 
 type AssignmentContext = 'personal-local' | 'corporate' | 'remote' | 'ssh' | 'wsl' | 'paired'
@@ -74,7 +77,13 @@ export function receiveAssignment(
       projectId: response.projectId,
       projectLabel: response.projectLabel,
       status: response.status,
-      revision: response.revision
+      revision: response.revision,
+      executionIdentity:
+        response.executionIdentity?.availability === 'unavailable' &&
+        (response.executionIdentity.reason === 'missing_native_admission' ||
+          response.executionIdentity.reason === 'missing_authorized_project_root')
+          ? { availability: 'unavailable', reason: response.executionIdentity.reason }
+          : undefined
     }
   }
 }

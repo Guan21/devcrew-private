@@ -49,6 +49,13 @@ export function RunProjectAssignmentView({
           Manual association only (user_declared). Trusted execution is unavailable. This does not
           prove Task completion.
         </p>
+        {selection.summary?.executionIdentity ? (
+          <p className="text-xs text-muted-foreground">
+            {selection.summary.executionIdentity.reason === 'missing_native_admission'
+              ? 'No current local Run admission is available.'
+              : 'Project folder execution authorization is unavailable.'}
+          </p>
+        ) : null}
       </div>
       <div className="flex flex-wrap gap-2">
         <Select
