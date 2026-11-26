@@ -6,6 +6,7 @@ import { buildRuntimeAgentTeamsLaunchPlan } from './orca-runtime-agent-teams-lau
 import { createPtySpawnCommitReporter } from './orca-runtime-report-pty-spawn-commit'
 import { resolveTerminalPaneIdentity } from './orca-runtime-create-terminal-pane-identity'
 import { resolveAgentLaunchForBuildProfile } from '../../shared/corporate-build-profile'
+import { captureNativeBackgroundLaunch } from '../run-project-assignment/native-run-background-launch'
 
 export class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTerminalCreateDeduplication {
   async createTerminal(
@@ -50,6 +51,7 @@ export class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTerminalCreate
         stablePaneCreateReleased = true
         claimedStablePaneCreate?.()
       }
+      const nativeLaunch = captureNativeBackgroundLaunch(this, workspace, cwd)
       try {
         if (launchOpts.signal?.aborted) {
           throw new Error('client_disconnected')
@@ -72,32 +74,25 @@ export class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTerminalCreate
           ...(launchToken ? { ORCA_AGENT_LAUNCH_TOKEN: launchToken } : {})
         }
         const claudeAgentTeamsMode = this.store?.getSettings?.().claudeAgentTeamsMode
-        let agentTeamsPlan: Awaited<ReturnType<typeof dependencies.buildClaudeAgentTeamsLaunchPlan>>
-        let sequencedStartupCommand: string | undefined
-        let effectiveLaunchConfig = launchOpts.launchConfig
-        try {
-          const agentTeams = await buildRuntimeAgentTeamsLaunchPlan({
-            launchConfig: launchOpts.launchConfig,
-            command: launchOpts.command,
-            claudeAgentTeamsSourceCommand: launchOpts.claudeAgentTeamsSourceCommand,
-            claudeAgentTeamsMode,
-            baseEnv: { ...process.env, ...baseEnv },
-            adoptedBeforeLaunch,
-            createTeamEnv: (shimDir, shimBin) =>
-              this.claudeAgentTeams.createLaunchEnv({
-                leaderHandle: preAllocatedHandle,
-                baseEnv: { ...process.env, ...baseEnv },
-                shimDir,
-                shimBin
-              }).env
-          })
-          agentTeamsPlan = agentTeams.plan
-          sequencedStartupCommand = agentTeams.sequencedStartupCommand
-          effectiveLaunchConfig = agentTeams.effectiveLaunchConfig
-        } catch (error) {
-          releaseStablePaneCreate?.()
-          throw error
-        }
+        const {
+          plan: agentTeamsPlan,
+          sequencedStartupCommand,
+          effectiveLaunchConfig
+        } = await buildRuntimeAgentTeamsLaunchPlan({
+          launchConfig: launchOpts.launchConfig,
+          command: launchOpts.command,
+          claudeAgentTeamsSourceCommand: launchOpts.claudeAgentTeamsSourceCommand,
+          claudeAgentTeamsMode,
+          baseEnv: { ...process.env, ...baseEnv },
+          adoptedBeforeLaunch,
+          createTeamEnv: (shimDir, shimBin) =>
+            this.claudeAgentTeams.createLaunchEnv({
+              leaderHandle: preAllocatedHandle,
+              baseEnv: { ...process.env, ...baseEnv },
+              shimDir,
+              shimBin
+            }).env
+        })
         const env = this.buildTerminalWorkspaceEnv(
           workspace,
           {
@@ -276,6 +271,7 @@ export class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTerminalCreate
         } else if (presentation !== 'background') {
           warning = dependencies.createTerminalRevealWarning(handle)
         }
+        nativeLaunch?.complete(result, handle, Boolean(adoptedBeforeLaunch))
         return {
           handle,
           tabId,
@@ -293,6 +289,7 @@ export class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTerminalCreate
           ...(warning ? { warning } : {})
         }
       } finally {
+        nativeLaunch?.discard()
         releaseStablePaneCreate()
       }
     }

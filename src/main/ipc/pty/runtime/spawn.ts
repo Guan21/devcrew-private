@@ -16,16 +16,21 @@ import { buildRuntimePtySpawnOptions } from './spawn-options'
 import { executeRuntimePtySpawn } from './spawn-execute'
 import { commitRuntimePtySpawn } from './spawn-commit'
 import { createRuntimePtySpawnState, type RuntimePtySpawnArgs } from './spawn-state'
+import { captureNativeRunLaunch } from '../../../run-project-assignment/native-run-admission'
 
-function toRuntimeSpawnReply(result: {
-  id: string
-  incarnationId?: string
-  wslDistro?: string | null
-  stablePaneOwner?: { handle: string; tabId: string; leafId: string }
-  agentSessionEnsure?: AgentSessionClaimedSpawnResult
-}) {
+function toRuntimeSpawnReply(
+  result: {
+    id: string
+    incarnationId?: string
+    wslDistro?: string | null
+    stablePaneOwner?: { handle: string; tabId: string; leafId: string }
+    agentSessionEnsure?: AgentSessionClaimedSpawnResult
+  },
+  isReattach = true
+) {
   return {
     id: result.id,
+    isReattach,
     ...(result.incarnationId ? { incarnationId: result.incarnationId } : {}),
     ...(typeof result.wslDistro === 'string' ? { wslDistro: result.wslDistro } : {}),
     ...(result.stablePaneOwner ? { stablePaneOwner: result.stablePaneOwner } : {}),
@@ -76,6 +81,7 @@ export async function spawnPtyFromRuntimeController(
       ctx.paneSpawnReservation = reservePaneSpawn(ownerKey)
     }
   }
+  const nativeLaunch = captureNativeRunLaunch(deps.runtime, args)
   try {
     const materializedOrPromise = adoptMaterializedRuntimePtySpawn(ctx)
     const materialized =
@@ -95,7 +101,23 @@ export async function spawnPtyFromRuntimeController(
       return toRuntimeSpawnReply(earlyReserved)
     }
     await executeRuntimePtySpawn(ctx)
-    return toRuntimeSpawnReply(await commitRuntimePtySpawn(ctx))
+    const committed = await commitRuntimePtySpawn(ctx)
+    const adopted = Boolean(
+      ctx.preAdoptedStablePane ||
+      ctx.stablePaneOwner ||
+      ctx.result.isReattach ||
+      ctx.result.agentSessionEnsure?.disposition === 'adopted'
+    )
+    nativeLaunch?.complete({
+      ptyId: ctx.result.id,
+      incarnationId: ctx.result.incarnationId,
+      cwd: ctx.cwd,
+      worktreeId: args.worktreeId,
+      connectionId: args.connectionId,
+      wslDistro: ctx.result.wslDistro,
+      adopted
+    })
+    return toRuntimeSpawnReply(committed, adopted)
   } catch (err) {
     if (ctx.pendingRegistrationPtyId) {
       deps.runtime?.cancelPendingPtyRegistration?.(
@@ -113,6 +135,7 @@ export async function spawnPtyFromRuntimeController(
     rejectPaneSpawnReservation(ctx.paneSpawnReservationKey, ctx.paneSpawnReservation, err)
     throw err
   } finally {
+    nativeLaunch?.discard()
     ctx.releaseWorktreeSpawn?.()
     ctx.finishTerminalInstall()
   }

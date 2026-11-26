@@ -4,6 +4,11 @@ import type { RunExecutionIdentity } from '../../shared/run-project-assignment'
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import type { OrchestrationCompatibilityTerminalAuthority } from '../runtime/runtime-terminal-contracts'
 import type { LocalRuntimeInspection } from './run-eligibility'
+import {
+  createNativeRunLaunchObserver,
+  type NativeRunLaunchRequest
+} from './native-run-launch-observation'
+import type { ProjectResourceAuthorizationSource } from './project-resource-authorization'
 
 type Admission = {
   epoch: string
@@ -13,6 +18,7 @@ type Admission = {
   ptyId: string
 }
 type Registry = {
+  launch: ReturnType<typeof createNativeRunLaunchObserver>
   record(runId: string, evidence?: OrchestrationCompatibilityEvidence): void
   inspect(runId: string): Readonly<{ epoch: string }> | null
   invalidate(ptyId?: string): void
@@ -21,7 +27,7 @@ const registries = new WeakMap<object, Registry>()
 const CAPACITY = 100
 const TTL_MS = 60_000
 
-function current(runtime: OrcaRuntimeService, runId: string) {
+function current(runtime: OrcaRuntimeService, runId: string, launch: Registry['launch']) {
   const local = runtime as unknown as LocalRuntimeInspection
   const run = runtime.getOrchestrationDb().getRun(runId)
   if (
@@ -68,7 +74,8 @@ function current(runtime: OrcaRuntimeService, runId: string) {
       terminal.processIncarnation,
       terminal.launchTokenHash,
       terminal.hostScope.kind,
-      terminal.hostScope.hostId
+      terminal.hostScope.hostId,
+      launch.fingerprint(terminal)
     ])
   }
 }
@@ -92,7 +99,8 @@ function matchesCaller(
 export function attachNativeRunAdmissions(
   runtime: OrcaRuntimeService,
   enabled: () => boolean,
-  now: () => number = () => performance.now()
+  now: () => number = () => performance.now(),
+  source?: ProjectResourceAuthorizationSource
 ): () => void {
   const entries = new Map<string, Admission>()
   const active = (): boolean => {
@@ -104,10 +112,14 @@ export function attachNativeRunAdmissions(
       /* Optional observation must not affect Run admission. */
     }
     entries.clear()
+    launch.invalidate()
     return false
   }
+  const launch = createNativeRunLaunchObserver(runtime, source, active, now, () => entries.clear())
   const registry: Registry = {
+    launch,
     invalidate(ptyId) {
+      launch.invalidate(ptyId)
       if (ptyId === undefined) {
         entries.clear()
         return
@@ -127,7 +139,10 @@ export function attachNativeRunAdmissions(
         if (!entry) {
           return null
         }
-        if (now() < entry.expires && current(runtime, runId)?.fingerprint === entry.fingerprint) {
+        if (
+          now() < entry.expires &&
+          current(runtime, runId, launch)?.fingerprint === entry.fingerprint
+        ) {
           return Object.freeze({ epoch: entry.epoch })
         }
       } catch {
@@ -142,7 +157,7 @@ export function attachNativeRunAdmissions(
           return
         }
         const caller = runtime.verifyOrchestrationCompatibilityCaller(evidence)
-        const binding = current(runtime, runId)
+        const binding = current(runtime, runId, launch)
         if (!binding || !matchesCaller(binding.terminal, caller)) {
           entries.delete(runId)
           return
@@ -170,13 +185,23 @@ export function attachNativeRunAdmissions(
       }
     }
   }
+  registries.get(runtime)?.launch.dispose()
   registries.set(runtime, registry)
   return () => {
     entries.clear()
+    launch.dispose()
     if (registries.get(runtime) === registry) {
       registries.delete(runtime)
     }
   }
+}
+
+// Receipt closures never cross renderer, provider or RPC arguments.
+export function captureNativeRunLaunch(
+  runtime: OrcaRuntimeService | undefined,
+  input: NativeRunLaunchRequest
+) {
+  return runtime ? (registries.get(runtime)?.launch.capture(input) ?? null) : null
 }
 
 // Host lifecycle events fence observations even if fields recover before the next read.
