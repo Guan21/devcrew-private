@@ -5,12 +5,19 @@ import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import type { OrchestrationCompatibilityTerminalAuthority } from '../runtime/runtime-terminal-contracts'
 import type { LocalRuntimeInspection } from './run-eligibility'
 
-type Admission = { epoch: string; fingerprint: string; expires: number; pane: string }
+type Admission = {
+  epoch: string
+  fingerprint: string
+  expires: number
+  pane: string
+  ptyId: string
+}
 type Registry = {
   record(runId: string, evidence?: OrchestrationCompatibilityEvidence): void
   inspect(runId: string): Readonly<{ epoch: string }> | null
+  invalidate(ptyId?: string): void
 }
-const registries = new WeakMap<OrcaRuntimeService, Registry>()
+const registries = new WeakMap<object, Registry>()
 const CAPACITY = 100
 const TTL_MS = 60_000
 
@@ -42,6 +49,10 @@ function current(runtime: OrcaRuntimeService, runId: string) {
     terminal.hostScope.hostId !== 'local' ||
     local.getWorkspaceSessionHostIdForWorktree(terminal.worktreeId) !== 'local'
   ) {
+    return null
+  }
+  const liveness = runtime.getPtyLivenessVerdict(terminal.ptyId)
+  if (liveness && liveness.status !== 'live') {
     return null
   }
   return {
@@ -96,6 +107,17 @@ export function attachNativeRunAdmissions(
     return false
   }
   const registry: Registry = {
+    invalidate(ptyId) {
+      if (ptyId === undefined) {
+        entries.clear()
+        return
+      }
+      for (const [id, entry] of entries) {
+        if (entry.ptyId === ptyId) {
+          entries.delete(id)
+        }
+      }
+    },
     inspect(runId) {
       try {
         if (!active()) {
@@ -140,7 +162,8 @@ export function attachNativeRunAdmissions(
           epoch: randomUUID(),
           fingerprint: binding.fingerprint,
           expires: now() + TTL_MS,
-          pane: binding.terminal.paneKey!
+          pane: binding.terminal.paneKey!,
+          ptyId: binding.terminal.ptyId
         })
       } catch {
         entries.delete(runId)
@@ -154,6 +177,11 @@ export function attachNativeRunAdmissions(
       registries.delete(runtime)
     }
   }
+}
+
+// Host lifecycle events fence observations even if fields recover before the next read.
+export function invalidateNativeRunAdmissions(runtime: object, ptyId?: string): void {
+  registries.get(runtime)?.invalidate(ptyId)
 }
 
 // The real RPC handlers call this only after the existing SQLite admission commits.

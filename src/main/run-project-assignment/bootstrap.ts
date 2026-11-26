@@ -13,6 +13,7 @@ import { RunAssignmentController } from './controller'
 import { eligibleAssignmentProjects } from './project-eligibility'
 import {
   attachNativeRunAdmissions,
+  invalidateNativeRunAdmissions,
   inspectNativeRunAdmission,
   nativeRunExecutionIdentity
 } from './native-run-admission'
@@ -98,6 +99,7 @@ export function attachRunProjectAssignment(window: BrowserWindow): void {
       ledger.maintenance()
       let healthy = true
       cleanups.push(attachNativeRunAdmissions(runtime, () => healthy && policy()))
+      cleanups.push(catalog.subscribe(() => invalidateNativeRunAdmissions(runtime)))
       const inspectRun = (id: string): string | null => {
         const eligible = inspectAssignmentRun(db, runtime as unknown as LocalRuntimeInspection, id)
         return eligible === null
@@ -116,6 +118,7 @@ export function attachRunProjectAssignment(window: BrowserWindow): void {
         }
       }
       const unsubscribePurge = state.store.subscribeMutations(() => {
+        invalidateNativeRunAdmissions(runtime)
         try {
           const next = currentIds()
           for (const projectId of projects) {

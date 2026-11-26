@@ -5,6 +5,8 @@ const f = vi.hoisted(() => {
   const root = 'E:\\AgentData\\Codex\\task-work\\devcrew-item3-20261126\\userData'
   return {
     root,
+    storeListeners: new Set<() => void>(),
+    catalogListeners: new Set<() => void>(),
     handlers: new Map<string, (...args: unknown[]) => unknown>(),
     install: vi.fn<() => void>(() => {
       throw new Error('private schema failure')
@@ -34,7 +36,10 @@ vi.mock('../startup/main-process-state', () => ({
     store: {
       runtime: { dataFile: `${f.root}\\orca-data.json` },
       getProjects: () => [],
-      subscribeMutations: () => () => {}
+      subscribeMutations: (listener: () => void) => {
+        f.storeListeners.add(listener)
+        return () => f.storeListeners.delete(listener)
+      }
     },
     runtimeRpc: { getDeviceRegistry: () => ({ listDevices: () => [] }) },
     runtime: {
@@ -44,7 +49,13 @@ vi.mock('../startup/main-process-state', () => ({
         }
       })
     },
-    projectSourceCatalog: { readCatalog: () => ({ projects: [] }), subscribe: () => () => {} }
+    projectSourceCatalog: {
+      readCatalog: () => ({ projects: [] }),
+      subscribe: (listener: () => void) => {
+        f.catalogListeners.add(listener)
+        return () => f.catalogListeners.delete(listener)
+      }
+    }
   }
 }))
 vi.mock('../runtime/orchestration/db/run-project-assignment-schema', () => ({
@@ -58,6 +69,7 @@ vi.mock('../runtime/orchestration/db/run-project-assignment-ledger', () => ({
 
 import { attachRunProjectAssignment } from './bootstrap'
 import { RunAssignmentController } from './controller'
+import * as admissions from './native-run-admission'
 
 describe.skipIf(process.platform !== 'win32')('optional assignment startup failure', () => {
   const previous = (globalThis as { __ORCA_BUILD_PROFILE__?: unknown }).__ORCA_BUILD_PROFILE__
@@ -92,5 +104,24 @@ describe.skipIf(process.platform !== 'win32')('optional assignment startup failu
     second.emit('destroyed')
     expect(f.handlers.size).toBe(0)
     dispose.mockRestore()
+  })
+
+  it('retires observations on every store/catalog change and unsubscribes on disposal', () => {
+    ;(globalThis as { __ORCA_BUILD_PROFILE__?: unknown }).__ORCA_BUILD_PROFILE__ = 'default'
+    f.install.mockImplementationOnce(() => {})
+    const invalidate = vi.spyOn(admissions, 'invalidateNativeRunAdmissions')
+    const contents = Object.assign(new EventEmitter(), { session: {} })
+    attachRunProjectAssignment({ webContents: contents } as never)
+    for (const notify of f.storeListeners) {
+      notify()
+    }
+    for (const notify of f.catalogListeners) {
+      notify()
+    }
+    expect(invalidate).toHaveBeenCalledTimes(2)
+    contents.emit('destroyed')
+    expect(f.storeListeners.size).toBe(0)
+    expect(f.catalogListeners.size).toBe(0)
+    invalidate.mockRestore()
   })
 })

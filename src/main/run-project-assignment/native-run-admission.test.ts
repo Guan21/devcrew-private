@@ -11,6 +11,7 @@ import { RunProjectAssignmentLedger } from '../runtime/orchestration/db/run-proj
 import { installRunProjectAssignmentSchema } from '../runtime/orchestration/db/run-project-assignment-schema'
 import {
   attachNativeRunAdmissions,
+  invalidateNativeRunAdmissions,
   inspectNativeRunAdmission,
   nativeRunExecutionIdentity
 } from './native-run-admission'
@@ -134,6 +135,56 @@ describe('opt-in native Run admission (terminal and hook evidence are fixtures)'
     expect(nativeRunExecutionIdentity(f.runtime, run.id).reason).toBe('missing_native_admission')
   })
 
+  it('uses real runtime PTY registration/resolution with fixture launch evidence, without a PTY spawn', async () => {
+    const f = fixture()
+    vi.mocked(f.runtime.getOrchestrationDispatchAuthority).mockRestore()
+    vi.mocked(f.runtime.getTerminalPaneKey).mockRestore()
+    const [tabId, leafId] = pane.split(':')
+    f.runtime.registerPty(
+      'fixture-pty',
+      'folder:fixture',
+      null,
+      {
+        tabId,
+        leafId,
+        incarnationId: 'fixture-native' as never,
+        agentLaunchAuthority: { launchToken: secret, launchAgent: 'codex' }
+      },
+      false
+    )
+    const host = f.runtime as unknown as {
+      ptysById: Map<string, never>
+      issuePtyHandle(pty: never): string
+    }
+    const handle = host.issuePtyHandle(host.ptysById.get('fixture-pty')!)
+    f.evidence.terminalHandle = handle
+    const { run } = await f.call('runCreate', { from: handle })
+    const before = inspectNativeRunAdmission(f.runtime, run.id)
+    expect(before).not.toBeNull()
+    f.runtime.onPtyExit('fixture-pty', 0, 'old-incarnation' as never)
+    expect(inspectNativeRunAdmission(f.runtime, run.id)).toEqual(before)
+    f.runtime.onPtyExit('fixture-pty', 0, 'fixture-native' as never)
+    expect(inspectNativeRunAdmission(f.runtime, run.id)).toBeNull()
+    expect(nativeRunExecutionIdentity(f.runtime, run.id).availability).toBe('unavailable')
+  })
+
+  it('scopes invalidation to the exact runtime/PTY and requires explicit fresh admission after revoke', async () => {
+    const f = fixture()
+    const other = fixture()
+    const { run } = await f.call('runCreate')
+    const { run: otherRun } = await other.call('runCreate')
+    const before = inspectNativeRunAdmission(f.runtime, run.id)
+    invalidateNativeRunAdmissions(f.runtime, 'other-pty')
+    expect(inspectNativeRunAdmission(f.runtime, run.id)).toEqual(before)
+    invalidateNativeRunAdmissions(f.runtime)
+    invalidateNativeRunAdmissions(f.runtime)
+    expect(inspectNativeRunAdmission(f.runtime, run.id)).toBeNull()
+    expect(inspectNativeRunAdmission(other.runtime, otherRun.id)).not.toBeNull()
+    await f.call('runUse', { id: run.id })
+    expect(inspectNativeRunAdmission(f.runtime, run.id)?.epoch).not.toBe(before?.epoch)
+    expect(nativeRunExecutionIdentity(f.runtime, run.id).availability).toBe('unavailable')
+  })
+
   it.each([
     ['runtime', { runtimeId: 'other-runtime' }],
     ['host', { hostScope: { kind: 'local', hostId: 'other-host' } }],
@@ -161,6 +212,100 @@ describe('opt-in native Run admission (terminal and hook evidence are fixtures)'
     f.untrustHook()
     const { run } = await f.call('runCreate')
     expect(f.db.getRun(run.id)).toBeDefined()
+    expect(inspectNativeRunAdmission(f.runtime, run.id)).toBeNull()
+  })
+
+  it('retires synchronously at the host even when launch fields recover before the next read', async () => {
+    const f = fixture()
+    const { run } = await f.call('runCreate')
+    const host = f.runtime as unknown as {
+      retirePtyAgentLaunchAuthority(id: string): void
+    }
+    host.retirePtyAgentLaunchAuthority('fixture-pty')
+    f.restore()
+    expect(inspectNativeRunAdmission(f.runtime, run.id)).toBeNull()
+  })
+
+  it('does not recover a prior admission after lost contact is followed by live evidence', async () => {
+    const f = fixture()
+    const { run } = await f.call('runCreate')
+    f.runtime.markPtyLivenessUnverifiable('fixture-pty', 'fixture-lost-contact')
+    f.runtime.markPtyLivenessLive('fixture-pty')
+    expect(inspectNativeRunAdmission(f.runtime, run.id)).toBeNull()
+    expect(f.runtime.getPtyLivenessVerdict('fixture-pty')?.status).toBe('live')
+  })
+
+  it('cannot issue a fresh observation while the host reports lost contact', async () => {
+    const f = fixture()
+    const { run } = await f.call('runCreate')
+    f.runtime.markPtyLivenessUnverifiable('fixture-pty', 'fixture-lost-contact')
+    await f.call('runUse', { id: run.id })
+    expect(inspectNativeRunAdmission(f.runtime, run.id)).toBeNull()
+    f.runtime.markPtyLivenessLive('fixture-pty')
+    expect(inspectNativeRunAdmission(f.runtime, run.id)).toBeNull()
+    await f.call('runUse', { id: run.id })
+    expect(inspectNativeRunAdmission(f.runtime, run.id)).not.toBeNull()
+  })
+
+  it('retires at a workspace rebind even when the original workspace is restored', async () => {
+    const f = fixture()
+    const host = f.runtime as unknown as {
+      recordPtyWorktree(id: string, worktree: string): unknown
+    }
+    host.recordPtyWorktree('fixture-pty', 'folder:fixture')
+    const { run } = await f.call('runCreate')
+    host.recordPtyWorktree('fixture-pty', 'folder:other')
+    host.recordPtyWorktree('fixture-pty', 'folder:fixture')
+    expect(inspectNativeRunAdmission(f.runtime, run.id)).toBeNull()
+  })
+
+  it('retires on a real controller-inventory sweep before a disconnected fixture PTY returns', async () => {
+    const f = fixture()
+    const host = f.runtime as unknown as {
+      recordPtyWorktree(id: string, worktree: string, state: object): unknown
+      refreshPtyWorktreeRecordsWithControllerInventory(worktrees: unknown[]): Promise<unknown>
+    }
+    host.recordPtyWorktree('fixture-pty', 'folder:fixture', { connected: true })
+    f.runtime.setPtyController({
+      listProcesses: async () => [],
+      hasPty: () => false
+    } as never)
+    const { run } = await f.call('runCreate')
+    await host.refreshPtyWorktreeRecordsWithControllerInventory([])
+    host.recordPtyWorktree('fixture-pty', 'folder:fixture', { connected: true })
+    expect(inspectNativeRunAdmission(f.runtime, run.id)).toBeNull()
+  })
+
+  it.each([
+    { connected: false },
+    { connectionId: 'foreign-host' },
+    { isWsl: true },
+    { wslDistro: 'foreign-realm' },
+    { incarnationId: 'replacement' },
+    { paneKey: 'replacement-pane' }
+  ])('retires at the host identity transition before fields are restored: %j', async (patch) => {
+    const f = fixture()
+    const host = f.runtime as unknown as {
+      recordPtyWorktree(id: string, worktree: string, state?: object): unknown
+    }
+    host.recordPtyWorktree('fixture-pty', 'folder:fixture', {
+      connected: true,
+      connectionId: null,
+      isWsl: false,
+      wslDistro: null,
+      incarnationId: 'original',
+      paneKey: pane
+    })
+    const { run } = await f.call('runCreate')
+    host.recordPtyWorktree('fixture-pty', 'folder:fixture', patch)
+    host.recordPtyWorktree('fixture-pty', 'folder:fixture', {
+      connected: true,
+      connectionId: null,
+      isWsl: false,
+      wslDistro: null,
+      incarnationId: 'original',
+      paneKey: pane
+    })
     expect(inspectNativeRunAdmission(f.runtime, run.id)).toBeNull()
   })
 
@@ -218,58 +363,68 @@ describe('opt-in native Run admission (terminal and hook evidence are fixtures)'
     expect(inspectNativeRunAdmission(f.runtime, run.id)?.epoch).not.toBe(before?.epoch)
   })
 
-  it('rejects a delayed Main mutation after its native admission expires', async () => {
-    const f = fixture()
-    installRunProjectAssignmentSchema(f.db.db)
-    const { run } = await f.call('runCreate')
-    const ledger = new RunProjectAssignmentLedger(f.db.db)
-    const frame = { url: 'file:///candidate/index.html' }
-    const contents = Object.assign(new EventEmitter(), {
-      session: {},
-      mainFrame: frame,
-      getURL: () => frame.url,
-      isDestroyed: () => false
-    })
-    const controller = new RunAssignmentController({
-      window: { webContents: contents, isDestroyed: () => false } as never,
-      exactURL: frame.url,
-      enabled: () => true,
-      profile: 'isolated-development',
-      ledger,
-      listRunIds: () => [run.id],
-      inspectRun: () =>
-        JSON.stringify([
-          f.db.getRun(run.id)?.consumer_generation,
-          inspectNativeRunAdmission(f.runtime, run.id)?.epoch ?? null
-        ]),
-      executionIdentity: (id) => nativeRunExecutionIdentity(f.runtime, id),
-      projects: () => [{ id: 'project', label: 'Fixture Project' }],
-      subscribeCatalog: () => () => {},
-      confirm: async () => {
-        await Promise.resolve()
-        f.expire()
-        return true
-      }
-    })
-    cleanups.push(() => controller.dispose())
-    contents.emit('did-finish-load')
-    const event = { sender: contents, senderFrame: frame } as never
-    let selected = controller.select(event, { runId: run.id, projectId: 'project' })
-    expect(selected.view.executionIdentity?.reason).toBe('missing_authorized_project_root')
-    await controller.mutate(event, { selectionId: selected.selectionId, action: 'assign' })
-    selected = controller.select(event, { runId: run.id, projectId: null })
-    await expect(
-      controller.mutate(event, {
-        selectionId: selected.selectionId,
-        action: 'revoke'
+  it.each(['timeout', 'host retirement', 'authorization mutation'])(
+    'rejects a delayed Main mutation after %s',
+    async (reason) => {
+      const f = fixture()
+      installRunProjectAssignmentSchema(f.db.db)
+      const { run } = await f.call('runCreate')
+      const ledger = new RunProjectAssignmentLedger(f.db.db)
+      const frame = { url: 'file:///candidate/index.html' }
+      const contents = Object.assign(new EventEmitter(), {
+        session: {},
+        mainFrame: frame,
+        getURL: () => frame.url,
+        isDestroyed: () => false
       })
-    ).rejects.toThrow('Assignment unavailable')
-    expect(ledger.state(run.id)?.revision).toBe(1)
-    const after = controller.select(event, { runId: run.id, projectId: 'project' })
-    expect(after.view.status).toBe('needs_reconfirmation')
-    expect(after.view.executionIdentity?.reason).toBe('missing_native_admission')
-    expect(after.view.trustedExecution).toBe('unavailable')
-  })
+      const controller = new RunAssignmentController({
+        window: { webContents: contents, isDestroyed: () => false } as never,
+        exactURL: frame.url,
+        enabled: () => true,
+        profile: 'isolated-development',
+        ledger,
+        listRunIds: () => [run.id],
+        inspectRun: () =>
+          JSON.stringify([
+            f.db.getRun(run.id)?.consumer_generation,
+            inspectNativeRunAdmission(f.runtime, run.id)?.epoch ?? null
+          ]),
+        executionIdentity: (id) => nativeRunExecutionIdentity(f.runtime, id),
+        projects: () => [{ id: 'project', label: 'Fixture Project' }],
+        subscribeCatalog: () => () => {},
+        confirm: async () => {
+          await Promise.resolve()
+          if (reason === 'timeout') {
+            f.expire()
+          } else if (reason === 'host retirement') {
+            const host = f.runtime as unknown as { retirePtyAgentLaunchAuthority(id: string): void }
+            host.retirePtyAgentLaunchAuthority('fixture-pty')
+          } else {
+            invalidateNativeRunAdmissions(f.runtime)
+          }
+          return true
+        }
+      })
+      cleanups.push(() => controller.dispose())
+      contents.emit('did-finish-load')
+      const event = { sender: contents, senderFrame: frame } as never
+      let selected = controller.select(event, { runId: run.id, projectId: 'project' })
+      expect(selected.view.executionIdentity?.reason).toBe('missing_authorized_project_root')
+      await controller.mutate(event, { selectionId: selected.selectionId, action: 'assign' })
+      selected = controller.select(event, { runId: run.id, projectId: null })
+      await expect(
+        controller.mutate(event, {
+          selectionId: selected.selectionId,
+          action: 'revoke'
+        })
+      ).rejects.toThrow('Assignment unavailable')
+      expect(ledger.state(run.id)?.revision).toBe(1)
+      const after = controller.select(event, { runId: run.id, projectId: 'project' })
+      expect(after.view.status).toBe('needs_reconfirmation')
+      expect(after.view.executionIdentity?.reason).toBe('missing_native_admission')
+      expect(after.view.trustedExecution).toBe('unavailable')
+    }
+  )
 
   it('fences replacement Runs and direct database rebinds without inventing new admissions', async () => {
     const f = fixture()
