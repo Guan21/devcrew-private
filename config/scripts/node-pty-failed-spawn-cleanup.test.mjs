@@ -306,17 +306,44 @@ describe.each(['lib/windowsTerminal.js', 'src/windowsTerminal.ts'])(
       expect(f.agent.kill).toHaveBeenCalledOnce()
     })
 
-    it('preserves the deferred native error without replaying the close on late output', () => {
+    it('returns a deferred native error to its first owner without replaying close', () => {
       const f = terminalFixture(file)
       const failure = new Error('native close failed')
+      const onDeferredError = vi.fn()
+      const lateOwner = vi.fn()
       f.agent.kill.mockImplementationOnce(() => {
         throw failure
       })
+      f.terminal.kill(undefined, onDeferredError)
+      f.terminal.kill(undefined, lateOwner)
+      expect(() => f.socket.emit('ready_datapipe')).not.toThrow()
+      expect(onDeferredError).toHaveBeenCalledExactlyOnceWith(failure)
+      expect(lateOwner).not.toHaveBeenCalled()
       f.terminal.kill()
-      // This inherited asynchronous failure cannot reach the application's earlier rollback catch.
-      expect(() => f.socket.emit('ready_datapipe')).toThrow(failure)
+      f.socket.emit('ready_datapipe')
       f.socket.emit('data', 'late output')
       expect(f.agent.kill).toHaveBeenCalledOnce()
+    })
+
+    it('preserves synchronous and unowned deferred errors without retrying native close', () => {
+      for (const ready of [true, false]) {
+        const f = terminalFixture(file)
+        const failure = new Error('native close failed')
+        f.agent.kill.mockImplementation(() => {
+          throw failure
+        })
+        if (ready) {
+          f.socket.emit('ready_datapipe')
+        }
+        expect(() => {
+          f.terminal.kill()
+          if (!ready) {
+            f.socket.emit('ready_datapipe')
+          }
+        }).toThrow(failure)
+        f.terminal.kill()
+        expect(f.agent.kill).toHaveBeenCalledOnce()
+      }
     })
 
     it('rejects an unsupported signal before scheduling termination', () => {

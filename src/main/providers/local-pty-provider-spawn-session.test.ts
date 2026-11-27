@@ -650,6 +650,56 @@ describe('LocalPtyProvider', () => {
     )
 
     it.each(['terminated', 'unavailable', 'throws'] as const)(
+      'keeps deferred Windows rollback failure bound to the old process (%s)',
+      async (outcome) => {
+        Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' })
+        const failure = new Error('publication failed')
+        const nativeFailure = new Error('deferred close failed')
+        let deferredError: ((error: unknown) => void) | undefined
+        mockProc.kill.mockImplementationOnce((...args: unknown[]) => {
+          deferredError = args[1] as typeof deferredError
+        })
+        provider.configure({
+          onSpawned: () => {
+            throw failure
+          }
+        })
+        await expect(
+          provider.spawn({ cols: 80, rows: 24, sessionId: 'deferred-old-owner' })
+        ).rejects.toBe(failure)
+        const oldProc = mockProc
+        const replacement = createLocalPtyMockProcess({ get: () => undefined, set: () => {} })
+        spawnMock.mockReturnValueOnce(replacement)
+        provider.configure({ onSpawned: undefined })
+        await provider.spawn({ cols: 80, rows: 24, sessionId: 'deferred-old-owner' })
+        terminatePtyJobMock.mockImplementationOnce(() => {
+          if (outcome === 'throws') {
+            throw new Error('fallback unavailable')
+          }
+          return outcome
+        })
+        expect(deferredError).toBeTypeOf('function')
+        const log = vi.spyOn(console, 'error')
+        deferredError!(nativeFailure)
+        deferredError!(nativeFailure)
+        const { rollbackLocalPtySpawn } = await import('./local-pty-termination')
+        rollbackLocalPtySpawn('deferred-old-owner', 'old-incarnation', oldProc, {
+          physicallyExited: false
+        })
+        expect(terminatePtyJobMock).toHaveBeenCalledExactlyOnceWith(oldProc)
+        expect(oldProc.kill).toHaveBeenCalledOnce()
+        expect(replacement.kill).not.toHaveBeenCalled()
+        expect(provider.getPtyProcess('deferred-old-owner')).toBe(replacement)
+        expect(localState.ptyPhysicalExits.has('deferred-old-owner')).toBe(true)
+        expect(log).toHaveBeenCalledExactlyOnceWith(
+          '[pty] failed-spawn termination failed',
+          expect.objectContaining({ error: nativeFailure, id: 'deferred-old-owner' })
+        )
+        log.mockRestore()
+      }
+    )
+
+    it.each(['terminated', 'unavailable', 'throws'] as const)(
       'attempts only owned-job fallback after Windows rollback kill fails (%s)',
       async (outcome) => {
         Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' })

@@ -3,6 +3,7 @@ import { PhysicalExitTracker } from '../../shared/physical-exit-tracker'
 import { killWithDescendantSweep } from '../pty-descendant-termination'
 import { forceKillPosixPtyProcessGroups } from '../pty/posix-pty-process-groups'
 import { terminatePtyJob } from '../windows/windows-pty-job'
+import { terminateFailedWindowsPty } from './local-pty-failed-spawn-termination'
 import {
   clearLocalPtyForceKillTimer,
   clearPtyState,
@@ -113,7 +114,6 @@ export function rollbackLocalPtySpawn(
   options: { physicallyExited: boolean }
 ): void {
   const cleanupFailures: unknown[] = []
-  let jobFallback: 'terminated' | 'unavailable' | undefined
   if (ptyProcesses.get(id) === proc && ptyIncarnations.get(id) === incarnationId) {
     const ingress = startupIngressByPty.get(id)
     // Why: disposal and native close can synchronously reenter callbacks from the failed owner.
@@ -133,25 +133,20 @@ export function rollbackLocalPtySpawn(
   }
   if (!options.physicallyExited) {
     try {
-      killLocalPtyProcess(proc, true)
+      if (process.platform === 'win32') {
+        terminateFailedWindowsPty(id, incarnationId, proc)
+      } else {
+        killLocalPtyProcess(proc, true)
+      }
     } catch (error) {
       cleanupFailures.push(error)
-      if (process.platform === 'win32') {
-        try {
-          // A rejected close may have partially succeeded; use the owned job without closing twice.
-          jobFallback = terminatePtyJob(proc)
-        } catch (fallbackError) {
-          cleanupFailures.push(fallbackError)
-        }
-      }
     }
     destroyPtyProcess(proc, { alreadyKilled: true })
   }
   if (cleanupFailures.length > 0) {
     console.error('[pty] failed-spawn cleanup encountered errors', {
       id,
-      cleanupFailures,
-      jobFallback
+      cleanupFailures
     })
   }
 }

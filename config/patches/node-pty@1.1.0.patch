@@ -1166,19 +1166,20 @@ index a358ffb17..fec8f4b09 100644
          }
          else {
 diff --git a/lib/windowsTerminal.js b/lib/windowsTerminal.js
-index 3c38f89d1..579a89a78 100644
+index 3c38f89d1..7af62138d 100644
 --- a/lib/windowsTerminal.js
 +++ b/lib/windowsTerminal.js
-@@ -28,6 +28,8 @@ var WindowsTerminal = /** @class */ (function (_super) {
+@@ -28,6 +28,9 @@ var WindowsTerminal = /** @class */ (function (_super) {
      __extends(WindowsTerminal, _super);
      function WindowsTerminal(file, args, opt) {
          var _this = _super.call(this, opt) || this;
 +        _this._isConoutReady = false;
 +        _this._killPending = false;
++        _this._killStarted = false;
          _this._checkType('args', args, 'string', true);
          // Initialize arguments
          args = args || [];
-@@ -50,6 +52,27 @@ var WindowsTerminal = /** @class */ (function (_super) {
+@@ -50,6 +53,27 @@ var WindowsTerminal = /** @class */ (function (_super) {
          // Create new termal.
          _this._agent = new windowsPtyAgent_1.WindowsPtyAgent(file, args, parsedEnv, cwd, _this._cols, _this._rows, false, opt.useConpty, opt.useConptyDll, opt.conptyInheritCursor);
          _this._socket = _this._agent.outSocket;
@@ -1206,7 +1207,7 @@ index 3c38f89d1..579a89a78 100644
          // Not available until `ready` event emitted.
          _this._pid = _this._agent.innerPid;
          _this._fd = _this._agent.fd;
-@@ -57,6 +80,7 @@ var WindowsTerminal = /** @class */ (function (_super) {
+@@ -57,6 +81,7 @@ var WindowsTerminal = /** @class */ (function (_super) {
          // The forked windows terminal is not available until `ready` event is
          // emitted.
          _this._socket.on('ready_datapipe', function () {
@@ -1214,7 +1215,7 @@ index 3c38f89d1..579a89a78 100644
              // Run deferreds and set ready state once the first data event is received.
              _this._socket.once('data', function () {
                  // Wait until the first data event is fired then we can run deferreds.
-@@ -76,23 +100,6 @@ var WindowsTerminal = /** @class */ (function (_super) {
+@@ -76,23 +101,6 @@ var WindowsTerminal = /** @class */ (function (_super) {
                      _this._deferreds = [];
                  }
              });
@@ -1238,7 +1239,7 @@ index 3c38f89d1..579a89a78 100644
              // Cleanup after the socket is closed.
              _this._socket.on('close', function () {
                  _this.emit('exit', _this._agent.exitCode);
-@@ -103,6 +110,20 @@ var WindowsTerminal = /** @class */ (function (_super) {
+@@ -103,6 +111,20 @@ var WindowsTerminal = /** @class */ (function (_super) {
          _this._name = name;
          _this._readable = true;
          _this._writable = true;
@@ -1259,9 +1260,12 @@ index 3c38f89d1..579a89a78 100644
          _this._forwardEvents();
          return _this;
      }
-@@ -146,13 +167,23 @@ var WindowsTerminal = /** @class */ (function (_super) {
+@@ -144,15 +166,36 @@ var WindowsTerminal = /** @class */ (function (_super) {
+             _this.kill();
+         });
      };
-     WindowsTerminal.prototype.kill = function (signal) {
+-    WindowsTerminal.prototype.kill = function (signal) {
++    WindowsTerminal.prototype.kill = function (signal, onDeferredError) {
          var _this = this;
 -        this._deferNoArgs(function () {
 -            if (signal) {
@@ -1269,12 +1273,22 @@ index 3c38f89d1..579a89a78 100644
 +        if (signal) {
 +            throw new Error('Signals not supported on windows.');
 +        }
++        if (this._killStarted) {
++            return;
++        }
 +        if (!this._isConoutReady) {
 +            if (!this._killPending) {
 +                this._killPending = true;
 +                this._socket.once('ready_datapipe', function () {
 +                    _this._killPending = false;
-+                    _this.kill();
++                    try {
++                        _this.kill();
++                    } catch (error) {
++                        if (!onDeferredError) {
++                            throw error;
++                        }
++                        onDeferredError(error);
++                    }
 +                });
              }
 -            _this._close();
@@ -1282,6 +1296,7 @@ index 3c38f89d1..579a89a78 100644
 -        });
 +            return;
 +        }
++        this._killStarted = true;
 +        // The output drainer is ready; shutdown must not wait for a silent child to write.
 +        this._deferreds = [];
 +        this._close();
@@ -1289,7 +1304,7 @@ index 3c38f89d1..579a89a78 100644
      };
      WindowsTerminal.prototype._deferNoArgs = function (deferredFn) {
          var _this = this;
-@@ -196,4 +227,4 @@ var WindowsTerminal = /** @class */ (function (_super) {
+@@ -196,4 +239,4 @@ var WindowsTerminal = /** @class */ (function (_super) {
      return WindowsTerminal;
  }(terminal_1.Terminal));
  exports.WindowsTerminal = WindowsTerminal;
@@ -1398,19 +1413,20 @@ index d70544495..909649998 100644
      } else {
        // Because pty.kill closes the handle, it will kill most processes by itself.
 diff --git a/src/windowsTerminal.ts b/src/windowsTerminal.ts
-index 13f6c6dbb..bf5bcb61d 100644
+index 13f6c6dbb..21f446dc0 100644
 --- a/src/windowsTerminal.ts
 +++ b/src/windowsTerminal.ts
-@@ -16,6 +16,8 @@ const DEFAULT_NAME = 'Windows Shell';
+@@ -16,6 +16,9 @@ const DEFAULT_NAME = 'Windows Shell';
  
  export class WindowsTerminal extends Terminal {
    private _isReady: boolean;
 +  private _isConoutReady: boolean = false;
 +  private _killPending: boolean = false;
++  private _killStarted: boolean = false;
    private _deferreds: { run: () => void }[];
    private _agent: WindowsPtyAgent;
  
-@@ -51,6 +53,30 @@ export class WindowsTerminal extends Terminal {
+@@ -51,6 +54,30 @@ export class WindowsTerminal extends Terminal {
      this._agent = new WindowsPtyAgent(file, args, parsedEnv, cwd, this._cols, this._rows, false, opt.useConpty, opt.useConptyDll, opt.conptyInheritCursor);
      this._socket = this._agent.outSocket;
  
@@ -1441,7 +1457,7 @@ index 13f6c6dbb..bf5bcb61d 100644
      // Not available until `ready` event emitted.
      this._pid = this._agent.innerPid;
      this._fd = this._agent.fd;
-@@ -59,6 +85,7 @@ export class WindowsTerminal extends Terminal {
+@@ -59,6 +86,7 @@ export class WindowsTerminal extends Terminal {
      // The forked windows terminal is not available until `ready` event is
      // emitted.
      this._socket.on('ready_datapipe', () => {
@@ -1449,7 +1465,7 @@ index 13f6c6dbb..bf5bcb61d 100644
  
        // Run deferreds and set ready state once the first data event is received.
        this._socket.once('data', () => {
-@@ -82,25 +109,6 @@ export class WindowsTerminal extends Terminal {
+@@ -82,25 +110,6 @@ export class WindowsTerminal extends Terminal {
          }
        });
  
@@ -1475,7 +1491,7 @@ index 13f6c6dbb..bf5bcb61d 100644
        // Cleanup after the socket is closed.
        this._socket.on('close', () => {
          this.emit('exit', this._agent.exitCode);
-@@ -114,6 +122,19 @@ export class WindowsTerminal extends Terminal {
+@@ -114,6 +123,19 @@ export class WindowsTerminal extends Terminal {
  
      this._readable = true;
      this._writable = true;
@@ -1495,22 +1511,34 @@ index 13f6c6dbb..bf5bcb61d 100644
  
      this._forwardEvents();
    }
-@@ -162,13 +183,23 @@ export class WindowsTerminal extends Terminal {
+@@ -161,14 +183,35 @@ export class WindowsTerminal extends Terminal {
+     });
    }
  
-   public kill(signal?: string): void {
+-  public kill(signal?: string): void {
 -    this._deferNoArgs(() => {
 -      if (signal) {
 -        throw new Error('Signals not supported on windows.');
++  public kill(signal?: string, onDeferredError?: (error: unknown) => void): void {
 +    if (signal) {
 +      throw new Error('Signals not supported on windows.');
++    }
++    if (this._killStarted) {
++      return;
 +    }
 +    if (!this._isConoutReady) {
 +      if (!this._killPending) {
 +        this._killPending = true;
 +        this._socket.once('ready_datapipe', () => {
 +          this._killPending = false;
-+          this.kill();
++          try {
++            this.kill();
++          } catch (error) {
++            if (!onDeferredError) {
++              throw error;
++            }
++            onDeferredError(error);
++          }
 +        });
        }
 -      this._close();
@@ -1518,6 +1546,7 @@ index 13f6c6dbb..bf5bcb61d 100644
 -    });
 +      return;
 +    }
++    this._killStarted = true;
 +    // The output drainer is ready; shutdown must not wait for a silent child to write.
 +    this._deferreds = [];
 +    this._close();
@@ -1615,3 +1644,17 @@ index 1be15ca06..0c7c3030a 100644
              return;
          }
          this._isDisposed = true;
+
+diff --git a/typings/node-pty.d.ts b/typings/node-pty.d.ts
+index 6f050ff1d..45cc8d71d 100644
+--- a/typings/node-pty.d.ts
++++ b/typings/node-pty.d.ts
+@@ -181,7 +181,7 @@ declare module 'node-pty' {
+      * Windows.
+      * @throws Will throw when signal is used on Windows.
+      */
+-    kill(signal?: string): void;
++    kill(signal?: string, onDeferredError?: (error: unknown) => void): void;
+ 
+     /**
+      * Pauses the pty for customizable flow control.

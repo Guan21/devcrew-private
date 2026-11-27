@@ -239,3 +239,35 @@ equality stay enforced. The desktop readiness change is not copied into the Wind
 SSH relay; its assets and wire format are unchanged. All new checks and native
 experiments run serially with isolated E: artifacts. Full typecheck, installed
 acceptance and named authorization/producer approvals remain separate open gates.
+
+### Deferred close failure ownership
+
+The next candidate addresses the asynchronous boundary described above. The pinned
+WindowsTerminal accepts an optional `onDeferredError` callback on `kill`; the first
+queued owner retains it until pipe readiness. Synchronous failures still throw,
+and a queued failure without an owner still throws. Close attempts latch before
+entering native code, so repeated kill, destroy, readiness and late data cannot
+retry an uncertain handle. Ordinary I/O readiness is unchanged.
+
+Failed-spawn rollback supplies this callback with the exact captured process and
+incarnation, logs the original error and requests only the existing native
+id/shell-pid checked Job termination. Repeated failure notifications and rollback
+coalesce for that failed Windows process, even when the session id has been reused.
+Neither a Job request nor a missing tracking row proves physical exit. No synthetic
+exit, native re-close or Worker disposal on failure is introduced.
+
+The controlled native negative uses an isolated dependency copy: after real spawn
+and Worker pipe connection, hold parent readiness delivery, rename only that copy's
+`conpty/conpty.dll`, then release readiness. A missing DLL throws in LoadConptyDll
+before baton mutation. Record actual loader error, exact Job request, native shell
+exit callback, terminal exit and Worker exit separately. If rename is refused,
+the native negative is NOT EXERCISED. Restore the file without a second close.
+Host/outer-Job containment after observation is never cleanup acceptance.
+
+Native ownership limits remain: the shell watcher releases shell/Job handles;
+HPCON remains in the baton until close, and the independent conout Worker drains
+the console output. ClosePseudoConsole returns void and may block; a generic
+exception gives no partial-close receipt. A missing close export currently skips
+close after claiming the baton, another unproved native boundary. This slice does
+not repair that path or claim all handles released. Production S1–S7 authority,
+Task/Agent producer, full types and same-SHA installed acceptance remain pending.
