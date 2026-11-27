@@ -82,17 +82,26 @@ export const startupIngressByPty = new Map<string, PtyStartupIngress>()
  */
 export function disposePtyListeners(id: string): void {
   const disposables = ptyDisposables.get(id)
+  ptyDisposables.delete(id)
+  let failure: unknown
   if (disposables) {
     for (const d of disposables) {
-      d.dispose()
+      try {
+        d.dispose()
+      } catch (error) {
+        failure ??= error
+      }
     }
-    ptyDisposables.delete(id)
+  }
+  if (failure !== undefined) {
+    throw failure
   }
 }
 
 export function disposePtyExitListener(id: string): void {
-  ptyExitDisposables.get(id)?.dispose()
+  const disposable = ptyExitDisposables.get(id)
   ptyExitDisposables.delete(id)
+  disposable?.dispose()
 }
 
 export function clearLocalPtyForceKillTimer(id: string): void {
@@ -116,10 +125,19 @@ export function runPtyCleanup(id: string): void {
  * Removes all local tracking state for a PTY id after teardown.
  */
 export function clearPtyState(id: string): void {
-  clearLocalPtyForceKillTimer(id)
-  runPtyCleanup(id)
-  disposePtyListeners(id)
-  disposePtyExitListener(id)
+  let failure: unknown
+  for (const cleanup of [
+    clearLocalPtyForceKillTimer,
+    runPtyCleanup,
+    disposePtyListeners,
+    disposePtyExitListener
+  ]) {
+    try {
+      cleanup(id)
+    } catch (error) {
+      failure ??= error
+    }
+  }
   ptyProcesses.delete(id)
   ptyIncarnations.delete(id)
   ptyAgentSessionIds.delete(id)
@@ -134,6 +152,9 @@ export function clearPtyState(id: string): void {
   ptyTerminationMode.delete(id)
   ptyReportsChildExitStatus.delete(id)
   ptyPhysicalExits.delete(id)
+  if (failure !== undefined) {
+    throw failure
+  }
 }
 
 /**

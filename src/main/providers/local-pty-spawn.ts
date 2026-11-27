@@ -9,6 +9,7 @@ import { createLocalPtyLaunchPlan, DeferredLocalPtyLaunchPlan } from './local-pt
 import type { LocalPtyProviderOptions } from './local-pty-provider-types'
 import { allocatePtyId, ptyShutdownOperations } from './local-pty-provider-state'
 import { activateLocalPtySession } from './local-pty-session-activation'
+import { rollbackLocalPtySpawn } from './local-pty-termination'
 import {
   buildLocalPtySpawnEnvironment,
   enforceLocalPtySpawnEnvironmentOverrides
@@ -91,37 +92,50 @@ export async function spawnLocalPty(
       : undefined,
     windowsFallbackAttempts: plan.windowsFallbackAttempts
   })
-  args.onPtySpawnCommitted?.()
-  plan.shellPath = spawnResult.shellPath
-  // Why: a Windows fallback embeds its startup command in argv; honor the winning shell's delivery flag to avoid a double write.
-  if (spawnResult.startupCommandDeliveredInShellArgs !== undefined) {
-    plan.startupCommandDeliveredInShellArgs = spawnResult.startupCommandDeliveredInShellArgs
-  }
-  if (args.command && plan.getFallbackShellReadyConfig) {
-    plan.shellReadyLaunch = plan.getFallbackShellReadyConfig(plan.shellPath)
-  }
+  let physicallyExited = false
+  try {
+    args.onPtySpawnCommitted?.()
+    plan.shellPath = spawnResult.shellPath
+    // Why: a Windows fallback embeds its startup command in argv; honor the winning shell's delivery flag to avoid a double write.
+    if (spawnResult.startupCommandDeliveredInShellArgs !== undefined) {
+      plan.startupCommandDeliveredInShellArgs = spawnResult.startupCommandDeliveredInShellArgs
+    }
+    if (args.command && plan.getFallbackShellReadyConfig) {
+      plan.shellReadyLaunch = plan.getFallbackShellReadyConfig(plan.shellPath)
+    }
 
-  if (process.platform !== 'win32') {
-    finalEnv.SHELL = plan.shellPath
-  }
+    if (process.platform !== 'win32') {
+      finalEnv.SHELL = plan.shellPath
+    }
 
-  const proc = spawnResult.process
-  const spawnedShellIsWsl =
-    process.platform === 'win32' && pathWin32.basename(plan.shellPath).toLowerCase() === 'wsl.exe'
-  const spawnedWslDistro = spawnedShellIsWsl
-    ? (plan.launchWslDistro ?? undefined)
-    : process.platform === 'win32'
-      ? null
-      : undefined
-  return activateLocalPtySession({
-    id,
-    incarnationId,
-    spawn: args,
-    getOptions,
-    plan,
-    env: finalEnv,
-    proc,
-    reportsChildExitStatus: spawnResult.reportsChildExitStatus !== false,
-    spawnedWslDistro
-  })
+    const proc = spawnResult.process
+    const spawnedShellIsWsl =
+      process.platform === 'win32' && pathWin32.basename(plan.shellPath).toLowerCase() === 'wsl.exe'
+    const spawnedWslDistro = spawnedShellIsWsl
+      ? (plan.launchWslDistro ?? undefined)
+      : process.platform === 'win32'
+        ? null
+        : undefined
+    return activateLocalPtySession({
+      id,
+      incarnationId,
+      spawn: args,
+      getOptions,
+      plan,
+      env: finalEnv,
+      proc,
+      reportsChildExitStatus: spawnResult.reportsChildExitStatus !== false,
+      spawnedWslDistro,
+      onPhysicalExit: () => {
+        physicallyExited = true
+      }
+    })
+  } catch (error) {
+    try {
+      rollbackLocalPtySpawn(id, incarnationId, spawnResult.process, { physicallyExited })
+    } catch {
+      // Why: secondary cleanup or diagnostics failures cannot replace the launch failure.
+    }
+    throw error
+  }
 }

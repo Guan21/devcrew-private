@@ -157,3 +157,46 @@ revoke/resume linearization; schema/domain/security must define independent
 Task/Agent producers and any durable retention/recovery contract. Authenticated
 daemon epoch/channel evidence, true contention, restart and same-SHA installed
 product acceptance remain open. This cleanup and load diagnosis cannot close item 3.
+
+### Continued construction and activation rollback
+
+The follow-up patch extends the existing constructor owner across output socket,
+encoding, conout worker/readiness, input open, socket adoption and encoding failures.
+An unadopted input FD is closed directly; an adopted FD belongs to its socket.
+Late readiness cannot reconnect a retired session. Failed sessions abort their
+worker immediately and absorb expected late pipe errors; connected sessions keep
+the existing output-drain interval. TS and shipped JS receive the same behavior.
+
+The first real readiness-registration experiment timed out after native kill
+returned. A separate diagnostic observed a delayed worker ENOENT followed by exit;
+that observation alone did not prove the original teardown had hung. With the
+abort fix, a targeted real readiness failure and eight setup failures per TS/JS
+path exit normally. Their external guards observe zero active owned Job processes
+before forced cleanup and a live unrelated canary. Input socket-construction
+failures also establish EBADF for the unadopted FD. These are bounded observations,
+not a complete native handle leak proof.
+
+Local activation now rolls back the exact process on commit/publication/listener
+failure, retires stale callbacks by incarnation, and completes natural-exit fanout
+despite individual cleanup or listener exceptions. Three real native activation
+faults (publication, data registration and exit registration) preserve the original
+exception, request one kill and zero destroy, observe child exit and clear local
+state; the guard again sees pre-cleanup quiescence. This probe calls the actual
+activation/rollback components directly; full provider launch is covered by unit
+regressions rather than claimed as a new native end-to-end path.
+
+If a Windows rollback kill throws, the existing identity-checked Job termination
+API is attempted without repeating ConPTY close or using a raw PID. Its result is
+reported as terminated/unavailable, and secondary errors cannot replace the launch
+error. Even a successful termination request does not establish physical exit or
+release all console, pipe and worker resources after a partial close failure.
+That failure-recovery limitation remains open.
+
+The four modified dependency files are checked with standard git patch application
+against pristine sources and compared with the actual native probe inputs. Keep
+patch boundary context: trimming it to avoid whitespace-only patch context lines
+can make git reject an otherwise testable in-memory replacement. Lockfile hashes
+must follow the exact patch bytes. Current evidence and command records live under
+the separate construction-continuation evidence directory; earlier timeouts and
+negative tests remain preserved. This increment adds no production authority and
+does not close item 3 or change the 3/12 accounting.
