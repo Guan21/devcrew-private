@@ -88,3 +88,72 @@ Implementation reuses the current gate, source, observer and invalidation regist
 Next critical gate: named Main/native/security decisions on strong handle access/share policy, no-reparse traversal and receipt provenance, final revoke/resume ordering, failure/ordinary-start vocabulary, and authenticated daemon lifetime. Schema/retention and Task/producer evidence remain separate. After approval, validate actual product + isolated installed build and legal restart; never infer those from this native helper.
 
 No remote ref, PR, Actions, merge, deploy, live Source, Worker control/replay/upgrade, claim or historical FAIL report was changed.
+
+## 2026-11-27 Electron loader diagnosis and constructor rollback
+
+New evidence is isolated at `E:/AgentData/Codex/task-work/phase2-item3-native-investigation-20261127`.
+The input remains local `4cc2585e4634d9b842aeab0b08d7b026e0d118e5`, parent
+`fb7fa7346e9a8f1e5289cc198e994618a207d442`, tree
+`1fdabf2b3aa4992350cfbdcbaefa7917721393b8`. Prior failures remain unchanged.
+
+The previous Electron addon was the isolated Node 24.21 build, SHA256
+`badbdc56b68e455fbfa47972226eca1deb1f130b36706d99ea68bda1be01ca77`.
+PE inspection finds a direct `node.exe` import and an empty delay-import directory.
+A new load-only experiment stops before any PTY construction: external debug events
+show this addon loading `C:/Program Files/nodejs/node.exe`, then exception
+`0xC0000005` in that module's `napi_create_function` / V8 handle-scope path during
+the addon's module initialization. Electron subsequently exits `0xFFFF7003`.
+This locates a real loader incompatibility in the exact previous addon bytes;
+it does not retroactively provide a stack for the original unobserved crash or
+attribute historical `0xC0000374` to it.
+
+An isolated rebuild uses cached Electron 43.6.0 headers and `x64/node.lib`,
+the existing node-gyp `win_delay_load_hook.cc`, `/DELAYLOAD:node.exe`, and
+`delayimp.lib`. The candidate addon source and bundled ConPTY DLL are unchanged.
+See [Electron's Windows native-module requirements](https://www.electronjs.org/docs/latest/tutorial/using-native-node-modules#a-note-about-win_delay_load_hook).
+The rebuilt addon's load-only debug process exits 0 without loading system Node.
+This is a test-specific debug build, not proof of release packaging equivalence.
+
+Using that build, hidden sandboxed BrowserWindow + real IPC exercises the existing
+patched JS and freshly transpiled TS agent separately. Each process completes
+eight actual missing-cwd connections, preserves error 267, returns from native kill,
+settles worker/socket resources, closes its window and exits 0. External owned-Job
+cleanup records empty and the unrelated owned canary remains live. Resource counts
+cover JS PipeWrap/MessagePort, not all native handles or a mathematical leak bound.
+The instrumented debug PTY attempt reached native cleanup but exhausted its
+30-second budget; it remains a timeout, separate from the two plain-process passes.
+An earlier diagnostic used the old packaged app instead of its target script and
+timed out; no module-load conclusion is drawn from that attempt.
+
+The companion product change repairs a separate concrete ownership gap:
+`createDaemonPtySubprocessHandle` now retains native-listener disposables, fences
+late callbacks and unwinds the exact process when initialization or registration
+throws. It preserves the original exception and attempts each acquired cleanup.
+Windows requests one native close even after synchronous exit; POSIX avoids
+signaling after exit and neutralizes late destroy signals. A failed Windows kill
+remains best effort, with no claim that resources or the physical process exited.
+No extra PID-addressed fallback or second Windows close is introduced.
+
+The updated product factory is also bundled from this worktree's actual source,
+without a replacement factory/foreground tracker. A hidden sandboxed window uses
+real IPC to start six native PTYs (three cycles of data-registration and
+exit-registration failures). Each preserves the exact injected error, disposes
+the acquired listener, requests one kill and no destroy, and observes the native
+child's exit. A hardened external guard subsequently observes **zero active Job
+processes before any forced Job cleanup**, with the unrelated canary still live;
+Electron exits 0. The TS and shipped-JS eight-failure cases separately pass this
+same pre-cleanup quiescence check. This is bounded cleanup evidence, not trusted
+Run/Task/Agent attribution or installed-product acceptance. Child exit 1 in the
+factory test is the expected owned termination outcome, not Task success.
+
+This increment installs no authorization source, native receipt producer, schema,
+daemon opcode or public fact. Existing `bootstrap.ts` still omits the source,
+`nativeRunExecutionIdentity` still returns unavailable, and observation/capability
+checks remain prerequisites rather than execution attestation. The existing
+[S1-S7 approval design](phase2-item3-project-resource-approval-design.md) remains
+the concrete review surface: Main/security must approve consent and outcome
+semantics; native/security must approve full physical-resource custody and the
+revoke/resume linearization; schema/domain/security must define independent
+Task/Agent producers and any durable retention/recovery contract. Authenticated
+daemon epoch/channel evidence, true contention, restart and same-SHA installed
+product acceptance remain open. This cleanup and load diagnosis cannot close item 3.

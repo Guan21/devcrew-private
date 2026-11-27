@@ -32,173 +32,217 @@ export function createDaemonPtySubprocessHandle(args: {
   let ioFailed = false
   let disposed = false
   let nodePtyKillIssued = false
-  const foreground = createPtyForegroundProcessTracker({
-    process: proc,
-    shellPath: args.shellPath,
-    cwd: args.requestedCwd,
-    sessionId: args.sessionId,
-    startupAgentRecognition: args.startupAgentRecognition,
-    isDead: () => dead
-  })
-
-  proc.onData((data) => {
-    foreground.recordOutput(data)
-    events.acceptData(data)
-  })
-  proc.onExit(({ exitCode, signal }) => {
-    // Exit listeners may re-enter cleanup; retire signal authority before notifying them.
-    dead = true
-    foreground.markDead()
-    // Why: neutralize kill synchronously so a later async socket-close SIGHUP cannot hit a recycled pid.
-    if (process.platform !== 'win32') {
-      nativeProc.kill = () => {}
+  const nativeListeners: pty.IDisposable[] = []
+  const detachNativeListeners = (): void => {
+    for (const listener of nativeListeners.splice(0)) {
+      try {
+        listener.dispose()
+      } catch {
+        // A failed detach must not prevent the remaining owned cleanup.
+      }
     }
-    events.acceptExit({
-      exitCode,
-      signal,
-      hostReportsChildExitStatus: args.reportsChildExitStatus
+  }
+  try {
+    const foreground = createPtyForegroundProcessTracker({
+      process: proc,
+      shellPath: args.shellPath,
+      cwd: args.requestedCwd,
+      sessionId: args.sessionId,
+      startupAgentRecognition: args.startupAgentRecognition,
+      isDead: () => dead
     })
-  })
 
-  const slavePath = readPtySlavePath(proc)
-  return {
-    pid: proc.pid,
-    shellPath: args.shellPath,
-    shellCwd: args.spawnCwd,
-    shellPathEnv: args.env.PATH,
-    ...(slavePath ? { slavePath } : {}),
-    ...(args.startupCommandDeliveredInShellArgs
-      ? { startupCommandDeliveredInShellArgs: true }
-      : {}),
-    getForegroundProcess: foreground.getForegroundProcess,
-    confirmForegroundProcess: foreground.confirmForegroundProcess,
-    confirmShellForeground: foreground.confirmShellForeground,
-    write: (data) => {
-      if (dead || ioFailed) {
-        return
-      }
-      try {
-        proc.write(data)
-      } catch {
-        ioFailed = true
-      }
-    },
-    resize: (cols, rows) => {
-      if (dead || ioFailed || !isValidPtySize(cols, rows)) {
-        return
-      }
-      try {
-        proc.resize(cols, rows)
-      } catch {
-        ioFailed = true
-      }
-    },
-    // WindowsTerminal also wires _socket to the ConPTY conout pipe, so pausing backpressures the child.
-    pause: () => {
-      if (dead) {
-        return
-      }
-      try {
-        proc.pause()
-      } catch {
-        // Native handle already torn down; flow control is best-effort.
-      }
-    },
-    resume: () => {
-      if (dead) {
-        return
-      }
-      try {
-        proc.resume()
-      } catch {
-        // Native handle already torn down; flow control is best-effort.
-      }
-    },
-    clear: () => {
-      if (dead || ioFailed) {
-        return
-      }
-      try {
-        proc.clear()
-      } catch {
-        // A clear on a just-exited PTY is best-effort.
-      }
-    },
-    kill: () => {
-      if (dead) {
-        return
-      }
-      nodePtyKillIssued = true
-      try {
-        proc.kill()
-      } catch (error) {
-        // A rejected native kill is not proof of exit; keep the wrapper live for a retry.
-        nodePtyKillIssued = false
-        throw error
-      }
-    },
-    terminateOwnedTree: () => terminatePtyJob(proc),
-    forceKill: () => {
-      if (dead) {
-        return
-      }
-      // Escalate a ConPTY kill through the job without double-closing node-pty's shell handle.
-      if (process.platform === 'win32' && nodePtyKillIssued) {
-        terminatePtyJob(proc)
-        return
-      }
-      try {
-        forceKillPosixPtyProcessGroups(proc.pid, () => {
-          process.kill(proc.pid, 'SIGKILL')
+    nativeListeners.push(
+      proc.onData((data) => {
+        if (disposed) {
+          return
+        }
+        foreground.recordOutput(data)
+        events.acceptData(data)
+      })
+    )
+    nativeListeners.push(
+      proc.onExit(({ exitCode, signal }) => {
+        if (disposed || dead) {
+          return
+        }
+        // Exit listeners may re-enter cleanup; retire signal authority before notifying them.
+        dead = true
+        foreground.markDead()
+        // Why: neutralize kill synchronously so a later async socket-close SIGHUP cannot hit a recycled pid.
+        if (process.platform !== 'win32') {
+          nativeProc.kill = () => {}
+        }
+        events.acceptExit({
+          exitCode,
+          signal,
+          hostReportsChildExitStatus: args.reportsChildExitStatus
         })
-      } catch (signalError) {
+      })
+    )
+
+    const slavePath = readPtySlavePath(proc)
+    return {
+      pid: proc.pid,
+      shellPath: args.shellPath,
+      shellCwd: args.spawnCwd,
+      shellPathEnv: args.env.PATH,
+      ...(slavePath ? { slavePath } : {}),
+      ...(args.startupCommandDeliveredInShellArgs
+        ? { startupCommandDeliveredInShellArgs: true }
+        : {}),
+      getForegroundProcess: foreground.getForegroundProcess,
+      confirmForegroundProcess: foreground.confirmForegroundProcess,
+      confirmShellForeground: foreground.confirmShellForeground,
+      write: (data) => {
+        if (dead || ioFailed) {
+          return
+        }
+        try {
+          proc.write(data)
+        } catch {
+          ioFailed = true
+        }
+      },
+      resize: (cols, rows) => {
+        if (dead || ioFailed || !isValidPtySize(cols, rows)) {
+          return
+        }
+        try {
+          proc.resize(cols, rows)
+        } catch {
+          ioFailed = true
+        }
+      },
+      // WindowsTerminal also wires _socket to the ConPTY conout pipe, so pausing backpressures the child.
+      pause: () => {
+        if (dead) {
+          return
+        }
+        try {
+          proc.pause()
+        } catch {
+          // Native handle already torn down; flow control is best-effort.
+        }
+      },
+      resume: () => {
+        if (dead) {
+          return
+        }
+        try {
+          proc.resume()
+        } catch {
+          // Native handle already torn down; flow control is best-effort.
+        }
+      },
+      clear: () => {
+        if (dead || ioFailed) {
+          return
+        }
+        try {
+          proc.clear()
+        } catch {
+          // A clear on a just-exited PTY is best-effort.
+        }
+      },
+      kill: () => {
+        if (dead) {
+          return
+        }
+        nodePtyKillIssued = true
         try {
           proc.kill()
-          nodePtyKillIssued = true
-        } catch {
+        } catch (error) {
+          // A rejected native kill is not proof of exit; keep the wrapper live for a retry.
           nodePtyKillIssued = false
-          throw signalError
+          throw error
         }
-      }
-    },
-    signal: (sig) => {
-      if (dead) {
-        return
-      }
-      const signalRootPid = (): void => {
+      },
+      terminateOwnedTree: () => terminatePtyJob(proc),
+      forceKill: () => {
+        if (dead) {
+          return
+        }
+        // Escalate a ConPTY kill through the job without double-closing node-pty's shell handle.
+        if (process.platform === 'win32' && nodePtyKillIssued) {
+          terminatePtyJob(proc)
+          return
+        }
         try {
-          process.kill(proc.pid, sig)
+          forceKillPosixPtyProcessGroups(proc.pid, () => {
+            process.kill(proc.pid, 'SIGKILL')
+          })
+        } catch (signalError) {
+          try {
+            proc.kill()
+            nodePtyKillIssued = true
+          } catch {
+            nodePtyKillIssued = false
+            throw signalError
+          }
+        }
+      },
+      signal: (sig) => {
+        if (dead) {
+          return
+        }
+        const signalRootPid = (): void => {
+          try {
+            process.kill(proc.pid, sig)
+          } catch {
+            // Process may already be dead.
+          }
+        }
+        // SIGWINCH belongs to the tty foreground group; destructive signals keep the root-pid target.
+        if (sig === 'SIGWINCH') {
+          signalPosixPtyForegroundGroup(proc.pid, readPtsName(proc), sig, signalRootPid)
+          return
+        }
+        signalRootPid()
+      },
+      onData: (cb) => events.onData(cb),
+      onExit: (cb) => events.onExit(cb),
+      dispose: () => {
+        if (disposed) {
+          return
+        }
+        disposed = true
+        dead = true
+        events.clear()
+        detachNativeListeners()
+        // POSIX destroy() can asynchronously signal a recycled pid; Windows needs kill() to close ConPTY.
+        if (process.platform !== 'win32') {
+          nativeProc.kill = () => {}
+        } else if (nodePtyKillIssued) {
+          return
+        }
+        try {
+          nativeProc.destroy?.()
         } catch {
-          // Process may already be dead.
+          // Native handle was already torn down.
         }
       }
-      // SIGWINCH belongs to the tty foreground group; destructive signals keep the root-pid target.
-      if (sig === 'SIGWINCH') {
-        signalPosixPtyForegroundGroup(proc.pid, readPtsName(proc), sig, signalRootPid)
-        return
+    }
+  } catch (error) {
+    disposed = true
+    events.clear()
+    detachNativeListeners()
+    if (!dead || process.platform === 'win32') {
+      try {
+        proc.kill()
+      } catch {
+        // Cleanup failure is not exit evidence and must preserve the construction error.
       }
-      signalRootPid()
-    },
-    onData: (cb) => events.onData(cb),
-    onExit: (cb) => events.onExit(cb),
-    dispose: () => {
-      if (disposed) {
-        return
-      }
-      disposed = true
-      dead = true
-      events.clear()
-      // POSIX destroy() can asynchronously signal a recycled pid; Windows needs kill() to close ConPTY.
-      if (process.platform !== 'win32') {
-        nativeProc.kill = () => {}
-      } else if (nodePtyKillIssued) {
-        return
-      }
+    }
+    dead = true
+    if (process.platform !== 'win32') {
+      nativeProc.kill = () => {}
       try {
         nativeProc.destroy?.()
       } catch {
-        // Native handle was already torn down.
+        // Late socket-close callbacks must not signal a recycled POSIX pid.
       }
     }
+    throw error
   }
 }
