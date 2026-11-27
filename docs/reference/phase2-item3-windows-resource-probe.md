@@ -200,3 +200,42 @@ must follow the exact patch bytes. Current evidence and command records live und
 the separate construction-continuation evidence directory; earlier timeouts and
 negative tests remain preserved. This increment adds no production authority and
 does not close item 3 or change the 3/12 accounting.
+
+### Termination while the child has produced no output
+
+WindowsTerminal previously queued kill with ordinary I/O until the first output
+data event. A successful return from kill during activation rollback could therefore
+mean no native close had run, even after the conout pipe was connected. TS and
+shipped-JS dependency behavior tests reproduce this gap. The existing terminal now
+tracks pipe readiness separately: terminate once that drainer is connected, discard
+queued stale I/O, and keep ordinary write/resize waiting for first data. Connection-
+pending duplicate requests share one readiness callback. Unsupported Windows signals
+are rejected before a request is queued. No native close occurs before pipe readiness.
+
+Real hidden sandboxed Electron/IPC probes withhold first output delivery to the
+parent readiness callback while leaving the independent Worker drainer running.
+For both shipped JS and freshly transpiled TS, activation rollback before connection
+and after pipe readiness each executes one agent/native close with first-data-ready
+still false, observes native child and Worker exit, and settles PipeWrap/MessagePort
+resources. Both external guards observe pre-forced-cleanup Job active=0 and a live
+canary. This is a controlled readiness fault, not an installed-product silent-shell
+acceptance test or proof that all possible native handles are released.
+
+The first TS probe failed because its isolated single-file build omitted the runtime
+module for a const-enum reference. That failure and tree remain preserved. A separate
+tree transpiles the referenced conout module as well and passes; this is harness
+build coverage, not the full application typecheck or release build.
+
+An inherited error boundary remains: a kill queued before connection can throw later
+inside the readiness event, outside the original application rollback catch. Tests
+characterize that error without claiming automatic recovery. Stopping the Worker in
+a finally block after a native error is unsafe while an open pseudoconsole still
+needs its output drained; this increment deliberately does not do so.
+
+Relay compatibility fixtures now exercise the current desktop patch and reconstruct
+canonical upstream bytes, including the published JS file's missing final newline.
+Strict relay asset hashes, refusal/idempotence checks and exact error-listener
+equality stay enforced. The desktop readiness change is not copied into the Windows
+SSH relay; its assets and wire format are unchanged. All new checks and native
+experiments run serially with isolated E: artifacts. Full typecheck, installed
+acceptance and named authorization/producer approvals remain separate open gates.

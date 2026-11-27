@@ -17,6 +17,7 @@ import { createRequire } from 'node:module'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { readPatchedNodePtySource, readPristineNodePtySource } from './node-pty-patch-source.mjs'
 
 const require = createRequire(import.meta.url)
 const {
@@ -74,8 +75,8 @@ const DESKTOP_HUNKS = {
   ]
 }
 
-function desktopPath(file) {
-  return join(projectDir, 'node_modules', 'node-pty', 'lib', file)
+function desktopSource(file) {
+  return readPatchedNodePtySource(`lib/${file}`)
 }
 
 afterEach(() => {
@@ -91,13 +92,22 @@ describe('Windows SSH relay node-pty ConPTY teardown patch', () => {
   it('takes the desktop error listeners verbatim', () => {
     const fixture = writeNodePtyFixture('1.1.0')
     patchNodePtyWindowsTeardown(fixture.root)
-
-    expect(readFileSync(join(fixture.libDir, 'windowsTerminal.js'), 'utf8')).toBe(
-      readFileSync(desktopPath('windowsTerminal.js'), 'utf8')
-    )
+    const relay = readFileSync(join(fixture.libDir, 'windowsTerminal.js'), 'utf8')
+    const desktop = desktopSource('windowsTerminal.js')
+    for (const [start, end] of [
+      ['// Attach before readiness', '        // Not available until'],
+      ['// A ConPTY input-pipe error', '        _this._forwardEvents();']
+    ]) {
+      const handler = (source) =>
+        source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)))
+      expect(handler(desktop)).not.toBe('')
+      expect(handler(relay)).toBe(handler(desktop))
+    }
+    expect(relay).not.toContain('_isConoutReady')
+    expect(desktop).toContain('_isConoutReady')
   })
 
-  // The one hunk that must NOT match the desktop patch, and the reason is measured, not stylistic:
+  // The non-DLL input-close placement must differ from desktop; the reason is measured:
   // on the branch a relay runs, releasing conin before `_getConsoleProcessList()` forks aborts
   // teardown partway. Desktop terminal panes take the other branch, so no pane is affected either
   // way; what this guards is a patch sync putting the early placement onto the relay's branch.
@@ -119,7 +129,7 @@ describe('Windows SSH relay node-pty ConPTY teardown patch', () => {
     )
     // Pinned so a future "sync the relay asset to config/patches" cannot copy the early placement
     // onto the relay's branch, where it costs +2 File and +1 Process per terminal.
-    expect(patched).not.toBe(readFileSync(desktopPath('windowsPtyAgent.js'), 'utf8'))
+    expect(patched).not.toBe(desktopSource('windowsPtyAgent.js'))
   })
 
   it('installs and verifies idempotently', () => {
@@ -169,55 +179,11 @@ function writeNodePtyFixture(version) {
   mkdirSync(libDir, { recursive: true })
   writeFileSync(join(root, 'node_modules', 'node-pty', 'package.json'), JSON.stringify({ version }))
   for (const file of PATCHED_FILES) {
-    const desktop = readFileSync(desktopPath(file), 'utf8')
+    const desktop = desktopSource(file)
     for (const [marker] of DESKTOP_HUNKS[file]) {
       expect(desktop).toContain(marker)
     }
-    writeFileSync(join(libDir, file), unapplyDesktopHunks(file, desktop))
+    writeFileSync(join(libDir, file), readPristineNodePtySource(`lib/${file}`))
   }
   return { root, libDir }
-}
-
-/**
- * Reverse of the published-to-desktop transform.
- *
- * `windowsTerminal.js` is taken verbatim from the desktop, so the asset's own replacement table is
- * the transform and reversing it is exact. `windowsPtyAgent.js` deliberately diverges, so its
- * published form is rebuilt from the desktop hunk instead -- which is also what makes this file the
- * place that notices if the desktop hunk itself ever moves.
- */
-function unapplyDesktopHunks(file, desktop) {
-  if (file === 'windowsPtyAgent.js') {
-    let published = desktop
-    for (const [patched, original] of DESKTOP_HUNKS[file]) {
-      expect(published.split(patched).length - 1).toBe(1)
-      published = published.replace(patched, original)
-    }
-    return published
-  }
-  const asset = readFileSync(
-    join(projectDir, 'config', 'relay-assets', 'node-pty-1.1.0-windows-pty-teardown-patch.cjs'),
-    'utf8'
-  )
-  const { PATCH_TARGETS } = loadPatchTargets(asset)
-  const target = PATCH_TARGETS.find((entry) => entry.relativePath.at(-1) === file)
-  expect(target).toBeDefined()
-  let published = desktop
-  for (const [from, to] of target.replacements.toReversed()) {
-    expect(published.split(to).length - 1).toBe(1)
-    published = published.replace(to, from)
-  }
-  return published
-}
-
-function loadPatchTargets(assetSource) {
-  const module = { exports: {} }
-  const factory = new Function(
-    'module',
-    'exports',
-    'require',
-    `${assetSource}\nmodule.exports.PATCH_TARGETS = PATCH_TARGETS`
-  )
-  factory(module, module.exports, require)
-  return module.exports
 }

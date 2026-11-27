@@ -5,37 +5,12 @@ import { EventEmitter } from 'node:events'
 import vm from 'node:vm'
 import { describe, expect, it, vi } from 'vitest'
 import { transpileModule } from 'typescript-api'
+import { readPatchedNodePtySource as patchedFile } from './node-pty-patch-source.mjs'
 
 const require = createRequire(import.meta.url)
 const projectDir = resolve(import.meta.dirname, '..', '..')
 const dependencyDir = dirname(require.resolve('node-pty/package.json'))
 const patch = readFileSync(join(projectDir, 'config/patches/node-pty@1.1.0.patch'), 'utf8')
-
-// Exercise the checked-in patch even before the local dependency is reinstalled.
-function patchedFile(file) {
-  let source = readFileSync(join(dependencyDir, file), 'utf8').replaceAll('\r\n', '\n')
-  const section = patch.split(`diff --git a/${file} b/${file}\n`)[1]?.split('\ndiff --git ')[0]
-  if (!section) {
-    return source
-  }
-  for (const hunk of section.split(/^@@[^\n]*\n/m).slice(1)) {
-    const lines = hunk.split('\n').filter((line) => /^[ +-]/.test(line))
-    const before = lines
-      .filter((line) => line[0] !== '+')
-      .map((line) => line.slice(1))
-      .join('\n')
-    const after = lines
-      .filter((line) => line[0] !== '-')
-      .map((line) => line.slice(1))
-      .join('\n')
-    if (source.includes(after)) {
-      continue
-    }
-    expect(source.includes(before), `patch context: ${file}`).toBe(true)
-    source = source.replace(before, after)
-  }
-  return source
-}
 
 function fixture({ cleanupFailure, setupFailure, useConptyDll = true, file } = {}) {
   const calls = []
@@ -247,6 +222,109 @@ describe.each(['lib/windowsPtyAgent.js', 'src/windowsPtyAgent.ts'])(
       f.workers[1].ready()
       expect(f.calls.slice(-2)).toEqual(['connect-2', 'worker-connect'])
       expect(f.calls).not.toContain('native-2')
+    })
+  }
+)
+
+function terminalFixture(file) {
+  const socket = new EventEmitter()
+  const agent = {
+    outSocket: socket,
+    inSocket: Object.assign(new EventEmitter(), { write: vi.fn() }),
+    kill: vi.fn(),
+    resize: vi.fn(),
+    innerPid: 123,
+    fd: -1,
+    pty: 1
+  }
+  const exports = {}
+  vm.runInNewContext(
+    file.endsWith('.ts')
+      ? transpileModule(patchedFile(file), { compilerOptions: { module: 1 } }).outputText
+      : patchedFile(file),
+    {
+      exports,
+      process,
+      console,
+      require(name) {
+        if (name === './windowsPtyAgent') {
+          return {
+            WindowsPtyAgent: class {
+              constructor() {
+                return agent
+              }
+            }
+          }
+        }
+        return require(join(dependencyDir, 'lib', name))
+      }
+    }
+  )
+  return { agent, socket, terminal: new exports.WindowsTerminal('test.exe', [], { env: {} }) }
+}
+
+describe.each(['lib/windowsTerminal.js', 'src/windowsTerminal.ts'])(
+  'Windows termination before first output (%s)',
+  (file) => {
+    it('kills a pipe-ready silent terminal without waiting for first data', () => {
+      const f = terminalFixture(file)
+      f.socket.emit('ready_datapipe')
+      f.terminal.kill()
+      expect(f.agent.kill).toHaveBeenCalledOnce()
+      f.socket.emit('data', 'late output')
+      expect(f.agent.kill).toHaveBeenCalledOnce()
+    })
+
+    it('waits only for pipe readiness and drops queued I/O when an early kill wins', () => {
+      const f = terminalFixture(file)
+      f.terminal.write('stale input')
+      f.terminal.resize(100, 30)
+      f.terminal.kill()
+      f.terminal.kill()
+      expect(f.agent.kill).not.toHaveBeenCalled()
+      expect(f.agent.resize).not.toHaveBeenCalled()
+      f.socket.emit('ready_datapipe')
+      expect(f.agent.kill).toHaveBeenCalledOnce()
+      f.socket.emit('data', 'late output')
+      expect(f.agent.kill).toHaveBeenCalledOnce()
+      expect(f.agent.resize).not.toHaveBeenCalled()
+      expect(f.agent.inSocket.write).not.toHaveBeenCalled()
+    })
+
+    it('keeps ordinary I/O waiting for first data', () => {
+      const f = terminalFixture(file)
+      f.terminal.write('ordinary input')
+      f.terminal.resize(100, 30)
+      f.socket.emit('ready_datapipe')
+      expect(f.agent.resize).not.toHaveBeenCalled()
+      expect(f.agent.inSocket.write).not.toHaveBeenCalled()
+      f.socket.emit('data', 'initial output')
+      expect(f.agent.resize).toHaveBeenCalledExactlyOnceWith(100, 30)
+      expect(f.agent.inSocket.write).toHaveBeenCalledExactlyOnceWith('ordinary input')
+      expect(f.agent.kill).not.toHaveBeenCalled()
+      f.terminal.kill()
+      expect(f.agent.kill).toHaveBeenCalledOnce()
+    })
+
+    it('preserves the deferred native error without replaying the close on late output', () => {
+      const f = terminalFixture(file)
+      const failure = new Error('native close failed')
+      f.agent.kill.mockImplementationOnce(() => {
+        throw failure
+      })
+      f.terminal.kill()
+      // This inherited asynchronous failure cannot reach the application's earlier rollback catch.
+      expect(() => f.socket.emit('ready_datapipe')).toThrow(failure)
+      f.socket.emit('data', 'late output')
+      expect(f.agent.kill).toHaveBeenCalledOnce()
+    })
+
+    it('rejects an unsupported signal before scheduling termination', () => {
+      const f = terminalFixture(file)
+      expect(() => f.terminal.kill('SIGTERM')).toThrow('Signals not supported on windows.')
+      f.socket.emit('ready_datapipe')
+      f.socket.emit('data', 'initial output')
+      expect(f.agent.kill).not.toHaveBeenCalled()
     })
   }
 )
