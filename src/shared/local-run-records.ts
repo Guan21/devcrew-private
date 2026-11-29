@@ -1,13 +1,3 @@
-export const RECORDED_TASK_STATUSES = [
-  'pending',
-  'ready',
-  'dispatched',
-  'completed',
-  'failed',
-  'blocked'
-] as const
-export type RecordedTaskStatus = (typeof RECORDED_TASK_STATUSES)[number]
-
 export type LocalRunRecordsScope = { projectId: string; runId: string }
 export type LocalRunRecords = LocalRunRecordsScope &
   (
@@ -25,7 +15,7 @@ export type LocalRunRecords = LocalRunRecordsScope &
         taskProjectOwnership: 'unverified'
         agentIdentity: 'unavailable'
         executionIdentity: 'unavailable'
-        tasks: { taskId: string; recordedStatus: RecordedTaskStatus }[]
-        truncated: boolean
+        taskRecords: 'unavailable'
+        taskRecordsReason: 'missing_task_project_authority'
       }
   )

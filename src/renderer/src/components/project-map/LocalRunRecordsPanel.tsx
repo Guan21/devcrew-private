@@ -1,22 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
-import {
-  RECORDED_TASK_STATUSES,
-  type LocalRunRecords,
-  type RecordedTaskStatus
-} from '../../../../shared/local-run-records'
+import type { LocalRunRecords } from '../../../../shared/local-run-records'
 import type { RunProjectAssignmentApi } from '../../../../shared/run-project-assignment'
 import { Button } from '../ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
 
-const statusLabel: Record<RecordedTaskStatus, string> = {
-  pending: 'Pending (recorded)',
-  ready: 'Ready (recorded)',
-  dispatched: 'Dispatched; start unverified',
-  completed: 'Completed in database; success unverified',
-  failed: 'Failed (recorded)',
-  blocked: 'Blocked (recorded)'
-}
 type Props = { projectId: string; api?: RunProjectAssignmentApi }
 
 export function LocalRunRecordsPanel(props: Props): React.JSX.Element | null {
@@ -127,17 +115,10 @@ function RecordsContent({
           value.taskProjectOwnership !== 'unverified' ||
           !Number.isSafeInteger(value.revision) ||
           value.revision < 1 ||
-          typeof value.truncated !== 'boolean' ||
-          !Array.isArray(value.tasks) ||
-          value.tasks.length > 100 ||
-          value.tasks.some(
-            (task) =>
-              typeof task.taskId !== 'string' ||
-              !task.taskId ||
-              task.taskId.length > 256 ||
-              /[\p{Cc}\p{Cf}]/u.test(task.taskId) ||
-              !RECORDED_TASK_STATUSES.includes(task.recordedStatus)
-          ))
+          value.taskRecords !== 'unavailable' ||
+          value.taskRecordsReason !== 'missing_task_project_authority' ||
+          'tasks' in value ||
+          'truncated' in value)
       ) {
         throw new Error('Unsupported records')
       }
@@ -228,22 +209,13 @@ function RecordsContent({
       {current?.status === 'ready' && (
         <>
           <p className="text-xs text-muted-foreground">
-            Task → Run: recorded in local database. Task Project ownership unverified. Agent
+            Run record exists in the local database. Project association is user_declared. Agent
             identity unavailable. Execution identity unavailable.
           </p>
-          {current.tasks.length === 0 && (
-            <p className="text-xs text-muted-foreground">No task records in this Run.</p>
-          )}
-          <ul className="max-h-48 space-y-1 overflow-auto scrollbar-sleek text-xs">
-            {current.tasks.map((task) => (
-              <li key={task.taskId}>
-                {task.taskId} · {statusLabel[task.recordedStatus]}
-              </li>
-            ))}
-          </ul>
-          {current.truncated && (
-            <p className="text-xs text-muted-foreground">Showing the first 100 task records.</p>
-          )}
+          <p className="text-xs text-muted-foreground">
+            Task records unavailable: this Run declaration does not authorize Task data. Independent
+            Task Project authority is unavailable.
+          </p>
         </>
       )}
     </section>

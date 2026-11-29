@@ -31,11 +31,8 @@ function fixture() {
       agentIdentity: 'unavailable',
       executionIdentity: 'unavailable',
       taskProjectOwnership: 'unverified',
-      tasks: [
-        { taskId: 'task-record', recordedStatus: 'dispatched' },
-        { taskId: 'completed-record', recordedStatus: 'completed' }
-      ],
-      truncated: false
+      taskRecords: 'unavailable',
+      taskRecordsReason: 'missing_task_project_authority'
     })
   )
   const api = {
@@ -86,17 +83,19 @@ it('waits for the application document load before its initial Main read', async
     vi.useRealTimers()
   }
 })
-it('consumes records with declaration, database-status and unavailable identity labels', async () => {
+it('consumes a recorded Run while distinguishing unavailable Task authority from empty data', async () => {
   const f = fixture()
   await act(async () => root.render(<LocalRunRecordsPanel projectId="p-a" api={f.api} />))
   await read()
   expect(f.records).toHaveBeenCalledExactlyOnceWith({ projectId: 'p-a', runId: 'run' })
   expect(element.textContent).toContain('user_declared')
-  expect(element.textContent).toContain('Dispatched; start unverified')
-  expect(element.textContent).toContain('Completed in database; success unverified')
+  expect(element.textContent).toContain('Run record exists in the local database')
+  expect(element.textContent).toContain('Task records unavailable')
+  expect(element.textContent).toContain('Run declaration does not authorize Task data')
+  expect(element.textContent).not.toContain('No task records')
   expect(element.textContent).toContain('Agent identity unavailable')
   await act(async () => f.invalidate())
-  expect(element.textContent).not.toContain('task-record')
+  expect(element.textContent).not.toContain('Run record exists')
 })
 it('drops a late response on Project switch and invalidation before it arrives', async () => {
   const f = fixture()
@@ -113,20 +112,24 @@ it('drops a late response on Project switch and invalidation before it arrives',
   await act(async () => finish({ projectId: 'p-a', runId: 'run', status: 'revoked' }))
   expect(element.textContent).not.toContain('revoked')
   await read()
-  expect(element.textContent).toContain('task-record')
+  expect(element.textContent).toContain('Run record exists')
   await act(async () => f.invalidate())
-  expect(element.textContent).not.toContain('task-record')
+  expect(element.textContent).not.toContain('Run record exists')
 })
-it('distinguishes revoked, empty and errors, and rejects cross-project response data', async () => {
+it('distinguishes revoked, unavailable and errors, and rejects legacy Task or cross-project payloads', async () => {
   const f = fixture()
   await act(async () => root.render(<LocalRunRecordsPanel projectId="p-a" api={f.api} />))
   const empty = await f.records({ projectId: 'p-a', runId: 'run' })
   if (empty.status !== 'ready') {
     throw new Error('Expected local record sample')
   }
-  f.records.mockResolvedValueOnce({ ...empty, tasks: [] })
+  f.records.mockResolvedValueOnce({
+    ...empty,
+    tasks: [{ taskId: 'legacy-leaked-task', recordedStatus: 'completed' }]
+  } as unknown as LocalRunRecords)
   await read()
-  expect(element.textContent).toContain('No task records in this Run.')
+  expect(element.textContent).toContain('could not be read')
+  expect(element.textContent).not.toContain('legacy-leaked-task')
   f.records.mockResolvedValueOnce({ projectId: 'p-a', runId: 'run', status: 'revoked' })
   await read()
   expect(element.textContent).toContain('revoked')
@@ -156,9 +159,9 @@ it('drops invalidated in-flight data and expires a visible snapshot without poll
   vi.useFakeTimers()
   try {
     await read()
-    expect(element.textContent).toContain('task-record')
+    expect(element.textContent).toContain('Run record exists')
     await act(async () => vi.advanceTimersByTime(15_000))
-    expect(element.textContent).not.toContain('task-record')
+    expect(element.textContent).not.toContain('Run record exists')
     expect(element.textContent).toContain('snapshot expired')
     expect(f.records).toHaveBeenCalledTimes(2)
   } finally {

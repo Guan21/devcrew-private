@@ -57,7 +57,7 @@ function fixture() {
   return { db, run, other, ledger, file, reader, associate }
 }
 
-it('reads only committed Task membership/status, with declared Project and unavailable Agent/execution', () => {
+it('does not turn Run organization into permission to enumerate Task records', () => {
   const f = fixture(),
     scope = f.associate('p-a')
   const task = f.db.createTask({
@@ -74,28 +74,36 @@ it('reads only committed Task membership/status, with declared Project and unava
     runId: f.run.id,
     association: 'user_declared',
     source: 'committed_local_database',
-    tasks: [{ taskId: task.id, recordedStatus: 'completed' }],
+    taskRecords: 'unavailable',
+    taskRecordsReason: 'missing_task_project_authority',
     agentIdentity: 'unavailable',
     executionIdentity: 'unavailable',
     taskProjectOwnership: 'unverified'
   })
+  expect(view).not.toHaveProperty('tasks')
+  expect(view).not.toHaveProperty('truncated')
+  expect(JSON.stringify(view)).not.toContain(task.id)
   expect(JSON.stringify(view)).not.toMatch(/private|foreign|spec|result|coordinator|token/)
 })
 
-it('does not expose a nested transition until outer COMMIT; ROLLBACK leaves old recorded status', () => {
+it('does not expose Task state, counts or cross-workspace Dispatch bookkeeping through a Run declaration', () => {
   const f = fixture(),
     scope = f.associate('p-a')
+  const empty = f.reader.read(scope)
   const task = f.db.createTask({ runId: f.run.id, spec: 'private' })
-  f.db.db.exec('BEGIN IMMEDIATE')
-  try {
-    f.db.updateTaskStatus(task.id, 'completed')
-    expect(f.reader.read(scope)).toMatchObject({ tasks: [{ recordedStatus: 'ready' }] })
-  } finally {
-    f.db.db.exec('ROLLBACK')
-  }
-  expect(f.reader.read(scope)).toMatchObject({ tasks: [{ recordedStatus: 'ready' }] })
-  f.db.updateTaskStatus(task.id, 'completed')
-  expect(f.reader.read(scope)).toMatchObject({ tasks: [{ recordedStatus: 'completed' }] })
+  const dispatch = f.db.createDispatchContext({
+    taskId: task.id,
+    assigneeHandle: 'other-workspace-worker',
+    assigneePaneKey: 'other-workspace-pane',
+    processIncarnation: 'other-incarnation',
+    creator: { kind: 'system' },
+    maxDepth: 4
+  })
+  expect(f.db.getTask(task.id)?.status).toBe('dispatched')
+  expect(f.db.getDispatchContextById(dispatch.id)?.run_id).toBe(f.run.id)
+  expect(f.reader.read(scope)).toEqual(empty)
+  f.db.updateTaskStatus(task.id, 'completed', 'unverified result')
+  expect(f.reader.read(scope)).toEqual(empty)
 })
 
 it('refuses wrong Project, old revision, replaced Run incarnation and revoked association', () => {
@@ -116,18 +124,19 @@ it('refuses wrong Project, old revision, replaced Run incarnation and revoked as
   expect(f.reader.read(scope)).toMatchObject({ status: 'unavailable' })
 })
 
-it('bounds the snapshot and preserves recorded state over a read connection reopen', () => {
+it('preserves only the declared Run snapshot over a read connection reopen', () => {
   const f = fixture(),
     scope = f.associate('p-a')
   for (let i = 0; i < 101; i++) {
     f.db.createTask({ runId: f.run.id, spec: `private-${i}` })
   }
   const view = f.reader.read(scope)
-  expect(view).toMatchObject({ status: 'ready', truncated: true })
+  expect(view).toMatchObject({ status: 'ready', taskRecords: 'unavailable' })
   if (view.status !== 'ready') {
     throw new Error('Expected records')
   }
-  expect(view.tasks).toHaveLength(100)
+  expect(view).not.toHaveProperty('tasks')
+  expect(view).not.toHaveProperty('truncated')
   const reopened = new LocalRunRecordsReader(f.file)
   try {
     expect(reopened.read(scope)).toEqual(view)
@@ -136,10 +145,14 @@ it('bounds the snapshot and preserves recorded state over a read connection reop
   }
 })
 
-it('distinguishes an empty committed Run from unavailable scope', () => {
+it('does not report unavailable Task data as an empty Run', () => {
   const f = fixture(),
     scope = f.associate('p-a')
-  expect(f.reader.read(scope)).toMatchObject({ status: 'ready', tasks: [], truncated: false })
+  expect(f.reader.read(scope)).toMatchObject({
+    status: 'ready',
+    taskRecords: 'unavailable',
+    taskRecordsReason: 'missing_task_project_authority'
+  })
 })
 
 it('refuses an unsupported assignment schema without attempting to migrate it', () => {

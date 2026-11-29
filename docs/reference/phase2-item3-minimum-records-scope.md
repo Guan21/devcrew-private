@@ -2,6 +2,36 @@
 
 Baseline: `10a94275715f6436d5d7cae57af6018e6c6f0d17` (parent `c20e60a23e31b70420a0a4944f0ce45a92c39978`). Item 3 INCOMPLETE; accounting stays 3/12.
 
+## Follow-up: Task read authority correction
+
+The following original increment is historical scope, not continuing permission to
+enumerate Tasks. At candidate `54754e84b6d52835621a2cb22036ab40fbbb2103`, the
+Project-scoped reader returned all Task IDs/statuses for a declared Run. That query
+cannot establish which Tasks this Project may read. A label saying ownership is
+unverified does not supply that permission.
+
+The follow-up removes Task enumeration and its payload/rendering. The same fenced
+read now establishes only committed Run record existence with a `user_declared`
+organizational association. Task data is explicitly unavailable for
+`missing_task_project_authority`, including empty Runs; no Task IDs, status or counts
+are disclosed. No new authority interface, schema, event or production source is added.
+
+The actual writers `runtime/orchestration/db/runs/run-create.ts:createRun` and
+`db/tasks/task-store.ts:createTask` record Run identity/membership, not independently
+attested Project ownership. `db/dispatch-context/dispatch-context-store.ts` records
+assignee/pane/process and inherits Task Run membership. TaskRow has no Project scope;
+Dispatch host/workspace routing is not one. `nativeRunExecutionIdentity` still reports
+missing native admission or authorized Project root; `NativeTaskCommitReader` explicitly
+reports `missing_independent_owner_epoch`. None authorizes this Project to read all
+Tasks in a Run or authenticates an Agent provider/person.
+
+Minimum remaining functional gap: an approved operation-scoped producer supplying
+correct Project/read scope and its lifetime, independently of a Run declaration,
+plus real product consumption of its truthful Run/Task/Agent claims. Identity fields
+without such a source remain unavailable. This does not require a general Agent
+runtime or complete PTY governance. Main/security review of exact data access and
+source approval remains distinct from full Phase 2 release/installer acceptance.
+
 ## Requirement reconciliation
 
 [Canonical #47](https://github.com/Guan21/cc-orca/issues/47) defines a control plane, not an Agent runtime. [#51](https://github.com/Guan21/cc-orca/issues/51) consumes compressed task/run/agent state; its full backend/realtime criteria are larger than this item. [#52](https://github.com/Guan21/cc-orca/issues/52) impact/acknowledgement is a separate frozen item. [Frozen item 3](https://github.com/Guan21/devcrew-private/issues/12#issuecomment-6981151638) still says trusted native Run/Task/Agent binding. No new Owner acceptance of a smaller completion scope is inferred here.

@@ -36,8 +36,10 @@ tasks, messages, or artifacts. The separate optional `run-assignment:records` re
 exact Project and Run IDs under the same disabled-by-default candidate policy and strict
 current-document/session checks. It requires a current session-confirmed declaration,
 matching assignment revision/incarnation in an independent read-only SQLite transaction,
-and exposes at most 100 Task IDs and recorded status values. No spec, title, result,
-dispatch token, raw evidence or Agent identity is read or returned.
+and confirms only that the declared Run record exists. It does not query Tasks or
+Dispatches. Task IDs, status, counts, spec, title, result, tokens, evidence and Agent
+identity are not read or returned. A Run declaration is not Task read authority,
+including when Task or Dispatch bookkeeping mentions the same workspace or host.
 Run eligibility requires an existing nonlegacy `this_database` row and exact current Main
 terminal handle, PTY incarnation, pane, native runtime and local workspace host. Project
 eligibility requires one unambiguous ready local native setup and one coherent repository.
@@ -45,9 +47,10 @@ These checks restrict organizational declarations; they do not attest a reposito
 provider identity, or Trusted Execution. Missing identities are unavailable.
 
 Project Map may display these records in a separate local-records panel, not its trusted
-ProjectStateSnapshot, activity graph or metrics. Task-to-Run membership and a database
-status are database observations; Task-to-Project execution ownership is unverified.
-Dispatched is not proof of started; completed in the database is not proof of success.
+ProjectStateSnapshot, activity graph or metrics. Task records are explicitly unavailable
+because independent Task Project authority is missing, never reported as an empty Run.
+Task-to-Run membership and status remain internal database observations, not Project
+access rights. Dispatched is not proof of started; completed is not proof of success.
 Agent and execution identities remain unavailable. This read does not install a journal,
 activate a production Source, perform background polling, or invoke PTY spawn/close.
 
@@ -55,7 +58,7 @@ The panel clears before each manual read/scope switch, on Main assignment/catalo
 invalidation, and after 15 seconds. Late responses are generation-fenced. It is a bounded
 snapshot, not a realtime subscription to other database writers. Reload/new Main sessions
 require the existing declaration reconfirmation. Initial disabled/unknown candidate policy
-hides the panel; authorized read loading, empty, unavailable, revoked and error states are
+hides the panel; authorized Run read loading, unavailable, revoked and error states are
 distinct. Production enablement and its exact read-privilege/privacy review remain separate.
 
 Every select replaces the previous 60-second document-bound token. Main native confirmation

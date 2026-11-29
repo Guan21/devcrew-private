@@ -2,12 +2,7 @@ import { isAbsolute } from 'node:path'
 import Database from '../sqlite/sync-database'
 import type { Dependencies } from './assignment-controller-contracts'
 import type { RunAssignmentView } from '../../shared/run-project-assignment'
-import {
-  RECORDED_TASK_STATUSES,
-  type LocalRunRecords,
-  type LocalRunRecordsScope,
-  type RecordedTaskStatus
-} from '../../shared/local-run-records'
+import type { LocalRunRecords, LocalRunRecordsScope } from '../../shared/local-run-records'
 
 export type ConfirmedRecordsScope = LocalRunRecordsScope & {
   revision: number
@@ -103,20 +98,6 @@ export class LocalRunRecordsReader {
       ) {
         return { ...identity, status: 'unavailable', reason: 'scope_changed' }
       }
-      const rows = this.db
-        .prepare(`SELECT id, status FROM tasks WHERE run_id = ? ORDER BY created_at, id LIMIT 101`)
-        .all(scope.runId)
-      const tasks = rows.slice(0, 100).map((row) => {
-        if (
-          typeof row.id !== 'string' ||
-          row.id.length > 256 ||
-          /[\p{Cc}\p{Cf}]/u.test(row.id) ||
-          !RECORDED_TASK_STATUSES.includes(row.status as RecordedTaskStatus)
-        ) {
-          throw new Error('Invalid task record')
-        }
-        return { taskId: row.id, recordedStatus: row.status as RecordedTaskStatus }
-      })
       return {
         ...identity,
         status: 'ready',
@@ -126,8 +107,8 @@ export class LocalRunRecordsReader {
         taskProjectOwnership: 'unverified',
         agentIdentity: 'unavailable',
         executionIdentity: 'unavailable',
-        tasks,
-        truncated: rows.length > 100
+        taskRecords: 'unavailable',
+        taskRecordsReason: 'missing_task_project_authority'
       }
     } finally {
       this.db.exec('ROLLBACK')
