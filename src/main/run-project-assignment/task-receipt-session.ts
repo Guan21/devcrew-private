@@ -205,10 +205,15 @@ export class IsolatedTaskReceiptSession {
       timer.unref?.()
       this.timers.add(timer)
     } catch {
-      if (db.isTransaction) {
-        db.exec('ROLLBACK')
+      try {
+        if (db.isTransaction) {
+          db.exec('ROLLBACK')
+        }
+      } catch {
+        this.active = false
+      } finally {
+        this.revoke()
       }
-      this.revoke()
       return { status: 'error' }
     }
     return this.read(args)
@@ -261,9 +266,12 @@ export class IsolatedTaskReceiptSession {
     }
     if (this.reader) {
       try {
-        this.d.db.db
-          .prepare('DELETE FROM task_create_receipts WHERE session_id=?')
-          .run(this.sessionId)
+        // Preserve an unresolved transaction; retirement must not add writes to it.
+        if (!this.d.db.db.isTransaction) {
+          this.d.db.db
+            .prepare('DELETE FROM task_create_receipts WHERE session_id=?')
+            .run(this.sessionId)
+        }
       } catch {
         this.active = false
       }

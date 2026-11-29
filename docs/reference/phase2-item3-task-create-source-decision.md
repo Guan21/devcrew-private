@@ -7,6 +7,53 @@ Production Source stays off.
 Baseline: `c9c4ba4ff43fa694a49b71810a08967173c42cd2`. Item 3 remains INCOMPLETE;
 Phase 2 accounting stays 3/12. This document is a review request, not source authority.
 
+## Frozen item 3: acceptance accounting and pending decision
+
+Rechecked on 2026-11-29: [private #12 frozen twelve-item definition](https://github.com/Guan21/devcrew-private/issues/12#issuecomment-6981151638)
+calls item 3 **Trusted native Run/Task/Agent facts binding (#138/#134/#136)**.
+[#47](https://github.com/Guan21/cc-orca/issues/47) keeps DevCrew a control plane;
+[#51](https://github.com/Guan21/cc-orca/issues/51) requires meaningful factual state and
+supporting evidence, while [#52](https://github.com/Guan21/cc-orca/issues/52) forbids
+promoting overlap into execution/dependency facts. These epics do not redefine the
+frozen twelve items: shared backend/realtime, impact acknowledgement and full release
+acceptance remain separately counted items 6-10 and 12.
+
+| Required fact or applicable condition   | Producer, Project binding and UI meaning                                                   | Current evidence and remaining gate                                                                                                                                                                                  |
+| --------------------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Run organization                        | User action; explicit Run→Project declaration; `user_declared`                             | Proven only within existing isolated Main/SQLite/consumer tests. Lane A product direction approved; production security/schema activation still pending. Never execution ownership.                                  |
+| Trusted native Run/Task→Project binding | Independent approved execution-host/Main producer; exact Project/host/ownership epoch      | **Unfinished / source decision required.** Neither Run declaration nor Task→Run database relation establishes it. No approved production issuer found.                                                               |
+| One logical Task creation               | Actual Task handler/writer plus atomic exact-operation linkage; `main_logical_task_create` | **Proven in isolation only**, explicitly `injected_test_policy`. Does not satisfy native execution, Agent or successful outcome.                                                                                     |
+| Agent and execution facts               | Approved actual identity/execution source scoped to the Project                            | **Unfinished / source decision required**; UI remains unavailable. No Agent/provider derived from catalog, path, coordinator or supplied test data.                                                                  |
+| Correct consumer and revocation         | Main document/session/Run lifecycle plus scoped exact reader and existing panel            | In-process real handler/SQLite/React linkage proven with injected window/policy/confirmation. Real user intent, IPC/preload, process restart and installed consumer **not proven**.                                  |
+| Persistence and failure handling        | Real file SQLite outer commit and independent connection                                   | Atomic visibility/rollback and simulated response-loss tests only. The continuation adds rollback-failure retirement; an unresolved transaction is preserved and explicitly not successful cleanup/crash durability. |
+
+The narrow production decision ready for Owner and named reviewers is:
+
+1. **Personal Project policy / Main issuer:** approve or reject the local profile owner,
+   in the current registered desktop document, explicitly creating **one new logical
+   Task for selected Project P** and reading only its eight receipt fields. Only the
+   selected eligible Run is included. Main checks approved Project access separately
+   from its catalog/declaration, freezes parameters and confirms this exact action.
+   Current confirmation and policy are test injection, not accepted human proof.
+2. **Main/security composition:** approve or amend the exact frame/document/Session,
+   versioned policy and one-use operation fences, 60-second consume window and at most
+   five-minute read window; switching, revocation, reload or policy change retires the
+   grant and clears the consumer. No grant resumes after restart. No Corporate, remote,
+   CLI, Worker or Agent access is inherited. Dedicated IPC/preload remains unmounted
+   until this decision; no production Source is enabled by approval of development.
+3. **SQLite/privacy:** approve or amend the isolated version-1 schema before production
+   migration, its minimal linkage columns listed below, expiry/manual deletion and
+   Project/Task deletion rules. Delete receipt linkage, preserve the original Task under
+   existing storage policy; no physical erasure promise for WAL/backups or copies.
+   Downgrade must leave the source off; old writers receive no receipt authority.
+   Unresolved rollback means this session is disabled and cleanup remains unresolved,
+   not a justification to retry, kill other processes or claim retention succeeded.
+
+These decisions do **not** approve execution/Agent facts, prove Task success or change
+item 3's scope. Full item 3 still needs a selected, independently verified and authorized
+native fact producer. Owner must choose that minimal real source, or explicitly accept
+a changed completion boundary; approval of the logical receipt alone cannot close it.
+
 ## Current isolated implementation and six review decisions
 
 The Owner's current instruction permits developing the default-off isolated path with
@@ -280,7 +327,9 @@ older-writer behavior and deletion must be reviewed before installation, never b
 
 The narrow Main operation owns `BEGIN IMMEDIATE`, synchronously revalidates its grant,
 calls the existing Task writer, inserts the linkage, revalidates, and issues outer
-`COMMIT`. Failures before COMMIT roll back both writes. If already inside a transaction,
+`COMMIT`. Failures before COMMIT roll back both writes when SQLite accepts rollback;
+rollback failure disables the session and preserves the unresolved transaction, without
+claiming cleanup. If already inside a transaction,
 reject the authorized operation before writes; do not publish on savepoint RELEASE or
 add an after-return callback. Existing unprivileged nested Task writes remain unchanged.
 COMMIT failure/ambiguous connection loss yields no successful receipt; independent
