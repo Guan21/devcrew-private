@@ -38,7 +38,7 @@ source approval remains distinct from full Phase 2 release/installer acceptance.
 
 [#134](https://github.com/Guan21/cc-orca/issues/134) explicitly distinguishes a recorded status from task.started or successful execution; [#136](https://github.com/Guan21/cc-orca/issues/136) establishes that Task→Run is stored but independent Run→Project provenance is absent. [#138](https://github.com/Guan21/cc-orca/issues/138) separates Lane A user-declared organization from Lane B attested execution. [First-ever/unknown-history decisions](https://github.com/Guan21/cc-orca/issues/141#issuecomment-6194549616), [unknown confirmation](https://github.com/Guan21/cc-orca/issues/141#issuecomment-6194652515) and [isolated development profile](https://github.com/Guan21/cc-orca/issues/141#issuecomment-6194909655) remain applicable. GitHub-first V1 is a separate observed-facts lane, not proof of native Task/Agent identity.
 
-## Capability audit
+## Historical capability audit (superseded by the follow-up above)
 
 All existing implementation references below are at the baseline SHA above. Prior evidence is attributed, not certification of this increment.
 
@@ -52,7 +52,7 @@ All existing implementation references below are at the baseline SHA above. Prio
 | Project switch/revoke/old document isolation       | #51; #138/#141                              | Main lifecycle/catalog/run fences; renderer generations                            | Controller/ledger regression evidence                                                                                     | No records-specific fencing                         | Project+Run scoped response; clear before refresh/switch; no background Source; reject late responses                    |
 | Project Map consumes actual local records          | #51 compressed state; #138 no fake activity | desktop supplies no trusted snapshot; Project Map supports injected snapshots only | Fixture UI and separate source-disabled evidence                                                                          | Actual records never reach this consumer            | Separate local-records panel; retain trusted source unavailable, no DevelopmentEvents, graph edges or metrics            |
 
-## A: minimal implementation and validation
+## Historical A: original implementation and validation
 
 1. A typed bounded read DTO, explicitly `user_declared` Project association and committed local database state, not an execution fact.
 2. A separate Main reader and dedicated read IPC under the existing default-off disposable-profile policy and exact document/frame/session checks. Existing options/select payloads do not gain Task data. No installed Personal profile read, production issuer or schema activation is added.
