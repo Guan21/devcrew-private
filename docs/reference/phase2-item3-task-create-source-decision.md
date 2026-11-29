@@ -1,10 +1,72 @@
 # Item 3: decision needed for one Project-scoped Task creation receipt
 
-Status: **PROPOSED / NOT APPROVED / NOT IMPLEMENTED** for the privilege and receipt.
-Executable no-authority characterization is implemented; it issues no permission.
+Status: **production privilege NOT APPROVED / NOT IMPLEMENTED**. A default-off,
+unmounted implementation with explicitly injected test authority is now implemented.
+It does not issue production permission. The 9531afc8 characterization remains intact.
 Production Source stays off.
 Baseline: `c9c4ba4ff43fa694a49b71810a08967173c42cd2`. Item 3 remains INCOMPLETE;
 Phase 2 accounting stays 3/12. This document is a review request, not source authority.
+
+## Current isolated implementation and six review decisions
+
+The Owner's current instruction permits developing the default-off isolated path with
+clearly marked injected authorization. This is development authorization, **not** the
+Personal Project access policy or independent Main/security/schema/privacy approval.
+No new applicable production approval was found in refreshed #12/#20/#25. Earlier
+source/approval analysis below describes the baseline and remains binding for production.
+
+| Question                     | Existing approved boundary                                                                                             | Implemented isolated path / technical recommendation                                                                                                                                                                                                                                                                                     | Production decision still missing                                                                                                                         |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| User intent                  | #138 Lane A and #141 decisions cover organizational assignment only                                                    | Explicit test API mounts `TaskCreateReceiptControls` inside the real `LocalRunRecordsPanel`: choose Project/Run, enter spec, press **Create logical Task and read receipt**. `prepare` freezes exact parameters before a separate Main confirmation callback. No confirm boolean is accepted from renderer                               | Approve this distinct user action and Personal Project access/intent assurance; native confirmation is still a proposal, not established user proof       |
+| Trusted entry and issuer     | Existing `RunAssignmentController.records` verifies current Main window/frame/document/Session and current declaration | `IsolatedTaskReceiptSession` reuses that eligibility check, plus **independent injected_test_policy**, policy version and its own lifecycle retirement. One current isolated owner per DB retires/notifies the old owner before cleanup                                                                                                  | Name the accountable Main/source owner, approve policy and actual desktop/Main IPC composition; catalog/Run/PTY/path/PR grant are never Task issuers      |
+| Exact privilege and consumer | Current records endpoint exposes no Task data                                                                          | Main session issues one operation UUID; exact Project, Run/incarnation/revision/consumer, policy, session and document epoch bind the one new generated Task. Only independent exact-operation read returns the eight-field receipt. The actual panel accepts only explicitly supplied test API and labels its authorization             | Approve the field allowlist and reader privilege; no new preload/IPC/RPC or production caller is installed                                                |
+| Atomicity                    | Existing ordinary Task behavior remains unchanged                                                                      | Session owns synchronous outer `BEGIN IMMEDIATE`, real `orchestration.taskCreate` handler/Task writer, receipt insertion and final `COMMIT`. Nested transaction/savepoint rejects before writes. A successful duplicate only re-reads; failed/unknown operation never calls writer again                                                 | Review the proposed schema/version/migration and crash/COMMIT ambiguity policy before real profile installation                                           |
+| Retirement and history       | Existing declaration lifecycle does not itself grant Task reads                                                        | Session retires on navigation/reload/failure/destruction; revoke/invalidation/switch clears grants and UI. Policy/revision/incarnation/consumer/runtime DB/frame/Session changes reject reads. A replacement owner notifies and retires old owner, clears old-session links; grants never restart. Logical Tasks survive receipt cleanup | Approve real event subscriptions, policy revocation and restart/deletion lifecycle for installed Personal                                                 |
+| Storage/privacy              | Lane A's 14-day audit decision is not receipt retention approval                                                       | Explicit isolated installer adds version-1 receipt schema/table only in test DBs; no core user_version/migration change. Pending spec is cleared at consumption or 60-second expiry. Linkage expires at most five minutes after transaction timestamp and is removed on revoke/dispose/owner replacement; no Task content is copied      | SQLite/privacy signoff for installation, compatibility, retention/manual deletion/Project removal, WAL/backups and downgrade; no physical erasure promise |
+
+Implemented source: `src/main/run-project-assignment/task-receipt-session.ts` owns the
+one-use operation and synchronous transaction; `task-receipt-operation-scope.ts`
+captures policy/Run/document eligibility; `task-receipt-storage.ts` owns isolated schema,
+explicit linkage fields and the separate read-only connection. Its imports are only
+the unmounted session and tests, not startup/bootstrap or ordinary DB construction.
+The default constructor path (`enabled` absent/false or missing test policy) installs
+nothing. The optional UI API is a component prop, absent from `window.api`, preload,
+RPC schema, application startup and production `ProjectMapDesktopPage` callers.
+
+Exact receipt fields remain: `version`, `operationId`, `taskId`, `runId`,
+`runIncarnation`, `projectId`, `provenance: main_logical_task_create`, `committed: true`.
+The outer result is **always labeled `authorization: injected_test_policy`** on success.
+No content, count, status, creator, path, execution or Agent claims are added. The panel
+keeps Run organization user_declared and Agent/execution unavailable. It never lists
+Tasks for a Run or adopts a historical Task. Unknown or extra response fields are rejected.
+
+Internal linkage columns: operation ID (primary key), unique generated Task ID (foreign
+key with Task-delete cascade), Project ID, Run ID/incarnation, declaration revision,
+current Run/consumer snapshot, policy version, opaque session nonce, document epoch,
+transaction timestamp and expiry. No bearer grant, raw spec/title/result or provider
+identity is stored there. Ordinary Task storage still contains its original spec under
+the existing orchestration behavior; deleting receipt linkage does not erase that Task.
+
+The isolated owner is tracked by canonical database file identity within this Main
+process, including multiple writer handles. This is not cross-process coordination;
+concurrent installed instances require independent review. Receipt expiry is bounded
+by five minutes from its transaction timestamp, conservatively before COMMIT; neither
+duplicate read nor confirmation delay extends a prepared operation's deadline.
+
+The isolated session is deliberately not a general platform: one operation per scope
+until explicitly retired; no dispatch, PTY creation/teardown, execution grant, Source
+attachment, DevelopmentEvent or background Task enumeration. The actual handler's
+existing caller/Run fence is also enforced, using injected local runtime eligibility in
+tests. This prototype does not solve the production human-intent or access-policy gap.
+
+Validation uses actual handler, file SQLite Task writer, independent reader and the
+actual panel via an **injected in-process API**. Window/catalog/locality/policy/clock and
+confirmation are synthetic test inputs. Tests cover atomic visibility, rollback and
+injected pre-COMMIT failure, nested/savepoint denial, duplicates without rewrite,
+read failure after COMMIT without replay, cross-scope/lifecycle/expiry and real panel
+consumption/revocation. A simulated pre-COMMIT failure is not a real disk-full/crash
+durability experiment. No native user confirmation, socket/IPC transport, hidden
+Electron renderer, production source or installed-app acceptance is claimed.
 
 ## The smallest useful fact
 
@@ -19,9 +81,9 @@ runtime. It also cannot by itself satisfy the frozen trusted native Run/Task/Age
 
 ## Sources actually present
 
-All paths below are under `src/main/` at the baseline. No production source, receipt
-schema or runtime privilege is installed. The continuation adds tests with explicitly
-injected document/runtime eligibility, never a positive Project Task authorization.
+All paths below are under `src/main/` at the original baseline. No production source,
+receipt schema migration or runtime privilege is installed. The isolated continuation
+above now exercises positive **test-injected** authorization, never production authority.
 
 | Candidate source / operation                                                                    | Actual fact                                                                        | Who proves Project ownership                                      | Read scope / current authority                                                    | Conclusion                                                                                |
 | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
@@ -117,9 +179,10 @@ the first consumer can remain the independent records panel without emitting eve
 
 ## Concrete review proposal: one desktop action, one receipt
 
-This section specifies a candidate decision, **not an approved policy**. It deliberately
-does not create an issuer interface, schema, IPC or positive receipt fixture before the
-decision. Owner can approve or amend this exact bounded proposal at its reviewed SHA.
+This section specifies a candidate production decision, **not an approved policy**.
+The newly authorized isolated implementation above prepares code and tests without
+installing a production issuer, schema migration or IPC. Owner can approve or amend
+this bounded proposal at its reviewed SHA.
 
 ### Actual entry points and alternatives
 
@@ -232,7 +295,7 @@ history. This new retention proposal requires SQLite/privacy approval; Lane A's 
 is not inherited. WAL/checkpoint/backup handling and older-writer operation after table
 installation need explicit review; no secure physical erasure promise is made.
 
-### Existing consumer and exact coverage limit
+### 9531afc8 baseline consumer and coverage limit (historical)
 
 After approval, extend the bounded records DTO and
 `preload/api/run-project-assignment-bridge.ts`, then reuse
@@ -249,18 +312,20 @@ replacement, reader reopen, delivery invalidation and expired organizational sel
 Only ordinary Task creation is positively exercised. Window, runtime eligibility,
 confirmation and catalog inputs are injected; there is no Task grant, receipt table,
 installed UI, authenticated user action, IPC transport or positive receipt acceptance.
-The five-minute Task lease and proposed atomic receipt path cannot be tested as
-implemented behavior until approved and implemented. This suite is negative boundary
-evidence, not a substitute for the missing issuer or frozen item 3 completion.
+At that baseline, the five-minute Task lease and atomic receipt path were not implemented.
+The current isolated implementation above supersedes that development limitation;
+positive production permission remains absent. The original suite remains negative
+boundary evidence, not a substitute for the missing issuer or frozen item 3 completion.
 
-## Precise current stop
+## Precise production stop
 
 Actual writer and consumer exist. **The approved issuer, Project access policy and
 receipt persistence/read lifetime above do not.** No permitted runtime wiring can
-derive those rights from the current records. Therefore this revision adds no runtime
-source, schema, grant, event, IPC or Task read. The new characterization suite protects
-the existing no-authority path. Previously verified code and failures remain intact;
-native probes are not replayed to manufacture progress.
+derive those rights from the current records. The isolated implementation is ready for
+review and testing but cannot be installed as production authority. No production
+source, migration, event, IPC or Task read is activated. Existing no-authority behavior,
+prior candidates and failures remain intact; native probes are not replayed to manufacture
+progress. Frozen item 3 remains INCOMPLETE and accounting stays 3/12.
 
 Sources: [frozen item 3](https://github.com/Guan21/devcrew-private/issues/12#issuecomment-6981151638),
 [#134](https://github.com/Guan21/cc-orca/issues/134), [#136](https://github.com/Guan21/cc-orca/issues/136),

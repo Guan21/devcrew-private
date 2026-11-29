@@ -1,11 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
 import type { LocalRunRecords } from '../../../../shared/local-run-records'
+import type { IsolatedTaskReceiptApi } from '../../../../shared/isolated-task-create-receipt'
 import type { RunProjectAssignmentApi } from '../../../../shared/run-project-assignment'
 import { Button } from '../ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
+import { TaskCreateReceiptControls } from './TaskCreateReceiptControls'
 
-type Props = { projectId: string; api?: RunProjectAssignmentApi }
+type Props = {
+  projectId: string
+  api?: RunProjectAssignmentApi
+  taskReceiptApi?: IsolatedTaskReceiptApi
+}
 
 export function LocalRunRecordsPanel(props: Props): React.JSX.Element | null {
   if (getOrcaBuildProfile() === 'corporate') {
@@ -16,9 +22,11 @@ export function LocalRunRecordsPanel(props: Props): React.JSX.Element | null {
 
 function RecordsContent({
   projectId,
-  api = window.api.runProjectAssignment
+  api = window.api.runProjectAssignment,
+  taskReceiptApi
 }: Props): React.JSX.Element | null {
   const generation = useRef(0)
+  const [receiptEpoch, setReceiptEpoch] = useState(0)
   const [options, setOptions] = useState<{ projectId: string; runs: { id: string }[] } | null>(null)
   const [runId, setRunId] = useState('')
   const [result, setResult] = useState<LocalRunRecords | null>(null)
@@ -37,6 +45,7 @@ function RecordsContent({
     setMessage('Choose a Run and read its current local records.')
     const clear = () => {
       generation.current++
+      setReceiptEpoch((value) => value + 1)
       setResult(null)
       setBusy(false)
       setMessage('Run declaration changed. Refresh records; reconfirm the declaration if required.')
@@ -217,6 +226,14 @@ function RecordsContent({
             Task Project authority is unavailable.
           </p>
         </>
+      )}
+      {runId && taskReceiptApi?.authorization === 'injected_test_policy' && (
+        <TaskCreateReceiptControls
+          key={JSON.stringify([projectId, runId, receiptEpoch])}
+          projectId={projectId}
+          runId={runId}
+          api={taskReceiptApi}
+        />
       )}
     </section>
   )
