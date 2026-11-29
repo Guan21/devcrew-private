@@ -60,6 +60,32 @@ async function read() {
     element.querySelector<HTMLButtonElement>('[data-read-local-records]')!.click()
   })
 }
+
+it('waits for the application document load before its initial Main read', async () => {
+  const f = fixture(),
+    options = vi.spyOn(f.api, 'options')
+  const descriptor = Object.getOwnPropertyDescriptor(document, 'readyState')
+  vi.useFakeTimers()
+  try {
+    Object.defineProperty(document, 'readyState', { configurable: true, value: 'loading' })
+    await act(async () => root.render(<LocalRunRecordsPanel projectId="p-a" api={f.api} />))
+    expect(options).not.toHaveBeenCalled()
+    await act(async () => {
+      window.dispatchEvent(new Event('load'))
+      vi.runOnlyPendingTimers()
+    })
+    expect(options).toHaveBeenCalledOnce()
+    expect(element.querySelector('[data-read-local-records]')).not.toBeNull()
+  } finally {
+    if (descriptor) {
+      Object.defineProperty(document, 'readyState', descriptor)
+    } else {
+      Reflect.deleteProperty(document, 'readyState')
+    }
+    options.mockRestore()
+    vi.useRealTimers()
+  }
+})
 it('consumes records with declaration, database-status and unavailable identity labels', async () => {
   const f = fixture()
   await act(async () => root.render(<LocalRunRecordsPanel projectId="p-a" api={f.api} />))

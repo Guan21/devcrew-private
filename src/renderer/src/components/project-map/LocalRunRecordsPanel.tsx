@@ -54,22 +54,35 @@ function RecordsContent({
       setMessage('Run declaration changed. Refresh records; reconfirm the declaration if required.')
     }
     const unsubscribe = api.onRecordsInvalidated?.(clear)
-    void api
-      .options()
-      .then((value) => {
-        if (!disposed && value.enabled && api.records) {
-          setOptions({ projectId, runs: value.runs.slice(0, 100) })
-          setRunId(value.runs[0]?.id ?? '')
-        }
-      })
-      .catch(() => {
-        if (!disposed) {
-          setMessage('Local Run records are unavailable.')
-        }
-      })
+    const load = () => {
+      void api
+        .options()
+        .then((value) => {
+          if (!disposed && value.enabled && api.records) {
+            setOptions({ projectId, runs: value.runs.slice(0, 100) })
+            setRunId(value.runs[0]?.id ?? '')
+          }
+        })
+        .catch(() => {
+          if (!disposed) {
+            setMessage('Local Run records are unavailable.')
+          }
+        })
+    }
+    let loadTimer: ReturnType<typeof setTimeout> | undefined
+    const loaded = () => {
+      loadTimer = setTimeout(load, 0)
+    }
+    if (document.readyState === 'complete') {
+      load()
+    } else {
+      window.addEventListener('load', loaded, { once: true })
+    }
     return () => {
       disposed = true
       retire()
+      window.removeEventListener('load', loaded)
+      clearTimeout(loadTimer)
       unsubscribe?.()
     }
   }, [api, projectId])
