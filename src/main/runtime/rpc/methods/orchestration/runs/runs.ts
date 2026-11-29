@@ -5,6 +5,7 @@ import { ORCHESTRATION_RUN_PAGE_LIMIT } from '../../../../../../shared/orchestra
 import { OrchestrationError } from '../../../../orchestration/orchestration-error'
 import { assertCallerHandleMatchesEvidence, resolveOrchestrationCaller } from './run-scope'
 import { exposeRun } from './run-receipt'
+import { captureSessionNativeRunCreation } from '../../../../../run-project-assignment/session-native-execution'
 import { recordNativeRunAdmission } from '../../../../../run-project-assignment/native-run-admission'
 
 const RunCreateParams = z.object({
@@ -37,11 +38,20 @@ export const ORCHESTRATION_RUN_METHODS: RpcMethod[] = [
       })
       const db = runtime.getOrchestrationDb()
       const priorRun = db.getCurrentRunForPane(paneKey)
-      const run = db.createRun({
-        objective: params.objective,
-        coordinatorHandle: params.from,
-        coordinatorPaneKey: paneKey
-      })
+      const capture = captureSessionNativeRunCreation(runtime, params.from)
+      const run = (() => {
+        try {
+          const created = db.createRun({
+            objective: params.objective,
+            coordinatorHandle: params.from,
+            coordinatorPaneKey: paneKey
+          })
+          capture?.complete(created.id)
+          return created
+        } finally {
+          capture?.discard()
+        }
+      })()
       recordNativeRunAdmission(runtime, run.id, orchestrationCompatibilityEvidence)
       runtime.cancelMessageWaiters(params.from)
       if (priorRun) {

@@ -1,4 +1,6 @@
 // @ts-nocheck -- mechanically split from OrcaRuntimeService; behavior is covered by AST equivalence and characterization tests.
+import { isSessionNativeExecutionAttached } from '../run-project-assignment/session-native-execution'
+import { recordSessionNativeTurnEvidence } from '../run-project-assignment/session-native-turn-evidence'
 import { OrcaRuntimeWithResolveAuthoritativeTerminalWaitPermission } from './orca-runtime-resolve-authoritative-terminal-wait-permission'
 import type { RuntimeAgentPromptWriteOptions } from './runtime-terminal-contracts'
 import type { RuntimeTerminalPromptDelivery, RuntimeTerminalSend } from '../../shared/runtime-types'
@@ -140,19 +142,26 @@ export class OrcaRuntimeWithWriteTerminalAgentPrompt extends OrcaRuntimeWithReso
       baseline.workingSequence,
       baseline.explicitWorkingStartedAt
     )
+    let turnStartEvidence: 'hook' | 'lifecycle' | undefined
     try {
       await verifyAgentPromptSubmission({
         baseline,
         readActivity: () => this.getAgentPromptActivity(handle, ptyId, waitTextCache),
-        acceptTurnStart: (evidence) =>
-          this.acceptAgentPromptTurnStart(
+        acceptTurnStart: (evidence) => {
+          const accepted = this.acceptAgentPromptTurnStart(
             ptyId,
             generation,
             options.requestId!,
             baseline.workingSequence,
             baseline.explicitWorkingStartedAt,
             evidence
-          ),
+          )
+          if (accepted) {
+            turnStartEvidence = evidence.kind
+          }
+          return accepted
+        },
+        allowLifecycleEvidence: !isSessionNativeExecutionAttached(this),
         allowOutputEvidence: false,
         signal: options.signal,
         timeoutMs: options.observationTimeoutMs ?? effectTimeoutMs
@@ -160,10 +169,13 @@ export class OrcaRuntimeWithWriteTerminalAgentPrompt extends OrcaRuntimeWithReso
       this.forgetAgentPromptRequest(ptyId, generation, options.requestId)
       return {
         submits: 1,
-        prompt: {
-          ...inputAccepted,
-          stages: ['input_accepted', 'turn_started']
-        }
+        prompt: recordSessionNativeTurnEvidence(
+          {
+            ...inputAccepted,
+            stages: ['input_accepted', 'turn_started']
+          },
+          turnStartEvidence
+        )
       }
     } catch (error) {
       if (error instanceof Error && error.message === 'agent_prompt_stalled') {

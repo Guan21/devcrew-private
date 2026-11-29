@@ -1,4 +1,5 @@
 import { app, dialog, ipcMain, type BrowserWindow } from 'electron'
+import { attachSessionNativeExecutionWindow } from './session-native-main'
 import { readFileSync, realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -77,6 +78,7 @@ function policy(): boolean {
 }
 
 export function attachRunProjectAssignment(window: BrowserWindow): void {
+  attachSessionNativeExecutionWindow(window)
   disposePrevious?.()
   let controller: RunAssignmentController | undefined
   const cleanups: (() => void)[] = []

@@ -1,4 +1,5 @@
 import type { RunProjectAssignmentApi } from './api/run-project-assignment-api'
+import type { SessionNativeExecutionApi } from '../shared/session-native-execution'
 import type {
   ClaudeAccountsApi,
   CodexAccountsApi,
@@ -76,6 +77,7 @@ export type PreloadApi = {
   projects: ProjectsApi
   projectSource: ProjectSourceApi
   runProjectAssignment: RunProjectAssignmentApi
+  sessionNativeExecution?: SessionNativeExecutionApi
   projectGroups: ProjectGroupsApi
   folderWorkspaces: FolderWorkspacesApi
   sparsePresets: SparsePresetsApi

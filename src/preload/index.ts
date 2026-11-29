@@ -1,4 +1,5 @@
 import { runProjectAssignmentApi } from './api/run-project-assignment-bridge'
+import { sessionNativeExecutionApi } from './api/session-native-execution-bridge'
 import { contextBridge, ipcRenderer } from 'electron'
 import type { PreloadApi } from './api-types'
 import { filterPreloadApiForBuildProfile } from './corporate-preload-api-filter'
@@ -112,6 +113,7 @@ const rawApi = {
   projects: projectsApi,
   projectSource: projectSourceApi,
   runProjectAssignment: runProjectAssignmentApi,
+  sessionNativeExecution: sessionNativeExecutionApi,
   projectGroups: projectGroupsApi,
   folderWorkspaces: folderWorkspacesApi,
   sparsePresets: sparsePresetsApi,

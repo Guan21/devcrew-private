@@ -1,3 +1,4 @@
+import { invalidateSessionNativeExecution } from './session-native-execution'
 import { randomUUID } from 'node:crypto'
 import type { OrchestrationCompatibilityEvidence } from '../../shared/orchestration-compatibility-evidence'
 import type { RunExecutionIdentity } from '../../shared/run-project-assignment'
@@ -206,6 +207,7 @@ export function captureNativeRunLaunch(
 
 // Host lifecycle events fence observations even if fields recover before the next read.
 export function invalidateNativeRunAdmissions(runtime: object, ptyId?: string): void {
+  invalidateSessionNativeExecution(runtime)
   registries.get(runtime)?.invalidate(ptyId)
 }
 

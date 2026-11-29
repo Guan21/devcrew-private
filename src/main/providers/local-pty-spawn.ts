@@ -1,3 +1,4 @@
+import { recordSessionNativeSpawnOrigin } from '../run-project-assignment/session-native-spawn-origin'
 import { randomUUID } from 'node:crypto'
 import { win32 as pathWin32 } from 'node:path'
 import * as pty from 'node-pty'
@@ -116,6 +117,16 @@ export async function spawnLocalPty(
       : process.platform === 'win32'
         ? null
         : undefined
+    if (spawnResult.effectiveCwd) {
+      recordSessionNativeSpawnOrigin({
+        ptyId: id,
+        incarnationId,
+        workspaceId: args.worktreeId ?? '',
+        cwd: spawnResult.effectiveCwd,
+        pid: proc.pid,
+        nativeWindows: process.platform === 'win32' && !spawnedShellIsWsl
+      })
+    }
     return activateLocalPtySession({
       id,
       incarnationId,

@@ -1,6 +1,28 @@
 import { describe, expect, it, vi } from 'vitest'
 import { filterPreloadApiForBuildProfile } from './corporate-preload-api-filter'
 
+it('blocks isolated session binding in Corporate even if an unguarded namespace is supplied', async () => {
+  const remote = vi.fn()
+  const filtered = filterPreloadApiForBuildProfile(
+    {
+      sessionNativeExecution: {
+        enabled: remote,
+        authorize: remote,
+        read: remote,
+        revoke: remote,
+        onInvalidated: remote
+      }
+    },
+    'corporate'
+  )
+  expect(await filtered.sessionNativeExecution.enabled()).toBe(false)
+  expect(await filtered.sessionNativeExecution.authorize()).toEqual({ availability: 'NOT_PROVEN' })
+  expect(await filtered.sessionNativeExecution.read()).toEqual({ availability: 'NOT_PROVEN' })
+  await filtered.sessionNativeExecution.revoke()
+  filtered.sessionNativeExecution.onInvalidated(() => {})()
+  expect(remote).not.toHaveBeenCalled()
+})
+
 describe('corporate preload API filter', () => {
   it('exposes local inspection while preventing cloud and integration bridge calls', async () => {
     const remote = vi.fn()

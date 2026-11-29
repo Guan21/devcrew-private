@@ -99,6 +99,15 @@ export function filterPreloadApiForBuildProfile<T extends object>(
   }
 
   const filtered = { ...api } as Record<string, unknown>
+  if (isBridgeNamespace(filtered.sessionNativeExecution)) {
+    filtered.sessionNativeExecution = {
+      enabled: async () => false,
+      authorize: async () => ({ availability: 'NOT_PROVEN' }),
+      read: async () => ({ availability: 'NOT_PROVEN' }),
+      revoke: async () => {},
+      onInvalidated: () => () => {}
+    }
+  }
   if (isBridgeNamespace(filtered.runProjectAssignment)) {
     const disabledAssignment = () =>
       Promise.reject(new Error('Run assignment disabled in corporate build'))
