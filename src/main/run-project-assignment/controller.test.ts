@@ -62,6 +62,12 @@ function fixture() {
     }))
   }
   const confirm = vi.fn(async () => true)
+  const readRecords = vi.fn(() => ({
+    status: 'ready',
+    projectId: 'project',
+    runId: 'run',
+    tasks: []
+  }))
   const controller = new RunAssignmentController({
     window: window as never,
     exactURL: frame.url,
@@ -76,7 +82,8 @@ function fixture() {
       invalidate = listener
       return () => {}
     },
-    confirm
+    confirm,
+    readRecords: readRecords as never
   })
   const event = { sender: contents, senderFrame: frame } as unknown as IpcMainInvokeEvent
   contents.emit('did-finish-load')
@@ -88,6 +95,7 @@ function fixture() {
     session,
     ledger,
     confirm,
+    readRecords,
     destroy: () => {
       destroyed = true
       contents.emit('destroyed')
@@ -106,6 +114,52 @@ function fixture() {
 }
 
 describe('Run Assignment Main document authority', () => {
+  it('reads only a current confirmed declaration and retires the read on revoke or replacement', async () => {
+    const f = fixture(),
+      request = { projectId: 'project', runId: 'run' }
+    expect(f.controller.records(f.event, request).status).toBe('unavailable')
+    let token = f.controller.select(f.event, request)
+    await f.controller.mutate(f.event, { selectionId: token.selectionId, action: 'assign' })
+    expect(f.controller.records(f.event, request).status).toBe('ready')
+    expect(f.readRecords).toHaveBeenCalledExactlyOnceWith({
+      ...request,
+      revision: 1,
+      runIncarnation: 'incarnation'
+    })
+    expect(f.controller.records(f.event, { ...request, projectId: 'other' }).status).toBe(
+      'unavailable'
+    )
+    token = f.controller.select(f.event, { runId: 'run', projectId: null })
+    await f.controller.mutate(f.event, { selectionId: token.selectionId, action: 'revoke' })
+    expect(f.controller.records(f.event, request).status).toBe('revoked')
+    expect(f.readRecords).toHaveBeenCalledOnce()
+  })
+  it('requires current identity again after replacement and never exposes raw reader errors', async () => {
+    const f = fixture(),
+      request = { projectId: 'project', runId: 'run' }
+    const token = f.controller.select(f.event, request)
+    await f.controller.mutate(f.event, { selectionId: token.selectionId, action: 'assign' })
+    f.readRecords.mockImplementationOnce(() => {
+      throw new Error('secret database path')
+    })
+    expect(f.controller.records(f.event, request)).toEqual({ ...request, status: 'error' })
+    f.replaceRun()
+    expect(f.controller.records(f.event, request)).toEqual({
+      ...request,
+      status: 'unavailable',
+      reason: 'reconfirmation_required'
+    })
+  })
+  it('denies records to old documents and arbitrary frame senders before any database read', () => {
+    const f = fixture(),
+      request = { projectId: 'project', runId: 'run' }
+    expect(() => f.controller.records({ ...f.event, senderFrame: {} } as never, request)).toThrow(
+      'Assignment unavailable'
+    )
+    f.contents.emit('did-start-navigation')
+    expect(() => f.controller.records(f.event, request)).toThrow('Assignment unavailable')
+    expect(f.readRecords).not.toHaveBeenCalled()
+  })
   it('requires fresh confirmation after the native coordinator identity changes', async () => {
     const f = fixture()
     const token = f.controller.select(f.event, { runId: 'run', projectId: 'project' })

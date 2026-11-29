@@ -10,6 +10,7 @@ import { installRunProjectAssignmentSchema } from '../runtime/orchestration/db/r
 import { inspectAssignmentRun, type LocalRuntimeInspection } from './run-eligibility'
 import { candidatePolicy } from './candidate-policy'
 import { RunAssignmentController } from './controller'
+import { LocalRunRecordsReader } from './local-run-records'
 import { eligibleAssignmentProjects } from './project-eligibility'
 import {
   attachNativeRunAdmissions,
@@ -23,7 +24,8 @@ export const RUN_ASSIGNMENT_CANDIDATE_ROOT =
 const CHANNELS = [
   'run-assignment:options',
   'run-assignment:select',
-  'run-assignment:mutate'
+  'run-assignment:mutate',
+  'run-assignment:records'
 ] as const
 let disposePrevious: (() => void) | undefined
 
@@ -78,6 +80,11 @@ export function attachRunProjectAssignment(window: BrowserWindow): void {
   disposePrevious?.()
   let controller: RunAssignmentController | undefined
   const cleanups: (() => void)[] = []
+  const invalidateRecords = (): void => {
+    if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+      window.webContents.send('run-assignment:records-invalidated')
+    }
+  }
   const profile = app.isPackaged ? 'personal' : 'isolated-development'
   if (policy() && state.runtime && state.projectSourceCatalog && state.store) {
     try {
@@ -96,6 +103,8 @@ export function attachRunProjectAssignment(window: BrowserWindow): void {
       }
       installRunProjectAssignmentSchema(db)
       const ledger = new RunProjectAssignmentLedger(db)
+      let recordsReader: LocalRunRecordsReader | undefined
+      cleanups.push(() => recordsReader?.close())
       ledger.maintenance()
       let healthy = true
       cleanups.push(attachNativeRunAdmissions(runtime, () => healthy && policy()))
@@ -152,6 +161,10 @@ export function attachRunProjectAssignment(window: BrowserWindow): void {
         enabled: () => healthy && policy(),
         profile,
         ledger,
+        readRecords: (scope) => {
+          recordsReader ??= new LocalRunRecordsReader(dbFile)
+          return recordsReader.read(scope)
+        },
         listRunIds: () =>
           (
             db
@@ -168,7 +181,11 @@ export function attachRunProjectAssignment(window: BrowserWindow): void {
             state.store!.getSettings().localWindowsRuntimeDefault,
             process.platform
           ),
-        subscribeCatalog: (listener) => catalog.subscribe(listener),
+        subscribeCatalog: (listener) =>
+          catalog.subscribe(() => {
+            listener()
+            invalidateRecords()
+          }),
         confirm: async (detail) =>
           (
             await dialog.showMessageBox(window, {
@@ -204,8 +221,13 @@ export function attachRunProjectAssignment(window: BrowserWindow): void {
   ipcMain.handle(CHANNELS[1], (event, value) =>
     controller ? controller.select(event, value) : unavailable()
   )
-  ipcMain.handle(CHANNELS[2], async (event, value) =>
-    controller ? controller.mutate(event, value) : unavailable()
+  ipcMain.handle(CHANNELS[2], async (event, value) => {
+    const result = controller ? await controller.mutate(event, value) : unavailable()
+    invalidateRecords()
+    return result
+  })
+  ipcMain.handle(CHANNELS[3], (event, value) =>
+    controller ? controller.records(event, value) : unavailable()
   )
   const dispose = (): void => {
     for (const cleanup of cleanups.splice(0)) {

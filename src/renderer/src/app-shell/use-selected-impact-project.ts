@@ -38,5 +38,5 @@ export function useSelectedImpactProject() {
     projectId ?? null
   ])
 
-  return { projectId, scopeKey, repo }
+  return { projectId, scopeKey, repo, hostId }
 }

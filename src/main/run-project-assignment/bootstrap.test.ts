@@ -79,7 +79,9 @@ describe.skipIf(process.platform !== 'win32')('optional assignment startup failu
   it('keeps normal window startup usable when optional schema installation fails', () => {
     ;(globalThis as { __ORCA_BUILD_PROFILE__?: unknown }).__ORCA_BUILD_PROFILE__ = 'default'
     const contents = new EventEmitter()
-    expect(() => attachRunProjectAssignment({ webContents: contents } as never)).not.toThrow()
+    expect(() =>
+      attachRunProjectAssignment({ webContents: contents, isDestroyed: () => false } as never)
+    ).not.toThrow()
     expect(f.install).toHaveBeenCalledOnce()
     expect(f.handlers.get('run-assignment:options')?.({})).toMatchObject({
       enabled: false,
@@ -94,13 +96,21 @@ describe.skipIf(process.platform !== 'win32')('optional assignment startup failu
     ;(globalThis as { __ORCA_BUILD_PROFILE__?: unknown }).__ORCA_BUILD_PROFILE__ = 'default'
     f.install.mockImplementationOnce(() => {}).mockImplementationOnce(() => {})
     const dispose = vi.spyOn(RunAssignmentController.prototype, 'dispose')
-    const first = Object.assign(new EventEmitter(), { session: {} })
-    const second = Object.assign(new EventEmitter(), { session: {} })
-    attachRunProjectAssignment({ webContents: first } as never)
-    attachRunProjectAssignment({ webContents: second } as never)
+    const first = Object.assign(new EventEmitter(), {
+      session: {},
+      isDestroyed: () => false,
+      send: vi.fn()
+    })
+    const second = Object.assign(new EventEmitter(), {
+      session: {},
+      isDestroyed: () => false,
+      send: vi.fn()
+    })
+    attachRunProjectAssignment({ webContents: first, isDestroyed: () => false } as never)
+    attachRunProjectAssignment({ webContents: second, isDestroyed: () => false } as never)
     expect(dispose).toHaveBeenCalledOnce()
     first.emit('destroyed')
-    expect(f.handlers.size).toBe(3)
+    expect(f.handlers.size).toBe(4)
     second.emit('destroyed')
     expect(f.handlers.size).toBe(0)
     dispose.mockRestore()
@@ -110,8 +120,12 @@ describe.skipIf(process.platform !== 'win32')('optional assignment startup failu
     ;(globalThis as { __ORCA_BUILD_PROFILE__?: unknown }).__ORCA_BUILD_PROFILE__ = 'default'
     f.install.mockImplementationOnce(() => {})
     const invalidate = vi.spyOn(admissions, 'invalidateNativeRunAdmissions')
-    const contents = Object.assign(new EventEmitter(), { session: {} })
-    attachRunProjectAssignment({ webContents: contents } as never)
+    const contents = Object.assign(new EventEmitter(), {
+      session: {},
+      isDestroyed: () => false,
+      send: vi.fn()
+    })
+    attachRunProjectAssignment({ webContents: contents, isDestroyed: () => false } as never)
     for (const notify of f.storeListeners) {
       notify()
     }

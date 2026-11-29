@@ -1,3 +1,5 @@
+import type { LocalRunRecords, LocalRunRecordsScope } from './local-run-records'
+
 export type RunExecutionIdentity = {
   availability: 'unavailable'
   reason: 'missing_native_admission' | 'missing_authorized_project_root'
@@ -27,6 +29,8 @@ export type RunAssignmentOptions = {
 }
 
 export type RunProjectAssignmentApi = {
+  records?(scope: LocalRunRecordsScope): Promise<LocalRunRecords>
+  onRecordsInvalidated?(listener: () => void): () => void
   options(): Promise<RunAssignmentOptions>
   select(args: { runId: string; projectId: string | null }): Promise<RunAssignmentSelection>
   mutate(args: {

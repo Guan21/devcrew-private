@@ -4,6 +4,8 @@ import type {
   RunExecutionIdentity
 } from '../../shared/run-project-assignment'
 import type { RunProjectAssignmentLedger } from '../runtime/orchestration/db/run-project-assignment-ledger'
+import type { LocalRunRecords } from '../../shared/local-run-records'
+import type { ConfirmedRecordsScope } from './local-run-records'
 
 export type Dependencies = {
   window: BrowserWindow
@@ -14,6 +16,7 @@ export type Dependencies = {
   listRunIds: () => string[]
   inspectRun: (id: string) => string | null
   executionIdentity?: (id: string) => RunExecutionIdentity
+  readRecords?: (scope: ConfirmedRecordsScope) => LocalRunRecords
   projects: () => { id: string; label: string }[]
   subscribeCatalog: (listener: () => void) => () => void
   confirm: (detail: string) => Promise<boolean>

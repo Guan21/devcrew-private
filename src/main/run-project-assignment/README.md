@@ -31,12 +31,32 @@ No installed product profile was accessed. The hidden Electron test launches a d
 controller/SQLite fixture; it does not launch the product bootstrap or settings interface.
 
 Only Run IDs (at most 100), eligible Project IDs/labels, and one selected Run's assignment
-state reach the renderer. Options do not include objectives, tasks, messages, or artifacts.
+state reach the existing options/select renderer APIs. Those APIs do not include objectives,
+tasks, messages, or artifacts. The separate optional `run-assignment:records` read takes
+exact Project and Run IDs under the same disabled-by-default candidate policy and strict
+current-document/session checks. It requires a current session-confirmed declaration,
+matching assignment revision/incarnation in an independent read-only SQLite transaction,
+and exposes at most 100 Task IDs and recorded status values. No spec, title, result,
+dispatch token, raw evidence or Agent identity is read or returned.
 Run eligibility requires an existing nonlegacy `this_database` row and exact current Main
 terminal handle, PTY incarnation, pane, native runtime and local workspace host. Project
 eligibility requires one unambiguous ready local native setup and one coherent repository.
 These checks restrict organizational declarations; they do not attest a repository root,
 provider identity, or Trusted Execution. Missing identities are unavailable.
+
+Project Map may display these records in a separate local-records panel, not its trusted
+ProjectStateSnapshot, activity graph or metrics. Task-to-Run membership and a database
+status are database observations; Task-to-Project execution ownership is unverified.
+Dispatched is not proof of started; completed in the database is not proof of success.
+Agent and execution identities remain unavailable. This read does not install a journal,
+activate a production Source, perform background polling, or invoke PTY spawn/close.
+
+The panel clears before each manual read/scope switch, on Main assignment/catalog
+invalidation, and after 15 seconds. Late responses are generation-fenced. It is a bounded
+snapshot, not a realtime subscription to other database writers. Reload/new Main sessions
+require the existing declaration reconfirmation. Initial disabled/unknown candidate policy
+hides the panel; authorized read loading, empty, unavailable, revoked and error states are
+distinct. Production enablement and its exact read-privilege/privacy review remain separate.
 
 Every select replaces the previous 60-second document-bound token. Main native confirmation
 is required for unknown history, reassign, revoke and scoped history clear. Only a proven

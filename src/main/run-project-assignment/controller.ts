@@ -2,26 +2,9 @@ import { randomUUID } from 'node:crypto'
 import type { IpcMainInvokeEvent } from 'electron'
 import type { RunAssignmentOptions, RunAssignmentView } from '../../shared/run-project-assignment'
 import type { Dependencies, Selection } from './assignment-controller-contracts'
-function args(value: unknown, keys: string[]): Record<string, unknown> {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    Object.keys(value).length !== keys.length ||
-    Object.keys(value).some((key) => !keys.includes(key))
-  ) {
-    throw new Error('Assignment unavailable')
-  }
-  return value as Record<string, unknown>
-}
-function id(value: unknown): value is string {
-  return (
-    typeof value === 'string' && /^[^\p{Cc}\p{Cf}]{1,256}$/u.test(value) && value.trim() === value
-  )
-}
-const display = (value: string): string =>
-  value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').slice(0, 256)
-
+import type { LocalRunRecords } from '../../shared/local-run-records'
+import { parseAssignmentArgs, isAssignmentId, assignmentDisplay } from './assignment-request'
+import { readDeclaredRunRecords } from './local-run-records'
 export class RunAssignmentController {
   private disposed = false
   private readonly cleanups: (() => void)[] = []
@@ -140,8 +123,27 @@ export class RunAssignmentController {
       projects: this.d
         .projects()
         .slice(0, 100)
-        .map((p) => ({ id: p.id, label: display(p.label) }))
+        .map((p) => ({ id: p.id, label: assignmentDisplay(p.label) }))
     }
+  }
+
+  records(event: IpcMainInvokeEvent, value: unknown): LocalRunRecords {
+    this.authorize(event)
+    const a = parseAssignmentArgs(value, ['runId', 'projectId'])
+    if (!isAssignmentId(a.runId) || !isAssignmentId(a.projectId)) {
+      throw new Error('Assignment unavailable')
+    }
+    const scope = { runId: a.runId, projectId: a.projectId },
+      epoch = this.epoch
+    return readDeclaredRunRecords(
+      this.d,
+      scope,
+      () => this.view(scope.runId),
+      () => {
+        this.authorize(event)
+        return epoch === this.epoch
+      }
+    )
   }
 
   private view(runId: string): RunAssignmentView {
@@ -162,7 +164,7 @@ export class RunAssignmentController {
     return {
       runId,
       projectId: state?.currentProjectId ?? null,
-      projectLabel: project ? display(project.label) : null,
+      projectLabel: project ? assignmentDisplay(project.label) : null,
       revision: state?.revision ?? 0,
       status: state?.currentProjectId
         ? project && this.confirmed.has(runId)
@@ -187,8 +189,8 @@ export class RunAssignmentController {
     value: unknown
   ): { selectionId: string; view: RunAssignmentView } {
     this.authorize(event)
-    const a = args(value, ['runId', 'projectId'])
-    if (!id(a.runId) || (a.projectId !== null && !id(a.projectId))) {
+    const a = parseAssignmentArgs(value, ['runId', 'projectId'])
+    if (!isAssignmentId(a.runId) || (a.projectId !== null && !isAssignmentId(a.projectId))) {
       throw new Error('Assignment unavailable')
     }
     const runIdentity = this.d.inspectRun(a.runId)
@@ -219,7 +221,7 @@ export class RunAssignmentController {
     value: unknown
   ): Promise<{ status: 'committed' | 'cancelled'; view: RunAssignmentView }> {
     this.authorize(event)
-    const a = args(value, ['selectionId', 'action'])
+    const a = parseAssignmentArgs(value, ['selectionId', 'action'])
     const s = this.selection
     if (
       !s ||
@@ -257,7 +259,7 @@ export class RunAssignmentController {
       throw new Error('Assignment unavailable')
     }
     if (a.action !== 'assign' || !state || state.everAssociated || !state.historyKnown) {
-      const detail = `Run: ${display(s.runId)}\nCurrent Project: ${display(state?.currentProjectId ?? 'none')}\nRequested Project: ${display(s.projectId ?? 'none')}\nAction: ${String(a.action)}\nOrganizational declaration only. Trusted Execution unavailable.`
+      const detail = `Run: ${assignmentDisplay(s.runId)}\nCurrent Project: ${assignmentDisplay(state?.currentProjectId ?? 'none')}\nRequested Project: ${assignmentDisplay(s.projectId ?? 'none')}\nAction: ${String(a.action)}\nOrganizational declaration only. Trusted Execution unavailable.`
       if (!(await this.d.confirm(detail))) {
         check()
         return { status: 'cancelled', view: this.view(s.runId) }

@@ -104,6 +104,8 @@ export function filterPreloadApiForBuildProfile<T extends object>(
       Promise.reject(new Error('Run assignment disabled in corporate build'))
     filtered.runProjectAssignment = {
       options: disabledAssignment,
+      records: disabledAssignment,
+      onRecordsInvalidated: () => () => {},
       select: disabledAssignment,
       mutate: disabledAssignment
     }
