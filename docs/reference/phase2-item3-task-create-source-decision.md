@@ -1,6 +1,8 @@
 # Item 3: decision needed for one Project-scoped Task creation receipt
 
-Status: **PROPOSED / NOT APPROVED / NOT IMPLEMENTED**. Production Source stays off.
+Status: **PROPOSED / NOT APPROVED / NOT IMPLEMENTED** for the privilege and receipt.
+Executable no-authority characterization is implemented; it issues no permission.
+Production Source stays off.
 Baseline: `c9c4ba4ff43fa694a49b71810a08967173c42cd2`. Item 3 remains INCOMPLETE;
 Phase 2 accounting stays 3/12. This document is a review request, not source authority.
 
@@ -17,8 +19,9 @@ runtime. It also cannot by itself satisfy the frozen trusted native Run/Task/Age
 
 ## Sources actually present
 
-All paths below are under `src/main/` at the baseline. The follow-up changes only this
-document; no source, schema, runtime privilege or test injection is installed.
+All paths below are under `src/main/` at the baseline. No production source, receipt
+schema or runtime privilege is installed. The continuation adds tests with explicitly
+injected document/runtime eligibility, never a positive Project Task authorization.
 
 | Candidate source / operation                                                                    | Actual fact                                                                        | Who proves Project ownership                                      | Read scope / current authority                                                    | Conclusion                                                                                |
 | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
@@ -112,13 +115,152 @@ the first consumer can remain the independent records panel without emitting eve
   Full Phase 2 types/integration/security/E2E and same-SHA install/core/uninstall remain
   independent release gates, not automatic prerequisites for writing this bounded code.
 
+## Concrete review proposal: one desktop action, one receipt
+
+This section specifies a candidate decision, **not an approved policy**. It deliberately
+does not create an issuer interface, schema, IPC or positive receipt fixture before the
+decision. Owner can approve or amend this exact bounded proposal at its reviewed SHA.
+
+### Actual entry points and alternatives
+
+The existing executable entry is `src/cli/specs/orchestration.ts:131-134` ->
+`src/cli/handlers/orchestration/task-handlers.ts:19-37` -> `mutation-request.ts:13-25` ->
+`src/cli/runtime/client.ts:84-136` / `transport.ts:194-202` -> Main
+`runtime/rpc/dispatcher.ts:87-110` / `dispatcher-unary-method-invocation.ts:51-100` ->
+`messaging/message-methods.ts:145-180` -> `db/tasks/task-store.ts:createTask`.
+No non-test renderer/preload taskCreate caller was found. The CLI request receipt and
+`OrchestrationMutationExecutor` deduplication authenticate an orchestration request,
+not a Project read. The executor records completion separately after invoking the
+handler; that generic receipt is not the proposed atomic Project receipt.
+
+Actual Main user interaction is `startup/main-window-controller.ts:156` ->
+`run-project-assignment/bootstrap.ts:attachRunProjectAssignment` ->
+`RunAssignmentController.select/mutate`. The native dialog explicitly confirms an
+organizational declaration. It has no Task operation or Task field consent. Its
+60-second selection is neither a Project access policy nor a Task grant.
+
+Considered alternatives: extending that organizational consent would silently widen
+its meaning; adding a Project flag to the generic CLI would accept a caller assertion.
+Reject both. Propose a **separate Create logical Task and read receipt action** in the
+existing Personal desktop Run/Project section, hosted by the same Main window bootstrap.
+It calls the existing `createTask` writer through a narrow Main-owned operation service,
+not a synthetic CLI terminal and not Worker dispatch. Existing CLI/RPC stays unchanged.
+
+### Exact missing policy and accountable decision
+
+Repository Owner @Guan21 must appoint the Main/source security decision owner and
+SQLite/privacy reviewer (the existing records do not name approved holders). The
+Main/source owner must explicitly decide whether the Personal profile owner, acting
+through the registered local desktop document, may authorize this one logical create
+and minimal receipt for a Project in that profile. This accepts a defined local-app
+intent assurance, not enterprise authentication or verified human presence. Catalog
+membership still only resolves the selected object; **only the approved policy decision
+and its Main enforcement could make this privilege valid**. A native confirmation
+alone cannot establish that policy.
+
+Proposed scope: isolated Personal development profile first; installed Personal access
+requires its separate profile approval. Corporate, paired, browser/popout, subframe,
+CLI/service/Agent, SSH/WSL/remote and ambiguous profile contexts are denied. Resolve
+the Project in the coherent Main catalog; require one eligible local Project and one
+current nonlegacy local Run. Reuse `inspectAssignmentRun` as an eligibility/freshness
+check, never execution proof. Its existing live-coordinator dependency is preserved;
+the new operation creates no PTY and requires no teardown repair. Folder workspaces
+remain valid organizational selectors where existing eligibility permits them; no path
+or git-worktree ownership claim is added. Do not broaden eligibility in this slice.
+
+### Issue, consume, read and retire
+
+Proposed Main action uses the controller's exact current window/WebContents/main
+frame/document/actual Session checks. Reuse its lifecycle machinery, with a separate
+purpose and separate state. After resolving approved Project access, show a Main-owned
+confirmation describing Project P, exact Run, creation-only meaning and allowed fields.
+Unlike Lane A's first-assignment UX, this is a **new proposed** confirmation rule.
+
+Main alone generates an operation UUID and one-use grant, bound to policy decision
+version, profile/runtime session nonce, Project ID, Run ID + incarnation, current Run
+identity/revision, catalog/selection generation and exact reader document generation.
+Create must consume it within 60 seconds; never accept renderer `confirmed`, grant
+contents, Project ID or Task ID as proof. Main generates the new Task ID using the
+existing writer during the operation; bind that returned ID before COMMIT. No existing
+Task, sibling Task, entire Run, creator identity, Dispatch or subsequent execution is
+authorized. Renderer IDs only select a pending Main-owned operation. Do not add an
+unrestricted Task lookup or list endpoint.
+
+After COMMIT, allow exact operation/Task receipt reads for **five minutes from commit**,
+only in the issuing document/session and while approved Project access remains current.
+Use a separate read-only connection. Recheck policy, Project, Run incarnation/revision,
+document and grant both before reading and at delivery. A stored row is not a read
+grant. Clear the in-memory grant before sending invalidation on revoke, Project/Run
+switch (including A->B->A), catalog mutation/removal, Run replacement/takeover, policy
+disable, expiry, navigation/reload, renderer failure, Session/window/runtime replacement.
+Late responses cannot restore cleared state. Read errors remain error/unavailable,
+never empty success. Old session/revision/operation handles cannot be reauthorized by
+reselecting the same IDs; require a new explicit operation for a genuinely new Task.
+Unknown failed create is inspected by its original operation, never silently retried
+or assigned a fresh ID. Expiry/revocation never deletes or replays the logical Task.
+
+### Fields, persistence and transaction owner
+
+Proposed wire receipt allowlist: `version: 1`, `operationId`, `taskId`, `runId`,
+`runIncarnation`, `projectId`, `provenance: main_logical_task_create`, `committed: true`.
+No spec/title/result/dependencies, creator/Agent/provider, status/count, path, terminal,
+launch token or evidence content. A receipt proves one logical record committed;
+`dispatched` remains unrelated to `started`. No DevelopmentEvent v1 change or graph edge.
+
+Proposed optional, separately versioned SQLite side table (not installed): operation
+ID primary key; unique new Task ID referencing `tasks`; Run ID/incarnation; Project ID;
+policy decision version; grant ID and opaque issuing-session nonce; document generation;
+commit timestamp and receipt expiry. These internal link fields are not exposed. No
+secret bearer grant or permission survives restart. Unknown/newer schema denies receipt
+work; ordinary taskCreate remains usable without this table. Migration, compatible
+older-writer behavior and deletion must be reviewed before installation, never backfill.
+
+The narrow Main operation owns `BEGIN IMMEDIATE`, synchronously revalidates its grant,
+calls the existing Task writer, inserts the linkage, revalidates, and issues outer
+`COMMIT`. Failures before COMMIT roll back both writes. If already inside a transaction,
+reject the authorized operation before writes; do not publish on savepoint RELEASE or
+add an after-return callback. Existing unprivileged nested Task writes remain unchanged.
+COMMIT failure/ambiguous connection loss yields no successful receipt; independent
+post-COMMIT read must find the exact row before delivery. Crash durability is a distinct
+acceptance test. Do not wrap the generic async mutation executor in a long transaction.
+
+Proposed receipt retention is **five minutes**, then Main maintenance deletes only the
+receipt linkage; on startup clear prior-session linkages before any receipt access.
+Revoke/Project deletion/manual receipt clear also remove linkage and retire grants;
+Task deletion cascades linkage deletion. Do not mutate Task records or Lane A audit
+history. This new retention proposal requires SQLite/privacy approval; Lane A's 14 days
+is not inherited. WAL/checkpoint/backup handling and older-writer operation after table
+installation need explicit review; no secure physical erasure promise is made.
+
+### Existing consumer and exact coverage limit
+
+After approval, extend the bounded records DTO and
+`preload/api/run-project-assignment-bridge.ts`, then reuse
+`ProjectMapDesktopPage` -> `LocalRunRecordsPanel`. The panel currently explicitly
+rejects Task data; updating its validator, invalidation handling and truthful label is
+required before any receipt is delivered. Keep Agent/execution unavailable and Run
+association `user_declared`. Existing records reads cannot become a per-Run Task feed.
+
+`task-create-records-boundary.test.ts` now invokes the real schema/handler, real Task
+writer, actual file SQLite with an independent observer, actual `LocalRunRecordsReader`
+and `RunAssignmentController.records`. It covers commit, outer rollback, savepoint
+release/rollback, wrong Project/Run/incarnation, revision ABA, revoke, reload, Session
+replacement, reader reopen, delivery invalidation and expired organizational selection.
+Only ordinary Task creation is positively exercised. Window, runtime eligibility,
+confirmation and catalog inputs are injected; there is no Task grant, receipt table,
+installed UI, authenticated user action, IPC transport or positive receipt acceptance.
+The five-minute Task lease and proposed atomic receipt path cannot be tested as
+implemented behavior until approved and implemented. This suite is negative boundary
+evidence, not a substitute for the missing issuer or frozen item 3 completion.
+
 ## Precise current stop
 
 Actual writer and consumer exist. **The approved issuer, Project access policy and
 receipt persistence/read lifetime above do not.** No permitted runtime wiring can
 derive those rights from the current records. Therefore this revision adds no runtime
-source, schema, grant, event, IPC or Task read. Previously verified code and failures
-remain intact; unchanged tests/native probes are not replayed to manufacture progress.
+source, schema, grant, event, IPC or Task read. The new characterization suite protects
+the existing no-authority path. Previously verified code and failures remain intact;
+native probes are not replayed to manufacture progress.
 
 Sources: [frozen item 3](https://github.com/Guan21/devcrew-private/issues/12#issuecomment-6981151638),
 [#134](https://github.com/Guan21/cc-orca/issues/134), [#136](https://github.com/Guan21/cc-orca/issues/136),
