@@ -11,6 +11,8 @@ import type {
   AgentPromptWaitTextCache
 } from './agent-prompt-submission-verification'
 import { readAgentPromptWaitText } from './agent-prompt-submission-verification'
+import { isSessionNativeExecutionAttached } from '../run-project-assignment/session-native-execution'
+import { getSessionNativeHookStatus } from './session-native-hook-status'
 import type { AgentStatus } from '../../shared/agent-detection'
 
 export class OrcaRuntimeWithSerializeAgentPromptSubmission extends OrcaRuntimeWithControllerKnowsPtyIsLive {
@@ -197,6 +199,15 @@ export class OrcaRuntimeWithSerializeAgentPromptSubmission extends OrcaRuntimeWi
     const outputSequence = this.getPtyOutputSequence(ptyId)
     const explicit = this.getFreshExplicitAgentStatusForPty(handle, ptyId)
     const explicitFloor = this.agentPromptExplicitStatusFloorByPtyId.get(ptyId)
+    const turnHook = isSessionNativeExecutionAttached(this)
+      ? getSessionNativeHookStatus({
+          store: this.agentRows,
+          pty: this.ptysById.get(ptyId),
+          handle,
+          hookRows: this.getAgentStatusSnapshotFn?.() ?? [],
+          floor: explicitFloor
+        })
+      : explicit
     const lifecycle = this.agentPromptLifecycleByPtyId.get(ptyId)
     const ptyStatus =
       lifecycle || explicitFloor === undefined
@@ -224,7 +235,7 @@ export class OrcaRuntimeWithSerializeAgentPromptSubmission extends OrcaRuntimeWi
       generation: this.getPtyLifecycleGeneration(ptyId),
       permissionSequence: this.agentPromptPermissionSequenceByPtyId.get(ptyId) ?? 0,
       workingSequence: lifecycle?.workingSequence ?? 0,
-      explicitWorkingStartedAt: explicit?.status === 'working' ? explicit.stateStartedAt : null,
+      explicitWorkingStartedAt: turnHook?.status === 'working' ? turnHook.stateStartedAt : null,
       outputSequence,
       status
     }
