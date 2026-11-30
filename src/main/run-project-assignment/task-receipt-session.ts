@@ -289,9 +289,7 @@ export class IsolatedTaskReceiptSession {
       revoke: async () => this.revoke(),
       onInvalidated: (listener) => {
         this.listeners.add(listener)
-        return () => {
-          this.listeners.delete(listener)
-        }
+        return () => void this.listeners.delete(listener)
       }
     }
   }
