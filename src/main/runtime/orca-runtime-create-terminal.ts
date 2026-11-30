@@ -4,9 +4,11 @@ import * as dependencies from './orca-runtime-create-terminal-dependencies'
 import { createDesktopTerminal } from './orca-runtime-create-terminal-desktop'
 import { buildRuntimeAgentTeamsLaunchPlan } from './orca-runtime-agent-teams-launch-plan'
 import { createPtySpawnCommitReporter } from './orca-runtime-report-pty-spawn-commit'
-import { resolveTerminalPaneIdentity } from './orca-runtime-create-terminal-pane-identity'
+import * as pane from './orca-runtime-create-terminal-pane-identity'
 import { resolveAgentLaunchForBuildProfile } from '../../shared/corporate-build-profile'
 import { captureNativeBackgroundLaunch } from '../run-project-assignment/native-run-background-launch'
+import { assertSessionNativeOperationLaunchCurrent } from '../run-project-assignment/session-native-operation-capture'
+import { mergeTerminalEnvDeletionKeys as mergeEnvKeys } from './runtime-agent-launch-resolution'
 
 export class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTerminalCreateDeduplication {
   async createTerminal(
@@ -26,33 +28,28 @@ export class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTerminalCreate
         (!requiresRendererFocus && opts.rendererBacked !== true) ||
         availableAuthoritativeWindow === null)
     if (shouldCreateInBackground) {
+      assertSessionNativeOperationLaunchCurrent(this, opts.preAllocatedHandle)
       if (!this.ptyController?.spawn) {
         throw new Error('runtime_unavailable')
       }
       const workspace = await this.resolveTerminalWorkspaceLaunchScope(worktreeSelector)
+      assertSessionNativeOperationLaunchCurrent(this, opts.preAllocatedHandle)
       const launchOpts = await this.resolveAgentTerminalCreateOptions(workspace, opts)
+      assertSessionNativeOperationLaunchCurrent(this, opts.preAllocatedHandle)
       const reportPtySpawnCommitted = createPtySpawnCommitReporter(launchOpts.onPtySpawnCommitted)
       const cwd =
         this.resolveWorkspaceTerminalStartupCwd(workspace, launchOpts.cwd) ?? workspace.path
       let preAllocatedHandle =
         launchOpts.preAllocatedHandle ?? this.createPreAllocatedTerminalHandle()
-      let { tabId, leafId, paneKey } = resolveTerminalPaneIdentity(launchOpts)
-      const claimedStablePaneCreate = this.ptyController.claimStablePaneCreate?.({
-        worktreeId: workspace.id,
-        connectionId: workspace.connectionId,
-        tabId,
-        leafId
-      })
-      let stablePaneCreateReleased = false
-      const releaseStablePaneCreate = (): void => {
-        if (stablePaneCreateReleased) {
-          return
-        }
-        stablePaneCreateReleased = true
-        claimedStablePaneCreate?.()
-      }
-      const nativeLaunch = captureNativeBackgroundLaunch(this, workspace, cwd)
+      assertSessionNativeOperationLaunchCurrent(this, opts.preAllocatedHandle, preAllocatedHandle)
+      let { tabId, leafId, paneKey } = pane.resolveTerminalPaneIdentity(launchOpts)
+      const releasePane = pane.claimTerminalPane(this.ptyController, workspace, tabId, leafId)
+      let nativeLaunch: ReturnType<typeof captureNativeBackgroundLaunch>
       try {
+        nativeLaunch = captureNativeBackgroundLaunch(this, workspace, cwd, {
+          handle: preAllocatedHandle,
+          paneKey
+        })
         if (launchOpts.signal?.aborted) {
           throw new Error('client_disconnected')
         }
@@ -66,6 +63,7 @@ export class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTerminalCreate
           tabId,
           leafId
         })
+        nativeLaunch?.assertCurrent()
         const launchToken = launchOpts.launchConfig
           ? (launchOpts.launchToken ?? dependencies.randomUUID())
           : undefined
@@ -93,6 +91,7 @@ export class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTerminalCreate
               shimBin
             }).env
         })
+        nativeLaunch?.assertCurrent()
         const env = this.buildTerminalWorkspaceEnv(
           workspace,
           {
@@ -111,14 +110,22 @@ export class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTerminalCreate
         if (launchOpts.signal?.aborted) {
           throw new Error('client_disconnected')
         }
-        const commandBeforeCorporatePolicy = sequencedStartupCommand
-          ? launchOpts.command
-          : (agentTeamsPlan?.command ?? launchOpts.command)
-        const corporateLaunch = resolveAgentLaunchForBuildProfile({
-          command: commandBeforeCorporatePolicy,
+        const { command } = resolveAgentLaunchForBuildProfile({
+          command: sequencedStartupCommand
+            ? launchOpts.command
+            : (agentTeamsPlan?.command ?? launchOpts.command),
           launchAgent: launchOpts.launchAgent
         })
-        const command = corporateLaunch.command
+        const envToDelete = mergeEnvKeys(launchOpts.envToDelete, agentTeamsPlan?.envToDelete)
+        nativeLaunch?.assertBeforeSpawn({
+          ...launchOpts,
+          command,
+          env,
+          envToDelete,
+          launchConfig: effectiveLaunchConfig,
+          sequencedStartupCommand,
+          adoptedBeforeLaunch
+        })
         let result: Awaited<ReturnType<NonNullable<dependencies.RuntimePtyController['spawn']>>>
         try {
           result = await this.ptyController.spawn({
@@ -130,10 +137,7 @@ export class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTerminalCreate
             commandDelivery: 'provider',
             startupCommandDelivery: launchOpts.startupCommandDelivery,
             env,
-            envToDelete: dependencies.mergeTerminalEnvDeletionKeys(
-              launchOpts.envToDelete,
-              agentTeamsPlan?.envToDelete
-            ),
+            envToDelete,
             resumeProviderSession: launchOpts.resumeProviderSession,
             telemetry: launchOpts.telemetry,
             connectionId: workspace.connectionId,
@@ -168,7 +172,7 @@ export class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTerminalCreate
             persistHostSessionBinding: true
           })
         } finally {
-          releaseStablePaneCreate?.()
+          releasePane()
         }
         if (!result.stablePaneOwner) {
           reportPtySpawnCommitted()
@@ -290,7 +294,7 @@ export class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTerminalCreate
         }
       } finally {
         nativeLaunch?.discard()
-        releaseStablePaneCreate()
+        releasePane()
       }
     }
     return createDesktopTerminal(this, worktreeSelector, opts, presentation, rendererWindow)

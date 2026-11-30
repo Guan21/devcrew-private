@@ -11,6 +11,9 @@ import { acquireSessionProjectRoot, type SessionProjectRootProducer } from './se
 import { SessionProjectSource } from './session-project-source'
 import { SessionNativeDocument } from './session-native-document'
 import { attachSessionNativeExecution } from './session-native-execution'
+import { attachSessionNativeOperation } from './session-native-operation'
+import { recordSessionNativeOperationEvidence } from './session-native-operation-evidence'
+import { createSessionNativeMainHandlers } from './session-native-main-handlers'
 
 export const SESSION_NATIVE_PROFILE =
   'E:/AgentData/Codex/task-work/phase2-item3-session-binding-20261129/profile'
@@ -18,7 +21,9 @@ const channels = [
   'isolated-native:enabled',
   'isolated-native:authorize',
   'isolated-native:read',
-  'isolated-native:revoke'
+  'isolated-native:revoke',
+  'isolated-native:prepare',
+  'isolated-native:submit'
 ] as const
 let previous: (() => void) | undefined
 const canonical = (path: string): string => realpathSync.native(path).toLowerCase()
@@ -56,6 +61,7 @@ export function attachSessionNativeExecutionWindow(window: BrowserWindow): void 
   previous?.()
   let source: SessionProjectSource | undefined
   let registry: ReturnType<typeof attachSessionNativeExecution> | undefined
+  let operations: ReturnType<typeof attachSessionNativeOperation> | undefined
   const cleanups: (() => void)[] = []
   const invalidate = (): void => {
     if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
@@ -67,7 +73,10 @@ export function attachSessionNativeExecutionWindow(window: BrowserWindow): void 
     !app.isPackaged && process.env.ELECTRON_RENDERER_URL
       ? new URL(process.env.ELECTRON_RENDERER_URL).href
       : pathToFileURL(resolve(__dirname, '../renderer/index.html')).href,
-    () => source?.revoke()
+    () => {
+      operations?.revoke()
+      source?.revoke()
+    }
   )
   cleanups.push(() => document.dispose())
   if (policy() && state.store && state.runtime) {
@@ -164,14 +173,26 @@ export function attachSessionNativeExecutionWindow(window: BrowserWindow): void 
             })
           ).response === 1
       })
-      registry = attachSessionNativeExecution(runtime, { source })
+      registry = attachSessionNativeExecution(runtime, { source, reservationOnly: true })
+      operations = attachSessionNativeOperation(runtime, {
+        source,
+        document,
+        enabled: policy,
+        allowSubmit: () => false,
+        recordEvidence: (operation) =>
+          recordSessionNativeOperationEvidence(SESSION_NATIVE_PROFILE, operation)
+      })
       cleanups.push(
+        operations.subscribe(invalidate),
+        () => operations?.dispose(),
         registry.subscribe(invalidate),
         source.subscribe(invalidate),
         () => registry?.dispose(),
         () => source?.dispose()
       )
     } catch {
+      operations?.dispose()
+      operations = undefined
       source?.dispose()
       registry?.dispose()
       source = undefined
@@ -180,43 +201,16 @@ export function attachSessionNativeExecutionWindow(window: BrowserWindow): void 
   }
   const enabled = (event: Electron.IpcMainInvokeEvent): boolean =>
     !!source && !!registry && policy() && document.accepts(event)
-  ipcMain.handle(channels[0], (event) => enabled(event))
-  ipcMain.handle(channels[1], async (event, scope: unknown) => {
-    if (!enabled(event) || !scope || typeof scope !== 'object') {
-      return { availability: 'NOT_PROVEN' }
-    }
-    const value = scope as Record<string, unknown>
-    if (
-      Object.keys(value).sort().join(',') !== 'projectId,workspaceId' ||
-      typeof value.projectId !== 'string' ||
-      typeof value.workspaceId !== 'string' ||
-      value.projectId.length > 512 ||
-      value.workspaceId.length > 2048
-    ) {
-      return { availability: 'NOT_PROVEN' }
-    }
-    const epoch = document.current()
-    await source!.authorize(value.projectId, value.workspaceId)
-    if (!enabled(event) || document.current() !== epoch) {
-      source!.revoke()
-      return { availability: 'NOT_PROVEN' }
-    }
-    return registry!.read(value.projectId)
+  const handlers = createSessionNativeMainHandlers({
+    enabled,
+    document,
+    source,
+    operations,
+    read: () => ({ availability: 'NOT_PROVEN' })
   })
-  ipcMain.handle(channels[2], (event, scope: unknown) => {
-    if (!enabled(event) || !scope || typeof scope !== 'object') {
-      return { availability: 'NOT_PROVEN' }
-    }
-    const value = scope as Record<string, unknown>
-    return Object.keys(value).length === 1 && typeof value.projectId === 'string'
-      ? registry!.read(value.projectId)
-      : { availability: 'NOT_PROVEN' }
-  })
-  ipcMain.handle(channels[3], (event) => {
-    if (enabled(event)) {
-      source!.revoke()
-    }
-  })
+  for (const action of ['enabled', 'authorize', 'read', 'revoke', 'prepare', 'submit'] as const) {
+    ipcMain.handle(`isolated-native:${action}`, handlers[action])
+  }
   const dispose = (): void => {
     for (const cleanup of cleanups.splice(0)) {
       try {

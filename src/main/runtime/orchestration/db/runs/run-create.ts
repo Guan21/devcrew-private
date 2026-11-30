@@ -27,7 +27,14 @@ export function createRun(
     this.rememberRunCoordinatorHandle(id, params.coordinatorHandle)
     this.db.exec('COMMIT')
   } catch (error) {
-    this.db.exec('ROLLBACK')
+    try {
+      this.db.exec('ROLLBACK')
+    } catch (rollbackError) {
+      throw new AggregateError(
+        [error, rollbackError],
+        'Run commit and rollback outcomes are uncertain'
+      )
+    }
     throw error
   }
   return this.getRun(id) as RunRow

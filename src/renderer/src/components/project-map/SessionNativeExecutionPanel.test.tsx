@@ -39,6 +39,16 @@ function fixture() {
     authorize: vi.fn(async (): Promise<SessionNativeExecutionResult> => ({
       availability: 'NOT_PROVEN'
     })),
+    prepare: vi.fn(async () => ({
+      availability: 'NOT_PROVEN' as const,
+      state: 'PREPARED' as const,
+      operationRef: 'operation-1',
+      projectId: 'p-a',
+      workspaceId: 'w-1',
+      expiresAt: Date.now() + 60_000,
+      prompt: 'fixed Main prompt'
+    })),
+    submit: vi.fn(async () => ({ availability: 'NOT_PROVEN' as const, state: 'BLOCKED' as const })),
     read: vi.fn(async () => ({ ...proof, snapshotExpiresAt: Date.now() + 500 })),
     revoke: vi.fn(async () => {}),
     onInvalidated: vi.fn((listener) => {
@@ -158,4 +168,47 @@ it('hides controls and sends no intents when isolated Main support is disabled',
   expect(f.api.authorize).not.toHaveBeenCalled()
   expect(f.api.read).not.toHaveBeenCalled()
   expect(f.api.onInvalidated).not.toHaveBeenCalled()
+})
+
+it('prepares separately and submits only the Main operation reference once', async () => {
+  const f = fixture()
+  await act(async () =>
+    root.render(<SessionNativeExecutionPanel projectId="p-a" workspaceId="w-1" api={f.api} />)
+  )
+  await click('prepare')
+  expect(f.api.prepare).toHaveBeenCalledWith({ projectId: 'p-a', workspaceId: 'w-1' })
+  expect(f.api.submit).not.toHaveBeenCalled()
+  expect(element.textContent).toContain('fixed Main prompt')
+  await click('submit')
+  expect(f.api.submit).toHaveBeenCalledExactlyOnceWith({ operationRef: 'operation-1' })
+  expect(element.querySelector<HTMLButtonElement>('[data-native-submit]')!.disabled).toBe(true)
+})
+
+it('keeps revoke available during pending prepare and rejects its late response', async () => {
+  const f = fixture()
+  let finish!: (value: Awaited<ReturnType<SessionNativeExecutionApi['prepare']>>) => void
+  vi.mocked(f.api.prepare).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve
+      })
+  )
+  await act(async () =>
+    root.render(<SessionNativeExecutionPanel projectId="p-a" workspaceId="w-1" api={f.api} />)
+  )
+  await click('prepare')
+  expect(element.querySelector<HTMLButtonElement>('[data-native-revoke]')!.disabled).toBe(false)
+  await click('revoke')
+  await act(async () =>
+    finish({
+      availability: 'NOT_PROVEN',
+      state: 'PREPARED',
+      operationRef: 'old',
+      projectId: 'p-a',
+      workspaceId: 'w-1',
+      expiresAt: Date.now() + 60_000,
+      prompt: 'old prompt'
+    })
+  )
+  expect(element.textContent).not.toContain('old prompt')
 })

@@ -12,7 +12,7 @@ afterEach(() => {
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import { attachSessionNativeExecution } from './session-native-execution'
 
-function fixture(initialOrigin = true) {
+function fixture(initialOrigin = true, reservationOnly = false) {
   let proof = {
     projectId: 'p',
     workspaceId: 'w',
@@ -88,6 +88,7 @@ function fixture(initialOrigin = true) {
     })
   } as unknown as OrcaRuntimeService
   const registry = attachSessionNativeExecution(runtime, {
+    reservationOnly,
     source: {
       current: () => proof,
       subscribe: (listener) => {
@@ -140,6 +141,7 @@ function fixture(initialOrigin = true) {
   }
   return {
     registry,
+    proof: () => proof,
     origin,
     prompt,
     prove,
@@ -156,6 +158,45 @@ function fixture(initialOrigin = true) {
 }
 
 describe('session native execution', () => {
+  it('denies ordinary Run and same-root hook proof before any private reservation in v2 mode', () => {
+    const f = fixture(true, true)
+    f.prove()
+    expect(f.registry.read('p')).toEqual({ availability: 'NOT_PROVEN' })
+    expect(f.registry.captureRunCreation('shell')).toBeNull()
+  })
+  it('requires an operation-owned attempt predicate in v2 mode', () => {
+    const f = fixture(false, true)
+    const ticket = f.registry.reserveRunCreation(f.proof(), () => true)
+    ticket.capture('shell')!.complete('r')
+    ticket.recordOrigin('worker:i')
+    f.attempt()
+    f.registry.observeTurn('d', f.prompt)
+    expect(f.registry.read('p')).toEqual({ availability: 'NOT_PROVEN' })
+  })
+  it('rejects a foreign request without consuming the exact v2 attempt', () => {
+    const f = fixture(false, true)
+    const exact = {
+      runId: 'r',
+      taskId: 't',
+      dispatchId: 'd',
+      terminalHandle: 'worker',
+      created: true,
+      structured: false,
+      requestId: 'q'
+    }
+    const ticket = f.registry.reserveRunCreation(
+      f.proof(),
+      () => true,
+      (input) =>
+        Object.entries(exact).every(([key, value]) => input[key as keyof typeof input] === value)
+    )
+    ticket.capture('shell')!.complete('r')
+    ticket.recordOrigin('worker:i')
+    f.registry.captureAttempt({ ...exact, requestId: 'foreign' })
+    f.attempt()
+    f.registry.observeTurn('d', f.prompt)
+    expect(f.registry.read('p')).toMatchObject({ availability: 'PROVEN', requestId: 'q' })
+  })
   it('requires one exact Main Run, fresh Codex launch, attempt and observed prompt turn', () => {
     const f = fixture()
     expect(f.registry.read('p')).toEqual({ availability: 'NOT_PROVEN' })

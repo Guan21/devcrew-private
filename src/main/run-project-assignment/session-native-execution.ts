@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { createSessionNativeRunCaptures } from './session-native-run-capture'
 import { hasSessionNativeHookEvidence } from './session-native-turn-evidence'
 import {
   normalizeSessionNativeRoot,
@@ -37,21 +38,17 @@ const registries = new WeakMap<object, SessionNativeExecutionRegistry>()
 
 export function attachSessionNativeExecution(
   runtime: OrcaRuntimeService,
-  dependencies: { source: SessionProjectSource; now?: () => number }
+  dependencies: { source: SessionProjectSource; now?: () => number; reservationOnly?: boolean }
 ): SessionNativeExecutionRegistry {
   registries.get(runtime)?.dispose()
   const now = dependencies.now ?? (() => performance.now())
   const runs = new Map<string, SessionNativeRunBinding>()
   const attempts = new Map<string, Execution>()
   const origins = new Map<string, string>()
-  const usedRuns = new Set<string>()
   const usedAttempts = new Set<string>()
   const listeners = new Set<() => void>()
   let disposed = false
-  function clear() {
-    runs.clear()
-    origins.clear()
-    attempts.clear()
+  function publish() {
     for (const listener of listeners) {
       try {
         listener()
@@ -59,6 +56,12 @@ export function attachSessionNativeExecution(
         /* Observers cannot retain authority. */
       }
     }
+  }
+  function clear() {
+    runs.clear()
+    origins.clear()
+    attempts.clear()
+    publish()
   }
   function proof(workspaceId: string) {
     const value = dependencies.source.current(workspaceId)
@@ -78,22 +81,32 @@ export function attachSessionNativeExecution(
   const terminal = (handle: string) => inspectSessionNativeTerminal(runtime, handle)
   const runFingerprint = (runId: string, expected: SessionProjectProof) =>
     sessionNativeRunFingerprint(runtime, runId, expected, proof)
+  const runCaptures = createSessionNativeRunCaptures({
+    runtime,
+    proof,
+    runFingerprint,
+    runs,
+    origins
+  })
   const attemptFingerprint = (input: SessionNativeAttempt) =>
     sessionNativeAttemptFingerprint(runtime, input, runs.get(input.runId), runFingerprint, origins)
   function safe<T>(operation: () => T, fallback: T): T {
     try {
       return operation()
     } catch {
-      clear()
       return fallback
     }
   }
   const unsubscribe = dependencies.source.subscribe(clear)
   const stopOrigins = subscribeSessionNativeSpawnOrigin((origin) => {
+    if (dependencies.reservationOnly) {
+      return
+    }
     safe(() => {
       const current = proof(origin.workspaceId)
       if (
         !current ||
+        runCaptures.isReserved(current.grantId) ||
         !origin.nativeWindows ||
         !Number.isSafeInteger(origin.pid) ||
         origin.pid < 1 ||
@@ -108,46 +121,19 @@ export function attachSessionNativeExecution(
     }, undefined)
   })
   const registry = {
+    reserveRunCreation: runCaptures.reserve,
     captureRunCreation(handle: string) {
-      return safe(() => {
-        const shell = terminal(handle)
-        const current = shell && !shell.pty.launchAgent ? proof(shell.authority.worktreeId) : null
-        if (!current || usedRuns.has(current.grantId)) {
-          return null
-        }
-        usedRuns.add(current.grantId)
-        const captured = Object.freeze({ ...current })
-        const shellIdentity = JSON.stringify(shell!.authority)
-        let spent = false
-        return {
-          complete(runId: string) {
-            if (spent) {
-              return
-            }
-            spent = true
-            safe(() => {
-              const fingerprint = runFingerprint(runId, captured)
-              const run = runtime.getOrchestrationDb().getRun(runId)
-              if (
-                fingerprint &&
-                run?.coordinator_handle === handle &&
-                JSON.stringify(terminal(handle)?.authority) === shellIdentity
-              ) {
-                runs.set(runId, { proof: captured, fingerprint })
-              }
-            }, undefined)
-          },
-          discard() {
-            spent = true
-          }
-        }
-      }, null)
+      if (dependencies.reservationOnly) {
+        return null
+      }
+      return safe(() => runCaptures.capture(handle), null)
     },
     captureAttempt(input: SessionNativeAttempt) {
       safe(() => {
         const binding = runs.get(input.runId)
         if (
           !binding ||
+          (dependencies.reservationOnly && !binding.acceptAttempt?.(input)) ||
           !input.created ||
           input.structured ||
           !input.requestId ||
@@ -155,9 +141,9 @@ export function attachSessionNativeExecution(
         ) {
           return
         }
-        usedAttempts.add(binding.proof.grantId)
         const fingerprint = attemptFingerprint(input)
         if (fingerprint) {
+          usedAttempts.add(binding.proof.grantId)
           attempts.set(input.dispatchId, { input: { ...input }, fingerprint })
         }
       }, undefined)
@@ -212,7 +198,7 @@ export function attachSessionNativeExecution(
     },
     read(projectId: string): SessionNativeExecutionResult {
       return safe(() => {
-        for (const execution of attempts.values()) {
+        for (const [id, execution] of attempts) {
           if (!execution.result) {
             continue
           }
@@ -221,8 +207,8 @@ export function attachSessionNativeExecution(
             execution.result.projectId !== projectId ||
             attemptFingerprint(execution.input) !== execution.fingerprint
           ) {
-            clear()
-            return absent()
+            attempts.delete(id)
+            continue
           }
           return { ...execution.result, snapshotExpiresAt: Date.now() + 500 }
         }
@@ -251,10 +237,10 @@ export function attachSessionNativeExecution(
   const heartbeat = setInterval(
     () =>
       safe(() => {
-        for (const execution of attempts.values()) {
+        for (const [id, execution] of attempts) {
           if (attemptFingerprint(execution.input) !== execution.fingerprint) {
-            clear()
-            break
+            attempts.delete(id)
+            publish()
           }
         }
       }, undefined),
@@ -267,6 +253,18 @@ export function attachSessionNativeExecution(
 
 export function captureSessionNativeRunCreation(runtime: OrcaRuntimeService, handle: string) {
   return registries.get(runtime)?.captureRunCreation(handle) ?? null
+}
+export function reserveSessionNativeRunCreation(
+  runtime: OrcaRuntimeService,
+  proof: SessionProjectProof,
+  current: () => boolean,
+  acceptAttempt?: (input: SessionNativeAttempt) => boolean
+) {
+  const registry = registries.get(runtime)
+  if (!registry) {
+    throw new Error('session_native_registry_unavailable')
+  }
+  return registry.reserveRunCreation(proof, current, acceptAttempt)
 }
 export function recordSessionNativeAttempt(
   runtime: OrcaRuntimeService,

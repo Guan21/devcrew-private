@@ -1,0 +1,86 @@
+# Isolated UI admission v2 implementation
+
+Owner authorization: [7277817024](https://github.com/Guan21/devcrew-private/issues/25#issuecomment-7277817024).
+Design: [7276781060](https://github.com/Guan21/devcrew-private/issues/25#issuecomment-7276781060),
+SHA256 `4dffff78ce49cbc5854921db95194cc5babe5717ab8caa77bbf8dde90172914c`.
+Technical review: [7277241468](https://github.com/Guan21/devcrew-private/issues/25#issuecomment-7277241468).
+Baseline: `9e38e6d5555c23ff63769e00f7c695e0057025fc`.
+
+Item 3 remains **INCOMPLETE**; Phase 2 remains **3/12**. Implementation,
+injected regression evidence, native acceptance and real execution acceptance
+are separate claims.
+
+## Implementation and verification sequence
+
+1. Preserve the original worktrees and create a new checkout from the exact baseline.
+2. Add failing tests for Main reservations, strict IPC, separate prepare/submit,
+   atomic capability composition and lifecycle retirement under its writer lock.
+3. Reuse the existing Run, Task, ordinary dispatch and terminal prompt domains.
+   Extract transaction-neutral minting; keep ordinary RPC/CLI/Worker semantics.
+4. Connect captured document/proof/operation and exact provider identities across
+   awaits and actual writes. Test cancellation and late callbacks against a successor.
+5. Run full Node/CLI/Web typechecks serially, affected regression suites and repository
+   static gates. Record exact commands, exit codes and the final candidate externally.
+6. Freeze a clean candidate, verify new-SHA guest inputs and run native acceptance
+   only after the existing 3072 MiB host guard passes. Post only new evidence to #25.
+
+## Boundaries
+
+The existing fixed Windows Personal/local/offline profile policy is unchanged.
+The composition passes `allowSubmit: () => false`: this commit grants no real turn.
+The runtime ports additionally require a Main-held verified launch for the exact
+isolated child/home/login/zero-request environment. No such producer is installed
+by this commit. Accordingly the shipped composition's prepare returns
+`BLOCKED / ISOLATED_CHILD_PREFLIGHT_UNPROVEN` before any process, Run, Task,
+dispatch, capability, model request or task input. These gates are deliberate;
+the injected integration suite does not satisfy them or enable production.
+
+The acceptance prompt is Main-owned, UTF-8 with no trailing newline:
+
+> 只回复 OK，不调用任何工具或命令，不读取文件，不访问仓库或网络。
+
+Prepare and submit accept only their scope selectors and operation reference.
+The reference conveys no authority between documents. Main reserves distinct
+handles/panes before spawn, matches winning origin/result/registered authority,
+and retains the captured proof rather than rebinding callbacks to a later grant.
+Ordinary captures cannot consume a reserved grant. Disposed handles retain only
+denial tombstones, preventing stale continuations without retaining old operation graphs.
+
+This Main composition uses reservation-only proof observation: ordinary Run captures
+and broad same-root origins cannot acquire UI proof even before prepare. Main reads
+have no legacy proof fallback. Private attempts must match the original operation's
+exact committed Run/Task/dispatch, request and agent before consuming their one use.
+
+Submit consumes once synchronously, atomically creates ordinary dispatch and mints
+capability under the lifecycle writer lock, captures the post-mint generation,
+and sends only the fixed prompt. It does not build the Worker preamble. Both actual
+paste and Enter reuse the original AbortSignal and beforeWrite guard. Successful
+write callbacks preserve partial input facts even if later authorization is lost.
+Only independently stamped native hook evidence can prove turn start.
+
+Retirement uses a Main-private frozen ticket and compares Run/Task/dispatch,
+creator/generation, current binding, complete dispatch sets and Worker/federation
+associations under the same write lock. Completed or replaced ownership exits
+without business writes. Commit/rollback uncertainty retains both errors and
+quarantines the operation without automatic retry. Revocation is synchronous;
+pending cleanup belongs to the original operation even after window disposal.
+Database retirement does not require the revoked grant or terminal liveness.
+An exact owned process may receive one stop request; its actual verdict remains
+`live`, `unverifiable` or `exited`. Unconfirmed resources prevent another prepare.
+
+## Remaining acceptance
+
+The initial 2026-11-30T15:09:29Z native host sample was 518 MiB available,
+below 3072 MiB (guard exit 2). A later execution requires fresh guard samples;
+the final candidate receipt records any subsequent result separately.
+No VM restore, optical replacement, guest build, Electron window or guest CDP was
+performed in that preflight. The prior ISO/controller pin the old candidate;
+their source and manifests cannot certify this candidate. New source/archive,
+material hashes and immutable guest paths must match the final commit before use.
+Guest window-only evidence also cannot bypass the fixed host profile guard.
+
+Actual child CODEX_HOME, login and zero-extra-fee conditions remain BLOCKED until
+independently proven without a model request. Real Codex turn, production enablement,
+live Source, Worker/claims operations and publication remain outside this authorization.
+Raw verification/native evidence is retained under
+`E:/AgentData/Codex/task-work/phase2-item3-ui-admission-v2-20261130/`.

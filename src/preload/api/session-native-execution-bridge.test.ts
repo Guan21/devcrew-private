@@ -17,11 +17,15 @@ beforeEach(() => {
 it('forwards selectors only and removes the exact invalidation listener', async () => {
   await sessionNativeExecutionApi.enabled()
   await sessionNativeExecutionApi.authorize({ projectId: 'p', workspaceId: 'w' })
+  await sessionNativeExecutionApi.prepare({ projectId: 'p', workspaceId: 'w' })
+  await sessionNativeExecutionApi.submit({ operationRef: 'operation' })
   await sessionNativeExecutionApi.read({ projectId: 'p' })
   await sessionNativeExecutionApi.revoke()
   expect(mocks.invoke.mock.calls).toEqual([
     ['isolated-native:enabled'],
     ['isolated-native:authorize', { projectId: 'p', workspaceId: 'w' }],
+    ['isolated-native:prepare', { projectId: 'p', workspaceId: 'w' }],
+    ['isolated-native:submit', { operationRef: 'operation' }],
     ['isolated-native:read', { projectId: 'p' }],
     ['isolated-native:revoke']
   ])
@@ -43,6 +47,14 @@ it('does not cross IPC in a Corporate build', async () => {
   })
   expect(await sessionNativeExecutionApi.read({ projectId: 'p' })).toEqual({
     availability: 'NOT_PROVEN'
+  })
+  expect(await sessionNativeExecutionApi.prepare({ projectId: 'p', workspaceId: 'w' })).toEqual({
+    availability: 'NOT_PROVEN',
+    state: 'BLOCKED'
+  })
+  expect(await sessionNativeExecutionApi.submit({ operationRef: 'operation' })).toEqual({
+    availability: 'NOT_PROVEN',
+    state: 'BLOCKED'
   })
   await sessionNativeExecutionApi.revoke()
   sessionNativeExecutionApi.onInvalidated(() => {})()

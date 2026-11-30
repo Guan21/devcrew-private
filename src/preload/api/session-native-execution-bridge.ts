@@ -15,6 +15,14 @@ export const sessionNativeExecutionApi: SessionNativeExecutionApi = {
     getOrcaBuildProfile() === 'corporate'
       ? Promise.resolve({ availability: 'NOT_PROVEN' })
       : ipcRenderer.invoke('isolated-native:read', { projectId }),
+  prepare: ({ projectId, workspaceId }) =>
+    getOrcaBuildProfile() === 'corporate'
+      ? Promise.resolve({ availability: 'NOT_PROVEN', state: 'BLOCKED' })
+      : ipcRenderer.invoke('isolated-native:prepare', { projectId, workspaceId }),
+  submit: ({ operationRef }) =>
+    getOrcaBuildProfile() === 'corporate'
+      ? Promise.resolve({ availability: 'NOT_PROVEN', state: 'BLOCKED' })
+      : ipcRenderer.invoke('isolated-native:submit', { operationRef }),
   revoke: () =>
     getOrcaBuildProfile() === 'corporate'
       ? Promise.resolve()

@@ -23,10 +23,26 @@ export type SessionNativeAttempt = {
   structured: boolean
   requestId: string
 }
-export type SessionNativeRunBinding = { proof: SessionProjectProof; fingerprint: string }
+export type SessionNativeRunBinding = {
+  proof: SessionProjectProof
+  fingerprint: string
+  current?: () => boolean
+  acceptAttempt?: (input: SessionNativeAttempt) => boolean
+}
+export type SessionNativeRunCapture = { complete(runId: string): void; discard(): void }
+export type SessionNativeReservedRunCapture = {
+  capture(handle: string): SessionNativeRunCapture | null
+  recordOrigin(processIncarnation: string): void
+  dispose(): void
+}
 
 export type SessionNativeExecutionRegistry = {
   captureRunCreation(handle: string): { complete(runId: string): void; discard(): void } | null
+  reserveRunCreation(
+    proof: SessionProjectProof,
+    current: () => boolean,
+    acceptAttempt?: (input: SessionNativeAttempt) => boolean
+  ): SessionNativeReservedRunCapture
   captureAttempt(input: SessionNativeAttempt): void
   observeTurn(dispatchId: string, prompt?: RuntimeTerminalPromptDelivery): void
   read(projectId: string): SessionNativeExecutionResult

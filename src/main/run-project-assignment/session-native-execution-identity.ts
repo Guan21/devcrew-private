@@ -73,7 +73,11 @@ export function sessionNativeAttemptFingerprint(
   runFingerprint: (runId: string, expected: SessionProjectProof) => string | null,
   origins: Map<string, string>
 ) {
-  if (!binding || runFingerprint(input.runId, binding.proof) !== binding.fingerprint) {
+  if (
+    !binding ||
+    (binding.current && !binding.current()) ||
+    runFingerprint(input.runId, binding.proof) !== binding.fingerprint
+  ) {
     return null
   }
   const db = runtime.getOrchestrationDb()

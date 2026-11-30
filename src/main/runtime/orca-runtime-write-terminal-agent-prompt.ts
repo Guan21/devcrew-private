@@ -56,6 +56,9 @@ export class OrcaRuntimeWithWriteTerminalAgentPrompt extends OrcaRuntimeWithReso
       if (!this.ptyController?.write(ptyId, pastePayload)) {
         throw new Error('terminal_not_writable')
       }
+      if (options.afterWrite) {
+        await options.afterWrite(ptyId)
+      }
     } catch (error) {
       renderGate?.dispose()
       throw error
@@ -92,6 +95,9 @@ export class OrcaRuntimeWithWriteTerminalAgentPrompt extends OrcaRuntimeWithReso
     agentSessionPtyWriteGate.assertReadmitted(ptyId, admitted)
     if (!this.ptyController?.write(ptyId, AGENT_PROMPT_SUBMIT)) {
       throw new Error(options.suffixFailureError ?? 'terminal_not_writable')
+    }
+    if (options.afterWrite) {
+      await options.afterWrite(ptyId)
     }
     const effectTimeoutMs = resolveAgentPromptEffectTimeoutMs(this.getPtyAgent(ptyId))
     if (!options.acceptQueued || !options.requestId) {

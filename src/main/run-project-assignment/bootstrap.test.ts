@@ -110,7 +110,18 @@ describe.skipIf(process.platform !== 'win32')('optional assignment startup failu
     attachRunProjectAssignment({ webContents: second, isDestroyed: () => false } as never)
     expect(dispose).toHaveBeenCalledOnce()
     first.emit('destroyed')
-    expect(f.handlers.size).toBe(4)
+    expect([...f.handlers.keys()].sort()).toEqual([
+      'isolated-native:authorize',
+      'isolated-native:enabled',
+      'isolated-native:prepare',
+      'isolated-native:read',
+      'isolated-native:revoke',
+      'isolated-native:submit',
+      'run-assignment:mutate',
+      'run-assignment:options',
+      'run-assignment:records',
+      'run-assignment:select'
+    ])
     second.emit('destroyed')
     expect(f.handlers.size).toBe(0)
     dispose.mockRestore()
