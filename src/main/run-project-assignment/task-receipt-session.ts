@@ -53,6 +53,7 @@ export class IsolatedTaskReceiptSession {
     owners.set(this.ownershipKey, this)
     this.active = true
     const retire = () => this.dispose()
+    const lifecycle: NodeJS.EventEmitter = d.contents
     for (const name of [
       'did-start-navigation',
       'did-finish-load',
@@ -60,8 +61,8 @@ export class IsolatedTaskReceiptSession {
       'destroyed',
       'did-fail-load'
     ]) {
-      d.contents.on(name, retire)
-      this.cleanups.push(() => d.contents.removeListener(name, retire))
+      lifecycle.on(name, retire)
+      this.cleanups.push(() => lifecycle.removeListener(name, retire))
     }
     this.cleanups.push(d.subscribeInvalidation(() => this.revoke()))
   }

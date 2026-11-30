@@ -34,7 +34,7 @@ export function inspectSessionNativeTerminal(runtime: OrcaRuntimeService, handle
   ) {
     return null
   }
-  return { authority, pty }
+  return { authority, pty, processIncarnation: authority.processIncarnation }
 }
 export function sessionNativeRunFingerprint(
   runtime: OrcaRuntimeService,
@@ -92,7 +92,7 @@ export function sessionNativeAttemptFingerprint(
     dispatch.launch_token_hash !== worker.authority.launchTokenHash ||
     dispatch.capability_revoked_at ||
     worker.authority.worktreeId !== binding.proof.workspaceId ||
-    origins.get(worker.authority.processIncarnation) !== binding.proof.grantId ||
+    origins.get(worker.processIncarnation) !== binding.proof.grantId ||
     worker.pty.launchAgent !== 'codex' ||
     !worker.pty.launchToken ||
     worker.pty.launchIncarnationId !== worker.pty.incarnationId

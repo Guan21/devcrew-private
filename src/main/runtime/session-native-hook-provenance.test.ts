@@ -44,7 +44,7 @@ async function fixture(strict = true) {
     folderWorkspace: null
   })
   runtime.setPtyController({
-    spawn: async () => ({ id: 'pty', incarnationId: 'incarnation', wslDistro: null }),
+    spawn: async () => ({ id: 'pty', incarnationId: 'incarnation' }),
     write: () => true,
     kill: () => true,
     getForegroundProcess: async () => null

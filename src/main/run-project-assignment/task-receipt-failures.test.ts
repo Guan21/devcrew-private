@@ -153,11 +153,13 @@ it('revalidates after the independent read and clears revoked receipt linkage on
   const args = { ...f.scope, operationId: p!.operationId }
   s.commit(args)
   const read = TaskReceiptReader.prototype.read
-  vi.spyOn(TaskReceiptReader.prototype, 'read').mockImplementationOnce(function (link) {
-    const receipt = read.call(this, link)
-    s.revoke()
-    return receipt
-  })
+  vi.spyOn(TaskReceiptReader.prototype, 'read').mockImplementationOnce(
+    function (this: TaskReceiptReader, link) {
+      const receipt = read.call(this, link)
+      s.revoke()
+      return receipt
+    }
+  )
   expect(s.read(args).status).toBe('unavailable')
   expect(f.count()).toBe(1)
   expect(f.observer.prepare('SELECT COUNT(*) AS n FROM task_create_receipts').get()!.n).toBe(0)

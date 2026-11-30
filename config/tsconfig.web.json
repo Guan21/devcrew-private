@@ -48,6 +48,8 @@
     "../src/preload/usage-provider-api.ts",
     "../src/shared/**/*"
   ],
+  // The Main/SQLite integration test is checked by tsconfig.node.json.
+  "exclude": ["../src/renderer/src/components/project-map/task-receipt-panel-integration.test.tsx"],
   "compilerOptions": {
     "composite": true,
     "jsx": "react-jsx",

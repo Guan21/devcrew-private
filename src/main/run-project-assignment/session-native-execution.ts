@@ -197,7 +197,7 @@ export function attachSessionNativeExecution(
           taskId: input.taskId,
           attemptId: input.dispatchId,
           agent: 'codex',
-          agentInstanceId: worker.authority.processIncarnation,
+          agentInstanceId: worker.processIncarnation,
           requestId: input.requestId,
           snapshotExpiresAt: 0
         })

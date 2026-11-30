@@ -36,7 +36,9 @@ function fixture() {
   let invalidated = () => {}
   const api: SessionNativeExecutionApi = {
     enabled: vi.fn(async () => true),
-    authorize: vi.fn(async () => ({ availability: 'NOT_PROVEN' })),
+    authorize: vi.fn(async (): Promise<SessionNativeExecutionResult> => ({
+      availability: 'NOT_PROVEN'
+    })),
     read: vi.fn(async () => ({ ...proof, snapshotExpiresAt: Date.now() + 500 })),
     revoke: vi.fn(async () => {}),
     onInvalidated: vi.fn((listener) => {
