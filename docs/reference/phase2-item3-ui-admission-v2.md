@@ -116,8 +116,21 @@ Retaining the branch does not prove that a guest reached
 Owner approval in issue #25 comment 7315130463 limits the QA guest adaptation to
 the fixed `C:/dae9/profile`. The former host E: profile is no longer accepted by
 this development composition. There is no runtime path override. The profile's
-Store, environment, userData and orchestration database must all match this exact
-canonical location; all other admission checks remain unchanged. Register the
+environment and userData must match this fixed spelling and canonical location.
+The Store adaptation approved from #25 comment 7328361429 accepts only the normal
+`C:/dae9/profile/profiles/local-default/orca-data.json`, using the existing pure
+profile path APIs. Main requires the active index/profile IDs to be `local-default`,
+the profile kind to be `local`, and the active directory/dataFile and actual Store
+to match. Missing or inconsistent profile state, legacy root Store, other profiles,
+aliases and traversal spellings refuse. The orchestration database remains at
+`C:/dae9/profile/orchestration.db`; no Store is created, moved or copied by policy.
+
+Each policy evaluation rechecks fixed spelling, canonical identity and Node
+`lstatSync().isSymbolicLink()` at the profile root, `profiles`, `local-default` and
+Store. This rejects Node-observable symlinks/junctions, canonical relocation and
+filesystem errors; it is not proof of rejection of every Windows reparse tag.
+The Project-root native full reparse-attribute rejection remains unchanged.
+Profile/Store changes after attachment make availability refuse. Register the
 Personal Project/workspace through normal product UI and obtain genuine human
 native confirmation before measuring the missing-producer refusal. This approval
 does not include an account bootstrap child, a permissive verifiedLaunch producer

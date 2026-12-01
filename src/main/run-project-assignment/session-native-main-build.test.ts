@@ -8,7 +8,12 @@ const f = vi.hoisted(() => {
     packaged: false,
     userData: root,
     environmentData: root,
-    storeFile: `${root}/orca-data.json`,
+    storeFile: `${root}/profiles/local-default/orca-data.json`,
+    activeProfile: {} as Record<string, unknown> | null,
+    links: new Set<string>(),
+    realpaths: new Map<string, string>(),
+    pathError: '',
+    realpathError: '',
     database: `${root}/orchestration.db`,
     config: { schemaVersion: 1, enabled: true } as Record<string, unknown>,
     serve: false,
@@ -36,7 +41,22 @@ vi.mock('electron', () => ({
 }))
 vi.mock('node:fs', () => ({
   readFileSync: () => JSON.stringify(f.config),
-  realpathSync: { native: (path: string) => path.replaceAll('\\', '/') }
+  lstatSync: (path: string) => {
+    const key = path.replaceAll('\\', '/')
+    if (key === f.pathError) {
+      throw new Error('lstat denied')
+    }
+    return { isSymbolicLink: () => f.links.has(key) }
+  },
+  realpathSync: {
+    native: (path: string) => {
+      const key = path.replaceAll('\\', '/')
+      if (key === f.realpathError) {
+        throw new Error('realpath denied')
+      }
+      return f.realpaths.get(key) ?? key
+    }
+  }
 }))
 vi.mock('node:module', () => ({
   createRequire: () => () => {
@@ -51,6 +71,9 @@ vi.mock('../../shared/app-environment', () => ({
 }))
 vi.mock('../startup/main-process-state', () => ({
   mainProcessState: {
+    get activeOrcaProfile() {
+      return f.activeProfile
+    },
     get isServeMode() {
       return f.serve
     },
@@ -122,7 +145,15 @@ describe.skipIf(process.platform !== 'win32')('actual isolated Main build compos
       packaged: false,
       userData: f.root,
       environmentData: f.root,
-      storeFile: `${f.root}/orca-data.json`,
+      storeFile: `${f.root}/profiles/local-default/orca-data.json`,
+      activeProfile: {
+        index: { activeProfileId: 'local-default' },
+        profile: { id: 'local-default', kind: 'local' },
+        profileDirectory: `${f.root}/profiles/local-default`,
+        dataFile: `${f.root}/profiles/local-default/orca-data.json`
+      },
+      pathError: '',
+      realpathError: '',
       database: `${f.root}/orchestration.db`,
       config: { schemaVersion: 1, enabled: true },
       serve: false,
@@ -133,6 +164,8 @@ describe.skipIf(process.platform !== 'win32')('actual isolated Main build compos
     })
     f.source.mockClear()
     f.operation.mockClear()
+    f.links.clear()
+    f.realpaths.clear()
     vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
     vi.stubGlobal('__ORCA_ISOLATED_NATIVE_BUILD__', 'windows-personal-offline-v1')
   })
@@ -151,8 +184,13 @@ describe.skipIf(process.platform !== 'win32')('actual isolated Main build compos
     Object.assign(f, {
       userData: root,
       environmentData: root,
-      storeFile: `${root}/orca-data.json`,
-      database: `${root}/orchestration.db`
+      storeFile: `${root}/profiles/local-default/orca-data.json`,
+      database: `${root}/orchestration.db`,
+      activeProfile: {
+        ...f.activeProfile,
+        profileDirectory: `${root}/profiles/local-default`,
+        dataFile: `${root}/profiles/local-default/orca-data.json`
+      }
     })
     expect(attach()).toBe(false)
     expect(f.source).not.toHaveBeenCalled()
@@ -214,5 +252,59 @@ describe.skipIf(process.platform !== 'win32')('actual isolated Main build compos
     expect(attach()).toBe(true)
     f.documentAccepted = false
     expect(f.handlers.get('isolated-native:enabled')!(event)).toBe(false)
+  })
+  it.each([
+    null,
+    { index: undefined },
+    { profile: undefined },
+    { index: { activeProfileId: 'other' } },
+    { profile: { id: 'other', kind: 'local' } },
+    { profile: { id: 'local-default', kind: 'cloud-linked' } },
+    { profileDirectory: `${f.root}/profiles/other` },
+    { dataFile: `${f.root}/orca-data.json` }
+  ])('rejects missing or inconsistent active profile %j', (override) => {
+    f.activeProfile = override === null ? null : { ...f.activeProfile, ...override }
+    expect(attach()).toBe(false)
+    expect(f.source).not.toHaveBeenCalled()
+  })
+  it.each([
+    `${f.root}/orca-data.json`,
+    `${f.root}/profiles/other/orca-data.json`,
+    `${f.root}/profiles/local-default-other/orca-data.json`,
+    `${f.root}/profiles/other/../local-default/orca-data.json`,
+    'C:/alias/orca-data.json'
+  ])('rejects unapproved Store spelling %s even if it resolves to the fixed file', (file) => {
+    f.storeFile = file
+    f.realpaths.set(file, `${f.root}/profiles/local-default/orca-data.json`)
+    expect(attach()).toBe(false)
+  })
+  it.each([
+    f.root,
+    `${f.root}/profiles`,
+    `${f.root}/profiles/local-default`,
+    `${f.root}/profiles/local-default/orca-data.json`
+  ])('rejects observable links, canonical relocation and path errors at %s', (path) => {
+    f.links.add(path)
+    expect(attach()).toBe(false)
+    f.links.clear()
+    f.realpaths.set(path, path.replace('C:/dae9', 'C:/elsewhere'))
+    expect(attach()).toBe(false)
+    f.realpaths.clear()
+    f.pathError = path
+    expect(attach()).toBe(false)
+    f.pathError = ''
+    f.realpathError = path
+    expect(attach()).toBe(false)
+  })
+  it.each(['profile', 'Store'])('rechecks %s changes after composition', (change) => {
+    expect(attach()).toBe(true)
+    if (change === 'profile') {
+      f.activeProfile = null
+    } else {
+      f.storeFile = `${f.root}/orca-data.json`
+    }
+    expect(f.handlers.get('isolated-native:enabled')!(event)).toBe(false)
+    const options = f.source.mock.calls[0]?.[0] as { enabled: () => boolean }
+    expect(options.enabled()).toBe(false)
   })
 })
