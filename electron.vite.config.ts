@@ -7,6 +7,7 @@ import { createBootstrapFatalExitBanner } from './config/build-plugins/bootstrap
 import { createPlainNodeEntryGuardPlugin } from './config/build-plugins/plain-node-entry-guard'
 import { createProductDisplayNameHtmlPlugin } from './config/build-plugins/product-display-name-html'
 import packageJson from './package.json' with { type: 'json' }
+import { resolveSessionNativeBuildMarker } from './src/shared/session-native-build-contract'
 
 const BUNDLED_MAIN_DEPENDENCIES = new Set([
   '@xterm/headless',
@@ -283,6 +284,9 @@ export const electronViteConfig: UserConfig = {
     define: {
       ORCA_BUILD_IDENTITY: ORCA_BUILD_IDENTITY_LITERAL,
       'globalThis.__ORCA_BUILD_PROFILE__': ORCA_BUILD_PROFILE_LITERAL,
+      'globalThis.__ORCA_ISOLATED_NATIVE_BUILD__': JSON.stringify(
+        resolveSessionNativeBuildMarker(process.env, process.platform)
+      ),
       ORCA_POSTHOG_WRITE_KEY: ORCA_POSTHOG_WRITE_KEY_LITERAL,
       ORCA_DIAGNOSTICS_TOKEN_URL: ORCA_DIAGNOSTICS_TOKEN_URL_LITERAL
     },

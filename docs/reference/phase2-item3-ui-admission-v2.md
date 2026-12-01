@@ -84,3 +84,31 @@ independently proven without a model request. Real Codex turn, production enable
 live Source, Worker/claims operations and publication remain outside this authorization.
 Raw verification/native evidence is retained under
 `E:/AgentData/Codex/task-work/phase2-item3-ui-admission-v2-20261130/`.
+
+## Isolated Windows development build contract
+
+The product build profiles remain `default` and `corporate`. Neither means that
+native execution admission is enabled; `ORCA_BUILD_PROFILE=personal` is not a
+supported profile. The original `personal` comparison was unreachable in normal
+builds and must not be repaired by treating every default build as Personal.
+
+For the approved Windows Personal offline development candidate, run:
+
+```text
+node config/scripts/run-isolated-native-electron-vite-build.mjs
+```
+
+This explicit entry delegates to the normal Electron Vite build runner. It refuses
+non-Windows and non-default product profiles, and sets the versioned
+`ORCA_ISOLATED_NATIVE_BUILD` input. The build resolver emits the matching compile
+stamp only into Main. Ordinary builds emit `null`; Corporate and unknown profiles
+cannot obtain the stamp. Runtime environment changes cannot replace the compiled
+stamp. The shared contract is `src/shared/session-native-build-contract.ts`.
+
+The stamp only retains the development composition branch. Main still requires
+Windows, unpackaged execution, the exact isolated profile/Store/database, offline
+unpaired runtime, eligible native Project/workspace, root custody and genuine fresh
+confirmation. Packaged applications refuse even with a stamped bundle. No verified
+launch producer is installed, and `allowSubmit: () => false` remains in force.
+Retaining the branch does not prove that a guest reached
+`ISOLATED_CHILD_PREFLIGHT_UNPROVEN`, or prove child home/login, a turn or UI facts.

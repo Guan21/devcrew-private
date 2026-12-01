@@ -4,6 +4,7 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { getAppEnvironment } from '../../shared/app-environment'
+import { isSessionNativeDevelopmentBuild } from '../../shared/session-native-build-contract'
 import { splitWorktreeId } from '../../shared/worktree/id'
 import { mainProcessState as state } from '../startup/main-process-state'
 import { eligibleAssignmentProjects } from './project-eligibility'
@@ -38,7 +39,10 @@ function policy(): boolean {
     return (
       process.platform === 'win32' &&
       !app.isPackaged &&
-      (globalThis as { __ORCA_BUILD_PROFILE__?: unknown }).__ORCA_BUILD_PROFILE__ === 'personal' &&
+      isSessionNativeDevelopmentBuild(
+        (globalThis as { __ORCA_BUILD_PROFILE__?: unknown }).__ORCA_BUILD_PROFILE__,
+        (globalThis as { __ORCA_ISOLATED_NATIVE_BUILD__?: unknown }).__ORCA_ISOLATED_NATIVE_BUILD__
+      ) &&
       !state.isServeMode &&
       state.desktopRelayStatus === 'offline' &&
       !!state.runtimeRpc?.getDeviceRegistry() &&
