@@ -112,3 +112,13 @@ confirmation. Packaged applications refuse even with a stamped bundle. No verifi
 launch producer is installed, and `allowSubmit: () => false` remains in force.
 Retaining the branch does not prove that a guest reached
 `ISOLATED_CHILD_PREFLIGHT_UNPROVEN`, or prove child home/login, a turn or UI facts.
+
+Owner approval in issue #25 comment 7315130463 limits the QA guest adaptation to
+the fixed `C:/dae9/profile`. The former host E: profile is no longer accepted by
+this development composition. There is no runtime path override. The profile's
+Store, environment, userData and orchestration database must all match this exact
+canonical location; all other admission checks remain unchanged. Register the
+Personal Project/workspace through normal product UI and obtain genuine human
+native confirmation before measuring the missing-producer refusal. This approval
+does not include an account bootstrap child, a permissive verifiedLaunch producer
+or a real turn.

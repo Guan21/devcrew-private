@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const f = vi.hoisted(() => {
-  const root = 'E:/AgentData/Codex/task-work/phase2-item3-session-binding-20261129/profile'
+  const root = 'C:/dae9/profile'
   return {
     root,
     packaged: false,
@@ -142,6 +142,20 @@ describe.skipIf(process.platform !== 'win32')('actual isolated Main build compos
     expect(attach()).toBe(true)
     expect(f.source).toHaveBeenCalledOnce()
     expect(f.operation.mock.calls[0]?.[0].allowSubmit()).toBe(false)
+  })
+  it.each([
+    'E:/AgentData/Codex/task-work/phase2-item3-session-binding-20261129/profile',
+    'C:/dae9/profile-other',
+    'C:/other/profile'
+  ])('rejects a coherent but unapproved profile at %s', (root) => {
+    Object.assign(f, {
+      userData: root,
+      environmentData: root,
+      storeFile: `${root}/orca-data.json`,
+      database: `${root}/orchestration.db`
+    })
+    expect(attach()).toBe(false)
+    expect(f.source).not.toHaveBeenCalled()
   })
   it.each([undefined, null, true, 'wrong', 'personal'])('rejects marker %s', (marker) => {
     vi.stubGlobal('__ORCA_ISOLATED_NATIVE_BUILD__', marker)

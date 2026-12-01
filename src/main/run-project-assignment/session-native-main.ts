@@ -16,8 +16,7 @@ import { attachSessionNativeOperation } from './session-native-operation'
 import { recordSessionNativeOperationEvidence } from './session-native-operation-evidence'
 import { createSessionNativeMainHandlers } from './session-native-main-handlers'
 
-export const SESSION_NATIVE_PROFILE =
-  'E:/AgentData/Codex/task-work/phase2-item3-session-binding-20261129/profile'
+export const SESSION_NATIVE_PROFILE = 'C:/dae9/profile'
 const channels = [
   'isolated-native:enabled',
   'isolated-native:authorize',
