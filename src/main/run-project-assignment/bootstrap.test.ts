@@ -78,7 +78,7 @@ describe.skipIf(process.platform !== 'win32')('optional assignment startup failu
   })
   it('keeps normal window startup usable when optional schema installation fails', () => {
     ;(globalThis as { __ORCA_BUILD_PROFILE__?: unknown }).__ORCA_BUILD_PROFILE__ = 'default'
-    const contents = new EventEmitter()
+    const contents = Object.assign(new EventEmitter(), { isDestroyed: () => false })
     expect(() =>
       attachRunProjectAssignment({ webContents: contents, isDestroyed: () => false } as never)
     ).not.toThrow()

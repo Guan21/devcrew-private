@@ -19,9 +19,13 @@ const f = vi.hoisted(() => {
     serve: false,
     relay: 'offline',
     devices: [] as string[],
+    registryReady: true,
+    readOperation: vi.fn(() => ({ state: 'IDLE' })),
     addonAvailable: true,
     documentAccepted: true,
     source: vi.fn(),
+    authorize: vi.fn(async () => undefined),
+    documentEpoch: {},
     operation: vi.fn<(options: { allowSubmit: () => boolean }) => void>(),
     handlers: new Map<string, (...args: never[]) => unknown>()
   }
@@ -80,7 +84,9 @@ vi.mock('../startup/main-process-state', () => ({
     get desktopRelayStatus() {
       return f.relay
     },
-    runtimeRpc: { getDeviceRegistry: () => ({ listDevices: () => f.devices }) },
+    runtimeRpc: {
+      getDeviceRegistry: () => (f.registryReady ? { listDevices: () => f.devices } : null)
+    },
     store: {
       runtime: {
         get dataFile() {
@@ -104,7 +110,7 @@ vi.mock('./session-native-document', () => ({
       return f.documentAccepted
     }
     current() {
-      return {}
+      return f.documentEpoch
     }
     dispose() {}
   }
@@ -114,6 +120,7 @@ vi.mock('./session-project-source', () => ({
     constructor(options: unknown) {
       f.source(options)
     }
+    authorize = f.authorize
     subscribe() {
       return () => {}
     }
@@ -127,15 +134,30 @@ vi.mock('./session-native-execution', () => ({
 vi.mock('./session-native-operation', () => ({
   attachSessionNativeOperation: (_runtime: unknown, options: { allowSubmit: () => boolean }) => {
     f.operation(options)
-    return { subscribe: () => () => {}, dispose() {}, revoke() {} }
+    return {
+      subscribe: () => () => {},
+      dispose() {},
+      revoke() {},
+      read: f.readOperation,
+      canAuthorize: () => true
+    }
   }
 }))
-import { attachSessionNativeExecutionWindow } from './session-native-main'
+import {
+  attachSessionNativeExecutionWindow,
+  completeSessionNativeExecutionStartup
+} from './session-native-main'
+import { mainProcessState as state } from '../startup/main-process-state'
 
 const event = {} as never
-function attach() {
+function attachWindow() {
   const contents = Object.assign(new EventEmitter(), { isDestroyed: () => false, send: vi.fn() })
-  attachSessionNativeExecutionWindow({ webContents: contents, isDestroyed: () => false } as never)
+  const window = { webContents: contents, isDestroyed: () => false } as never
+  attachSessionNativeExecutionWindow(window)
+  return window
+}
+function attach() {
+  attachWindow()
   return f.handlers.get('isolated-native:enabled')!(event)
 }
 
@@ -159,9 +181,12 @@ describe.skipIf(process.platform !== 'win32')('actual isolated Main build compos
       serve: false,
       relay: 'offline',
       devices: [],
+      registryReady: true,
       addonAvailable: true,
       documentAccepted: true
     })
+    f.authorize.mockClear()
+    f.readOperation.mockClear()
     f.source.mockClear()
     f.operation.mockClear()
     f.links.clear()
@@ -307,4 +332,110 @@ describe.skipIf(process.platform !== 'win32')('actual isolated Main build compos
     const options = f.source.mock.calls[0]?.[0] as { enabled: () => boolean }
     expect(options.enabled()).toBe(false)
   })
+  it('keeps early handlers unavailable until real registry readiness and installs once', async () => {
+    f.registryReady = false
+    const window = attachWindow()
+    expect(f.handlers.get('isolated-native:enabled')!(event)).toBe(false)
+    expect(f.source).not.toHaveBeenCalled()
+    completeSessionNativeExecutionStartup(window, true)
+    expect(f.source).not.toHaveBeenCalled()
+    f.registryReady = true
+    completeSessionNativeExecutionStartup(window, false)
+    expect(f.source).not.toHaveBeenCalled()
+    completeSessionNativeExecutionStartup(window, true)
+    completeSessionNativeExecutionStartup(window, true)
+    expect(f.source).toHaveBeenCalledOnce()
+    expect(f.operation).toHaveBeenCalledOnce()
+    expect(f.handlers.get('isolated-native:enabled')!(event)).toBe(true)
+    expect(
+      f.handlers.get('isolated-native:read')!(event, { projectId: 'project' } as never)
+    ).toEqual({ state: 'IDLE' })
+    expect(f.readOperation).toHaveBeenCalledWith('project')
+    await f.handlers.get('isolated-native:authorize')!(event, {
+      projectId: 'project',
+      workspaceId: 'workspace'
+    } as never)
+    expect(f.authorize).toHaveBeenCalledWith('project', 'workspace')
+  })
+  it.each(['paired', 'serve', 'profile', 'store', 'runtime', 'rpc'])(
+    'rechecks %s before deferred installation',
+    (change) => {
+      f.registryReady = false
+      const window = attachWindow()
+      f.registryReady = true
+      const original = { store: state.store, runtime: state.runtime, runtimeRpc: state.runtimeRpc }
+      try {
+        if (change === 'paired') {
+          f.devices = ['remote']
+        }
+        if (change === 'serve') {
+          f.serve = true
+        }
+        if (change === 'profile') {
+          f.activeProfile = null
+        }
+        if (change === 'store') {
+          state.store = { ...state.store } as typeof state.store
+        }
+        if (change === 'runtime') {
+          state.runtime = { ...state.runtime } as typeof state.runtime
+        }
+        if (change === 'rpc') {
+          state.runtimeRpc = { ...state.runtimeRpc } as typeof state.runtimeRpc
+        }
+        completeSessionNativeExecutionStartup(window, true)
+        expect(f.source).not.toHaveBeenCalled()
+      } finally {
+        Object.assign(state, original)
+      }
+    }
+  )
+  it('ignores readiness for replaced and destroyed window incarnations', () => {
+    f.registryReady = false
+    const old = attachWindow()
+    const current = attachWindow()
+    f.registryReady = true
+    completeSessionNativeExecutionStartup(old, true)
+    expect(f.source).not.toHaveBeenCalled()
+    ;(current as unknown as { webContents: EventEmitter }).webContents.emit('destroyed')
+    completeSessionNativeExecutionStartup(current, true)
+    expect(f.source).not.toHaveBeenCalled()
+  })
+  it('does not replay a partially failed construction', () => {
+    f.registryReady = false
+    const window = attachWindow()
+    f.registryReady = true
+    f.operation.mockImplementationOnce(() => {
+      throw new Error('operation construction failed')
+    })
+    completeSessionNativeExecutionStartup(window, true)
+    completeSessionNativeExecutionStartup(window, true)
+    expect(f.source).toHaveBeenCalledOnce()
+    expect(f.operation).toHaveBeenCalledOnce()
+    expect(f.handlers.get('isolated-native:enabled')!(event)).toBe(false)
+  })
+
+  it.each(['store', 'runtime', 'rpc'])(
+    'retires installed handlers after %s identity replacement',
+    (change) => {
+      expect(attach()).toBe(true)
+      const original = { store: state.store, runtime: state.runtime, runtimeRpc: state.runtimeRpc }
+      try {
+        if (change === 'store') {
+          state.store = { ...state.store } as typeof state.store
+        }
+        if (change === 'runtime') {
+          state.runtime = { ...state.runtime } as typeof state.runtime
+        }
+        if (change === 'rpc') {
+          state.runtimeRpc = { ...state.runtimeRpc } as typeof state.runtimeRpc
+        }
+        expect(f.handlers.get('isolated-native:enabled')!(event)).toBe(false)
+        const options = f.source.mock.calls[0]?.[0] as { enabled: () => boolean }
+        expect(options.enabled()).toBe(false)
+      } finally {
+        Object.assign(state, original)
+      }
+    }
+  )
 })

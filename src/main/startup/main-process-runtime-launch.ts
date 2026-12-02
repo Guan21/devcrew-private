@@ -38,8 +38,7 @@ import { scheduleAllPendingHistoryTreeRemovals } from '../terminal-history-delet
 import { triggerStartupNotificationRegistration } from '../ipc/startup-notification-registration'
 import { mainProcessState as state } from './main-process-state'
 import { logStartupMilestone } from './startup-diagnostics'
-
-type RuntimeService = NonNullable<typeof state.runtime>
+import { completeSessionNativeExecutionStartup } from '../run-project-assignment/session-native-main'
 
 export type MainProcessRuntimeLaunchOptions = {
   openMainWindow: (options?: { revealOnDidFinishLoad?: boolean }) => BrowserWindow
@@ -57,7 +56,7 @@ function settleDesktopActivation(): void {
 }
 
 function installRuntimeRpc(
-  runtime: RuntimeService,
+  runtime: NonNullable<typeof state.runtime>,
   serveOptions: ReturnType<typeof getServeOptions> | null
 ): OrcaRuntimeRpcServer {
   // Why: existing installs may have pairing creds under the late app.getPath('userData'); copy them forward before switching to the canonical path.
@@ -121,7 +120,7 @@ function installRuntimeRpc(
 }
 
 async function launchServeMode(
-  runtime: RuntimeService,
+  runtime: NonNullable<typeof state.runtime>,
   runtimeRpc: OrcaRuntimeRpcServer,
   serveOptions: NonNullable<ReturnType<typeof getServeOptions>>
 ): Promise<void> {
@@ -233,6 +232,7 @@ async function launchDesktopMode(
         }
       )
   ])
+  completeSessionNativeExecutionStartup(win, runtimeRpcStartResult.ok)
   if (!runtimeRpcStartResult.ok) {
     // Why gated: this dialog is the only launch-phase text read through translateMain, and i18n
     // now settles alongside this phase — without the wait a non-English user could get the

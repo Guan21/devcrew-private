@@ -32,6 +32,16 @@ const channels = [
   'isolated-native:submit'
 ] as const
 let previous: (() => void) | undefined
+let pending: { window: BrowserWindow; install: () => void } | undefined
+
+export function completeSessionNativeExecutionStartup(
+  window: BrowserWindow,
+  rpcStarted: boolean
+): void {
+  if (rpcStarted && pending?.window === window) {
+    pending.install()
+  }
+}
 const canonical = (path: string): string => realpathSync.native(path).toLowerCase()
 const spelling = (path: string): string => path.replaceAll('\\', '/').toLowerCase()
 const fixedPath = (actual: unknown, expected: string): boolean =>
@@ -93,6 +103,20 @@ export function attachSessionNativeExecutionWindow(window: BrowserWindow): void 
   let registry: ReturnType<typeof attachSessionNativeExecution> | undefined
   let operations: ReturnType<typeof attachSessionNativeOperation> | undefined
   const cleanups: (() => void)[] = []
+  const store = state.store,
+    runtime = state.runtime,
+    runtimeRpc = state.runtimeRpc
+  const activeProfile = state.activeOrcaProfile
+  let disposed = false
+  const contextCurrent = (): boolean =>
+    !disposed &&
+    !window.isDestroyed() &&
+    !window.webContents.isDestroyed() &&
+    state.store === store &&
+    state.runtime === runtime &&
+    state.runtimeRpc === runtimeRpc &&
+    state.activeOrcaProfile === activeProfile
+  const enabledPolicy = (): boolean => contextCurrent() && policy()
   const invalidate = (): void => {
     if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
       window.webContents.send('isolated-native:invalidated')
@@ -109,10 +133,14 @@ export function attachSessionNativeExecutionWindow(window: BrowserWindow): void 
     }
   )
   cleanups.push(() => document.dispose())
-  if (policy() && state.store && state.runtime) {
+  const install = (): void => {
+    if (!enabledPolicy() || !store || !runtime) {
+      return
+    }
+    if (pending?.install === install) {
+      pending = undefined
+    }
     try {
-      const store = state.store,
-        runtime = state.runtime
       const database = runtime
         .getOrchestrationDb()
         .db.prepare('PRAGMA database_list')
@@ -144,7 +172,7 @@ export function attachSessionNativeExecutionWindow(window: BrowserWindow): void 
           ])
         ])
       source = new SessionProjectSource({
-        enabled: () => policy() && !store.isMutationInProgress(),
+        enabled: () => enabledPolicy() && !store.isMutationInProgress(),
         session: () => document.current(),
         catalog,
         workspace: (id) => {
@@ -207,7 +235,7 @@ export function attachSessionNativeExecutionWindow(window: BrowserWindow): void 
       operations = attachSessionNativeOperation(runtime, {
         source,
         document,
-        enabled: policy,
+        enabled: enabledPolicy,
         allowSubmit: () => false,
         recordEvidence: (operation) =>
           recordSessionNativeOperationEvidence(SESSION_NATIVE_PROFILE, operation)
@@ -229,19 +257,29 @@ export function attachSessionNativeExecutionWindow(window: BrowserWindow): void 
       registry = undefined
     }
   }
+  pending = { window, install }
+  install()
   const enabled = (event: Electron.IpcMainInvokeEvent): boolean =>
-    !!source && !!registry && policy() && document.accepts(event)
+    !!source && !!registry && enabledPolicy() && document.accepts(event)
   const handlers = createSessionNativeMainHandlers({
     enabled,
     document,
-    source,
-    operations,
+    get source() {
+      return source
+    },
+    get operations() {
+      return operations
+    },
     read: () => ({ availability: 'NOT_PROVEN' })
   })
   for (const action of ['enabled', 'authorize', 'read', 'revoke', 'prepare', 'submit'] as const) {
     ipcMain.handle(`isolated-native:${action}`, handlers[action])
   }
   const dispose = (): void => {
+    disposed = true
+    if (pending?.install === install) {
+      pending = undefined
+    }
     for (const cleanup of cleanups.splice(0)) {
       try {
         cleanup()

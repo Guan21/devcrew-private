@@ -22,7 +22,8 @@ are separate claims.
 5. Run full Node/CLI/Web typechecks serially, affected regression suites and repository
    static gates. Record exact commands, exit codes and the final candidate externally.
 6. Freeze a clean candidate, verify new-SHA guest inputs and run native acceptance
-   only after the existing 3072 MiB host guard passes. Post only new evidence to #25.
+   within the approved startup scope. Owner's later explicit host-guard override
+   applies only to the existing isolated 2048 MiB QA guest; see below. Post only new evidence to #25.
 
 ## Boundaries
 
@@ -71,8 +72,11 @@ An exact owned process may receive one stop request; its actual verdict remains
 ## Remaining acceptance
 
 The initial 2026-11-30T15:09:29Z native host sample was 518 MiB available,
-below 3072 MiB (guard exit 2). A later execution requires fresh guard samples;
-the final candidate receipt records any subsequent result separately.
+below 3072 MiB (guard exit 2). That historical failure remains unchanged.
+Owner subsequently cancelled this host startup threshold for the same isolated
+2048 MiB QA guest ([7306375111](https://github.com/Guan21/devcrew-private/issues/25#issuecomment-7306375111)).
+Later execution may reuse that limited override without increasing guest RAM or
+ending unrelated processes; an override is not a guard PASS.
 No VM restore, optical replacement, guest build, Electron window or guest CDP was
 performed in that preflight. The prior ISO/controller pin the old candidate;
 their source and manifests cannot certify this candidate. New source/archive,
@@ -135,3 +139,23 @@ Personal Project/workspace through normal product UI and obtain genuine human
 native confirmation before measuring the missing-producer refusal. This approval
 does not include an account bootstrap child, a permissive verifiedLaunch producer
 or a real turn.
+
+## Desktop RPC readiness and native composition
+
+Window creation and RPC startup remain concurrent. The window attaches its document
+and unavailable IPC handlers immediately; an absent DeviceRegistry never counts as
+an empty registry and does not attempt native construction. The successful desktop
+RPC startup boundary completes only the pending composition for that exact attached
+window. It rechecks the original Store/runtime/RPC/profile identities, window
+liveness and every existing policy guard before construction. A replaced or
+destroyed window clears pending ownership; a construction attempt consumes it even
+if a later constructor fails. Duplicate readiness cannot reinstall the composition.
+Handlers read the current private source/operation objects after deferred installation,
+and document and policy checks still apply on each request. Failed RPC startup does
+not invoke completion. Serve mode receives no desktop completion callback.
+
+This bounded wiring repair is under the existing Owner A7 scope (#25 comment
+7277817024). It creates no authorization grant: fresh native confirmation remains
+required, `allowSubmit` stays false, and no bootstrap or verified-launch producer
+is installed. Unit lifecycle checks prove composition timing and refusal boundaries;
+they do not prove guest native confirmation, child/account preflight or a real turn.
