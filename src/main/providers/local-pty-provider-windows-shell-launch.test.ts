@@ -123,6 +123,7 @@ import {
   type LocalPtyMockProcess
 } from './local-pty-provider-test-harness'
 import { POWERLEVEL10K_WIZARD_DISABLE_ENV } from '../pty/powerlevel10k-wizard-env'
+import { subscribeSessionNativeSpawnConfiguration } from '../run-project-assignment/session-native-spawn-origin'
 
 describe('LocalPtyProvider', () => {
   let provider: LocalPtyProvider
@@ -160,6 +161,83 @@ describe('LocalPtyProvider', () => {
   })
 
   describe('spawn', () => {
+    it('observes only the winning fallback configuration with its final environment', async () => {
+      Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' })
+      provider.configure({
+        getWindowsShell: () => 'powershell.exe',
+        getWindowsPowerShellImplementation: () => 'pwsh.exe',
+        buildSpawnEnv: (_id, env) => ({
+          ...env,
+          ORCA_TERMINAL_HANDLE: 'terminal-observed',
+          CODEX_HOME: 'E:\\initial-home'
+        })
+      })
+      spawnMock.mockImplementation((shell, _argv, options) => {
+        if (shell !== CMD_ABS) {
+          throw new Error('fixture shell unavailable')
+        }
+        options.env.CODEX_HOME = 'E:\\winning-home'
+        return mockProc
+      })
+      const listener = vi.fn()
+      const otherListener = vi.fn()
+      const dispose = subscribeSessionNativeSpawnConfiguration('terminal-observed', listener)
+      const disposeOther = subscribeSessionNativeSpawnConfiguration('terminal-other', otherListener)
+      try {
+        const result = await provider.spawn({
+          cols: 80,
+          rows: 24,
+          cwd: 'C:\\Users\\jin\\repo',
+          command: 'echo fixture'
+        })
+        expect(listener).toHaveBeenCalledOnce()
+        expect(listener).toHaveBeenCalledWith({
+          origin: {
+            ptyId: result.id,
+            incarnationId: expect.any(String),
+            workspaceId: '',
+            cwd: 'C:\\Users\\jin\\repo',
+            pid: mockProc.pid,
+            nativeWindows: true
+          },
+          terminalHandle: 'terminal-observed',
+          shellPath: CMD_ABS,
+          configuredHome: 'e:\\winning-home',
+          launchSummary: { launchAgent: null, startupCommandInShellArgs: true }
+        })
+        expect(otherListener).not.toHaveBeenCalled()
+      } finally {
+        dispose()
+        disposeOther()
+      }
+    })
+
+    it('observes deletion of configured home before the winning spawn', async () => {
+      Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' })
+      provider.configure({
+        getWindowsShell: () => 'cmd.exe',
+        buildSpawnEnv: (_id, env) => ({
+          ...env,
+          ORCA_TERMINAL_HANDLE: 'terminal-deleted',
+          CODEX_HOME: 'E:\\initial-home'
+        })
+      })
+      const listener = vi.fn()
+      const dispose = subscribeSessionNativeSpawnConfiguration('terminal-deleted', listener)
+      try {
+        await provider.spawn({
+          cols: 80,
+          rows: 24,
+          cwd: 'C:\\Users\\jin\\repo',
+          envToDelete: ['CODEX_HOME']
+        })
+        expect(spawnMock.mock.calls.at(-1)?.[2].env.CODEX_HOME).toBeUndefined()
+        expect(listener).toHaveBeenCalledWith(expect.objectContaining({ configuredHome: null }))
+      } finally {
+        dispose()
+      }
+    })
+
     it('does not pass a Windows Codex home into WSL terminals', async () => {
       Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' })
       provider.configure({

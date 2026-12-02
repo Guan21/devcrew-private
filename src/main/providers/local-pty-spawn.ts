@@ -1,4 +1,8 @@
-import { recordSessionNativeSpawnOrigin } from '../run-project-assignment/session-native-spawn-origin'
+import {
+  recordSessionNativeSpawnConfiguration,
+  recordSessionNativeSpawnOrigin,
+  type SessionNativeSpawnOrigin
+} from '../run-project-assignment/session-native-spawn-origin'
 import { randomUUID } from 'node:crypto'
 import { win32 as pathWin32 } from 'node:path'
 import * as pty from 'node-pty'
@@ -118,13 +122,25 @@ export async function spawnLocalPty(
         ? null
         : undefined
     if (spawnResult.effectiveCwd) {
-      recordSessionNativeSpawnOrigin({
+      const origin: SessionNativeSpawnOrigin = {
         ptyId: id,
         incarnationId,
         workspaceId: args.worktreeId ?? '',
         cwd: spawnResult.effectiveCwd,
         pid: proc.pid,
         nativeWindows: process.platform === 'win32' && !spawnedShellIsWsl
+      }
+      recordSessionNativeSpawnOrigin(origin)
+      recordSessionNativeSpawnConfiguration(origin, {
+        terminalHandle: finalEnv.ORCA_TERMINAL_HANDLE,
+        readConfiguration: () => ({
+          shellPath: plan.shellPath,
+          configuredHome: finalEnv.CODEX_HOME ?? null,
+          launchSummary: {
+            launchAgent: args.launchAgent ?? null,
+            startupCommandInShellArgs: plan.startupCommandDeliveredInShellArgs
+          }
+        })
       })
     }
     return activateLocalPtySession({
