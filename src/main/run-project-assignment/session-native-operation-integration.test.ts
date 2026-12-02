@@ -5,8 +5,14 @@ import { OrchestrationDb } from '../runtime/orchestration/db/orchestration-db'
 import { captureNativeBackgroundLaunch } from './native-run-background-launch'
 import { attachSessionNativeExecution } from './session-native-execution'
 import { attachSessionNativeOperation } from './session-native-operation'
-import { SESSION_NATIVE_PROMPT } from './session-native-operation-contracts'
-import { createSessionNativeOperationPorts } from './session-native-operation-runtime'
+import {
+  SESSION_NATIVE_PROMPT,
+  type SessionNativeOperation
+} from './session-native-operation-contracts'
+import {
+  createSessionNativeOperationPorts,
+  type SessionNativeVerifiedLaunch
+} from './session-native-operation-runtime'
 import { recordSessionNativeSpawnOrigin } from './session-native-spawn-origin'
 import { recordSessionNativeTurnEvidence } from './session-native-turn-evidence'
 import type { RuntimeTerminalPromptDelivery } from '../../shared/runtime-terminal-contracts'
@@ -193,17 +199,25 @@ function fixture(verified = true) {
   const typedRuntime = runtime as unknown as OrcaRuntimeService
   const registry = attachSessionNativeExecution(typedRuntime, { source, reservationOnly: true })
   disposers.push(registry.dispose)
-  const ports = createSessionNativeOperationPorts(
-    typedRuntime,
-    verified
-      ? {
-          current: () => launchCurrent,
-          options: { launchAgent: 'codex' },
-          acceptsFinalLaunch: (input) =>
-            input.command === 'codex' && input.env?.CODEX_HOME === 'E:/injected-test-home'
-        }
-      : undefined
-  )
+  const verifiedChildren = new WeakSet<SessionNativeOperation>()
+  const launch = {
+    mayStart: vi.fn((op: SessionNativeOperation) => launchCurrent && op.proof === proof),
+    waitForChild: vi.fn(async (op: SessionNativeOperation) => {
+      verifiedChildren.add(op)
+    }),
+    childCurrent: vi.fn(
+      (op: SessionNativeOperation) =>
+        launchCurrent && op.proof === proof && verifiedChildren.has(op)
+    ),
+    optionsFor: vi.fn((_op: SessionNativeOperation) => ({ launchAgent: 'codex' as const })),
+    acceptsFinalLaunch: vi.fn(
+      (op, input) =>
+        op.proof === proof &&
+        input.command === 'codex' &&
+        input.env?.CODEX_HOME === 'E:/injected-test-home'
+    )
+  } satisfies SessionNativeVerifiedLaunch
+  const ports = createSessionNativeOperationPorts(typedRuntime, verified ? launch : undefined)
   const controller = attachSessionNativeOperation(typedRuntime, {
     source,
     document: { current: () => source },
@@ -221,6 +235,7 @@ function fixture(verified = true) {
   return {
     db,
     runtime,
+    launch,
     controller,
     writes,
     callbacks,
@@ -249,6 +264,52 @@ function fixture(verified = true) {
 }
 
 describe('injected Main operation integration (not native acceptance)', () => {
+  it('passes the exact operation through start, launch options, final launch and child receipt', async () => {
+    const f = fixture()
+    expect(await f.controller.prepare(f.scope)).toMatchObject({ state: 'PREPARED' })
+    const op = f.launch.waitForChild.mock.calls[0]![0]
+    expect(f.launch.optionsFor).toHaveBeenCalledWith(op)
+    expect(f.launch.acceptsFinalLaunch).toHaveBeenCalledWith(
+      op,
+      expect.objectContaining({ command: 'codex' })
+    )
+    expect(f.launch.mayStart.mock.calls.every(([candidate]) => candidate === op)).toBe(true)
+    expect(f.launch.childCurrent.mock.calls.every(([candidate]) => candidate === op)).toBe(true)
+    expect(op.environmentVerified).toBe(true)
+    expect(op.proof.expiresAt).toBeGreaterThan(performance.now())
+  })
+
+  it('refuses a child receipt for a different operation and retires both captured resources', async () => {
+    const f = fixture()
+    const accept = f.launch.waitForChild.getMockImplementation()!
+    f.launch.waitForChild.mockImplementationOnce(async (op) => {
+      await accept({ ...op })
+    })
+    expect(await f.controller.prepare(f.scope)).toMatchObject({
+      state: 'FAILED',
+      reason: 'ISOLATED_CHILD_VERIFICATION_UNPROVEN'
+    })
+    expect(f.rows('runs')).toEqual([])
+    expect(f.rows('tasks')).toEqual([])
+    expect(f.writes).toEqual([])
+    expect(f.runtime.ptyController.kill).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not reuse a previous operation child receipt after a fresh grant', async () => {
+    const f = fixture()
+    expect(await f.controller.prepare(f.scope)).toMatchObject({ state: 'PREPARED' })
+    f.controller.revoke()
+    f.freshGrant()
+    f.launch.waitForChild.mockImplementationOnce(async () => {})
+    expect(await f.controller.prepare(f.scope)).toMatchObject({
+      state: 'FAILED',
+      reason: 'ISOLATED_CHILD_VERIFICATION_UNPROVEN'
+    })
+    expect(f.rows('runs')).toHaveLength(1)
+    expect(f.rows('tasks')).toEqual([expect.objectContaining({ status: 'failed' })])
+    expect(f.writes).toEqual([])
+  })
+
   it.each([
     { projectId: 'foreign-project', workspaceId: 'w' },
     { projectId: 'p', workspaceId: 'foreign-workspace' }

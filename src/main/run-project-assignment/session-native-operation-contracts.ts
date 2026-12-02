@@ -38,12 +38,15 @@ export type SessionNativeOperation = {
   pending: boolean
   effects: string[]
   failures: unknown[]
+  launchPermitted: boolean
   environmentVerified: boolean
 }
 
 // These ports are Main-only; neither tickets nor launch policy cross IPC.
 export type SessionNativeOperationPorts = {
-  preflight(operation: SessionNativeOperation): boolean
+  mayStart(operation: SessionNativeOperation): boolean
+  verifyChild(operation: SessionNativeOperation): Promise<void>
+  childCurrent(operation: SessionNativeOperation): boolean
   reserve(
     operation: SessionNativeOperation,
     check: () => void
@@ -75,7 +78,7 @@ export type SessionNativeOperationDependencies = {
   source: SessionProjectSource
   document: { current(): object | null }
   enabled(): boolean
-  allowSubmit(): boolean
+  allowSubmit(operation: SessionNativeOperation, requestId: string): boolean
   ports?: SessionNativeOperationPorts
   now?: () => number
   recordEvidence?(operation: SessionNativeOperation): void

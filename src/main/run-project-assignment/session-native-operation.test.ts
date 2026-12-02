@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { attachSessionNativeOperation } from './session-native-operation'
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
+import type { SessionNativeOperation } from './session-native-operation-contracts'
 
 const close: (() => void)[] = []
 afterEach(() => {
@@ -30,8 +31,10 @@ function fixture() {
     dispose: vi.fn()
   }
   const ports = {
-    preflight: vi.fn(() => true),
-    reserve: vi.fn(() => capture),
+    mayStart: vi.fn(() => true),
+    childCurrent: vi.fn(() => true),
+    verifyChild: vi.fn(async (_op: SessionNativeOperation) => {}),
+    reserve: vi.fn((_op: SessionNativeOperation) => capture),
     create: vi.fn(async () => {}),
     createRecords: vi.fn(() => ({ task: { id: 't' }, run: { id: 'r' } })),
     checkRecords: vi.fn(() => true),
@@ -48,7 +51,7 @@ function fixture() {
     readProof: vi.fn(() => ({ availability: 'NOT_PROVEN' }))
   }
   const source = { current: () => proof, subscribe: () => () => {} }
-  const allowSubmit = vi.fn(() => true)
+  const allowSubmit = vi.fn((_op: SessionNativeOperation, _requestId: string) => true)
   const evidence = vi.fn((_op: unknown) => {})
   const controller = attachSessionNativeOperation(
     {
@@ -86,6 +89,172 @@ it('prepare performs no dispatch, attempt registration or input', async () => {
   expect(f.ports.commit).not.toHaveBeenCalled()
   expect(f.ports.send).not.toHaveBeenCalled()
   expect(f.ports.recordAttempt).not.toHaveBeenCalled()
+})
+
+it('denies start permission before reservation even if child evidence claims current', async () => {
+  const f = fixture()
+  f.ports.mayStart.mockReturnValue(false)
+  expect(await f.controller.prepare(f.scope)).toMatchObject({
+    state: 'BLOCKED',
+    reason: 'ISOLATED_CHILD_PREFLIGHT_UNPROVEN'
+  })
+  expect(f.ports.reserve).not.toHaveBeenCalled()
+  expect(f.ports.create).not.toHaveBeenCalled()
+  expect(f.ports.verifyChild).not.toHaveBeenCalled()
+})
+
+it('waits for the same operation child after both spawns and before any records', async () => {
+  const f = fixture()
+  let finish!: () => void
+  f.ports.verifyChild.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve
+      })
+  )
+  const pending = f.controller.prepare(f.scope)
+  await vi.waitFor(() => expect(f.ports.verifyChild).toHaveBeenCalledTimes(1))
+  expect(f.ports.create).toHaveBeenCalledTimes(2)
+  expect(f.ports.createRecords).not.toHaveBeenCalled()
+  expect(f.ports.wait).not.toHaveBeenCalled()
+  finish()
+  expect(await pending).toMatchObject({ state: 'PREPARED' })
+  const op = f.ports.reserve.mock.calls[0]![0]
+  expect(f.ports.verifyChild).toHaveBeenCalledWith(op)
+  expect(f.ports.childCurrent).toHaveBeenCalledWith(op)
+})
+
+it.each(['missing', 'expired', 'revoked', 'cleanup-unknown'] as const)(
+  'rejects %s child verification without records or input',
+  async (failure) => {
+    const f = fixture()
+    f.ports.verifyChild.mockImplementationOnce(async () => {
+      if (failure === 'expired') {
+        f.expire()
+      } else if (failure === 'revoked') {
+        f.controller.revoke()
+      } else {
+        f.ports.childCurrent.mockReturnValue(false)
+      }
+    })
+    if (failure === 'cleanup-unknown') {
+      f.ports.retire.mockImplementationOnce(() => {
+        throw new Error('unknown cleanup')
+      })
+    }
+    const result = await f.controller.prepare(f.scope)
+    expect(result.state).toBe(
+      failure === 'expired'
+        ? 'EXPIRED'
+        : failure === 'revoked'
+          ? 'REVOKED'
+          : failure === 'cleanup-unknown'
+            ? 'QUARANTINED'
+            : 'FAILED'
+    )
+    expect(f.ports.retire).toHaveBeenCalledTimes(1)
+    expect(f.ports.createRecords).not.toHaveBeenCalled()
+    expect(f.ports.wait).not.toHaveBeenCalled()
+    expect(f.ports.commit).not.toHaveBeenCalled()
+    expect(f.ports.recordAttempt).not.toHaveBeenCalled()
+    expect(f.ports.send).not.toHaveBeenCalled()
+  }
+)
+
+it('checks the exact operation and consumed request at every Submit boundary', async () => {
+  const f = fixture(),
+    prepared = await f.controller.prepare(f.scope)
+  await f.controller.submit(prepared.operationRef!)
+  const calls = f.allowSubmit.mock.calls
+  expect(calls.length).toBeGreaterThanOrEqual(7)
+  const [op, requestId] = calls[0]!
+  expect(op).toBe(f.ports.reserve.mock.calls[0]![0])
+  expect(requestId).toEqual(expect.any(String))
+  expect(op.requestId).toBe(requestId)
+  expect(op.consumed).toBe(true)
+  expect(calls.every(([candidate, request]) => candidate === op && request === requestId)).toBe(
+    true
+  )
+})
+
+it('denies a permit for another request before dispatch and never refunds consumption', async () => {
+  const f = fixture(),
+    prepared = await f.controller.prepare(f.scope)
+  f.allowSubmit.mockImplementation((_op, requestId) => requestId === 'foreign-request')
+  expect(await f.controller.submit(prepared.operationRef!)).toMatchObject({
+    reason: 'REAL_TURN_NOT_AUTHORIZED'
+  })
+  expect(f.ports.commit).not.toHaveBeenCalled()
+  expect(f.ports.send).not.toHaveBeenCalled()
+  expect(await f.controller.submit(prepared.operationRef!)).toMatchObject({
+    reason: 'ALREADY_CONSUMED'
+  })
+})
+
+it('retires an aborted child wait without waiting for late evidence or adopting it later', async () => {
+  const f = fixture()
+  let finish!: () => void
+  f.ports.verifyChild.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve
+      })
+  )
+  const pending = f.controller.prepare(f.scope)
+  await vi.waitFor(() => expect(f.ports.verifyChild).toHaveBeenCalled())
+  f.controller.revoke()
+  expect(await pending).toMatchObject({ state: 'REVOKED' })
+  expect(f.ports.retire).toHaveBeenCalledTimes(1)
+  expect(f.ports.createRecords).not.toHaveBeenCalled()
+  finish()
+  await Promise.resolve()
+  expect(f.controller.read('p')).toMatchObject({ state: 'REVOKED' })
+  expect(f.ports.createRecords).not.toHaveBeenCalled()
+})
+
+it('keeps child verification current at each write and retains paste on withdrawal', async () => {
+  const f = fixture(),
+    prepared = await f.controller.prepare(f.scope)
+  let writes = 0
+  f.ports.send.mockImplementationOnce(async (_op, options) => {
+    options.beforeWrite('a')
+    writes++
+    f.ports.childCurrent.mockReturnValue(false)
+    options.beforeWrite('a')
+    writes++
+    return {} as never
+  })
+  expect(await f.controller.submit(prepared.operationRef!)).toMatchObject({ state: 'REVOKED' })
+  expect(writes).toBe(1)
+  expect(await f.controller.submit(prepared.operationRef!)).toMatchObject({
+    reason: 'ALREADY_CONSUMED'
+  })
+})
+
+it('rejects replacing the consumed request during readiness even if policy returns true', async () => {
+  const f = fixture(),
+    prepared = await f.controller.prepare(f.scope)
+  const op = f.ports.reserve.mock.calls[0]![0]
+  f.ports.wait.mockImplementationOnce(async () => {
+    op.requestId = 'foreign-request'
+  })
+  expect(await f.controller.submit(prepared.operationRef!)).toMatchObject({
+    reason: 'REAL_TURN_NOT_AUTHORIZED'
+  })
+  expect(f.ports.commit).not.toHaveBeenCalled()
+  expect(f.ports.recordAttempt).not.toHaveBeenCalled()
+  expect(f.ports.send).not.toHaveBeenCalled()
+})
+
+it('handles a child producer that synchronously revokes and rejects', async () => {
+  const f = fixture()
+  f.ports.verifyChild.mockImplementationOnce(() => {
+    f.controller.revoke()
+    return Promise.reject(new Error('child receipt rejected'))
+  })
+  expect(await f.controller.prepare(f.scope)).toMatchObject({ state: 'REVOKED' })
+  expect(f.ports.createRecords).not.toHaveBeenCalled()
+  expect(f.ports.retire).toHaveBeenCalledTimes(1)
 })
 it('consumes submit synchronously once and sends only Main fixed input', async () => {
   const f = fixture(),
@@ -143,7 +312,7 @@ it('revocation between paste and Enter prevents the second write', async () => {
 })
 it('blocks unproven environment before any process creation', async () => {
   const f = fixture()
-  f.ports.preflight.mockReturnValue(false)
+  f.ports.mayStart.mockReturnValue(false)
   expect(await f.controller.prepare(f.scope)).toMatchObject({ state: 'BLOCKED' })
   expect(f.ports.create).not.toHaveBeenCalled()
 })
@@ -159,7 +328,7 @@ it('reports the final quarantine when denied submission cannot retire safely', a
 
 it('reports evidence failure after a blocked preflight from the final state', async () => {
   const f = fixture()
-  f.ports.preflight.mockReturnValue(false)
+  f.ports.mayStart.mockReturnValue(false)
   f.evidence.mockImplementation(() => {
     throw new Error('evidence unavailable')
   })
@@ -211,7 +380,7 @@ it('rejects a grant at its exact expiry before preflight or reservation', async 
     state: 'EXPIRED',
     reason: 'GRANT_EXPIRED'
   })
-  expect(f.ports.preflight).not.toHaveBeenCalled()
+  expect(f.ports.mayStart).not.toHaveBeenCalled()
   expect(f.ports.reserve).not.toHaveBeenCalled()
   expect(f.ports.create).not.toHaveBeenCalled()
 })

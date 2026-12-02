@@ -1,7 +1,20 @@
 # Verified launch and Submit wiring review
 
-Status: implementation prerequisites missing; production wiring remains denied.
-Baseline: `70d5fc387af21a5cb7f17fbd74912d73da78e96c`.
+Status: W1-W3 default-off interfaces and offline wiring implemented; W4 sources/cost, isolated activation and real turns remain independently unapproved. Production wiring remains denied.
+Implementation baseline: `77c930bee7342b2d08e23cf866497e242ef9fcef`. Earlier review baseline: `70d5fc387af21a5cb7f17fbd74912d73da78e96c`.
+
+## Approved W1-W3 implementation (2026-12-02)
+
+After [the approval audit](https://github.com/Guan21/devcrew-private/issues/25#issuecomment-7347368979), the Owner explicitly approved W1-W3 on baseline `77c930bee7342b2d08e23cf866497e242ef9fcef` in the same local session: default-off interfaces, wiring and offline tests only, with serial Windows validation. W4 trusted sources/zero-extra-cost, isolated activation and an actual turn remain separate pending decisions. The review and proposals below describe the preceding candidates; this section records the implemented successor.
+
+- W1: the Main-only producer contract now separates `mayStart(op)` from `childCurrent(op)`, with `optionsFor(op)` and `acceptsFinalLaunch(op, input)`. Start permission is checked before reservation and continuously afterward. Neither permission nor the existing pre-provider launch check marks the child verified. Production still supplies no producer; no final provider/native protocol or positive issuer is added.
+- W2: after both reserved spawns and capture validation, prepare awaits `waitForChild(op)` through the existing abortable Promise mechanism, then rechecks operation authorization and `childCurrent(op)` before any Run/Task creation, readiness or PREPARED. Only then is `environmentVerified` set. The original proof deadline and abort/retirement remain in force; no second 60-second window is created. Cancellation settles prepare even if a test producer resolves late, and late results cannot advance a successor.
+- W3: every Main policy check receives `(op, requestId)`. The controller privately freezes the original consumed pair, refuses request replacement and never refunds consumption. The same check runs after readiness, in the existing dispatch transaction, before attempt registration and before each paste/Enter. Production retains `allowSubmit: () => false`. There is no positive permit issuer, IPC authority or renderer/env/JSON enablement.
+- The authorization predicate and child-await step live in `session-native-operation-authorization.ts` to keep the existing controller within its line budget. Existing source/document/capture/ledger identity checks and cleanup are reused; no dependency, wire, schema, provider observation or Worker behavior changes.
+
+Offline regressions cover absent start authority, awaited child verification before records, foreign/old operation receipts, exact operation propagation through runtime options/final launch, expiry/revoke while verifying, cancelled waits and late completion, synchronous producer rejection during revoke, immutable consumed request matching, and child withdrawal between paste and Enter. Existing SQLite cleanup and partial-input tests remain fixtures, not child/account/cost or native acceptance evidence.
+
+W4 must still select and implement the actual-child identity, final adopted home, same-child/home login and zero-extra-cost/zero-prepare-request sources described below. The current final-launch callback proves only the configuration at that boundary; it cannot certify final provider transformation or child adoption. Default-off W1-W3 completion does not permit actual child startup, isolated activation, human authorization or a real turn. Item 3 remains INCOMPLETE; Phase 2 remains 3/12.
 
 ## Authority and implementation scope
 

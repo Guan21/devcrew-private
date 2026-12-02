@@ -1,4 +1,8 @@
 import { randomUUID } from 'node:crypto'
+import {
+  operationAuthorizationFailure,
+  verifySessionNativeOperationChild
+} from './session-native-operation-authorization'
 import { createSessionNativeOperationRecord } from './session-native-operation-record'
 import { sessionNativeOperationSnapshot } from './session-native-operation-result'
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
@@ -18,6 +22,7 @@ export function attachSessionNativeOperation(
   const ports = d.ports ?? createSessionNativeOperationPorts(runtime, undefined, (op) => record(op))
   const now = d.now ?? (() => performance.now())
   let current: SessionNativeOperation | undefined
+  let submission: Readonly<{ operation: SessionNativeOperation; requestId: string }> | undefined
   let sequence = 0,
     disposed = false
   const listeners = new Set<() => void>()
@@ -88,24 +93,16 @@ export function attachSessionNativeOperation(
     if (current !== op || disposed || op.abort.signal.aborted) {
       throw new Error('OPERATION_RETIRED')
     }
-    if (now() >= op.proof.expiresAt) {
-      invalidate(op, 'EXPIRED', 'GRANT_EXPIRED')
-      throw new Error('GRANT_EXPIRED')
-    }
-    if (op.consumed && !d.allowSubmit()) {
-      invalidate(op, 'FAILED', 'REAL_TURN_NOT_AUTHORIZED')
-      throw new Error('REAL_TURN_NOT_AUTHORIZED')
-    }
-    if (
-      !d.enabled() ||
-      d.document.current() !== op.document ||
-      d.source.current(op.proof.workspaceId) !== op.proof ||
-      (op.environmentVerified && !ports.preflight(op)) ||
-      (includeCapture && op.capture && !op.capture.checkCapturedCurrent()) ||
-      (op.ledger && !ports.checkRecords(op))
-    ) {
-      invalidate(op, 'REVOKED', 'IDENTITY_CHANGED')
-      throw new Error('IDENTITY_CHANGED')
+    const reason = operationAuthorizationFailure(op, d, ports, now(), submission, includeCapture)
+    if (reason) {
+      const state =
+        reason === 'GRANT_EXPIRED'
+          ? 'EXPIRED'
+          : reason === 'REAL_TURN_NOT_AUTHORIZED'
+            ? 'FAILED'
+            : 'REVOKED'
+      invalidate(op, state, reason)
+      throw new Error(reason)
     }
   }
   const stopped = (op: SessionNativeOperation, error: unknown) => {
@@ -116,7 +113,11 @@ export function attachSessionNativeOperation(
       op.abort.abort()
       op.effects.push('DB_OUTCOME_UNKNOWN')
     } else if (!op.abort.signal.aborted) {
-      invalidate(op, 'FAILED', 'OPERATION_FAILED')
+      const reason =
+        error instanceof Error && error.message === 'ISOLATED_CHILD_VERIFICATION_UNPROVEN'
+          ? error.message
+          : 'OPERATION_FAILED'
+      invalidate(op, 'FAILED', reason)
     }
   }
   const unsubscribe = d.source.subscribe(() => {
@@ -155,11 +156,11 @@ export function attachSessionNativeOperation(
       current = op
       try {
         check(op)
-        if (!ports.preflight(op)) {
+        if (!ports.mayStart(op)) {
           op.state = 'BLOCKED'
           op.reason = 'ISOLATED_CHILD_PREFLIGHT_UNPROVEN'
         } else {
-          op.environmentVerified = true
+          op.launchPermitted = true
           op.capture = ports.reserve(op, () => check(op, false))
           for (const role of ['coordinator', 'agent'] as const) {
             check(op)
@@ -169,6 +170,7 @@ export function attachSessionNativeOperation(
           if (!op.capture.checkCurrent()) {
             throw new Error('SPAWN_BINDING_INCOMPLETE')
           }
+          await verifySessionNativeOperationChild(op, ports, () => check(op))
           op.ledger = ports.createRecords(op, () => check(op))
           check(op)
           await ports.wait(op)
@@ -206,39 +208,37 @@ export function attachSessionNativeOperation(
       op.consumed = true
       op.state = 'SUBMITTING'
       op.requestId = randomUUID()
+      submission = Object.freeze({ operation: op, requestId: op.requestId })
       op.pending = true
       try {
-        if (!d.allowSubmit()) {
-          invalidate(op, 'FAILED', 'REAL_TURN_NOT_AUTHORIZED')
-        } else {
-          await ports.wait(op)
-          check(op)
-          op.ledger = ports.commit(op, () => check(op))
-          check(op)
-          ports.recordAttempt(op)
-          const response = await ports.send(op, {
-            beforeWrite: (ptyId) => {
-              check(op)
-              if (!d.allowSubmit() || ptyId !== op.capture?.identities().agent?.origin.ptyId) {
-                throw new Error('WRITE_IDENTITY_CHANGED')
-              }
-            }
-          })
-          if (
-            response.prompt?.stages.includes('input_accepted') &&
-            !op.effects.includes('INPUT_ACCEPTED')
-          ) {
-            op.effects.push('INPUT_ACCEPTED')
-          }
-          check(op)
-          if (response.prompt?.stages.includes('input_accepted')) {
-            op.state = 'INPUT_ACCEPTED'
-            op.state = 'OBSERVING'
-            await ports.observe(op, response.prompt, () => check(op))
+        check(op)
+        await ports.wait(op)
+        check(op)
+        op.ledger = ports.commit(op, () => check(op))
+        check(op)
+        ports.recordAttempt(op)
+        const response = await ports.send(op, {
+          beforeWrite: (ptyId) => {
             check(op)
-            if (ports.readProof(op.proof.projectId).availability === 'PROVEN') {
-              op.state = 'PROVEN'
+            if (ptyId !== op.capture?.identities().agent?.origin.ptyId) {
+              throw new Error('WRITE_IDENTITY_CHANGED')
             }
+          }
+        })
+        if (
+          response.prompt?.stages.includes('input_accepted') &&
+          !op.effects.includes('INPUT_ACCEPTED')
+        ) {
+          op.effects.push('INPUT_ACCEPTED')
+        }
+        check(op)
+        if (response.prompt?.stages.includes('input_accepted')) {
+          op.state = 'INPUT_ACCEPTED'
+          op.state = 'OBSERVING'
+          await ports.observe(op, response.prompt, () => check(op))
+          check(op)
+          if (ports.readProof(op.proof.projectId).availability === 'PROVEN') {
+            op.state = 'PROVEN'
           }
         }
       } catch (error) {

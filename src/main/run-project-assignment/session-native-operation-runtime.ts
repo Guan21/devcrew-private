@@ -25,11 +25,16 @@ import {
 } from './session-native-operation-contracts'
 import { stopSessionNativeOperationResources } from './session-native-operation-resources'
 
-// Supplied only by Main after the exact child/home/login/zero-request acceptance gate.
+// Main alone supplies policy; start permission never attests the future child.
 export type SessionNativeVerifiedLaunch = {
-  current(): boolean
-  options: Readonly<TerminalCreateOptions>
-  acceptsFinalLaunch(input: SessionNativeOperationLaunchInput): boolean
+  mayStart(operation: SessionNativeOperation): boolean
+  waitForChild(operation: SessionNativeOperation): Promise<void>
+  childCurrent(operation: SessionNativeOperation): boolean
+  optionsFor(operation: SessionNativeOperation): Readonly<TerminalCreateOptions>
+  acceptsFinalLaunch(
+    operation: SessionNativeOperation,
+    input: SessionNativeOperationLaunchInput
+  ): boolean
 }
 const required = <T>(value: T | undefined): T => {
   if (!value) {
@@ -45,7 +50,9 @@ export function createSessionNativeOperationPorts(
 ): SessionNativeOperationPorts {
   const identities = (op: SessionNativeOperation) => required(op.capture).identities()
   return {
-    preflight: () => verifiedLaunch?.current() === true,
+    mayStart: (op) => verifiedLaunch?.mayStart(op) === true,
+    verifyChild: (op) => required(verifiedLaunch).waitForChild(op),
+    childCurrent: (op) => verifiedLaunch?.childCurrent(op) === true,
     reserve: (op, check) =>
       reserveSessionNativeOperationCapture(runtime, {
         operation: op,
@@ -71,14 +78,14 @@ export function createSessionNativeOperationPorts(
           }
         },
         validateLaunch: (input) =>
-          verifiedLaunch?.current() === true && verifiedLaunch.acceptsFinalLaunch(input)
+          verifiedLaunch?.mayStart(op) === true && verifiedLaunch.acceptsFinalLaunch(op, input)
       }),
     async create(op, role, check) {
       check()
       const reserved = op.roles[role]
       op.uncertainSpawn = true
       const result = await runtime.createTerminal(op.proof.workspaceId, {
-        ...(role === 'agent' ? required(verifiedLaunch).options : {}),
+        ...(role === 'agent' ? required(verifiedLaunch).optionsFor(op) : {}),
         presentation: 'background',
         focus: false,
         rendererBacked: false,

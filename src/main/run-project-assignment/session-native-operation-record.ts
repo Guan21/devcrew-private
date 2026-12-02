@@ -28,6 +28,7 @@ export function createSessionNativeOperationRecord(
     pending: true,
     effects: [],
     failures: [],
+    launchPermitted: false,
     environmentVerified: false
   }
 }
