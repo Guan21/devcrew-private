@@ -10,6 +10,7 @@ afterEach(() => {
 })
 function fixture() {
   let document: object | null = {}
+  let now = performance.now()
   const proof = {
     projectId: 'p',
     workspaceId: 'w',
@@ -57,6 +58,7 @@ function fixture() {
       source,
       document: { current: () => document },
       enabled: () => true,
+      now: () => now,
       allowSubmit,
       recordEvidence: evidence,
       ports: ports as never
@@ -68,6 +70,9 @@ function fixture() {
     ports,
     allowSubmit,
     evidence,
+    expire: () => {
+      now = proof.expiresAt
+    },
     navigate: () => {
       document = {}
     },
@@ -160,4 +165,103 @@ it('reports evidence failure after a blocked preflight from the final state', as
   })
   expect(await f.controller.prepare(f.scope)).toMatchObject({ state: 'QUARANTINED' })
   expect(f.ports.create).not.toHaveBeenCalled()
+})
+
+it('denies Submit policy before readiness and never refunds its request', async () => {
+  const f = fixture(),
+    prepared = await f.controller.prepare(f.scope)
+  f.ports.wait.mockClear()
+  f.allowSubmit.mockReturnValue(false)
+  expect(await f.controller.submit(prepared.operationRef!)).toMatchObject({
+    state: 'FAILED',
+    reason: 'REAL_TURN_NOT_AUTHORIZED'
+  })
+  expect(f.ports.wait).not.toHaveBeenCalled()
+  expect(f.ports.commit).not.toHaveBeenCalled()
+  expect(f.ports.recordAttempt).not.toHaveBeenCalled()
+  expect(f.ports.send).not.toHaveBeenCalled()
+  expect(f.ports.retire).toHaveBeenCalledTimes(1)
+  f.allowSubmit.mockReturnValue(true)
+  expect(await f.controller.submit(prepared.operationRef!)).toMatchObject({
+    reason: 'ALREADY_CONSUMED'
+  })
+})
+
+it('rejects a foreign operation reference without consuming the prepared operation', async () => {
+  const f = fixture(),
+    prepared = await f.controller.prepare(f.scope)
+  expect(await f.controller.submit(`${prepared.operationRef}-foreign`)).toMatchObject({
+    reason: 'INVALID_REFERENCE'
+  })
+  expect(f.ports.commit).not.toHaveBeenCalled()
+  expect(f.ports.send).not.toHaveBeenCalled()
+  expect(f.controller.read('p')).toMatchObject({
+    state: 'PREPARED',
+    operationRef: prepared.operationRef
+  })
+  await f.controller.submit(prepared.operationRef!)
+  expect(f.ports.commit).toHaveBeenCalledTimes(1)
+  expect(f.ports.send).toHaveBeenCalledTimes(1)
+})
+
+it('rejects a grant at its exact expiry before preflight or reservation', async () => {
+  const f = fixture()
+  f.expire()
+  expect(await f.controller.prepare(f.scope)).toMatchObject({
+    state: 'EXPIRED',
+    reason: 'GRANT_EXPIRED'
+  })
+  expect(f.ports.preflight).not.toHaveBeenCalled()
+  expect(f.ports.reserve).not.toHaveBeenCalled()
+  expect(f.ports.create).not.toHaveBeenCalled()
+})
+
+it.each(['prepare', 'submit'] as const)(
+  'retires expiry during %s readiness before dispatch, attempt or input',
+  async (stage) => {
+    const f = fixture()
+    const prepared = stage === 'submit' ? await f.controller.prepare(f.scope) : undefined
+    f.ports.wait.mockImplementationOnce(async () => f.expire())
+    const result = prepared
+      ? await f.controller.submit(prepared.operationRef!)
+      : await f.controller.prepare(f.scope)
+    expect(result).toMatchObject({ state: 'EXPIRED', reason: 'GRANT_EXPIRED' })
+    expect(f.ports.retire).toHaveBeenCalledTimes(1)
+    expect(f.ports.commit).not.toHaveBeenCalled()
+    expect(f.ports.recordAttempt).not.toHaveBeenCalled()
+    expect(f.ports.send).not.toHaveBeenCalled()
+    if (prepared) {
+      expect(await f.controller.submit(prepared.operationRef!)).toMatchObject({
+        reason: 'ALREADY_CONSUMED'
+      })
+    }
+  }
+)
+
+it('stops Enter at exact expiry after paste and quarantines unknown cleanup', async () => {
+  const f = fixture(),
+    prepared = await f.controller.prepare(f.scope)
+  let writes = 0
+  f.ports.send.mockImplementationOnce(async (_op, options) => {
+    options.beforeWrite('a')
+    writes++
+    f.expire()
+    options.beforeWrite('a')
+    writes++
+    return {} as never
+  })
+  f.ports.retire.mockImplementationOnce(() => {
+    throw new Error('cleanup outcome unknown')
+  })
+  expect(await f.controller.submit(prepared.operationRef!)).toMatchObject({
+    state: 'QUARANTINED',
+    reason: 'GRANT_EXPIRED',
+    effects: expect.arrayContaining(['CLEANUP_OUTCOME_UNKNOWN'])
+  })
+  expect(writes).toBe(1)
+  expect(f.ports.retire).toHaveBeenCalledTimes(1)
+  expect(f.controller.canAuthorize()).toBe(false)
+  expect(await f.controller.submit(prepared.operationRef!)).toMatchObject({
+    reason: 'ALREADY_CONSUMED'
+  })
 })
