@@ -92,6 +92,10 @@ export function attachSessionNativeOperation(
       invalidate(op, 'EXPIRED', 'GRANT_EXPIRED')
       throw new Error('GRANT_EXPIRED')
     }
+    if (op.consumed && !d.allowSubmit()) {
+      invalidate(op, 'FAILED', 'REAL_TURN_NOT_AUTHORIZED')
+      throw new Error('REAL_TURN_NOT_AUTHORIZED')
+    }
     if (
       !d.enabled() ||
       d.document.current() !== op.document ||

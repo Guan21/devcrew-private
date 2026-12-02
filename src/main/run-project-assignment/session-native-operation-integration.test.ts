@@ -25,6 +25,8 @@ function fixture(verified = true) {
   disposers.push(() => db.close())
   let grant = 1,
     serial = 0
+  let launchCurrent = true,
+    submitAllowed = true
   let proof = nextProof()
   function nextProof() {
     return {
@@ -39,7 +41,7 @@ function fixture(verified = true) {
   }
   const sourceListeners = new Set<() => void>()
   const source = {
-    current: () => proof,
+    current: (workspaceId: string) => (workspaceId === proof.workspaceId ? proof : null),
     subscribe: (fn: () => void) => {
       sourceListeners.add(fn)
       return () => {
@@ -195,7 +197,7 @@ function fixture(verified = true) {
     typedRuntime,
     verified
       ? {
-          current: () => true,
+          current: () => launchCurrent,
           options: { launchAgent: 'codex' },
           acceptsFinalLaunch: (input) =>
             input.command === 'codex' && input.env?.CODEX_HOME === 'E:/injected-test-home'
@@ -206,7 +208,7 @@ function fixture(verified = true) {
     source,
     document: { current: () => source },
     enabled: () => true,
-    allowSubmit: () => true,
+    allowSubmit: () => submitAllowed,
     ports
   })
   disposers.push(controller.dispose)
@@ -233,11 +235,92 @@ function fixture(verified = true) {
     freshGrant: () => {
       grant++
       proof = nextProof()
+    },
+    withdrawSubmit: () => {
+      submitAllowed = false
+    },
+    withdrawLaunch: () => {
+      launchCurrent = false
+    },
+    replaceSession: () => {
+      proof = { ...proof, sessionId: 'successor-session' }
     }
   }
 }
 
 describe('injected Main operation integration (not native acceptance)', () => {
+  it.each([
+    { projectId: 'foreign-project', workspaceId: 'w' },
+    { projectId: 'p', workspaceId: 'foreign-workspace' }
+  ])('rejects a foreign scope before process or record creation: %j', async (scope) => {
+    const f = fixture()
+    expect(await f.controller.prepare(scope)).toMatchObject({ reason: 'AUTHORIZATION_REQUIRED' })
+    expect(f.runtime.createTerminal).not.toHaveBeenCalled()
+    expect(f.rows('runs')).toEqual([])
+    expect(f.rows('tasks')).toEqual([])
+    expect(f.writes).toEqual([])
+  })
+
+  it('rejects a prepared operation after the source session is replaced', async () => {
+    const f = fixture(),
+      prepared = await f.controller.prepare(f.scope)
+    f.replaceSession()
+    expect(await f.controller.submit(prepared.operationRef!)).toMatchObject({ state: 'REVOKED' })
+    expect(f.rows('dispatch_contexts')).toEqual([])
+    expect(f.runtime.sendTerminalAgentPrompt).not.toHaveBeenCalled()
+    expect(f.rows('tasks')).toEqual([expect.objectContaining({ status: 'failed' })])
+    expect(f.runtime.ptyController.kill).toHaveBeenCalledTimes(2)
+  })
+
+  it('retires prepared records when verified launch is withdrawn during readiness', async () => {
+    const f = fixture()
+    f.runtime.waitForTerminal.mockImplementationOnce(async (handle) => {
+      f.withdrawLaunch()
+      return { satisfied: true, condition: 'tui-idle', handle }
+    })
+    expect(await f.controller.prepare(f.scope)).toMatchObject({ state: 'REVOKED' })
+    expect(f.rows('tasks')).toEqual([expect.objectContaining({ status: 'failed' })])
+    expect(f.rows('dispatch_contexts')).toEqual([])
+    expect(f.writes).toEqual([])
+    expect(f.runtime.ptyController.kill).toHaveBeenCalledTimes(2)
+  })
+
+  it('refuses dispatch commit when Submit permission is withdrawn during readiness', async () => {
+    const f = fixture(),
+      prepared = await f.controller.prepare(f.scope)
+    f.runtime.waitForTerminal.mockImplementationOnce(async (handle) => {
+      f.withdrawSubmit()
+      return { satisfied: true, condition: 'tui-idle', handle }
+    })
+    const result = await f.controller.submit(prepared.operationRef!)
+    expect(f.rows('dispatch_contexts')).toEqual([])
+    expect(f.runtime.sendTerminalAgentPrompt).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ state: 'FAILED', reason: 'REAL_TURN_NOT_AUTHORIZED' })
+    expect(f.rows('tasks')).toEqual([expect.objectContaining({ status: 'failed' })])
+    expect(f.runtime.ptyController.kill).toHaveBeenCalledTimes(2)
+    expect(await f.controller.submit(prepared.operationRef!)).toMatchObject({
+      reason: 'ALREADY_CONSUMED'
+    })
+  })
+
+  it('retains partial paste facts when Submit permission is withdrawn before Enter', async () => {
+    const f = fixture(),
+      prepared = await f.controller.prepare(f.scope)
+    f.afterPaste(f.withdrawSubmit)
+    expect(await f.controller.submit(prepared.operationRef!)).toMatchObject({
+      state: 'FAILED',
+      reason: 'REAL_TURN_NOT_AUTHORIZED',
+      effects: expect.arrayContaining(['PASTE_WRITTEN'])
+    })
+    expect(f.writes).toEqual([SESSION_NATIVE_PROMPT])
+    expect(f.rows('dispatch_contexts')).toEqual([
+      expect.objectContaining({ status: 'failed', capability_revoked_at: expect.any(String) })
+    ])
+    expect(await f.controller.submit(prepared.operationRef!)).toMatchObject({
+      reason: 'ALREADY_CONSUMED'
+    })
+  })
+
   it('publishes only the exact submitted hook turn and revokes its current proof', async () => {
     const f = fixture(),
       prepared = await f.controller.prepare(f.scope)
@@ -417,8 +500,9 @@ describe('injected Main operation integration (not native acceptance)', () => {
   })
 
   it('blocks the default runtime preflight before capture, processes or database creation', async () => {
-    const f = fixture(false)
-    expect(await f.controller.prepare(f.scope)).toMatchObject({
+    const f = fixture(false),
+      blocked = await f.controller.prepare(f.scope)
+    expect(blocked).toMatchObject({
       state: 'BLOCKED',
       reason: 'ISOLATED_CHILD_PREFLIGHT_UNPROVEN'
     })
@@ -427,5 +511,10 @@ describe('injected Main operation integration (not native acceptance)', () => {
     expect(f.rows('runs')).toEqual([])
     expect(f.rows('tasks')).toEqual([])
     expect(f.writes).toEqual([])
+    expect(f.rows('dispatch_contexts')).toEqual([])
+    expect(await f.controller.submit(blocked.operationRef!)).toMatchObject({
+      reason: 'NOT_PREPARED'
+    })
+    expect(await f.controller.prepare(f.scope)).toMatchObject({ reason: 'FRESH_GRANT_REQUIRED' })
   })
 })

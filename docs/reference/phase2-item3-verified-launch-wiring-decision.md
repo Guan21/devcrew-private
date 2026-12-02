@@ -1,0 +1,58 @@
+# Verified launch and Submit wiring review
+
+Status: implementation prerequisites missing; production wiring remains denied.
+Baseline: `70d5fc387af21a5cb7f17fbd74912d73da78e96c`.
+
+## Authority and implementation scope
+
+[#138](https://github.com/Guan21/cc-orca/issues/138) separates user-declared Run organization from attested native execution. Its [Lane A decision](https://github.com/Guan21/cc-orca/issues/138#issuecomment-6184212451) and [GitHub source decision](https://github.com/Guan21/cc-orca/issues/138#issuecomment-6210653865) do not approve a Lane B producer or turn policy. Catalog selection, paths, database records and GitHub identities cannot supply that authority.
+
+The [Owner A1-A7 decision](https://github.com/Guan21/devcrew-private/issues/25#issuecomment-7277817024) permits v2 implementation and necessary tests in the existing isolated Windows Personal/local/offline development configuration. A3 requires rechecking authorization after awaits and before input; A5 preserves partial writes after revocation. It explicitly withholds production activation and real Codex turns. The current task authorizes a review candidate and safe offline work if a trusted producer is absent; it does not authorize an actual turn.
+
+The [latest QA receipt](https://github.com/Guan21/devcrew-private/issues/25#issuecomment-7344325562) establishes only independent observer field reads and fail-closed behavior under the exact guest Electron/V8. Reuse its `throwOnSideEffect: true` evidence; do not reinterpret its inert field holders as product grants or producer attestations.
+
+## Actual Main chain
+
+1. `session-native-main-handlers.ts` checks the current Main document/session and strict scope. `session-project-source.ts` retains the native root, performs real confirmation, enforces the original 60-second confirmation and grant windows, and issues a Main-private proof. `current()` revalidates; it does not consume the grant.
+2. `session-native-operation.ts` reads that proof/document, rejects a reused proof, creates the private operation and checks expiry/identity. `session-native-operation-runtime.ts` requires verified launch before reservation or process/Run/Task creation. The production composition supplies no verified launch; the default remains `ISOLATED_CHILD_PREFLIGHT_UNPROVEN`.
+3. On an approved future prepare path, the capture reserves exact coordinator/agent handles and panes. The physical native origin, registered runtime authority and reservation must match before Run/Task creation and genuine readiness.
+4. Submit validates the operation reference, identity and PREPARED state, then synchronously consumes once and creates its request ID. `allowSubmit` executes in Main, before readiness, and at actual input boundaries. This candidate also checks it at every consumed-operation `check`, including after readiness and before dispatch/capability commit. Denial retires or quarantines through the existing path; consumption is not refunded and partial paste facts remain.
+5. Only an approved future Submit path may commit the exact dispatch/capability, register the attempt and send fixed Main input. The trusted hook/request/attempt chain must then produce native proof and corresponding product UI evidence. Current `session-native-main.ts` still supplies `allowSubmit: () => false`.
+
+## Reusable producers and their limits
+
+| Existing component                                                  | What it establishes                                                                                                                  | What it cannot establish                                                                |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| `session-project-root.ts`                                           | Retained physical root custody and current identity                                                                                  | Actual Codex child, account home/login or cost eligibility                              |
+| `providers/local-pty-spawn.ts` and `session-native-spawn-origin.ts` | Winning native PID, PTY/incarnation, workspace and cwd                                                                               | That a shell PID is the actual Codex child; final child environment or login/cost proof |
+| `session-native-operation-capture.ts`                               | Exact private operation/proof, reserved handle/pane, physical origin and registered authority; denies adoption/resume/foreign origin | Account/cost acceptance or permission to send a turn                                    |
+| `runtime/orca-runtime-create-terminal.ts` final launch callback     | Merged command/env and launch configuration before provider spawn                                                                    | Final provider-transformed environment actually adopted by a particular Codex process   |
+| Native admission/launch observation and runtime hook bindings       | Scoped resource/capture and request/attempt provenance under their own authorities                                                   | A missing verified-launch producer or a new Submit policy                               |
+
+`SessionNativeVerifiedLaunch` is currently an interface only. Production constructs ports with `undefined`; only existing test fixtures supply an implementation. Its no-argument `current()` and launch-only `acceptsFinalLaunch(input)` do not independently express the operation, grant, document/session or future request binding. Returning true or copying static options would manufacture missing authority.
+
+There is also an ordering decision to approve: preflight occurs before the final agent is spawned. A previously logged-in CLI or separate preflight child cannot attest the future terminal child. An approved design must distinguish permission to start a zero-input isolated child from evidence about that actual child after spawn. Do not label the former as proof of the latter or inject a producer to hide this gap.
+
+## Exact decisions needed before privileged wiring
+
+These are proposed contracts, not implemented or approved interfaces:
+
+| Decision                                              | Required binding and failure semantics                                                                                                                                                                                                                                                      | Narrow implementation boundary                                                                                                                   |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Main-private per-operation launch capability          | Runtime/profile, current document/Session, exact proof identity and grant/ownership epoch, Project/workspace/root, operation identity and reserved roles; expiration/revoke/reload retires it and late callbacks cannot attach to successors                                                | `session-native-main.ts`, operation contracts/runtime and existing capture lifecycle; no renderer boolean or public IPC authority                |
+| Actual child/account/home/zero-cost evidence producer | Exact executable, final provider-transformed environment including adopted isolated CODEX_HOME, actual Codex PID plus retained incarnation/liveness identity, Main-owned login and zero-extra-cost acceptance with no task input/model call; no copied main-profile auth or secret payloads | Existing terminal launch/provider boundary and owned lifecycle observation; scope and evidence source require approval before new implementation |
+| Two-stage preflight protocol                          | Explicitly identify which pre-spawn permission permits isolated zero-input creation and which post-spawn child receipt permits PREPARED; bind both to the same operation and deny missing/stale/mismatched evidence                                                                         | Review whether the current interface must accept operation context or be split; do not silently weaken `current()`                               |
+| Submit permission                                     | Named Main/execution-security policy approves exact isolated scope and expiry, then binds to operation/proof and the one-use request before dispatch/capability/input; check after every await and before each write                                                                        | Operation-aware Main-private permission rather than global true, environment flag or front-end switch; existing false default stays              |
+| Revocation and failure cleanup                        | One abort/lifecycle fence across both receipts and Submit; invalidate on Project/session/document/root/process/home/account/cost change; retain partial input, quarantine uncertain spawn/commit/rollback, no replay                                                                        | Reuse operation retirement/resources and existing exact capture/request guards                                                                   |
+
+The approving Owner/Main-execution-security reviewer must identify the concrete producer protocol, trusted evidence owner, interface/binding changes, reviewed candidate SHA and whether only implementation or also isolated enablement/real turn is authorized. The existing A7 implementation decision alone does not approve an unspecified producer or an actual turn. This document makes that review concrete; it does not request an immediate native confirmation.
+
+## Bounded changes delivered now
+
+The product change only adds Submit-policy revalidation to the existing consumed-operation check. A withdrawal during awaited readiness now blocks before dispatch/capability commit; a withdrawal after paste stops Enter while preserving the paste fact and one-use consumption. Existing expiry, proof, capture, retirement and quarantine mechanisms are reused. No producer, wire/schema/dependency, activation path or front-end switch is added.
+
+The existing integration fixture gains mutable launch/Submit conditions and source session replacement. Regression coverage includes conditional fixture success, default missing-producer denial, foreign Project/workspace, old session, launch withdrawal, Submit withdrawal, partial-paste retention, no consumption refund and existing uncertain-failure cleanup. These are isolated fixture/SQLite tests, not real native execution or cost acceptance.
+
+## Acceptance status
+
+Still not ready to arrange human confirmation and a minimal real turn. Missing are the approved actual-child producer and binding protocol, operation-scoped Submit policy/permit, and their implementation and runtime evidence. After those are delivered, acceptance still requires actual prepare/grant use, one same-execution Run/Task attempt/Agent correlation and product UI reconciliation. Item 3 remains INCOMPLETE; Phase 2 remains 3/12.
