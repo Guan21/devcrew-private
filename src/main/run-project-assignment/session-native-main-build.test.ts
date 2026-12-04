@@ -24,6 +24,8 @@ const f = vi.hoisted(() => {
     addonAvailable: true,
     documentAccepted: true,
     source: vi.fn(),
+    resultRead: vi.fn(() => ({ availability: 'NOT_PROVEN', reason: 'stored' })),
+    activeGrant: true,
     authorize: vi.fn(async () => undefined),
     documentEpoch: {},
     operation: vi.fn<(options: { allowSubmit: () => boolean }) => void>(),
@@ -115,12 +117,20 @@ vi.mock('./session-native-document', () => ({
     dispose() {}
   }
 }))
+vi.mock('./session-native-attempt-results', () => ({
+  SessionNativeAttemptResults: class {
+    read = f.resultRead
+  }
+}))
 vi.mock('./session-project-source', () => ({
   SessionProjectSource: class {
     constructor(options: unknown) {
       f.source(options)
     }
     authorize = f.authorize
+    current(workspaceId: string) {
+      return f.activeGrant && workspaceId === 'workspace' ? { projectId: 'project' } : null
+    }
     subscribe() {
       return () => {}
     }
@@ -165,6 +175,7 @@ describe.skipIf(process.platform !== 'win32')('actual isolated Main build compos
   beforeEach(() => {
     Object.assign(f, {
       packaged: false,
+      activeGrant: true,
       userData: f.root,
       environmentData: f.root,
       storeFile: `${f.root}/profiles/local-default/orca-data.json`,
@@ -200,6 +211,20 @@ describe.skipIf(process.platform !== 'win32')('actual isolated Main build compos
     expect(attach()).toBe(true)
     expect(f.source).toHaveBeenCalledOnce()
     expect(f.operation.mock.calls[0]?.[0].allowSubmit()).toBe(false)
+  })
+  it('reads historical results only under current Project/workspace authorization and the exact document', () => {
+    expect(attach()).toBe(true)
+    const read = f.handlers.get('isolated-native:read-attempt')!
+    expect(
+      read(event, { projectId: 'project', workspaceId: 'workspace', attemptId: 'old' } as never)
+    ).toEqual({ availability: 'NOT_PROVEN', reason: 'stored' })
+    const calls = f.resultRead.mock.calls.length
+    read(event, { projectId: 'foreign', workspaceId: 'workspace', attemptId: 'old' } as never)
+    f.activeGrant = false
+    read(event, { projectId: 'project', workspaceId: 'workspace', attemptId: 'old' } as never)
+    f.documentAccepted = false
+    read(event, { projectId: 'project', workspaceId: 'workspace', attemptId: 'old' } as never)
+    expect(f.resultRead.mock.calls.length).toBe(calls)
   })
   it.each([
     'E:/AgentData/Codex/task-work/phase2-item3-session-binding-20261129/profile',

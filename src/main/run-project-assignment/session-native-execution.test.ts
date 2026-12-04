@@ -11,8 +11,17 @@ afterEach(() => {
 })
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import { attachSessionNativeExecution } from './session-native-execution'
+import type { SessionNativeCompletionEvent } from './session-native-attempt-completion'
+import type { SessionNativeAttemptIdentity } from '../../shared/session-native-attempt-result'
 
-function fixture(initialOrigin = true, reservationOnly = false) {
+function fixture(
+  initialOrigin = true,
+  reservationOnly = false,
+  completion: Pick<
+    Parameters<typeof attachSessionNativeExecution>[1],
+    'results' | 'completionSource'
+  > = {}
+) {
   let proof = {
     projectId: 'p',
     workspaceId: 'w',
@@ -88,6 +97,7 @@ function fixture(initialOrigin = true, reservationOnly = false) {
     })
   } as unknown as OrcaRuntimeService
   const registry = attachSessionNativeExecution(runtime, {
+    ...completion,
     reservationOnly,
     source: {
       current: () => proof,
@@ -158,6 +168,57 @@ function fixture(initialOrigin = true, reservationOnly = false) {
 }
 
 describe('session native execution', () => {
+  it('captures completion authority from the same native proof/request/incarnation and retires it on revoke', () => {
+    let receive: (event: SessionNativeCompletionEvent) => void = () => {}
+    let identity: SessionNativeAttemptIdentity | undefined
+    const write = vi.fn()
+    const turn = {
+      provider: 'codex' as const,
+      providerSessionId: 'provider-session',
+      providerThreadId: 'thread',
+      providerTurnId: 'turn'
+    }
+    const bind = vi.fn((captured: SessionNativeAttemptIdentity) => {
+      identity = captured
+      return {
+        ...turn,
+        startedAt: 1,
+        subscribe: (listener: typeof receive) => {
+          receive = listener
+          return () => {}
+        }
+      }
+    })
+    const f = fixture(true, false, { results: { write } as never, completionSource: { bind } })
+    f.prove()
+    expect(identity).toMatchObject({
+      projectId: 'p',
+      workspaceId: 'w',
+      runId: 'r',
+      taskId: 't',
+      attemptId: 'd',
+      authorizationEpoch: 'e',
+      authorizationSessionId: 's',
+      grantId: 'g',
+      requestId: 'q',
+      agentInstanceId: 'worker:i',
+      generation: 1
+    })
+    const event = {
+      ...identity!,
+      ...turn,
+      event: 'turn/completed' as const,
+      source: 'main-owned-provider' as const,
+      terminalState: 'succeeded' as const,
+      observedAt: 2,
+      result: 'marker'
+    }
+    receive(event)
+    expect(write).toHaveBeenCalledOnce()
+    f.invalidate()
+    receive(event)
+    expect(write).toHaveBeenCalledOnce()
+  })
   it('requires strict hook evidence only for a captured native attempt and its request', () => {
     const f = fixture()
     expect(f.registry.requiresHookEvidence('worker', 'q')).toBe(false)

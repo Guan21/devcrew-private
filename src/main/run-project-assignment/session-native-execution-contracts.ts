@@ -1,5 +1,12 @@
 import type { RuntimeTerminalPromptDelivery } from '../../shared/runtime-terminal-contracts'
 import type { SessionNativeExecutionResult } from '../../shared/session-native-execution'
+import type { SessionNativeCompletionDependencies } from './session-native-attempt-completion'
+
+export type SessionNativeExecutionDependencies = SessionNativeCompletionDependencies & {
+  source: SessionProjectSource
+  now?: () => number
+  reservationOnly?: boolean
+}
 
 export type SessionProjectProof = Readonly<{
   projectId: string

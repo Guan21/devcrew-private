@@ -1,10 +1,18 @@
 import type { IpcMainInvokeEvent } from 'electron'
 import { isAssignmentId, parseAssignmentArgs } from './assignment-request'
+import type {
+  SessionNativeAttemptResult,
+  SessionNativeAttemptSelector
+} from '../../shared/session-native-attempt-result'
 
 type Dependencies = {
   enabled(event: IpcMainInvokeEvent): boolean
   document: { current(): object | null }
-  source?: { authorize(projectId: string, workspaceId: string): Promise<unknown>; revoke(): void }
+  source?: {
+    authorize(projectId: string, workspaceId: string): Promise<unknown>
+    revoke(): void
+    current?(workspaceId: string): { projectId: string } | null
+  }
   operations?: {
     canAuthorize(): boolean
     prepare(scope: { projectId: string; workspaceId: string }): Promise<unknown>
@@ -13,6 +21,7 @@ type Dependencies = {
     revoke(): unknown
   }
   read?: (projectId: string) => unknown
+  readAttempt?: (selector: SessionNativeAttemptSelector) => SessionNativeAttemptResult
 }
 const unavailable = () => ({ availability: 'NOT_PROVEN' as const })
 const blocked = () => ({ ...unavailable(), state: 'BLOCKED' as const })
@@ -34,6 +43,28 @@ export function createSessionNativeMainHandlers(d: Dependencies) {
     !!epoch && d.enabled(event) && d.document.current() === epoch && revision === expected
   return {
     enabled: (event: IpcMainInvokeEvent) => d.enabled(event),
+    readAttempt: (event: IpcMainInvokeEvent, value: unknown): SessionNativeAttemptResult => {
+      const denied = (): SessionNativeAttemptResult => ({
+        availability: 'NOT_PROVEN',
+        reason: 'AUTHORIZATION_REQUIRED'
+      })
+      if (!d.enabled(event) || !d.document.current()) {
+        return denied()
+      }
+      try {
+        const parsed = parseAssignmentArgs(value, ['projectId', 'workspaceId', 'attemptId'])
+        if (![parsed.projectId, parsed.workspaceId, parsed.attemptId].every(isAssignmentId)) {
+          return denied()
+        }
+        const selector = parsed as SessionNativeAttemptSelector
+        if (d.source?.current?.(selector.workspaceId)?.projectId !== selector.projectId) {
+          return denied()
+        }
+        return d.readAttempt?.(selector) ?? denied()
+      } catch {
+        return denied()
+      }
+    },
     authorize: async (event: IpcMainInvokeEvent, value: unknown) => {
       const parsed = scope(value)
       if (

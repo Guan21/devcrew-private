@@ -15,6 +15,12 @@ beforeEach(() => {
   mocks.profile.mockReturnValue('default')
 })
 it('forwards selectors only and removes the exact invalidation listener', async () => {
+  await sessionNativeExecutionApi.readAttempt!({
+    projectId: 'p',
+    workspaceId: 'w',
+    attemptId: 'a',
+    result: 'forged'
+  } as never)
   await sessionNativeExecutionApi.enabled()
   await sessionNativeExecutionApi.authorize({ projectId: 'p', workspaceId: 'w' })
   await sessionNativeExecutionApi.prepare({ projectId: 'p', workspaceId: 'w' })
@@ -22,6 +28,7 @@ it('forwards selectors only and removes the exact invalidation listener', async 
   await sessionNativeExecutionApi.read({ projectId: 'p' })
   await sessionNativeExecutionApi.revoke()
   expect(mocks.invoke.mock.calls).toEqual([
+    ['isolated-native:read-attempt', { projectId: 'p', workspaceId: 'w', attemptId: 'a' }],
     ['isolated-native:enabled'],
     ['isolated-native:authorize', { projectId: 'p', workspaceId: 'w' }],
     ['isolated-native:prepare', { projectId: 'p', workspaceId: 'w' }],
@@ -41,6 +48,13 @@ it('forwards selectors only and removes the exact invalidation listener', async 
 })
 it('does not cross IPC in a Corporate build', async () => {
   mocks.profile.mockReturnValue('corporate')
+  expect(
+    await sessionNativeExecutionApi.readAttempt!({
+      projectId: 'p',
+      workspaceId: 'w',
+      attemptId: 'a'
+    })
+  ).toMatchObject({ availability: 'NOT_PROVEN' })
   expect(await sessionNativeExecutionApi.enabled()).toBe(false)
   expect(await sessionNativeExecutionApi.authorize({ projectId: 'p', workspaceId: 'w' })).toEqual({
     availability: 'NOT_PROVEN'

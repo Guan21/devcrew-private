@@ -1,3 +1,8 @@
+import type {
+  SessionNativeAttemptResult,
+  SessionNativeAttemptSelector
+} from './session-native-attempt-result'
+
 export type SessionNativeExecutionResult =
   | { availability: 'NOT_PROVEN' }
   | {
@@ -45,6 +50,7 @@ export type SessionNativeOperationResult =
     })
 
 export type SessionNativeExecutionApi = {
+  readAttempt?: (scope: SessionNativeAttemptSelector) => Promise<SessionNativeAttemptResult>
   enabled: () => Promise<boolean>
   authorize: (scope: {
     projectId: string

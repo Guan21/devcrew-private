@@ -8,6 +8,7 @@ import type {
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { Label } from '../ui/label'
+import { SessionNativeAttemptResultPanel } from './SessionNativeAttemptResultPanel'
 
 type Props = { projectId: string; workspaceId?: string; api?: SessionNativeExecutionApi }
 type Proof = Extract<SessionNativeExecutionResult, { availability: 'PROVEN' }>
@@ -359,6 +360,14 @@ function SessionContent({
         <p data-native-unproven className="text-muted-foreground">
           NOT_PROVEN — current execution evidence is unavailable.
         </p>
+      )}
+      {api && (
+        <SessionNativeAttemptResultPanel
+          api={api}
+          projectId={projectId}
+          workspaceId={workspaceId}
+          currentAttemptId={proof?.attemptId}
+        />
       )}
     </section>
   )

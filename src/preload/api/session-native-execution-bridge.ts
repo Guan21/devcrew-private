@@ -3,6 +3,10 @@ import { getOrcaBuildProfile } from '../../shared/corporate-build-profile'
 import type { SessionNativeExecutionApi } from '../../shared/session-native-execution'
 
 export const sessionNativeExecutionApi: SessionNativeExecutionApi = {
+  readAttempt: ({ projectId, workspaceId, attemptId }) =>
+    getOrcaBuildProfile() === 'corporate'
+      ? Promise.resolve({ availability: 'NOT_PROVEN', reason: 'AUTHORIZATION_REQUIRED' })
+      : ipcRenderer.invoke('isolated-native:read-attempt', { projectId, workspaceId, attemptId }),
   enabled: () =>
     getOrcaBuildProfile() === 'corporate'
       ? Promise.resolve(false)

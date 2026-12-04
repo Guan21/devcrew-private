@@ -4,7 +4,11 @@ import { createSessionNativeMainHandlers } from './session-native-main-handlers'
 function fixture() {
   let epoch: object | null = {}
   let accepted = true
-  const source = { authorize: vi.fn(async () => true), revoke: vi.fn() }
+  const source = {
+    authorize: vi.fn(async () => true),
+    revoke: vi.fn(),
+    current: (workspaceId: string) => (workspaceId === 'w' ? { projectId: 'p' } : null)
+  }
   const operations = {
     canAuthorize: vi.fn(() => true),
     prepare: vi.fn(async () => ({ availability: 'NOT_PROVEN', state: 'PREPARED' })),
@@ -16,7 +20,11 @@ function fixture() {
     enabled: () => accepted,
     document: { current: () => epoch },
     source,
-    operations
+    operations,
+    readAttempt: (scope) =>
+      scope.projectId === 'p' && scope.workspaceId === 'w'
+        ? { availability: 'NOT_PROVEN', reason: scope.attemptId }
+        : { availability: 'NOT_PROVEN', reason: 'AUTHORIZATION_REQUIRED' }
   })
   return {
     handlers,
@@ -31,6 +39,23 @@ function fixture() {
   }
 }
 const event = {} as Electron.IpcMainInvokeEvent
+it('reads only an explicit attempt selector from an accepted document', () => {
+  const f = fixture()
+  expect(
+    f.handlers.readAttempt(event, { projectId: 'p', workspaceId: 'w', attemptId: 'old-attempt' })
+  ).toEqual({ availability: 'NOT_PROVEN', reason: 'old-attempt' })
+  for (const value of [
+    { projectId: 'p', workspaceId: 'w' },
+    { projectId: 'p', workspaceId: 'w', attemptId: 'a', result: 'forged' },
+    { projectId: 'p', workspaceId: 'w', attemptId: '' }
+  ]) {
+    expect(f.handlers.readAttempt(event, value).availability).toBe('NOT_PROVEN')
+  }
+  f.reject()
+  expect(
+    f.handlers.readAttempt(event, { projectId: 'p', workspaceId: 'w', attemptId: 'a' })
+  ).toMatchObject({ availability: 'NOT_PROVEN', reason: 'AUTHORIZATION_REQUIRED' })
+})
 it('rejects unknown fields, empty identities and foreign documents before side effects', async () => {
   const f = fixture()
   for (const scope of [

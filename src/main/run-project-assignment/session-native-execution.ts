@@ -1,6 +1,9 @@
-import { randomUUID } from 'node:crypto'
 import { createSessionNativeRunCaptures } from './session-native-run-capture'
-import { hasSessionNativeHookEvidence } from './session-native-turn-evidence'
+import { createSessionNativeCompletionTracking } from './session-native-attempt-completion'
+import {
+  hasSessionNativeHookEvidence,
+  createSessionNativeStartedProof
+} from './session-native-turn-evidence'
 import {
   normalizeSessionNativeRoot,
   subscribeSessionNativeSpawnOrigin
@@ -10,10 +13,10 @@ import type { SessionNativeExecutionResult } from '../../shared/session-native-e
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import type {
   SessionProjectProof,
-  SessionProjectSource,
   SessionNativeAttempt,
   SessionNativeRunBinding,
-  SessionNativeExecutionRegistry
+  SessionNativeExecutionRegistry,
+  SessionNativeExecutionDependencies
 } from './session-native-execution-contracts'
 export type {
   SessionProjectProof,
@@ -38,7 +41,7 @@ const registries = new WeakMap<object, SessionNativeExecutionRegistry>()
 
 export function attachSessionNativeExecution(
   runtime: OrcaRuntimeService,
-  dependencies: { source: SessionProjectSource; now?: () => number; reservationOnly?: boolean }
+  dependencies: SessionNativeExecutionDependencies
 ): SessionNativeExecutionRegistry {
   registries.get(runtime)?.dispose()
   const now = dependencies.now ?? (() => performance.now())
@@ -50,14 +53,11 @@ export function attachSessionNativeExecution(
   let disposed = false
   function publish() {
     for (const listener of listeners) {
-      try {
-        listener()
-      } catch {
-        /* Observers cannot retain authority. */
-      }
+      safe(listener, undefined)
     }
   }
   function clear() {
+    completion.clear()
     runs.clear()
     origins.clear()
     attempts.clear()
@@ -90,6 +90,11 @@ export function attachSessionNativeExecution(
   })
   const attemptFingerprint = (input: SessionNativeAttempt) =>
     sessionNativeAttemptFingerprint(runtime, input, runs.get(input.runId), runFingerprint, origins)
+  const completion = createSessionNativeCompletionTracking({ ...dependencies, changed: publish })
+  function drop(id: string) {
+    completion.drop(id)
+    attempts.delete(id)
+  }
   function safe<T>(operation: () => T, fallback: T): T {
     try {
       return operation()
@@ -176,30 +181,26 @@ export function attachSessionNativeExecution(
           prompt.processIncarnation !== promptBinding.processIncarnation ||
           prompt.generation !== promptBinding.generation
         ) {
-          attempts.delete(dispatchId)
+          drop(dispatchId)
           return
         }
         const binding = runs.get(input.runId)!
-        execution.result = Object.freeze({
-          availability: 'PROVEN',
-          evidenceId: randomUUID(),
-          projectId: binding.proof.projectId,
-          workspaceId: binding.proof.workspaceId,
-          runId: input.runId,
-          taskId: input.taskId,
-          attemptId: input.dispatchId,
-          agent: 'codex',
-          agentInstanceId: worker.processIncarnation,
-          requestId: input.requestId,
-          snapshotExpiresAt: 0
-        })
-        for (const listener of listeners) {
-          try {
-            listener()
-          } catch {
-            /* Read-only observer. */
-          }
-        }
+        execution.result = createSessionNativeStartedProof(
+          input,
+          binding.proof,
+          worker.processIncarnation
+        )
+        completion.capture(
+          input,
+          binding.proof,
+          worker.processIncarnation,
+          prompt.generation,
+          () =>
+            !disposed &&
+            attempts.get(dispatchId) === execution &&
+            attemptFingerprint(input) === execution.fingerprint
+        )
+        publish()
       }, undefined)
     },
     read(projectId: string): SessionNativeExecutionResult {
@@ -213,7 +214,7 @@ export function attachSessionNativeExecution(
             execution.result.projectId !== projectId ||
             attemptFingerprint(execution.input) !== execution.fingerprint
           ) {
-            attempts.delete(id)
+            drop(id)
             continue
           }
           return { ...execution.result, snapshotExpiresAt: Date.now() + 500 }
@@ -223,9 +224,7 @@ export function attachSessionNativeExecution(
     },
     subscribe(listener: () => void) {
       listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
+      return () => listeners.delete(listener)
     },
     invalidate: clear,
     dispose() {
@@ -245,7 +244,7 @@ export function attachSessionNativeExecution(
       safe(() => {
         for (const [id, execution] of attempts) {
           if (attemptFingerprint(execution.input) !== execution.fingerprint) {
-            attempts.delete(id)
+            drop(id)
             publish()
           }
         }

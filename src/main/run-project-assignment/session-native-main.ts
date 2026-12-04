@@ -21,6 +21,7 @@ import { attachSessionNativeExecution } from './session-native-execution'
 import { attachSessionNativeOperation } from './session-native-operation'
 import { recordSessionNativeOperationEvidence } from './session-native-operation-evidence'
 import { createSessionNativeMainHandlers } from './session-native-main-handlers'
+import { SessionNativeAttemptResults } from './session-native-attempt-results'
 
 export const SESSION_NATIVE_PROFILE = 'C:/dae9/profile'
 const channels = [
@@ -29,7 +30,8 @@ const channels = [
   'isolated-native:read',
   'isolated-native:revoke',
   'isolated-native:prepare',
-  'isolated-native:submit'
+  'isolated-native:submit',
+  'isolated-native:read-attempt'
 ] as const
 let previous: (() => void) | undefined
 let pending: { window: BrowserWindow; install: () => void } | undefined
@@ -102,6 +104,7 @@ export function attachSessionNativeExecutionWindow(window: BrowserWindow): void 
   let source: SessionProjectSource | undefined
   let registry: ReturnType<typeof attachSessionNativeExecution> | undefined
   let operations: ReturnType<typeof attachSessionNativeOperation> | undefined
+  let results: SessionNativeAttemptResults | undefined
   const cleanups: (() => void)[] = []
   const store = state.store,
     runtime = state.runtime,
@@ -231,7 +234,9 @@ export function attachSessionNativeExecutionWindow(window: BrowserWindow): void 
             })
           ).response === 1
       })
-      registry = attachSessionNativeExecution(runtime, { source, reservationOnly: true })
+      results = new SessionNativeAttemptResults(runtime.getOrchestrationDb())
+      // PTY lacks a verified Main request -> provider thread/turn protocol binding.
+      registry = attachSessionNativeExecution(runtime, { source, reservationOnly: true, results })
       operations = attachSessionNativeOperation(runtime, {
         source,
         document,
@@ -255,6 +260,7 @@ export function attachSessionNativeExecutionWindow(window: BrowserWindow): void 
       registry?.dispose()
       source = undefined
       registry = undefined
+      results = undefined
     }
   }
   pending = { window, install }
@@ -270,11 +276,13 @@ export function attachSessionNativeExecutionWindow(window: BrowserWindow): void 
     get operations() {
       return operations
     },
-    read: () => ({ availability: 'NOT_PROVEN' })
+    readAttempt: (selector) =>
+      results?.read(selector) ?? { availability: 'NOT_PROVEN', reason: 'AUTHORIZATION_REQUIRED' }
   })
   for (const action of ['enabled', 'authorize', 'read', 'revoke', 'prepare', 'submit'] as const) {
     ipcMain.handle(`isolated-native:${action}`, handlers[action])
   }
+  ipcMain.handle('isolated-native:read-attempt', handlers.readAttempt)
   const dispose = (): void => {
     disposed = true
     if (pending?.install === install) {
