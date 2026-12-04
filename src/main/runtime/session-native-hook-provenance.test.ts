@@ -20,7 +20,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-async function fixture(strict = true) {
+async function fixture(strict = true, native = true) {
   const rows: AgentStatusIpcPayload[] = []
   const runtime = new OrcaRuntimeService(null, undefined, { getAgentStatusSnapshot: () => rows })
   const internals = runtime as unknown as {
@@ -35,6 +35,7 @@ async function fixture(strict = true) {
       working: number,
       started: number | null
     ): void
+    recordAgentPromptLifecycleState(pty: string, status: 'working'): void
   }
   vi.spyOn(internals, 'resolveTerminalWorkspaceLaunchScope').mockResolvedValue({
     id: 'workspace',
@@ -64,6 +65,12 @@ async function fixture(strict = true) {
     const registry = attachSessionNativeExecution(runtime, {
       source: { current: () => null, subscribe: () => () => {} }
     })
+    if (native) {
+      vi.spyOn(registry, 'requiresHookEvidence').mockImplementation(
+        (handle, requestId) =>
+          handle === terminal.handle && (!requestId || requestId === 'exact-request')
+      )
+    }
     disposers.push(() => registry.dispose())
   }
   const baseline = internals.getAgentPromptActivity(terminal.handle, 'pty')
@@ -156,6 +163,20 @@ describe('isolated native turn provenance', () => {
     expect(
       f.internals.getAgentPromptActivity(f.terminal.handle, 'pty').explicitWorkingStartedAt
     ).not.toBeNull()
+  })
+  it('preserves ordinary OSC status while an unrelated native registry is attached', async () => {
+    const f = await fixture(true, false)
+    f.runtime.onPtyData('pty', '\x1b]9999;{"state":"working","agentType":"codex"}\x07', Date.now())
+    expect(
+      f.internals.getAgentPromptActivity(f.terminal.handle, 'pty').explicitWorkingStartedAt
+    ).not.toBeNull()
+  })
+  it('preserves ordinary lifecycle receipt while an unrelated native registry is attached', async () => {
+    const f = await fixture(true, false)
+    f.internals.recordAgentPromptLifecycleState('pty', 'working')
+    const observed = await f.runtime.observeTerminalAgentPrompt(f.terminal.handle, f.prompt, 0)
+    expect(observed.stages).toContain('turn_started')
+    expect(hasSessionNativeHookEvidence(observed)).toBe(false)
   })
   it.each(['missing', 'osc', 'snapshot', 'no-boundary'] as const)(
     'rejects %s server provenance',

@@ -336,6 +336,42 @@ it('reports evidence failure after a blocked preflight from the final state', as
   expect(f.ports.create).not.toHaveBeenCalled()
 })
 
+it('retires captured resources when the final prepare evidence write fails', async () => {
+  const f = fixture()
+  const failure = new Error('evidence unavailable')
+  f.evidence.mockImplementation(() => {
+    throw failure
+  })
+  expect(await f.controller.prepare(f.scope)).toMatchObject({
+    state: 'QUARANTINED',
+    reason: 'EVIDENCE_WRITE_FAILED'
+  })
+  expect(f.ports.retire).toHaveBeenCalledTimes(1)
+  const op = f.ports.reserve.mock.calls[0]![0]
+  expect(op.failures).toContain(failure)
+  expect(op.capture?.dispose).toHaveBeenCalledTimes(1)
+  f.controller.revoke()
+  expect(f.ports.retire).toHaveBeenCalledTimes(1)
+  expect(f.controller.read('p')).toMatchObject({ state: 'QUARANTINED' })
+  expect(f.controller.canAuthorize()).toBe(false)
+  expect(f.ports.send).not.toHaveBeenCalled()
+})
+
+it('does not retry uncertain quarantine cleanup on later revoke or disposal', async () => {
+  const f = fixture()
+  f.evidence.mockImplementation(() => {
+    throw new Error('evidence unavailable')
+  })
+  f.ports.retire.mockImplementation(() => {
+    throw new Error('cleanup outcome unknown')
+  })
+  expect(await f.controller.prepare(f.scope)).toMatchObject({ state: 'QUARANTINED' })
+  f.controller.revoke()
+  f.controller.dispose()
+  expect(f.ports.retire).toHaveBeenCalledTimes(1)
+  expect(f.controller.canAuthorize()).toBe(false)
+})
+
 it('denies Submit policy before readiness and never refunds its request', async () => {
   const f = fixture(),
     prepared = await f.controller.prepare(f.scope)

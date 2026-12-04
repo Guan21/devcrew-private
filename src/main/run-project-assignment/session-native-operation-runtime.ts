@@ -201,11 +201,8 @@ export function createSessionNativeOperationPorts(
     retire(op, isCurrentSlot) {
       const saved = op.capture ? Object.values(identities(op)) : []
       if (!op.ledger) {
-        if (op.uncertainSpawn) {
-          return { status: 'QUARANTINED' }
-        }
         op.effects.push(...stopSessionNativeOperationResources(runtime, saved, isCurrentSlot))
-        return { status: 'RETIRED' }
+        return { status: op.uncertainSpawn ? 'QUARANTINED' : 'RETIRED' }
       }
       const ticket = createSessionNativeRetirementTicket(runtime, op.ledger, {
         isCurrentSlot,

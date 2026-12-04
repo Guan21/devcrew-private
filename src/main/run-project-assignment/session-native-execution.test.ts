@@ -158,6 +158,18 @@ function fixture(initialOrigin = true, reservationOnly = false) {
 }
 
 describe('session native execution', () => {
+  it('requires strict hook evidence only for a captured native attempt and its request', () => {
+    const f = fixture()
+    expect(f.registry.requiresHookEvidence('worker', 'q')).toBe(false)
+    f.capture()
+    f.attempt()
+    expect(f.registry.requiresHookEvidence('worker')).toBe(true)
+    expect(f.registry.requiresHookEvidence('worker', 'q')).toBe(true)
+    expect(f.registry.requiresHookEvidence('worker', 'ordinary-request')).toBe(false)
+    expect(f.registry.requiresHookEvidence('ordinary-terminal', 'q')).toBe(false)
+    f.invalidate()
+    expect(f.registry.requiresHookEvidence('worker', 'q')).toBe(false)
+  })
   it('denies ordinary Run and same-root hook proof before any private reservation in v2 mode', () => {
     const f = fixture(true, true)
     f.prove()

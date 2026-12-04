@@ -128,6 +128,12 @@ export function attachSessionNativeExecution(
       }
       return safe(() => runCaptures.capture(handle), null)
     },
+    requiresHookEvidence(handle: string, requestId?: string) {
+      return [...attempts.values()].some(
+        ({ input }) =>
+          input.terminalHandle === handle && (!requestId || input.requestId === requestId)
+      )
+    },
     captureAttempt(input: SessionNativeAttempt) {
       safe(() => {
         const binding = runs.get(input.runId)
@@ -289,6 +295,10 @@ export function readSessionNativeExecution(
 export function invalidateSessionNativeExecution(runtime: object): void {
   registries.get(runtime)?.invalidate()
 }
-export function isSessionNativeExecutionAttached(runtime: object): boolean {
-  return registries.has(runtime)
+export function requiresSessionNativeHookEvidence(
+  runtime: object,
+  handle: string,
+  requestId?: string
+): boolean {
+  return registries.get(runtime)?.requiresHookEvidence(handle, requestId) ?? false
 }

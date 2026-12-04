@@ -43,6 +43,7 @@ export type SessionNativeExecutionRegistry = {
     current: () => boolean,
     acceptAttempt?: (input: SessionNativeAttempt) => boolean
   ): SessionNativeReservedRunCapture
+  requiresHookEvidence(handle: string, requestId?: string): boolean
   captureAttempt(input: SessionNativeAttempt): void
   observeTurn(dispatchId: string, prompt?: RuntimeTerminalPromptDelivery): void
   read(projectId: string): SessionNativeExecutionResult

@@ -212,3 +212,16 @@ it('keeps revoke available during pending prepare and rejects its late response'
   )
   expect(element.textContent).not.toContain('old prompt')
 })
+
+it('labels Main request identity honestly and does not claim a completed result', async () => {
+  const f = fixture()
+  await act(async () =>
+    root.render(<SessionNativeExecutionPanel projectId="p-a" workspaceId="w-1" api={f.api} />)
+  )
+  await click('read')
+  const labels = [...element.querySelectorAll('dt')].map((node) => node.textContent)
+  expect(labels).toContain('Request')
+  expect(labels).not.toContain('Turn')
+  expect(element.textContent).toContain('STARTED')
+  expect(element.textContent).toContain('NOT_PROVEN — completion evidence is unavailable.')
+})

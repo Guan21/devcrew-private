@@ -55,9 +55,6 @@ export function attachSessionNativeOperation(
     if (op.retired || op.pending) {
       return
     }
-    if (op.state === 'QUARANTINED') {
-      return
-    }
     try {
       const result = ports.retire(op, () => current === op)
       op.retired = result.status
@@ -68,6 +65,7 @@ export function attachSessionNativeOperation(
     } catch (error) {
       op.failures.push(error)
       op.state = 'QUARANTINED'
+      op.retired = 'QUARANTINED'
       op.effects.push('CLEANUP_OUTCOME_UNKNOWN')
     }
     op.capture?.dispose()
@@ -79,6 +77,7 @@ export function attachSessionNativeOperation(
     reason: string
   ) {
     if (op.state === 'QUARANTINED') {
+      retire(op)
       return
     }
     op.state = state
@@ -181,10 +180,10 @@ export function attachSessionNativeOperation(
         stopped(op, error)
       } finally {
         op.pending = false
+        record(op)
         if (op.abort.signal.aborted) {
           retire(op)
         }
-        record(op)
       }
       return snapshot(op)
     },
@@ -245,10 +244,10 @@ export function attachSessionNativeOperation(
         stopped(op, error)
       } finally {
         op.pending = false
+        record(op)
         if (op.abort.signal.aborted) {
           retire(op)
         }
-        record(op)
       }
       return current === op ? (controller.read(op.proof.projectId) ?? snapshot(op)) : snapshot(op)
     },

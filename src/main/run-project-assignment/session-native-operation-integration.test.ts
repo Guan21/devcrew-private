@@ -217,12 +217,14 @@ function fixture(verified = true) {
         input.env?.CODEX_HOME === 'E:/injected-test-home'
     )
   } satisfies SessionNativeVerifiedLaunch
+  const evidence = vi.fn((_op: SessionNativeOperation) => {})
   const ports = createSessionNativeOperationPorts(typedRuntime, verified ? launch : undefined)
   const controller = attachSessionNativeOperation(typedRuntime, {
     source,
     document: { current: () => source },
     enabled: () => true,
     allowSubmit: () => submitAllowed,
+    recordEvidence: evidence,
     ports
   })
   disposers.push(controller.dispose)
@@ -236,6 +238,7 @@ function fixture(verified = true) {
     db,
     runtime,
     launch,
+    evidence,
     controller,
     writes,
     callbacks,
@@ -264,6 +267,46 @@ function fixture(verified = true) {
 }
 
 describe('injected Main operation integration (not native acceptance)', () => {
+  it('retires the exact Task and terminals after final prepare evidence fails', async () => {
+    const f = fixture()
+    f.evidence.mockImplementation(() => {
+      throw new Error('evidence disk unavailable')
+    })
+    expect(await f.controller.prepare(f.scope)).toMatchObject({
+      state: 'QUARANTINED',
+      reason: 'EVIDENCE_WRITE_FAILED'
+    })
+    expect(f.rows('tasks')).toEqual([expect.objectContaining({ status: 'failed' })])
+    expect(f.runtime.ptyController.kill).toHaveBeenCalledTimes(2)
+    expect(f.controller.canAuthorize()).toBe(false)
+    expect(f.writes).toEqual([])
+    f.controller.revoke()
+    expect(f.runtime.ptyController.kill).toHaveBeenCalledTimes(2)
+    expect(f.controller.read('p')).toMatchObject({ state: 'QUARANTINED' })
+  })
+
+  it('retires the exact dispatch after final submit evidence fails', async () => {
+    const f = fixture(),
+      prepared = await f.controller.prepare(f.scope)
+    f.evidence.mockImplementation(() => {
+      throw new Error('evidence disk unavailable')
+    })
+    expect(await f.controller.submit(prepared.operationRef!)).toMatchObject({
+      state: 'QUARANTINED',
+      reason: 'EVIDENCE_WRITE_FAILED'
+    })
+    expect(f.writes).toEqual([SESSION_NATIVE_PROMPT, 'ENTER'])
+    expect(f.rows('tasks')).toEqual([expect.objectContaining({ status: 'failed' })])
+    expect(f.rows('dispatch_contexts')).toEqual([
+      expect.objectContaining({ status: 'failed', capability_revoked_at: expect.any(String) })
+    ])
+    expect(f.runtime.ptyController.kill).toHaveBeenCalledTimes(2)
+    expect(f.controller.canAuthorize()).toBe(false)
+    expect(await f.controller.submit(prepared.operationRef!)).toMatchObject({
+      reason: 'ALREADY_CONSUMED'
+    })
+  })
+
   it('passes the exact operation through start, launch options, final launch and child receipt', async () => {
     const f = fixture()
     expect(await f.controller.prepare(f.scope)).toMatchObject({ state: 'PREPARED' })
@@ -410,6 +453,18 @@ describe('injected Main operation integration (not native acceptance)', () => {
     expect(f.controller.canAuthorize()).toBe(false)
     expect(f.writes).toEqual([])
     expect(f.runtime.createTerminal).toHaveBeenCalledTimes(1)
+  })
+  it('retires the bound coordinator while quarantining an unknown agent spawn', async () => {
+    const f = fixture()
+    const create = f.runtime.createTerminal.getMockImplementation()!
+    f.runtime.createTerminal
+      .mockImplementationOnce(create)
+      .mockRejectedValueOnce(new Error('lost agent creation response'))
+    expect(await f.controller.prepare(f.scope)).toMatchObject({ state: 'QUARANTINED' })
+    expect(f.runtime.ptyController.kill).toHaveBeenCalledTimes(1)
+    expect(f.rows('tasks')).toEqual([])
+    expect(f.writes).toEqual([])
+    expect(f.controller.canAuthorize()).toBe(false)
   })
   it('prepares a captured Run/Task without dispatch or input, then consumes submit once with the exact fixed prompt', async () => {
     const f = fixture(),

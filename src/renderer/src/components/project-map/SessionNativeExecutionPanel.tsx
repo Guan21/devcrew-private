@@ -344,7 +344,9 @@ function SessionContent({
             'Task attempt': proof.attemptId,
             Agent: proof.agent,
             'Agent instance': proof.agentInstanceId,
-            Turn: proof.requestId,
+            Request: proof.requestId,
+            Execution: 'STARTED',
+            Result: 'NOT_PROVEN — completion evidence is unavailable.',
             Evidence: proof.evidenceId
           }).map(([label, value]) => (
             <div key={label} className="contents">

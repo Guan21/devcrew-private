@@ -1,5 +1,5 @@
 // @ts-nocheck -- mechanically split from OrcaRuntimeService; behavior is covered by AST equivalence and characterization tests.
-import { isSessionNativeExecutionAttached } from '../run-project-assignment/session-native-execution'
+import { requiresSessionNativeHookEvidence } from '../run-project-assignment/session-native-execution'
 import { recordSessionNativeTurnEvidence } from '../run-project-assignment/session-native-turn-evidence'
 import { OrcaRuntimeWithResolveAuthoritativeTerminalWaitPermission } from './orca-runtime-resolve-authoritative-terminal-wait-permission'
 import type { RuntimeAgentPromptWriteOptions } from './runtime-terminal-contracts'
@@ -167,7 +167,7 @@ export class OrcaRuntimeWithWriteTerminalAgentPrompt extends OrcaRuntimeWithReso
           }
           return accepted
         },
-        allowLifecycleEvidence: !isSessionNativeExecutionAttached(this),
+        allowLifecycleEvidence: !requiresSessionNativeHookEvidence(this, handle, options.requestId),
         allowOutputEvidence: false,
         signal: options.signal,
         timeoutMs: options.observationTimeoutMs ?? effectTimeoutMs

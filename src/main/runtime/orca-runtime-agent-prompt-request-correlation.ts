@@ -1,4 +1,4 @@
-import { isSessionNativeExecutionAttached } from '../run-project-assignment/session-native-execution'
+import { requiresSessionNativeHookEvidence } from '../run-project-assignment/session-native-execution'
 import { recordSessionNativeTurnEvidence } from '../run-project-assignment/session-native-turn-evidence'
 import { OrcaRuntimeWithSerializeAgentPromptSubmission } from './orca-runtime-serialize-agent-prompt-submission'
 import type { RuntimeTerminalPromptDelivery } from '../../shared/runtime-types'
@@ -84,7 +84,7 @@ export class OrcaRuntimeWithAgentPromptRequestCorrelation extends OrcaRuntimeWit
           }
           return accepted
         },
-        allowLifecycleEvidence: !isSessionNativeExecutionAttached(this),
+        allowLifecycleEvidence: !requiresSessionNativeHookEvidence(this, handle, prompt.requestId),
         // Old hosts omit the hook baseline, so their receipts retain title-only observation.
         allowHookEvidence: prompt.baselineExplicitWorkingStartedAt !== undefined,
         allowOutputEvidence: false,
