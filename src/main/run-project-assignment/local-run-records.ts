@@ -1,0 +1,121 @@
+import { isAbsolute } from 'node:path'
+import Database from '../sqlite/sync-database'
+import type { Dependencies } from './assignment-controller-contracts'
+import type { RunAssignmentView } from '../../shared/run-project-assignment'
+import type { LocalRunRecords, LocalRunRecordsScope } from '../../shared/local-run-records'
+
+export type ConfirmedRecordsScope = LocalRunRecordsScope & {
+  revision: number
+  runIncarnation: string
+}
+
+export function readDeclaredRunRecords(
+  d: Dependencies,
+  scope: LocalRunRecordsScope,
+  view: () => RunAssignmentView,
+  revalidate: () => boolean
+): LocalRunRecords {
+  const unavailable = (): LocalRunRecords => ({
+    ...scope,
+    status: 'unavailable',
+    reason: 'scope_changed'
+  })
+  if (
+    !d.inspectRun(scope.runId) ||
+    !d.projects().some((project) => project.id === scope.projectId)
+  ) {
+    return unavailable()
+  }
+  const current = view(),
+    state = d.ledger.state(scope.runId)
+  if (current.status === 'revoked') {
+    return { ...scope, status: 'revoked' }
+  }
+  if (current.status !== 'user_declared') {
+    return { ...scope, status: 'unavailable', reason: 'reconfirmation_required' }
+  }
+  if (current.projectId !== scope.projectId || !state) {
+    return unavailable()
+  }
+  if (!d.readRecords) {
+    return { ...scope, status: 'unavailable', reason: 'source_disabled' }
+  }
+  try {
+    const result = d.readRecords({
+      ...scope,
+      revision: state.revision,
+      runIncarnation: state.runIncarnation
+    })
+    if (!revalidate()) {
+      return unavailable()
+    }
+    const next = view()
+    if (
+      next.status !== 'user_declared' ||
+      next.revision !== state.revision ||
+      next.projectId !== scope.projectId ||
+      result.projectId !== scope.projectId ||
+      result.runId !== scope.runId
+    ) {
+      return unavailable()
+    }
+    return result
+  } catch {
+    return { ...scope, status: 'error' }
+  }
+}
+
+// Independent connection excludes uncommitted outer transactions and released savepoints.
+export class LocalRunRecordsReader {
+  private readonly db: Database.Database
+  constructor(file: string) {
+    if (!isAbsolute(file)) {
+      throw new Error('Records require an absolute database path')
+    }
+    this.db = new Database(file, { readonly: true, fileMustExist: true })
+  }
+
+  read(scope: ConfirmedRecordsScope): LocalRunRecords {
+    const identity = { projectId: scope.projectId, runId: scope.runId }
+    this.db.exec('BEGIN')
+    try {
+      if (
+        this.db.prepare('SELECT version FROM run_project_assignment_schema WHERE id = 1').get()
+          ?.version !== 3
+      ) {
+        return { ...identity, status: 'unavailable', reason: 'scope_changed' }
+      }
+      const state = this.db
+        .prepare(`SELECT s.current_project_id, s.revision, s.run_incarnation
+        FROM run_project_assignment_state s JOIN runs r ON r.id = s.run_id
+        WHERE s.run_id = ? AND r.legacy = 0 AND r.home_database = 'this_database'`)
+        .get(scope.runId)
+      if (
+        !state ||
+        state.current_project_id !== scope.projectId ||
+        state.revision !== scope.revision ||
+        state.run_incarnation !== scope.runIncarnation
+      ) {
+        return { ...identity, status: 'unavailable', reason: 'scope_changed' }
+      }
+      return {
+        ...identity,
+        status: 'ready',
+        revision: scope.revision,
+        association: 'user_declared',
+        source: 'committed_local_database',
+        taskProjectOwnership: 'unverified',
+        agentIdentity: 'unavailable',
+        executionIdentity: 'unavailable',
+        taskRecords: 'unavailable',
+        taskRecordsReason: 'missing_task_project_authority'
+      }
+    } finally {
+      this.db.exec('ROLLBACK')
+    }
+  }
+
+  close(): void {
+    this.db.close()
+  }
+}

@@ -44,6 +44,7 @@ import {
   stopSyntheticTitleSpinnerTimer
 } from './synthetic-title-runtime'
 import { requireMainWindowServices } from './main-window-service-readiness'
+import { attachRunProjectAssignment } from '../run-project-assignment/bootstrap'
 
 const TRAY_CREATE_FALLBACK_MS = 12_000
 const AGENT_STATE_CRASH_BREADCRUMB_MIN_INTERVAL_MS = 30_000
@@ -152,6 +153,7 @@ export function openMainWindow(options: { revealOnDidFinishLoad?: boolean } = {}
   })
   recordCrashBreadcrumb('main_window_created')
   state.projectSourceBootstrap?.attachMainWindow(window)
+  attachRunProjectAssignment(window)
   logStartupMilestone('window-created')
   const createTray = createSystemTrayDeferred(window, () => logStartupMilestone('tray-created'))
   window.once('ready-to-show', () => {

@@ -99,6 +99,26 @@ export function filterPreloadApiForBuildProfile<T extends object>(
   }
 
   const filtered = { ...api } as Record<string, unknown>
+  if (isBridgeNamespace(filtered.sessionNativeExecution)) {
+    filtered.sessionNativeExecution = {
+      enabled: async () => false,
+      authorize: async () => ({ availability: 'NOT_PROVEN' }),
+      read: async () => ({ availability: 'NOT_PROVEN' }),
+      revoke: async () => {},
+      onInvalidated: () => () => {}
+    }
+  }
+  if (isBridgeNamespace(filtered.runProjectAssignment)) {
+    const disabledAssignment = () =>
+      Promise.reject(new Error('Run assignment disabled in corporate build'))
+    filtered.runProjectAssignment = {
+      options: disabledAssignment,
+      records: disabledAssignment,
+      onRecordsInvalidated: () => () => {},
+      select: disabledAssignment,
+      mutate: disabledAssignment
+    }
+  }
   for (const { capability, key, shape } of CORPORATE_PRELOAD_API_CAPABILITY_GATES) {
     if (isCapabilityEnabledForBuildProfile(capability, profile)) {
       continue

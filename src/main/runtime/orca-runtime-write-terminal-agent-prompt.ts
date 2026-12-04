@@ -1,4 +1,6 @@
 // @ts-nocheck -- mechanically split from OrcaRuntimeService; behavior is covered by AST equivalence and characterization tests.
+import { requiresSessionNativeHookEvidence } from '../run-project-assignment/session-native-execution'
+import { recordSessionNativeTurnEvidence } from '../run-project-assignment/session-native-turn-evidence'
 import { OrcaRuntimeWithResolveAuthoritativeTerminalWaitPermission } from './orca-runtime-resolve-authoritative-terminal-wait-permission'
 import type { RuntimeAgentPromptWriteOptions } from './runtime-terminal-contracts'
 import type { RuntimeTerminalPromptDelivery, RuntimeTerminalSend } from '../../shared/runtime-types'
@@ -54,6 +56,9 @@ export class OrcaRuntimeWithWriteTerminalAgentPrompt extends OrcaRuntimeWithReso
       if (!this.ptyController?.write(ptyId, pastePayload)) {
         throw new Error('terminal_not_writable')
       }
+      if (options.afterWrite) {
+        await options.afterWrite(ptyId)
+      }
     } catch (error) {
       renderGate?.dispose()
       throw error
@@ -90,6 +95,9 @@ export class OrcaRuntimeWithWriteTerminalAgentPrompt extends OrcaRuntimeWithReso
     agentSessionPtyWriteGate.assertReadmitted(ptyId, admitted)
     if (!this.ptyController?.write(ptyId, AGENT_PROMPT_SUBMIT)) {
       throw new Error(options.suffixFailureError ?? 'terminal_not_writable')
+    }
+    if (options.afterWrite) {
+      await options.afterWrite(ptyId)
     }
     const effectTimeoutMs = resolveAgentPromptEffectTimeoutMs(this.getPtyAgent(ptyId))
     if (!options.acceptQueued || !options.requestId) {
@@ -140,19 +148,26 @@ export class OrcaRuntimeWithWriteTerminalAgentPrompt extends OrcaRuntimeWithReso
       baseline.workingSequence,
       baseline.explicitWorkingStartedAt
     )
+    let turnStartEvidence: 'hook' | 'lifecycle' | undefined
     try {
       await verifyAgentPromptSubmission({
         baseline,
         readActivity: () => this.getAgentPromptActivity(handle, ptyId, waitTextCache),
-        acceptTurnStart: (evidence) =>
-          this.acceptAgentPromptTurnStart(
+        acceptTurnStart: (evidence) => {
+          const accepted = this.acceptAgentPromptTurnStart(
             ptyId,
             generation,
             options.requestId!,
             baseline.workingSequence,
             baseline.explicitWorkingStartedAt,
             evidence
-          ),
+          )
+          if (accepted) {
+            turnStartEvidence = evidence.kind
+          }
+          return accepted
+        },
+        allowLifecycleEvidence: !requiresSessionNativeHookEvidence(this, handle, options.requestId),
         allowOutputEvidence: false,
         signal: options.signal,
         timeoutMs: options.observationTimeoutMs ?? effectTimeoutMs
@@ -160,10 +175,13 @@ export class OrcaRuntimeWithWriteTerminalAgentPrompt extends OrcaRuntimeWithReso
       this.forgetAgentPromptRequest(ptyId, generation, options.requestId)
       return {
         submits: 1,
-        prompt: {
-          ...inputAccepted,
-          stages: ['input_accepted', 'turn_started']
-        }
+        prompt: recordSessionNativeTurnEvidence(
+          {
+            ...inputAccepted,
+            stages: ['input_accepted', 'turn_started']
+          },
+          turnStartEvidence
+        )
       }
     } catch (error) {
       if (error instanceof Error && error.message === 'agent_prompt_stalled') {

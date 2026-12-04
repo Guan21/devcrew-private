@@ -80,6 +80,7 @@ export class RuntimeAgentRowStore {
     handle: string
     paneKey: string | null
     hookRows: readonly AgentStatusIpcPayload[]
+    hookRowsOnly?: boolean
   }): {
     status: NonNullable<RuntimeTerminalAgentStatus['status']>
     updatedAt: number
@@ -108,7 +109,7 @@ export class RuntimeAgentRowStore {
         bestStateStartedAt = typeof stateStartedAt === 'number' ? stateStartedAt : updatedAt
       }
     }
-    if (args.paneKey) {
+    if (args.paneKey && !args.hookRowsOnly) {
       const retained = this.byPaneKey.get(args.paneKey)
       consider(retained?.payload.state, retained?.updatedAt, false, retained?.stateStartedAt)
     }

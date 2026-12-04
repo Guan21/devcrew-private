@@ -1,5 +1,27 @@
 import * as dependencies from './orca-runtime-create-terminal-dependencies'
 
+export function claimTerminalPane(
+  controller: Pick<dependencies.RuntimePtyController, 'claimStablePaneCreate'>,
+  workspace: { id: string; connectionId: string | null },
+  tabId: string,
+  leafId: string
+): () => void {
+  const claimed = controller.claimStablePaneCreate?.({
+    worktreeId: workspace.id,
+    connectionId: workspace.connectionId,
+    tabId,
+    leafId
+  })
+  let released = false
+  return () => {
+    if (released) {
+      return
+    }
+    released = true
+    claimed?.()
+  }
+}
+
 type PaneIdentityLaunchOptions = {
   tabId?: string | null
   leafId?: string | null

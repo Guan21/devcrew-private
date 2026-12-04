@@ -36,9 +36,11 @@ function DecisionControls({
     }
   }
 
+  const actions: readonly (readonly [ImpactReviewAction, string])[] =
+    warning.status === 'open' ? openActions : closedActions
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2">
-      {(warning.status === 'open' ? openActions : closedActions).map(([action, label]) => (
+      {actions.map(([action, label]) => (
         <Button
           key={action}
           size="sm"

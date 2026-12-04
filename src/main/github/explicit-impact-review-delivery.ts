@@ -42,12 +42,6 @@ type Owner = {
   decide(event: IpcMainInvokeEvent, args: unknown[]): boolean
   unsubscribe(event: IpcMainInvokeEvent, args: unknown[]): boolean
 }
-const retireEvents = [
-  'did-start-navigation',
-  'will-navigate',
-  'did-navigate',
-  'render-process-gone'
-] as const
 const owners = new Map<WebContents, Owner>()
 let installed = false
 
@@ -278,18 +272,20 @@ export function registerMainImpactReviewDelivery(options: MainImpactReviewDelive
     owners.delete(contents)
     detach()
     options.window.removeListener('closed', dispose)
-    for (const event of retireEvents) {
-      contents.removeListener(event, retire)
-    }
+    contents.removeListener('did-start-navigation', retire)
+    contents.removeListener('will-navigate', retire)
+    contents.removeListener('did-navigate', retire)
+    contents.removeListener('render-process-gone', retire)
     contents.removeListener('destroyed', dispose)
   }
   owners.set(contents, owner)
   try {
     options.window.on('closed', dispose)
     contents.on('destroyed', dispose)
-    for (const event of retireEvents) {
-      contents.on(event, retire)
-    }
+    contents.on('did-start-navigation', retire)
+    contents.on('will-navigate', retire)
+    contents.on('did-navigate', retire)
+    contents.on('render-process-gone', retire)
     const unsubscribe = options.subscribeInvalidation(retire)
     if (typeof unsubscribe !== 'function') {
       throw new Error('Impact review lifecycle unavailable')

@@ -136,6 +136,19 @@ describe('Electron Vite output contract', () => {
     expect(electronViteConfig.renderer?.define).toHaveProperty('globalThis.__ORCA_BUILD_PROFILE__')
   })
 
+  it('defaults isolated native admission off and keeps its marker Main-only', () => {
+    expect(electronViteConfig.main?.define).toHaveProperty(
+      'globalThis.__ORCA_ISOLATED_NATIVE_BUILD__',
+      'null'
+    )
+    expect(electronViteConfig.preload?.define).not.toHaveProperty(
+      'globalThis.__ORCA_ISOLATED_NATIVE_BUILD__'
+    )
+    expect(electronViteConfig.renderer?.define).not.toHaveProperty(
+      'globalThis.__ORCA_ISOLATED_NATIVE_BUILD__'
+    )
+  })
+
   it('rewrites all static renderer HTML titles for corporate builds without changing defaults', () => {
     const defaultHtml = [
       '<title>DevCrew</title>',

@@ -4,6 +4,7 @@ import type { PtyLivenessVerdict } from '../../shared/pty-liveness-verdict'
 import type { DriverState } from './orca-runtime-core'
 import { clampTerminalViewport } from './terminal-viewport'
 import { getPtyTerminalState, getTerminalState } from './terminal-wait-results'
+import { invalidateNativeRunAdmissions } from '../run-project-assignment/native-run-admission'
 
 // Orphaned verdicts are bounded; active PTYs retain theirs until new evidence resolves them.
 const MAX_TRACKED_PTY_LIVENESS_VERDICTS = 256
@@ -15,6 +16,7 @@ export class OrcaRuntimeWithMarkPtyLivenessUnverifiable extends OrcaRuntimeWithO
    * provider that addressed it.
    */
   markPtyLivenessUnverifiable(ptyId: string, reason: string): void {
+    invalidateNativeRunAdmissions(this, ptyId)
     this.rememberPtyLivenessVerdict(ptyId, { status: 'unverifiable', reason })
   }
 

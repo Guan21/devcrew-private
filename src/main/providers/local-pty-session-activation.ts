@@ -45,11 +45,13 @@ export function activateLocalPtySession(args: {
   proc: pty.IPty
   reportsChildExitStatus: boolean
   spawnedWslDistro: string | null | undefined
+  onPhysicalExit: () => void
 }): PtySpawnResult {
   const { id, incarnationId, spawn, getOptions, plan, env, proc, spawnedWslDistro } = args
   createPtyPhysicalExit(id)
   ptyReportsChildExitStatus.set(id, args.reportsChildExitStatus)
   ptyProcesses.set(id, proc)
+  ptyIncarnations.set(id, incarnationId)
   ptyInitialCwd.set(id, plan.cwd)
   if (spawnedWslDistro !== undefined) {
     ptyWslDistroById.set(id, spawnedWslDistro)
@@ -70,10 +72,15 @@ export function activateLocalPtySession(args: {
     getAgentForegroundContextPaths({ cwd: spawn.cwd, worktreeId: spawn.worktreeId })
   )
   ptyLoadGeneration.set(id, getLoadGeneration())
-  ptyIncarnations.set(id, incarnationId)
   getOptions().onSpawned?.(id, incarnationId)
+  const ownsSession = (): boolean =>
+    ptyProcesses.get(id) === proc && ptyIncarnations.get(id) === incarnationId
+  let drainingPhysicalExit = false
 
   const emitIngressData = (emission: PtyIngressEmission): void => {
+    if (!ownsSession() && !(drainingPhysicalExit && !ptyProcesses.has(id))) {
+      return
+    }
     const sequenceChars = emission.rawEndSeq - emission.rawStartSeq
     if (emission.transformed || sequenceChars !== emission.data.length) {
       getOptions().onData?.(id, emission.data, Date.now(), sequenceChars, true)
@@ -116,14 +123,23 @@ export function activateLocalPtySession(args: {
     startupIngress
   })
   const disposables: { dispose: () => void }[] = []
+  ptyDisposables.set(id, disposables)
   const onDataDisposable = proc.onData((rawData) => {
-    readiness.acceptData(rawData)
+    if (ownsSession()) {
+      readiness.acceptData(rawData)
+    }
   })
   if (onDataDisposable) {
     disposables.push(onDataDisposable)
   }
 
+  let exitHandled = false
   const onExitDisposable = proc.onExit(({ exitCode, signal }) => {
+    if (exitHandled || !ownsSession()) {
+      return
+    }
+    exitHandled = true
+    args.onPhysicalExit()
     // Why: node-pty reports a signalled death as {exitCode: 0, signal: N}; the
     // cause is built here, where the signal and the spawn's trustworthiness
     // are both still in hand.
@@ -138,22 +154,53 @@ export function activateLocalPtySession(args: {
     if (process.platform !== 'win32') {
       ;(proc as unknown as { kill: (sig?: string) => void }).kill = () => {}
     }
-    readiness.prepareForExit()
-    clearPtyState(id)
-    startupIngress.drainAndClose()
-    startupIngressByPty.delete(id)
+    let cleanupFailure: unknown
+    for (const cleanup of [
+      () => readiness.prepareForExit(),
+      () => clearPtyState(id),
+      () => {
+        drainingPhysicalExit = true
+        try {
+          startupIngress.drainAndClose()
+        } finally {
+          drainingPhysicalExit = false
+        }
+      }
+    ]) {
+      try {
+        cleanup()
+      } catch (error) {
+        cleanupFailure ??= error
+      }
+    }
+    if (startupIngressByPty.get(id) === startupIngress) {
+      startupIngressByPty.delete(id)
+    }
     // Why: release the master ptmx fd on natural exit, else a clean exit leaks the fd until GC. See docs/fix-pty-fd-leak.md.
     destroyPtyProcess(proc, { alreadyKilled: wasTerminationRequested })
-    ptyReportsChildExitStatus.delete(id)
-    getOptions().onExit?.(id, exitCode, incarnationId, cause)
+    try {
+      getOptions().onExit?.(id, exitCode, incarnationId, cause)
+    } catch (error) {
+      cleanupFailure ??= error
+    }
     for (const cb of exitListeners) {
-      cb({ id, code: exitCode, incarnationId, cause })
+      try {
+        cb({ id, code: exitCode, incarnationId, cause })
+      } catch (error) {
+        cleanupFailure ??= error
+      }
+    }
+    if (cleanupFailure !== undefined) {
+      throw cleanupFailure
     }
   })
   if (onExitDisposable) {
-    ptyExitDisposables.set(id, onExitDisposable)
+    if (ownsSession()) {
+      ptyExitDisposables.set(id, onExitDisposable)
+    } else {
+      onExitDisposable.dispose()
+    }
   }
-  ptyDisposables.set(id, disposables)
 
   const startupCommandDeliveredByWrapper =
     spawn.command !== undefined &&

@@ -10,6 +10,7 @@ import { maxTimestamp } from './runtime-worktree-status-projection'
 import type { RuntimeSyncedLeaf } from '../../shared/runtime-types'
 import { isTerminalLeafId, makePaneKey } from '../../shared/stable-pane-id'
 import { inferWorktreeIdFromPtyId } from './runtime-worktree-path-identity'
+import { invalidateNativeRunAdmissions } from '../run-project-assignment/native-run-admission'
 
 export class OrcaRuntimeWithRecordPtyWorktree extends OrcaRuntimeWithRefreshRepoWorktreeScan {
   protected recordPtyWorktree(
@@ -105,6 +106,15 @@ export class OrcaRuntimeWithRecordPtyWorktree extends OrcaRuntimeWithRefreshRepo
       return pty
     }
 
+    if (
+      pty.worktreeId !== worktreeId ||
+      (state.connected === false && pty.connected) ||
+      (['connectionId', 'isWsl', 'wslDistro', 'incarnationId', 'paneKey'] as const).some(
+        (key) => state[key] !== undefined && state[key] !== pty[key]
+      )
+    ) {
+      invalidateNativeRunAdmissions(this, ptyId)
+    }
     pty.worktreeId = worktreeId
     if (
       state.incarnationId !== undefined &&
