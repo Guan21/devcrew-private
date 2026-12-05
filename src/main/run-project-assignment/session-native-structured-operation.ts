@@ -31,6 +31,10 @@ export function createSessionNativeStructuredOperation(
     if (operation) {
       record(operation)
     }
+    // Normal replies must not invalidate their own pending renderer request.
+    if (!operation || !['REVOKED', 'EXPIRED', 'QUARANTINED'].includes(operation.state)) {
+      return
+    }
     for (const listener of listeners) {
       try {
         listener()
