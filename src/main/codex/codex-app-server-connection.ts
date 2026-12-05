@@ -1,3 +1,7 @@
+import {
+  assertCodexAppServerLaunchAdmission,
+  bindCodexAppServerLaunchCancellation
+} from './codex-app-server-launch-admission'
 import { spawnProcess } from '../../shared/child-process/run-process'
 import { RetryableProcessExitProof } from '../../shared/child-process/retryable-process-exit-proof'
 import { createProviderSpawnSpec } from './codex-app-server-posix-supervisor'
@@ -15,13 +19,15 @@ import { createCodexAppServerRecordDispatcher } from './codex-app-server-record-
 import { createCodexAppServerRecordReader } from './codex-app-server-record-reader'
 import type {
   CodexAppServerConnection,
-  CodexAppServerConnectionHandlers
+  CodexAppServerConnectionHandlers,
+  CodexAppServerLaunch
 } from './codex-app-server-connection-types'
 
 export type {
   CodexAppServerConnection,
   CodexAppServerConnectionHandlers,
-  CodexAppServerServerRequest
+  CodexAppServerServerRequest,
+  CodexAppServerLaunch
 } from './codex-app-server-connection-types'
 export {
   CodexAppServerRequestError,
@@ -31,17 +37,6 @@ export { CodexAppServerFrameSizeError } from './codex-app-server-frame-size-erro
 
 // Structured chat needs a persistent bidirectional child and per-request deadlines;
 // the request-scoped app-server runner cannot carry approvals or streamed turns.
-
-export type CodexAppServerLaunch = {
-  command: string
-  args: string[]
-  /** Workspace directory used by the provider process itself. */
-  cwd?: string
-  /** Overlay on the inherited environment — the pinned CODEX_HOME lives here. */
-  env?: Record<string, string>
-  /** Keys stripped after the overlay, matching `CodexAppServerInvocation`. */
-  envToDelete?: readonly string[]
-}
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000
 const GRACEFUL_EXIT_MS = 1_500
@@ -58,6 +53,8 @@ export async function openCodexAppServerConnection(
   handlers: CodexAppServerConnectionHandlers = {},
   spawnImpl: typeof spawnProcess = spawnProcess
 ): Promise<CodexAppServerConnection> {
+  assertCodexAppServerLaunchAdmission(launch.admission)
+  let stopAdmission = (): void => undefined
   const childEnv: NodeJS.ProcessEnv = { ...process.env, ...launch.env }
   for (const key of launch.envToDelete ?? []) {
     delete childEnv[key]
@@ -90,6 +87,7 @@ export async function openCodexAppServerConnection(
   })
 
   function observeExit(): void {
+    stopAdmission()
     exited = true
     exitObserved = true
     resolveExit()
@@ -178,7 +176,9 @@ export async function openCodexAppServerConnection(
   })
 
   function sendLine(payload: Record<string, unknown>): void {
-    child.stdin.write(`${JSON.stringify(payload)}\n`)
+    const serialized = `${JSON.stringify(payload)}\n`
+    assertCodexAppServerLaunchAdmission(launch.admission)
+    child.stdin.write(serialized)
   }
 
   function notify(method: string, params?: Record<string, unknown>): void {
@@ -241,6 +241,7 @@ export async function openCodexAppServerConnection(
     if (exitObserved) {
       return Promise.resolve(true)
     }
+    stopAdmission()
     closing = true
     return exitProof.run(async () => {
       try {
@@ -280,8 +281,10 @@ export async function openCodexAppServerConnection(
     close
   }
 
+  stopAdmission = bindCodexAppServerLaunchCancellation(launch.admission, close)
   try {
     await initializeCodexAppServerConnection(connection)
+    assertCodexAppServerLaunchAdmission(launch.admission)
   } catch (error) {
     if ((await close()) !== true) {
       throw new CodexAppServerHandshakeExitUnprovenError(connection, error)

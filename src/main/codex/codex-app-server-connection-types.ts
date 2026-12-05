@@ -1,3 +1,5 @@
+import type { CodexAppServerLaunchAdmission } from './codex-app-server-launch-admission'
+
 export type CodexAppServerServerRequest = {
   id: number | string
   method: string
@@ -28,4 +30,14 @@ export type CodexAppServerConnection = {
   resumeReading?: () => void
   /** Resolves true only after the child emitted `exit` or `close`; false is unproven. */
   close: () => Promise<boolean>
+}
+
+export type CodexAppServerLaunch = {
+  command: string
+  args: string[]
+  cwd?: string
+  env?: Record<string, string>
+  envToDelete?: readonly string[]
+  /** Main-private opt-in; ordinary structured sessions retain their existing policy. */
+  admission?: CodexAppServerLaunchAdmission
 }

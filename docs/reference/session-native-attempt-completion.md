@@ -58,3 +58,34 @@ or late responses after selection, scope or authorization invalidation.
 
 Component/SQLite/UI tests cover these contracts using controlled sources. They
 are not real Agent, model, installed Electron or same-attempt acceptance evidence.
+
+## Inert structured transport owner
+
+`session-native-structured-transport.ts` reuses the persistent Main App Server
+connection, fresh `thread/start`, and `turn/start` primitives. It is deliberately
+uninstalled. It requires both a current Main authorization callback and a
+Main-private `acceptsConnection` attestation gate. No production positive launch
+issuer is added. The caller must prove the acquired child's identity, creation
+and acquisition generation, home custody, and isolated offline launch facts;
+passing a controlled test callback proves none of those runtime facts.
+
+The owner freezes one attempt and launch, consumes its start once, and guards
+provider writes. The owner opts into the connection's Main-private launch admission
+and cancellation signal: pre-spawn, initialize, initialized and subsequent stdin
+writes recheck admission, and cancellation closes the actual startup child.
+Ordinary connection callers retain their existing policy. Only a named `turn/start` response binds completion. Notifications
+alone cannot create a binding. It buffers bounded early completed message items
+and terminal receipts, requires matching thread/turn identities and explicit
+`completed` or `failed` status, and rejects malformed, conflicting or oversized
+results. Failed turns without assistant text require the exact turn error text.
+Codex's actual returned thread ID supplies both provider session and thread IDs;
+Main request IDs are never substituted for a provider turn ID. Timestamps record
+Main write/receipt observations, not a provider remote clock.
+
+Revocation invalidates bindings before asynchronous cleanup. `close()` false or
+rejection stays `unverifiable`; `exited` means the existing connection's root exit
+proof, not whole-process-tree or installed-product acceptance. Native descendant
+cleanup acceptance remains unrun. The PTY-native capture, ledger and execution
+fingerprint do not yet accept this structured authority. Source existence does
+not authorize production Submit, online execution, environment enablement, or
+prove same-attempt native/UI completion.
