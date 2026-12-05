@@ -265,12 +265,16 @@ export async function openCodexAppServerConnection(
     })
   }
 
+  let initializedCodexHome: string | undefined
   const connection: CodexAppServerConnection = {
     get pid() {
       return child.pid
     },
     get closed() {
       return closing || exited || terminalError !== null
+    },
+    get initializedCodexHome() {
+      return initializedCodexHome
     },
     request,
     notify,
@@ -283,7 +287,15 @@ export async function openCodexAppServerConnection(
 
   stopAdmission = bindCodexAppServerLaunchCancellation(launch.admission, close)
   try {
-    await initializeCodexAppServerConnection(connection)
+    const initialized = await initializeCodexAppServerConnection(connection)
+    if (
+      initialized &&
+      typeof initialized === 'object' &&
+      'codexHome' in initialized &&
+      typeof initialized.codexHome === 'string'
+    ) {
+      initializedCodexHome = initialized.codexHome
+    }
     assertCodexAppServerLaunchAdmission(launch.admission)
   } catch (error) {
     if ((await close()) !== true) {

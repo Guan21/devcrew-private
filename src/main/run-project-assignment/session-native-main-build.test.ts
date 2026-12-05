@@ -28,7 +28,7 @@ const f = vi.hoisted(() => {
     activeGrant: true,
     authorize: vi.fn(async () => undefined),
     documentEpoch: {},
-    operation: vi.fn<(options: { allowSubmit: () => boolean }) => void>(),
+    operation: vi.fn<(options: { readLaunch(cwd: string): unknown }) => void>(),
     handlers: new Map<string, (...args: never[]) => unknown>()
   }
 })
@@ -141,8 +141,9 @@ vi.mock('./session-project-source', () => ({
 vi.mock('./session-native-execution', () => ({
   attachSessionNativeExecution: () => ({ subscribe: () => () => {}, dispose() {} })
 }))
-vi.mock('./session-native-operation', () => ({
-  attachSessionNativeOperation: (_runtime: unknown, options: { allowSubmit: () => boolean }) => {
+vi.mock('./session-native-offline-launch', () => ({ readSessionNativeOfflineLaunch: () => null }))
+vi.mock('./session-native-structured-operation', () => ({
+  createSessionNativeStructuredOperation: (options: { readLaunch(cwd: string): unknown }) => {
     f.operation(options)
     return {
       subscribe: () => () => {},
@@ -207,10 +208,10 @@ describe.skipIf(process.platform !== 'win32')('actual isolated Main build compos
   })
   afterEach(() => vi.unstubAllGlobals())
 
-  it('retains the approved development composition but never enables submit', () => {
+  it('installs the QA structured composition and refuses absent offline launch proof', () => {
     expect(attach()).toBe(true)
     expect(f.source).toHaveBeenCalledOnce()
-    expect(f.operation.mock.calls[0]?.[0].allowSubmit()).toBe(false)
+    expect(f.operation.mock.calls[0]?.[0].readLaunch('E:/qa')).toBeNull()
   })
   it('reads historical results only under current Project/workspace authorization and the exact document', () => {
     expect(attach()).toBe(true)

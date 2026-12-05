@@ -46,11 +46,14 @@ export function recordSessionNativeOperationEvidence(
   profile: string,
   op: SessionNativeOperation
 ): void {
+  recordSessionNativeAdmissionEvidence(profile, sessionNativeOperationEvidence(op))
+}
+
+export function recordSessionNativeAdmissionEvidence(profile: string, evidence: object): void {
   const directory = join(profile, 'session-native-admission-evidence')
   mkdirSync(directory, { recursive: true })
-  writeFileSync(
-    join(directory, `${randomUUID()}.json`),
-    JSON.stringify(sessionNativeOperationEvidence(op), null, 2),
-    { encoding: 'utf8', flag: 'wx' }
-  )
+  writeFileSync(join(directory, `${randomUUID()}.json`), JSON.stringify(evidence, null, 2), {
+    encoding: 'utf8',
+    flag: 'wx'
+  })
 }

@@ -1,0 +1,252 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { OrchestrationDb } from '../runtime/orchestration/db/orchestration-db'
+import { SessionNativeAttemptResults } from './session-native-attempt-results'
+import { createSessionNativeStructuredOperation } from './session-native-structured-operation'
+import type { SessionNativeCompletionEvent } from './session-native-attempt-completion'
+const databases: OrchestrationDb[] = []
+const controllers: { dispose(): void }[] = []
+afterEach(() => {
+  for (const c of controllers.splice(0)) {
+    c.dispose()
+  }
+  for (const db of databases.splice(0)) {
+    db.close()
+  }
+})
+function fixture() {
+  const db = new OrchestrationDb(':memory:')
+  databases.push(db)
+  const results = new SessionNativeAttemptResults(db)
+  const proof = {
+    projectId: 'p',
+    workspaceId: 'w',
+    grantId: 'g',
+    ownershipEpoch: 'epoch',
+    sessionId: 's',
+    expiresAt: 60000,
+    canonicalRoot: 'E:/qa'
+  }
+  let authorized = true,
+    configured = true
+  const document = {}
+  let emit: ((event: SessionNativeCompletionEvent) => void) | undefined
+  let identity: Parameters<
+    NonNullable<Parameters<typeof createSessionNativeStructuredOperation>[0]['createTransport']>
+  >[0]['identity']
+  const close = vi.fn(async () => true)
+  const start = vi.fn(async () => {})
+  const verifyEnvironment = vi.fn(async () => true)
+  const recordEvidence = vi.fn()
+  const c = createSessionNativeStructuredOperation({
+    db,
+    results,
+    source: { current: () => (authorized ? proof : null), subscribe: () => () => {} },
+    document: { current: () => document },
+    enabled: () => true,
+    now: () => 1,
+    recordEvidence,
+    readLaunch: () =>
+      configured
+        ? {
+            launch: { command: 'pinned', args: [], cwd: proof.canonicalRoot },
+            current: () => configured,
+            verifyEnvironment,
+            readChildEvidence: () => null,
+            acceptsConnection: async () => true
+          }
+        : null,
+    createTransport: (d) => {
+      identity = d.identity
+      return {
+        start,
+        close,
+        cleanupState: () => 'exited',
+        bind: () => ({
+          provider: 'codex',
+          providerSessionId: 'thread',
+          providerThreadId: 'thread',
+          providerTurnId: 'turn',
+          startedAt: 1,
+          subscribe: (listener) => {
+            emit = listener
+            return () => {
+              emit = undefined
+            }
+          }
+        })
+      }
+    }
+  })
+  controllers.push(c)
+  return {
+    c,
+    results,
+    db,
+    start,
+    close,
+    verifyEnvironment,
+    recordEvidence,
+    unconfigure: () => {
+      configured = false
+    },
+    revoke: () => {
+      authorized = false
+    },
+    complete: (terminalState: 'succeeded' | 'failed' = 'succeeded') =>
+      emit?.({
+        ...identity!,
+        provider: 'codex',
+        providerSessionId: 'thread',
+        providerThreadId: 'thread',
+        providerTurnId: 'turn',
+        event: 'turn/completed',
+        source: 'main-owned-provider',
+        terminalState,
+        result: 'OK',
+        observedAt: 2
+      })
+  }
+}
+it('blocks missing verified launch without creating Run/Task or starting a child', async () => {
+  const f = fixture()
+  f.unconfigure()
+  expect(await f.c.prepare({ projectId: 'p', workspaceId: 'w' })).toMatchObject({
+    state: 'BLOCKED',
+    reason: 'OFFLINE_LAUNCH_UNPROVEN'
+  })
+  expect(f.db.db.prepare('SELECT count(*) n FROM runs WHERE legacy = 0').get()?.n).toBe(0)
+  expect(f.start).not.toHaveBeenCalled()
+})
+
+it('refuses an unverified engine before ledger creation or child spawn', async () => {
+  const f = fixture()
+  f.verifyEnvironment.mockResolvedValue(false)
+  expect(await f.c.prepare({ projectId: 'p', workspaceId: 'w' })).toMatchObject({
+    state: 'FAILED',
+    reason: 'OFFLINE_ENGINE_UNPROVEN'
+  })
+  expect(f.db.db.prepare('SELECT count(*) n FROM runs WHERE legacy = 0').get()?.n).toBe(0)
+  expect(f.start).not.toHaveBeenCalled()
+})
+
+it('rechecks the original authorization after the asynchronous engine preflight', async () => {
+  const f = fixture()
+  f.verifyEnvironment.mockImplementation(async () => {
+    f.revoke()
+    return true
+  })
+  expect(await f.c.prepare({ projectId: 'p', workspaceId: 'w' })).toMatchObject({
+    state: 'REVOKED'
+  })
+  expect(f.start).not.toHaveBeenCalled()
+})
+it('sends once and binds immutable result and ledger settlement to the owned transport', async () => {
+  const f = fixture()
+  const ready = await f.c.prepare({ projectId: 'p', workspaceId: 'w' })
+  expect(ready).toMatchObject({ state: 'PREPARED' })
+  const pending = f.c.submit(ready.operationRef!)
+  await vi.waitFor(() => expect(f.start).toHaveBeenCalledOnce())
+  await Promise.resolve()
+  f.complete()
+  const result = await pending
+  expect(result).toMatchObject({ availability: 'PROVEN', state: 'PROVEN' })
+  if (result.availability !== 'PROVEN') {
+    throw new Error('missing proof')
+  }
+  expect(
+    f.results.read({ projectId: 'p', workspaceId: 'w', attemptId: result.attemptId })
+  ).toMatchObject({
+    availability: 'PROVEN',
+    snapshot: { result: 'OK', requestId: result.requestId }
+  })
+  expect(f.db.getTask(result.taskId)?.status).toBe('completed')
+  await f.c.submit(ready.operationRef!)
+  expect(f.start).toHaveBeenCalledOnce()
+})
+it('revocation closes the owned transport and discards a late completion', async () => {
+  const f = fixture()
+  const ready = await f.c.prepare({ projectId: 'p', workspaceId: 'w' })
+  const pending = f.c.submit(ready.operationRef!)
+  await vi.waitFor(() => expect(f.start).toHaveBeenCalledOnce())
+  f.revoke()
+  f.c.revoke()
+  f.complete()
+  expect(await pending).toMatchObject({ availability: 'NOT_PROVEN', state: 'REVOKED' })
+  expect(f.db.db.prepare('SELECT count(*) n FROM session_native_attempt_results').get()?.n).toBe(0)
+  expect(f.close).toHaveBeenCalled()
+})
+
+it('consumes Submit before engine revalidation and does not refund after denial', async () => {
+  const f = fixture()
+  const ready = await f.c.prepare({ projectId: 'p', workspaceId: 'w' })
+  f.verifyEnvironment.mockResolvedValue(false)
+  expect(await f.c.submit(ready.operationRef!)).toMatchObject({
+    state: 'FAILED',
+    reason: 'OFFLINE_ENGINE_UNPROVEN'
+  })
+  f.verifyEnvironment.mockResolvedValue(true)
+  await f.c.submit(ready.operationRef!)
+  expect(f.start).not.toHaveBeenCalled()
+})
+
+it('preserves provider failure as a failed immutable result and terminal ledger', async () => {
+  const f = fixture()
+  const ready = await f.c.prepare({ projectId: 'p', workspaceId: 'w' })
+  const pending = f.c.submit(ready.operationRef!)
+  await vi.waitFor(() => expect(f.start).toHaveBeenCalledOnce())
+  await Promise.resolve()
+  f.complete('failed')
+  const result = await pending
+  if (result.availability !== 'PROVEN') {
+    throw new Error('missing failed completion')
+  }
+  expect(f.db.getTask(result.taskId)?.status).toBe('failed')
+  expect(
+    f.results.read({ projectId: 'p', workspaceId: 'w', attemptId: result.attemptId })
+  ).toMatchObject({ snapshot: { terminalState: 'failed' } })
+})
+
+it('quarantines unproven root exit while preserving an already committed snapshot', async () => {
+  const f = fixture()
+  f.close.mockResolvedValue(false)
+  const ready = await f.c.prepare({ projectId: 'p', workspaceId: 'w' })
+  const pending = f.c.submit(ready.operationRef!)
+  await vi.waitFor(() => expect(f.start).toHaveBeenCalledOnce())
+  await Promise.resolve()
+  f.complete()
+  expect(await pending).toMatchObject({ state: 'QUARANTINED', reason: 'CHILD_EXIT_UNVERIFIABLE' })
+  expect(f.db.db.prepare('SELECT count(*) n FROM session_native_attempt_results').get()?.n).toBe(1)
+  expect(f.c.canAuthorize()).toBe(false)
+})
+
+it('fails closed before sending if preserving attempt evidence fails', async () => {
+  const f = fixture()
+  const ready = await f.c.prepare({ projectId: 'p', workspaceId: 'w' })
+  f.recordEvidence.mockImplementation(() => {
+    throw new Error('disk full')
+  })
+  expect(await f.c.submit(ready.operationRef!)).toMatchObject({
+    state: 'QUARANTINED',
+    reason: 'EVIDENCE_WRITE_FAILED'
+  })
+  expect(f.start).not.toHaveBeenCalled()
+  expect(f.c.canAuthorize()).toBe(false)
+})
+
+it('preserves the exact grant scope in evidence before any attempt exists', async () => {
+  const f = fixture()
+  f.verifyEnvironment.mockResolvedValue(false)
+  await f.c.prepare({ projectId: 'p', workspaceId: 'w' })
+  expect(f.recordEvidence).toHaveBeenCalledWith(
+    expect.objectContaining({
+      scope: {
+        projectId: 'p',
+        workspaceId: 'w',
+        authorizationEpoch: 'epoch',
+        authorizationSessionId: 's',
+        grantId: 'g',
+        expiresAt: 60000
+      }
+    })
+  )
+})

@@ -1,0 +1,181 @@
+import { createHash } from 'node:crypto'
+import type {
+  SessionNativeOperationResult,
+  SessionNativeOperationState
+} from '../../shared/session-native-execution'
+import type { SessionNativeAttemptIdentity } from '../../shared/session-native-attempt-result'
+import type { OrchestrationDb } from '../runtime/orchestration/db/orchestration-db'
+import type {
+  SessionProjectProof,
+  SessionProjectSource
+} from './session-native-execution-contracts'
+import type { SessionNativeOfflineLaunch } from './session-native-offline-launch'
+import { SESSION_NATIVE_PROMPT } from './session-native-operation-contracts'
+import type { createSessionNativeStructuredLedger } from './session-native-structured-ledger'
+import type { createSessionNativeStructuredTransport } from './session-native-structured-transport'
+import type { SessionNativeAttemptResults } from './session-native-attempt-results'
+
+export type SessionNativeStructuredOperationState = {
+  reference: string
+  proof: SessionProjectProof
+  document: object
+  launch: SessionNativeOfflineLaunch
+  abort: AbortController
+  state: SessionNativeOperationState
+  reason?: string
+  consumed: boolean
+  pending: boolean
+  ledger?: ReturnType<typeof createSessionNativeStructuredLedger>
+  owner?: ReturnType<typeof createSessionNativeStructuredTransport>
+  identity?: SessionNativeAttemptIdentity
+  stop?: () => void
+  wake?: () => void
+  child?: ReturnType<SessionNativeOfflineLaunch['readChildEvidence']>
+  providerTurn?: { providerSessionId: string; providerThreadId: string; providerTurnId: string }
+}
+export type SessionNativeStructuredOperationDependencies = {
+  db: OrchestrationDb
+  results: SessionNativeAttemptResults
+  source: SessionProjectSource
+  document: { current(): object | null }
+  enabled(): boolean
+  readLaunch(cwd: string): SessionNativeOfflineLaunch | null
+  createTransport?: typeof createSessionNativeStructuredTransport
+  now?(): number
+  recordEvidence?(evidence: object): void
+}
+
+export function sessionNativeStructuredOperationSnapshot(
+  op: SessionNativeStructuredOperationState,
+  now: () => number
+): SessionNativeOperationResult {
+  if (op.state === 'PROVEN' && op.identity) {
+    return {
+      availability: 'PROVEN',
+      state: 'PROVEN',
+      operationRef: op.reference,
+      evidenceId: op.identity.attemptId,
+      snapshotExpiresAt: Date.now() + 500,
+      projectId: op.proof.projectId,
+      workspaceId: op.proof.workspaceId,
+      runId: op.identity.runId,
+      taskId: op.identity.taskId,
+      attemptId: op.identity.attemptId,
+      agent: 'codex',
+      agentInstanceId: op.identity.agentInstanceId,
+      requestId: op.identity.requestId
+    }
+  }
+  return {
+    availability: 'NOT_PROVEN',
+    state: op.state,
+    operationRef: op.reference,
+    projectId: op.proof.projectId,
+    workspaceId: op.proof.workspaceId,
+    expiresAt: Date.now() + Math.max(0, op.proof.expiresAt - now()),
+    prompt: SESSION_NATIVE_PROMPT,
+    ...(op.reason ? { reason: op.reason } : {})
+  }
+}
+export function recordSessionNativeStructuredOperation(
+  op: SessionNativeStructuredOperationState,
+  recorder?: (evidence: object) => void
+) {
+  try {
+    recorder?.({
+      version: 3,
+      transport: 'app-server',
+      observedAt: new Date().toISOString(),
+      operationHash: createHash('sha256').update(op.reference).digest('hex'),
+      state: op.state,
+      reason: op.reason,
+      scope: {
+        projectId: op.proof.projectId,
+        workspaceId: op.proof.workspaceId,
+        authorizationEpoch: op.proof.ownershipEpoch,
+        authorizationSessionId: op.proof.sessionId,
+        grantId: op.proof.grantId,
+        expiresAt: op.proof.expiresAt
+      },
+      identity: op.identity,
+      child: op.child,
+      providerTurn: op.providerTurn,
+      cleanup: op.owner?.cleanupState()
+    })
+  } catch {
+    op.state = 'QUARANTINED'
+    op.reason = 'EVIDENCE_WRITE_FAILED'
+    op.abort.abort()
+    op.stop?.()
+    op.wake?.()
+    try {
+      op.ledger?.retire(op.reason)
+    } catch {
+      /* Preserve the evidence failure and quarantine. */
+    }
+    void op.owner?.close()
+  }
+}
+
+export function createSessionNativeStructuredCurrent(
+  d: SessionNativeStructuredOperationDependencies,
+  selected: () => SessionNativeStructuredOperationState | undefined,
+  disposed: () => boolean,
+  now: () => number
+) {
+  let lastTime = -Infinity
+  return (op: SessionNativeStructuredOperationState, includeLedger = true): boolean => {
+    try {
+      const time = now()
+      if (!Number.isFinite(time) || time < lastTime) {
+        return false
+      }
+      lastTime = time
+      return (
+        selected() === op &&
+        !disposed() &&
+        !op.abort.signal.aborted &&
+        time < op.proof.expiresAt &&
+        d.enabled() &&
+        d.document.current() === op.document &&
+        d.source.current(op.proof.workspaceId) === op.proof &&
+        op.launch.current() &&
+        (!includeLedger || !op.ledger || op.ledger.current())
+      )
+    } catch {
+      return false
+    }
+  }
+}
+
+export function retireSessionNativeStructuredOperation(
+  op: SessionNativeStructuredOperationState,
+  state: SessionNativeOperationState,
+  reason: string,
+  notify: () => void
+) {
+  if (op.abort.signal.aborted) {
+    return
+  }
+  op.state = state
+  op.reason = reason
+  op.stop?.()
+  op.abort.abort()
+  op.wake?.()
+  try {
+    op.ledger?.retire(reason)
+  } catch {
+    op.state = 'QUARANTINED'
+    op.reason = 'COMMIT_OUTCOME_UNKNOWN'
+  }
+  if (op.owner) {
+    void op.owner.close().then((exited) => {
+      if (!exited) {
+        op.state = 'QUARANTINED'
+        op.reason = 'CHILD_EXIT_UNVERIFIABLE'
+      }
+      notify()
+    })
+  }
+  notify()
+}

@@ -53,7 +53,9 @@ export async function scanWindowsListeningPorts(signal?: AbortSignal): Promise<D
 }
 
 /** Rows, or null when netstat could not answer and the fallback should run. */
-async function readWindowsNetstatPorts(signal?: AbortSignal): Promise<DetectedPort[] | null> {
+export async function readWindowsNetstatPorts(
+  signal?: AbortSignal
+): Promise<DetectedPort[] | null> {
   let stdout: string
   try {
     const result = await runProcess({

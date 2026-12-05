@@ -19,6 +19,7 @@ export type SessionNativeStructuredTransportDependencies = {
   signal: AbortSignal
   // A trusted Main caller must own launch isolation and the complete live authorization chain.
   current(): boolean
+  verifyEnvironment?(): Promise<boolean>
   acceptsConnection?(
     connection: CodexAppServerConnection,
     identity: SessionNativeAttemptIdentity
@@ -181,6 +182,9 @@ export function createSessionNativeStructuredTransport(
         }
         check()
         const request: CodexAppServerConnection['request'] = async (method, params, options) => {
+          if (d.verifyEnvironment && !(await d.verifyEnvironment())) {
+            throw new Error('STRUCTURED_ENVIRONMENT_CHANGED')
+          }
           check()
           if (child !== connection || child.closed) {
             throw new Error('STRUCTURED_CHILD_CHANGED')

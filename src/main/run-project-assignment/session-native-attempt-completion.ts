@@ -90,6 +90,7 @@ export function createSessionNativeAttemptCompletion(d: {
   source?: SessionNativeCompletionSource
   now?: () => number
   changed(): void
+  finalize?(snapshot: SessionNativeAttemptSnapshot, current: () => boolean): boolean
 }) {
   const now = d.now ?? Date.now
   return {
@@ -153,7 +154,7 @@ export function createSessionNativeAttemptCompletion(d: {
             result: event.result,
             resultSha256: createHash('sha256').update(event.result).digest('hex')
           }
-          if (!d.store.write(snapshot, live)) {
+          if (!(d.finalize ? d.finalize(snapshot, live) : d.store.write(snapshot, live))) {
             retired = true
             return
           }

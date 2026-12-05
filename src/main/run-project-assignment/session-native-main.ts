@@ -17,9 +17,9 @@ import { eligibleAssignmentProjects } from './project-eligibility'
 import { acquireSessionProjectRoot, type SessionProjectRootProducer } from './session-project-root'
 import { SessionProjectSource } from './session-project-source'
 import { SessionNativeDocument } from './session-native-document'
-import { attachSessionNativeExecution } from './session-native-execution'
-import { attachSessionNativeOperation } from './session-native-operation'
-import { recordSessionNativeOperationEvidence } from './session-native-operation-evidence'
+import { createSessionNativeStructuredOperation } from './session-native-structured-operation'
+import { readSessionNativeOfflineLaunch } from './session-native-offline-launch'
+import { recordSessionNativeAdmissionEvidence } from './session-native-operation-evidence'
 import { createSessionNativeMainHandlers } from './session-native-main-handlers'
 import { SessionNativeAttemptResults } from './session-native-attempt-results'
 
@@ -102,8 +102,7 @@ function policy(): boolean {
 export function attachSessionNativeExecutionWindow(window: BrowserWindow): void {
   previous?.()
   let source: SessionProjectSource | undefined
-  let registry: ReturnType<typeof attachSessionNativeExecution> | undefined
-  let operations: ReturnType<typeof attachSessionNativeOperation> | undefined
+  let operations: ReturnType<typeof createSessionNativeStructuredOperation> | undefined
   let results: SessionNativeAttemptResults | undefined
   const cleanups: (() => void)[] = []
   const store = state.store,
@@ -235,38 +234,34 @@ export function attachSessionNativeExecutionWindow(window: BrowserWindow): void 
           ).response === 1
       })
       results = new SessionNativeAttemptResults(runtime.getOrchestrationDb())
-      // PTY lacks a verified Main request -> provider thread/turn protocol binding.
-      registry = attachSessionNativeExecution(runtime, { source, reservationOnly: true, results })
-      operations = attachSessionNativeOperation(runtime, {
+      operations = createSessionNativeStructuredOperation({
+        db: runtime.getOrchestrationDb(),
+        results,
         source,
         document,
         enabled: enabledPolicy,
-        allowSubmit: () => false,
-        recordEvidence: (operation) =>
-          recordSessionNativeOperationEvidence(SESSION_NATIVE_PROFILE, operation)
+        readLaunch: (cwd) => readSessionNativeOfflineLaunch(SESSION_NATIVE_PROFILE, cwd),
+        recordEvidence: (evidence) =>
+          recordSessionNativeAdmissionEvidence(SESSION_NATIVE_PROFILE, evidence)
       })
       cleanups.push(
         operations.subscribe(invalidate),
         () => operations?.dispose(),
-        registry.subscribe(invalidate),
         source.subscribe(invalidate),
-        () => registry?.dispose(),
         () => source?.dispose()
       )
     } catch {
       operations?.dispose()
       operations = undefined
       source?.dispose()
-      registry?.dispose()
       source = undefined
-      registry = undefined
       results = undefined
     }
   }
   pending = { window, install }
   install()
   const enabled = (event: Electron.IpcMainInvokeEvent): boolean =>
-    !!source && !!registry && enabledPolicy() && document.accepts(event)
+    !!source && !!operations && enabledPolicy() && document.accepts(event)
   const handlers = createSessionNativeMainHandlers({
     enabled,
     document,

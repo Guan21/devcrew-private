@@ -258,3 +258,18 @@ it('does not publish a completed UI result if SQLite storage fails', () => {
   expect(f.read()).toMatchObject({ availability: 'NOT_PROVEN' })
   expect(f.changed).not.toHaveBeenCalled()
 })
+
+it('uses the Main terminal transaction writer when explicitly installed', () => {
+  const f = fixture()
+  const finalize = vi.fn(() => false)
+  const completion = createSessionNativeAttemptCompletion({
+    store: f.store,
+    source: f.source,
+    finalize,
+    changed: f.changed
+  })
+  completion.track(f.identity, () => true)
+  f.emit()
+  expect(finalize).toHaveBeenCalledOnce()
+  expect(f.read().availability).toBe('NOT_PROVEN')
+})

@@ -16,6 +16,8 @@ export type CodexAppServerConnectionHandlers = {
 export type CodexAppServerConnection = {
   readonly pid: number | undefined
   readonly closed: boolean
+  /** Only the initialize response on this transport can attest the adopted home. */
+  readonly initializedCodexHome?: string
   request: (
     method: string,
     params?: Record<string, unknown>,
