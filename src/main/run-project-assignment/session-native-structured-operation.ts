@@ -169,6 +169,13 @@ export function createSessionNativeStructuredOperation(
           signal: op.abort.signal,
           current: () => live(op),
           verifyEnvironment: () => op.launch.verifyEnvironment(),
+          recordToolEvidence: (evidence) =>
+            d.recordEvidence?.({
+              version: 3,
+              transport: 'app-server',
+              kind: 'offline-tool',
+              ...evidence
+            }),
           acceptsConnection: async (connection) => {
             const accepted = await op.launch.acceptsConnection(connection)
             check(op)

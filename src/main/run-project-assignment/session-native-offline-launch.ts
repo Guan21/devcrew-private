@@ -29,9 +29,16 @@ export type SessionNativeOfflineLaunch = {
 }
 export const SESSION_NATIVE_OFFLINE_CONFIG = `model = "qwen3:0.6b-q4_K_M"
 model_provider = "qa_offline"
+model_context_window = 6144
 web_search = "disabled"
 approval_policy = "never"
 sandbox_mode = "read-only"
+
+[features]
+shell_tool = false
+view_image = false
+sleep_tool = false
+multi_agent = false
 
 [model_providers.qa_offline]
 name = "QA offline Ollama"

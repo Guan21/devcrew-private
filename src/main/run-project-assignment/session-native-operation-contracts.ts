@@ -15,7 +15,7 @@ import type { SessionNativeOperationLedger } from './session-native-operation-do
 import type { reserveSessionNativeOperationCapture } from './session-native-operation-capture'
 
 export const SESSION_NATIVE_PROMPT =
-  '只回复 OK，不调用任何工具或命令，不读取文件，不访问仓库或网络。'
+  'Call offline_echo with text set to OFFLINE_TOOL_OK. After receiving its real result, reply with that result. /no_think'
 export type SessionNativeRole = 'coordinator' | 'agent'
 export type SessionNativeOperation = {
   readonly reference: string

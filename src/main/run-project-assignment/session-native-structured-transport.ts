@@ -12,6 +12,10 @@ import {
   hasConsistentSessionNativeProviderIds
 } from './session-native-structured-completion'
 import { SESSION_NATIVE_PROMPT } from './session-native-operation-contracts'
+import {
+  createSessionNativeOfflineTool,
+  SESSION_NATIVE_OFFLINE_THREAD
+} from './session-native-offline-tool'
 
 export type SessionNativeStructuredTransportDependencies = {
   identity: SessionNativeAttemptIdentity
@@ -25,6 +29,7 @@ export type SessionNativeStructuredTransportDependencies = {
     identity: SessionNativeAttemptIdentity
   ): Promise<boolean>
   now?(): number
+  recordToolEvidence?(evidence: object): void
   openConnection?: typeof openCodexAppServerConnection
 }
 
@@ -97,6 +102,13 @@ export function createSessionNativeStructuredTransport(
     return false
   }
   const completion = createSessionNativeStructuredCompletion({ identity, live, invalidate })
+  const tool = createSessionNativeOfflineTool({
+    connection: () => connection,
+    current: live,
+    verifyEnvironment: d.verifyEnvironment,
+    recordEvidence: (event) => d.recordToolEvidence?.({ ...event, identity }),
+    invalidate
+  })
   function invalidate() {
     retired = true
     completion.clear()
@@ -168,7 +180,13 @@ export function createSessionNativeStructuredTransport(
                   invalidate()
                 }
               },
-              onServerRequest: invalidate,
+              onServerRequest: (request) => {
+                if (!sent) {
+                  invalidate()
+                } else {
+                  tool.receive(request)
+                }
+              },
               onUnhandledFrame: invalidate,
               onExit: invalidate
             }
@@ -194,7 +212,11 @@ export function createSessionNativeStructuredTransport(
             requestedAt = clock()
           }
           // Production request writes synchronously; no await separates admission from stdin.
-          const response = await child.request(method, params, options)
+          const response = await child.request(
+            method,
+            method === 'thread/start' ? { ...params, ...SESSION_NATIVE_OFFLINE_THREAD } : params,
+            options
+          )
           check()
           if (!hasConsistentSessionNativeProviderIds(response)) {
             throw new Error('STRUCTURED_PROVIDER_ID_CONFLICT')
@@ -238,6 +260,7 @@ export function createSessionNativeStructuredTransport(
           throw new Error('STRUCTURED_TURN_UNNAMED')
         }
         completion.bindTurn(opened.threadId, turn, requestedAt)
+        tool.bind(opened.threadId, turn)
         check()
       } catch (error) {
         await close()
