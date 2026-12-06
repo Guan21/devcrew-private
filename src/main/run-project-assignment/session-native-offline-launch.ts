@@ -32,7 +32,6 @@ model_provider = "qa_offline"
 web_search = "disabled"
 approval_policy = "never"
 sandbox_mode = "read-only"
-disable_response_storage = true
 
 [model_providers.qa_offline]
 name = "QA offline Ollama"
