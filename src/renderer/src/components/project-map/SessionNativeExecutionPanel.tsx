@@ -130,7 +130,7 @@ function SessionContent({
 }: Props): React.JSX.Element {
   const id = useId()
   const revision = useRef(0)
-  const pending = useRef(false)
+  const pending = useRef<symbol | null>(null)
   const [workspaceId, setWorkspaceId] = useState(initialWorkspaceId)
   const [proof, setProof] = useState<Proof | null>(null)
   const [operation, setOperation] = useState<SessionNativeOperationResult | null>(null)
@@ -141,20 +141,19 @@ function SessionContent({
     setProof(null)
     setOperation(null)
     setPreparedReference(null)
-    pending.current = false
+    pending.current = null
     setBusy(false)
   }
   useEffect(() => {
     const retire = () => {
       revision.current++
+      pending.current = null
     }
     const invalidate = () => {
       revision.current++
       setProof(null)
       setOperation(null)
       setPreparedReference(null)
-      pending.current = false
-      setBusy(false)
     }
     const unsubscribe = api?.onInvalidated(invalidate)
     window.addEventListener('beforeunload', invalidate)
@@ -172,7 +171,6 @@ function SessionContent({
     const expire = () => {
       revision.current++
       setProof(null)
-      setBusy(false)
     }
     const timer = setTimeout(
       expire,
@@ -208,7 +206,8 @@ function SessionContent({
     }
     clear()
     const expectedRevision = revision.current
-    pending.current = true
+    const requestToken = Symbol(action)
+    pending.current = requestToken
     setBusy(true)
     try {
       if (action === 'revoke') {
@@ -247,8 +246,8 @@ function SessionContent({
         setProof(null)
       }
     } finally {
-      if (revision.current === expectedRevision) {
-        pending.current = false
+      if (pending.current === requestToken) {
+        pending.current = null
         setBusy(false)
       }
     }

@@ -225,3 +225,66 @@ it('labels Main request identity honestly and does not claim a completed result'
   expect(element.textContent).toContain('STARTED')
   expect(element.textContent).toContain('NOT_PROVEN — completion evidence is unavailable.')
 })
+
+it('keeps a pending authorization serialized when Main invalidates evidence before replying', async () => {
+  const f = fixture()
+  let finish!: (value: SessionNativeExecutionResult) => void
+  vi.mocked(f.api.authorize).mockImplementationOnce(() => {
+    f.invalidate()
+    return new Promise((resolve) => {
+      finish = resolve
+    })
+  })
+  await act(async () =>
+    root.render(<SessionNativeExecutionPanel projectId="p-a" workspaceId="w-1" api={f.api} />)
+  )
+  await click('read')
+  expect(element.querySelector('[data-native-proof]')).not.toBeNull()
+  await click('authorize')
+  expect(element.querySelector('[data-native-proof]')).toBeNull()
+  for (const action of ['authorize', 'prepare', 'read']) {
+    expect(element.querySelector<HTMLButtonElement>(`[data-native-${action}]`)!.disabled).toBe(true)
+    await click(action)
+  }
+  expect(element.querySelector<HTMLButtonElement>('[data-native-revoke]')!.disabled).toBe(false)
+  expect(f.api.authorize).toHaveBeenCalledOnce()
+  expect(f.api.prepare).not.toHaveBeenCalled()
+  expect(f.api.read).toHaveBeenCalledOnce()
+  await act(async () => finish({ ...proof, snapshotExpiresAt: Date.now() + 500 }))
+  expect(element.querySelector('[data-native-proof]')).toBeNull()
+  expect(element.querySelector<HTMLButtonElement>('[data-native-authorize]')!.disabled).toBe(false)
+  expect(element.querySelector<HTMLButtonElement>('[data-native-prepare]')!.disabled).toBe(false)
+})
+
+it('does not let a superseded authorization settle a newer pending request after explicit revoke', async () => {
+  const f = fixture()
+  let finishAuthorization!: (value: SessionNativeExecutionResult) => void
+  let finishPreparation!: (value: Awaited<ReturnType<SessionNativeExecutionApi['prepare']>>) => void
+  vi.mocked(f.api.authorize).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishAuthorization = resolve
+      })
+  )
+  vi.mocked(f.api.prepare).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishPreparation = resolve
+      })
+  )
+  await act(async () =>
+    root.render(<SessionNativeExecutionPanel projectId="p-a" workspaceId="w-1" api={f.api} />)
+  )
+  await click('authorize')
+  await click('revoke')
+  await click('prepare')
+  await act(async () => finishAuthorization({ ...proof, snapshotExpiresAt: Date.now() + 500 }))
+  expect(element.querySelector('[data-native-proof]')).toBeNull()
+  expect(element.querySelector<HTMLButtonElement>('[data-native-prepare]')!.disabled).toBe(true)
+  expect(element.querySelector<HTMLButtonElement>('[data-native-authorize]')!.disabled).toBe(true)
+  expect(element.querySelector<HTMLButtonElement>('[data-native-revoke]')!.disabled).toBe(false)
+  await click('prepare')
+  expect(f.api.prepare).toHaveBeenCalledOnce()
+  await act(async () => finishPreparation({ availability: 'NOT_PROVEN', state: 'BLOCKED' }))
+  expect(element.querySelector<HTMLButtonElement>('[data-native-authorize]')!.disabled).toBe(false)
+})
