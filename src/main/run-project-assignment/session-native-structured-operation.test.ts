@@ -12,8 +12,9 @@ afterEach(() => {
   for (const db of databases.splice(0)) {
     db.close()
   }
+  vi.useRealTimers()
 })
-function fixture() {
+function fixture(now: () => number = () => 1) {
   const db = new OrchestrationDb(':memory:')
   databases.push(db)
   const results = new SessionNativeAttemptResults(db)
@@ -43,7 +44,7 @@ function fixture() {
     source: { current: () => (authorized ? proof : null), subscribe: () => () => {} },
     document: { current: () => document },
     enabled: () => true,
-    now: () => 1,
+    now,
     recordEvidence,
     readLaunch: () =>
       configured
@@ -249,4 +250,50 @@ it('preserves the exact grant scope in evidence before any attempt exists', asyn
       }
     })
   )
+})
+
+it('accepts a real completion after ten seconds while the original grant remains current', async () => {
+  vi.useFakeTimers()
+  let time = 1
+  const f = fixture(() => time)
+  const ready = await f.c.prepare({ projectId: 'p', workspaceId: 'w' })
+  const pending = f.c.submit(ready.operationRef!)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(f.c.read('p')).toMatchObject({ state: 'OBSERVING' })
+  time = 11001
+  await vi.advanceTimersByTimeAsync(11000)
+  expect(f.c.read('p')).toMatchObject({ state: 'OBSERVING' })
+  expect(f.close).not.toHaveBeenCalled()
+  f.complete()
+  const completed = await pending
+  expect(completed).toMatchObject({ availability: 'PROVEN', state: 'PROVEN' })
+  if (completed.availability !== 'PROVEN') {
+    throw new Error('missing delayed completion')
+  }
+  expect(
+    f.results.read({ projectId: 'p', workspaceId: 'w', attemptId: completed.attemptId })
+  ).toMatchObject({ availability: 'PROVEN', snapshot: { result: 'OK' } })
+  expect(f.close).toHaveBeenCalledOnce()
+  expect(f.start).toHaveBeenCalledOnce()
+})
+
+it('keeps the original expiry during a late Submit and rejects completion at that boundary', async () => {
+  vi.useFakeTimers()
+  let time = 45000
+  const f = fixture(() => time)
+  const ready = await f.c.prepare({ projectId: 'p', workspaceId: 'w' })
+  const pending = f.c.submit(ready.operationRef!)
+  await vi.advanceTimersByTimeAsync(0)
+  time = 59999
+  await vi.advanceTimersByTimeAsync(14999)
+  expect(f.c.read('p')).toMatchObject({ state: 'OBSERVING' })
+  time = 60000
+  f.complete()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(await pending).toMatchObject({ availability: 'NOT_PROVEN', state: 'EXPIRED' })
+  f.complete()
+  expect(f.db.db.prepare('SELECT count(*) n FROM session_native_attempt_results').get()?.n).toBe(0)
+  expect(f.close).toHaveBeenCalled()
+  await f.c.submit(ready.operationRef!)
+  expect(f.start).toHaveBeenCalledOnce()
 })

@@ -227,7 +227,7 @@ export function createSessionNativeStructuredOperation(
           }
         })
         op.stop = completion.track(op.identity, () => live(op))
-        const timeout = setTimeout(wake, Math.max(1, Math.min(10000, op.proof.expiresAt - now())))
+        const timeout = setTimeout(wake, Math.max(1, op.proof.expiresAt - now()))
         try {
           await completed
         } finally {
