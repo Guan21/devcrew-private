@@ -16,6 +16,7 @@ import {
   createSessionNativeOfflineTool,
   SESSION_NATIVE_OFFLINE_THREAD
 } from './session-native-offline-tool'
+import { createSessionNativeRetiredTerminalAudit } from './session-native-structured-operation-state'
 
 export type SessionNativeStructuredTransportDependencies = {
   identity: SessionNativeAttemptIdentity
@@ -30,6 +31,7 @@ export type SessionNativeStructuredTransportDependencies = {
   ): Promise<boolean>
   now?(): number
   recordToolEvidence?(evidence: object): void
+  recordRetiredTerminalEvidence?(evidence: object): void
   openConnection?: typeof openCodexAppServerConnection
 }
 
@@ -109,6 +111,10 @@ export function createSessionNativeStructuredTransport(
     recordEvidence: (event) => d.recordToolEvidence?.({ ...event, identity }),
     invalidate
   })
+  const retiredTerminalAudit = createSessionNativeRetiredTerminalAudit({
+    identity,
+    recordEvidence: d.recordRetiredTerminalEvidence
+  })
   function invalidate() {
     retired = true
     completion.clear()
@@ -165,6 +171,7 @@ export function createSessionNativeStructuredTransport(
             {
               onNotification(method, params) {
                 if (!live()) {
+                  retiredTerminalAudit.observe(method, params)
                   return
                 }
                 if (
@@ -239,6 +246,9 @@ export function createSessionNativeStructuredTransport(
               const returnedThread = readCodexThreadId(response)
               if (returnedThread && returnedThread !== opened.threadId) {
                 throw new Error('STRUCTURED_THREAD_CHANGED')
+              }
+              if (args[0] === 'turn/start') {
+                retiredTerminalAudit.bind(opened.threadId, readCodexTurnId(response)!, child.pid)
               }
               return response
             }

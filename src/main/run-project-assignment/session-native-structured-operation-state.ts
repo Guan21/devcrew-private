@@ -14,6 +14,72 @@ import { SESSION_NATIVE_PROMPT } from './session-native-operation-contracts'
 import type { createSessionNativeStructuredLedger } from './session-native-structured-ledger'
 import type { createSessionNativeStructuredTransport } from './session-native-structured-transport'
 import type { SessionNativeAttemptResults } from './session-native-attempt-results'
+import { readCodexThreadId, readCodexTurnId } from '../codex/codex-structured-thread-facts'
+import { hasConsistentSessionNativeProviderIds } from './session-native-structured-completion'
+
+export function createSessionNativeAuditRecorder(
+  kind: 'offline-tool' | 'retired-provider-terminal',
+  recorder?: (evidence: object) => void
+) {
+  return (evidence: object) =>
+    recorder?.({ version: 3, transport: 'app-server', kind, ...evidence })
+}
+
+export function createSessionNativeRetiredTerminalAudit(d: {
+  identity: SessionNativeAttemptIdentity
+  recordEvidence?: (evidence: object) => void
+}) {
+  let binding: Readonly<{ threadId: string; turnId: string; pid: number }> | undefined
+  let recorded = false
+  return {
+    bind(threadId: string, turnId: string, pid: number | undefined) {
+      if (!binding && pid && pid > 0 && Number.isSafeInteger(pid)) {
+        binding = Object.freeze({ threadId, turnId, pid })
+      }
+    },
+    observe(method: string, params: unknown) {
+      if (
+        method !== 'turn/completed' ||
+        !binding ||
+        recorded ||
+        !d.recordEvidence ||
+        !hasConsistentSessionNativeProviderIds(params)
+      ) {
+        return
+      }
+      const turn = (params as Record<string, unknown>).turn
+      if (
+        readCodexThreadId(params) !== binding.threadId ||
+        readCodexTurnId(params) !== binding.turnId ||
+        !turn ||
+        typeof turn !== 'object' ||
+        Array.isArray(turn)
+      ) {
+        return
+      }
+      const status = (turn as Record<string, unknown>).status
+      if (typeof status !== 'string' || !['completed', 'failed', 'interrupted'].includes(status)) {
+        return
+      }
+      recorded = true
+      try {
+        d.recordEvidence({
+          identity: d.identity,
+          childPid: binding.pid,
+          providerThreadId: binding.threadId,
+          providerTurnId: binding.turnId,
+          method,
+          providerTerminalStatus: status,
+          acceptedForResult: false,
+          observedAt: new Date().toISOString(),
+          observedMonotonicAt: performance.now()
+        })
+      } catch {
+        // Auditing cannot restore retired authority or retry a failed sink.
+      }
+    }
+  }
+}
 
 export type SessionNativeStructuredOperationState = {
   reference: string
@@ -86,6 +152,7 @@ export function recordSessionNativeStructuredOperation(
       version: 3,
       transport: 'app-server',
       observedAt: new Date().toISOString(),
+      observedMonotonicAt: performance.now(),
       operationHash: createHash('sha256').update(op.reference).digest('hex'),
       state: op.state,
       reason: op.reason,

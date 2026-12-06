@@ -13,6 +13,7 @@ import {
   createSessionNativeStructuredCurrent,
   retireSessionNativeStructuredOperation,
   recordSessionNativeStructuredOperation,
+  createSessionNativeAuditRecorder,
   type SessionNativeStructuredOperationState as Operation,
   type SessionNativeStructuredOperationDependencies
 } from './session-native-structured-operation-state'
@@ -169,13 +170,11 @@ export function createSessionNativeStructuredOperation(
           signal: op.abort.signal,
           current: () => live(op),
           verifyEnvironment: () => op.launch.verifyEnvironment(),
-          recordToolEvidence: (evidence) =>
-            d.recordEvidence?.({
-              version: 3,
-              transport: 'app-server',
-              kind: 'offline-tool',
-              ...evidence
-            }),
+          recordToolEvidence: createSessionNativeAuditRecorder('offline-tool', d.recordEvidence),
+          recordRetiredTerminalEvidence: createSessionNativeAuditRecorder(
+            'retired-provider-terminal',
+            d.recordEvidence
+          ),
           acceptsConnection: async (connection) => {
             const accepted = await op.launch.acceptsConnection(connection)
             check(op)
