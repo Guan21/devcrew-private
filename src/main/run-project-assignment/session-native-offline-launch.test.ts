@@ -104,6 +104,23 @@ function provision() {
 describe.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
   'Windows QA launch assets',
   () => {
+    it('admits the explicit no-retry readiness preset and rejects changed retry budgets', () => {
+      const qa = provision()
+      const ready = `${SESSION_NATIVE_OFFLINE_CONFIG.replace(
+        /^request_max_retries = .*\n/gm,
+        ''
+      ).replace(
+        /^stream_max_retries = .*\n/gm,
+        ''
+      )}request_max_retries = 0\nstream_max_retries = 0\n`
+      writeFileSync(join(qa.home, 'config.toml'), ready)
+      expect(readSessionNativeOfflineLaunch(qa.directory, qa.directory)).not.toBeNull()
+      for (const key of ['request_max_retries', 'stream_max_retries']) {
+        writeFileSync(join(qa.home, 'config.toml'), ready.replace(`${key} = 0`, `${key} = 1`))
+        expect(readSessionNativeOfflineLaunch(qa.directory, qa.directory)).toBeNull()
+      }
+    })
+
     it('refuses a missing manifest before opening a provider connection', () => {
       const directory = profile()
       expect(readSessionNativeOfflineLaunch(directory, directory)).toBeNull()

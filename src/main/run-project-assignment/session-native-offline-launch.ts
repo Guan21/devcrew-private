@@ -45,6 +45,8 @@ name = "QA offline Ollama"
 base_url = "http://127.0.0.1:11434/v1"
 wire_api = "responses"
 requires_openai_auth = false
+request_max_retries = 0
+stream_max_retries = 0
 `
 type Asset = { path: string; sha256: string }
 type Manifest = {
@@ -233,13 +235,6 @@ export function readSessionNativeOfflineLaunch(
     }
     const allowed =
       /^(systemroot|windir|comspec|pathext|temp|tmp|systemdrive|programdata|programfiles|programfiles\(x86\)|commonprogramfiles)$/i
-    const launch = {
-      command: binary,
-      args: ['app-server'],
-      cwd,
-      env,
-      envToDelete: Object.keys(process.env).filter((key) => !allowed.test(key) && !(key in env))
-    }
     const verifyEnvironment = async () => {
       if (!current() || !assignHostProcessToKillOnCloseJob()) {
         return false
@@ -256,7 +251,13 @@ export function readSessionNativeOfflineLaunch(
     let childEvidence: ReturnType<SessionNativeOfflineLaunch['readChildEvidence']> = null
     let boundConnection: CodexAppServerConnection | undefined
     return {
-      launch,
+      launch: {
+        command: binary,
+        args: ['app-server'],
+        cwd,
+        env,
+        envToDelete: Object.keys(process.env).filter((key) => !allowed.test(key) && !(key in env))
+      },
       current,
       verifyEnvironment,
       readChildEvidence: () =>
