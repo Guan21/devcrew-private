@@ -2,6 +2,18 @@ import { describe, expect, it, vi } from 'vitest'
 import { fixture, identity } from './session-native-structured-transport-fixture'
 
 describe('isolated Main structured turn owner', () => {
+  it('pins measured non-thinking effort on the QA turn without changing thread options', async () => {
+    const f = fixture()
+    await f.owner.start()
+    expect(f.request.mock.calls[0][1]).not.toHaveProperty('effort')
+    expect(f.request.mock.calls[1][1]).toMatchObject({
+      threadId: 'thread',
+      clientUserMessageId: 'request',
+      effort: 'none'
+    })
+    await f.owner.close()
+  })
+
   it('is inert until started and binds only its actual response-named thread and turn', async () => {
     const f = fixture()
     expect(f.openConnection).not.toHaveBeenCalled()
