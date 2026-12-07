@@ -254,7 +254,7 @@ export function createSessionNativeStructuredTransport(
             }
           },
           threadId: opened.threadId,
-          options: new Map<string, string>([['effort', 'none']]),
+          options: new Map<string, string>(),
           turnIdWaiters: [] as ((turnId: string) => void)[]
         }
         const turn = await startCodexTurn(host, {
