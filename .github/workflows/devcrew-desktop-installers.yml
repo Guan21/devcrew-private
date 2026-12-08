@@ -25,6 +25,7 @@ jobs:
     timeout-minutes: 90
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      ORCA_POWERSHELL_BIN: pwsh
       ORCA_BUILD_COMMIT: ${{ github.sha }}
     steps:
       - name: Check out the selected workflow commit
