@@ -24,6 +24,7 @@ const result = {
   successReopenCancellationRevocationAndLateCompletion: 'NOT_RUN'
 }
 let application
+let child
 try {
   application = await _electron.launch({
     executablePath,
@@ -31,6 +32,7 @@ try {
     timeout: 60000,
     env: { ...process.env, ORCA_BACKGROUND_LAUNCH: '1', DEBUG: 'pw:browser' }
   })
+  child = application.process()
   result.launch = 'PASS'
   const page = await application.firstWindow({ timeout: 60000 })
   await page.waitForLoadState('domcontentloaded')
@@ -101,12 +103,16 @@ try {
           deadline.unref()
         })
       ])
-      result.shutdown = application.process().exitCode !== null ? 'PASS_ROOT_EXIT' : 'UNVERIFIABLE'
+      result.rootExit = { pid: child.pid, exitCode: child.exitCode, signalCode: child.signalCode }
+      result.shutdown =
+        child.exitCode !== null || child.signalCode !== null ? 'PASS_ROOT_EXIT' : 'UNVERIFIABLE'
     }
   } catch (error) {
     result.shutdown = 'UNVERIFIABLE'
     result.shutdownError = String(error)
-    application?.process().kill('SIGKILL')
+    if (child && child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGKILL')
+    }
     process.exitCode = 1
   } finally {
     writeFileSync(join(evidence, 'results.json'), `${JSON.stringify(result, null, 2)}\n`)

@@ -88,7 +88,7 @@ jobs:
         run: pnpm exec electron-builder --config config/electron-builder.config.cjs --win --x64 --publish never
       - name: Package macOS installer
         if: runner.os == 'macOS'
-        run: pnpm exec electron-builder --config config/electron-builder.config.cjs --mac dmg ${{ matrix.platform == 'macos-arm64' && '--arm64' || '--x64' }} --publish never
+        run: pnpm exec electron-builder --config config/electron-builder.config.cjs --mac dmg ${{ matrix.platform == 'macos-arm64' && '--arm64' || '--x64' }} --config.mac.identity=- --publish never
       - name: Inspect Windows installer signature
         if: runner.os == 'Windows'
         shell: pwsh
