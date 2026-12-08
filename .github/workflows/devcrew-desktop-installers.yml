@@ -1,0 +1,72 @@
+name: DevCrew desktop installers
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            platform: windows-x64
+          - os: macos-15-intel
+            platform: macos-x64
+          - os: macos-14
+            platform: macos-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      ORCA_BUILD_COMMIT: ${{ github.sha }}
+    steps:
+      - name: Check out the selected workflow commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: package.json
+      - name: Install pnpm
+        run: |
+          npm install --global corepack
+          corepack enable
+          corepack prepare pnpm@12.0.0 --activate
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build desktop application
+        run: pnpm run build:desktop
+      - name: Build macOS native helpers
+        if: runner.os == 'macOS'
+        run: |
+          pnpm run build:computer-macos
+          pnpm run build:keyboard-layout-macos
+          pnpm run build:notification-status-macos
+      - name: Prepare Electron native runtime
+        run: pnpm run ensure:electron-runtime
+      - name: Package Windows installer
+        if: runner.os == 'Windows'
+        run: pnpm exec electron-builder --config config/electron-builder.config.cjs --win --x64 --publish never
+      - name: Package macOS installer
+        if: runner.os == 'macOS'
+        run: pnpm exec electron-builder --config config/electron-builder.config.cjs --mac dmg --publish never
+      - name: Record source identity and checksums
+        shell: bash
+        run: |
+          node -e "const fs=require('fs'),crypto=require('crypto'),path=require('path'); const names=fs.readdirSync('dist').filter(n=>n.endsWith('.exe')||n.endsWith('.dmg')); if(names.length!==1) throw Error('Expected one installer, found '+names.length); const file=names[0]; const hash=crypto.createHash('sha256').update(fs.readFileSync(path.join('dist',file))).digest('hex'); fs.writeFileSync('dist/installer-identity.json',JSON.stringify({commit:process.env.ORCA_BUILD_COMMIT,platform:process.env.RUNNER_OS,architecture:process.env.RUNNER_ARCH,file,sha256:hash},null,2)+'\\n')"
+      - name: Upload installer and identity
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: devcrew-${{ matrix.platform }}-${{ github.sha }}
+          path: |
+            dist/*.exe
+            dist/*.dmg
+            dist/installer-identity.json
+          if-no-files-found: error
+          retention-days: 7
