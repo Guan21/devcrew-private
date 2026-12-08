@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 import type * as Os from 'node:os'
 import type * as Fs from 'node:fs'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -58,7 +58,7 @@ afterEach(() => {
   }
 })
 function profile() {
-  const directory = mkdtempSync(join(tmpdir(), 'native-offline-'))
+  const directory = realpathSync.native(mkdtempSync(join(tmpdir(), 'native-offline-')))
   directories.push(directory)
   return directory
 }
