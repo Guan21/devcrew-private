@@ -13,7 +13,10 @@ import type {
   ExplicitImpactReviewSession,
   ImpactReviewGrant
 } from '../../shared/change-impact/explicit-impact-review-session'
-import { buildManualContextExportPreview } from '../../shared/shared-project-context/manual-export-preview'
+import {
+  buildManualContextExportPreview,
+  confirmManualContextExportPreview
+} from '../../shared/shared-project-context/manual-export-preview'
 import { ProjectPulsePage } from '../../renderer/src/components/project-pulse/ProjectPulsePage'
 import {
   createMainImpactReviewProducer,
@@ -163,13 +166,9 @@ describe('durable Pulse Impact review integration', () => {
         nextAction: 'Review the changed API'
       }
     }
+    const now = Date.parse('2026-11-19T01:00:00.000Z')
     const preview = (review = session()) =>
-      buildManualContextExportPreview(
-        selection,
-        candidate,
-        Date.parse('2026-11-19T01:00:00.000Z'),
-        review
-      )
+      buildManualContextExportPreview(selection, candidate, now, review)
 
     const sourcePath = join(directory, 'approved-export.json')
     const approvedBytes = JSON.stringify(facts())
@@ -193,14 +192,27 @@ describe('durable Pulse Impact review integration', () => {
     expect(container!.textContent).toContain('User API affects payment task.')
     expect(container!.textContent).toContain('Owners: owner-b')
     expect(container!.textContent).toContain('Tasks: task-a → task-b')
+    const review = () => {
+      const prepared = preview()
+      if (!prepared.ok) {
+        throw new Error(prepared.reason)
+      }
+      return prepared
+    }
+    const confirm = (reviewed: ReturnType<typeof review>, current = session()) =>
+      confirmManualContextExportPreview(reviewed, selection, candidate, now, current)
+    let reviewed = review()
+    expect(confirm(reviewed)).toEqual(reviewed)
     for (const [label, action] of [
       ['Acknowledge', 'acknowledged'],
       ['Dismiss', 'dismissed'],
       ['Reopen', 'reopened']
     ] as const) {
       await click(label)
-      const result = preview()
-      expect(result.ok && result.document.content).toMatchObject({
+      expect(confirm(reviewed)).toEqual({ ok: false, reason: 'stale_preview' })
+      reviewed = review()
+      expect(confirm(reviewed)).toEqual(reviewed)
+      expect(reviewed.document.content).toMatchObject({
         risks:
           action === 'dismissed' ? [] : [expect.stringContaining('User API affects payment task.')],
         decisions: [expect.stringContaining(action)],
@@ -226,7 +238,7 @@ describe('durable Pulse Impact review integration', () => {
     await render(restored, sequence)
     expect(container!.textContent).not.toContain('User API affects payment task.')
     expect(container!.textContent).toContain('authorized source')
-    expect(preview(restored)).toEqual({ ok: false, reason: 'impact_unavailable' })
+    expect(confirm(reviewed, restored)).toEqual({ ok: false, reason: 'impact_unavailable' })
     expect(readFileSync(filePath, 'utf8')).toBe(durableBeforeRevocation)
   })
 

@@ -1,3 +1,4 @@
+import type { OfflineContextHandoffApproval } from '../manual-context-handoff-ipc'
 import { app, session, shell } from 'electron'
 import { electronApp, is } from '@electron-toolkit/utils'
 import { applyBackgroundActivationPolicy } from '../window/foreground-activation-policy'
@@ -15,6 +16,7 @@ import { ensureActiveOrcaProfile } from '../orca-profiles/profile-index-store'
 import { Store, getCanonicalUserDataPath } from '../persistence'
 import { MainProjectSourceCatalog } from '../github/project-source-main-catalog'
 import { MainProjectSourceBootstrap } from '../github/project-source-main-bootstrap'
+import type { MainImpactReviewApproval } from '../github/explicit-impact-review-window'
 import { MainProjectSourceSelection } from '../github/project-source-main-selection'
 import { MainProjectSelectionProducer } from '../github/project-source-main-producer'
 import { ensureProjectSourceSelectionRetirementResponder } from '../github/project-source-selection-retirement'
@@ -60,7 +62,10 @@ import { reconcileManagedWslCliRegistrations } from '../cli/wsl-cli-registration
 import { createWslCliReconciliationStartupBarrier } from './wsl-cli-reconciliation-startup-barrier'
 import { isAgentStatusHooksEnabled } from '../agent-hooks/managed-agent-hook-controls'
 
-export async function initializeReadyFoundation(): Promise<void> {
+export async function initializeReadyFoundation(
+  impactReview?: MainImpactReviewApproval,
+  offlineContext?: OfflineContextHandoffApproval
+): Promise<void> {
   logStartupMilestone('app-ready')
   // Why: a headless automated run must not claim a macOS Dock tile or the menu bar.
   applyBackgroundActivationPolicy({ warn: console.warn })
@@ -176,7 +181,9 @@ export async function initializeReadyFoundation(): Promise<void> {
   )
   state.projectSourceBootstrap = new MainProjectSourceBootstrap({
     ...sourceOptions,
-    producer: state.projectSourceProducer
+    producer: state.projectSourceProducer,
+    impactReview,
+    offlineContext
   })
   // Why: create pending readiness before the guard can observe the default session.
   // Why parked on state instead of awaited here: Dock/Launchpad launches don't inherit shell

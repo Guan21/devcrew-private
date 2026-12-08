@@ -1,7 +1,29 @@
-import { describe, expect, it } from 'vitest'
+import { EventEmitter } from 'node:events'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
 import { parseSharedContextJsonV1, parseSharedContextV1 } from './context-v1'
-import { buildManualContextExportPreview } from './manual-export-preview'
+import {
+  buildManualContextExportPreview,
+  confirmManualContextExportPreview
+} from './manual-export-preview'
+import { readManualContextHandoff } from './manual-handoff-receiver'
+import {
+  prepareManualContextHandoffTransfer,
+  readPinnedManualContextHandoff
+} from './manual-handoff-transfer'
+import {
+  exportApprovedManualContextHandoffFile,
+  importSelectedManualContextHandoffFile
+} from '../../main/manual-context-handoff-file'
+import { createManualContextHandoffDialogs } from '../../main/manual-context-handoff-dialog'
 import { ExplicitImpactReviewSession } from '../change-impact/explicit-impact-review-session'
+
+vi.mock('electron', () => ({
+  app: { isPackaged: true },
+  BrowserWindow: { fromWebContents: (contents: { owner: unknown }) => contents.owner }
+}))
 
 const NOW = Date.parse('2026-10-16T00:00:00.000Z')
 
@@ -305,7 +327,7 @@ describe('#145 pure Context export preview', () => {
     })
   })
 
-  it('projects the selected offline Impact session into a scoped Context handoff across decisions', () => {
+  it('projects the selected offline Impact session into a scoped Context handoff across decisions', async () => {
     let raw: string | null = null
     const grant = {
       admission: {
@@ -397,6 +419,20 @@ describe('#145 pure Context export preview', () => {
     expect(otherProject.ok && otherProject.document.content.risks).toEqual(
       candidate().content.risks
     )
+    const confirm = (reviewed: typeof open) =>
+      confirmManualContextExportPreview(reviewed, selection(), candidate(), NOW, session)
+    expect(confirm(open)).toEqual(open)
+    expect(JSON.parse(open.json)).not.toHaveProperty('selectionGeneration')
+    expect(
+      confirmManualContextExportPreview(
+        open,
+        { ...selection(), selectionGeneration: 12 },
+        { ...candidate(), selectionGeneration: 12 },
+        NOW,
+        session
+      )
+    ).toEqual({ ok: false, reason: 'stale_selection' })
+
     expect(open.document.projectStateSource).toBe('unavailable')
     expect(open.document.source.provenance).toBe('manual_unverified')
 
@@ -411,6 +447,7 @@ describe('#145 pure Context export preview', () => {
       decidedAt: '2026-10-16T00:01:00.000Z',
       evidenceRefs: ['pr:42']
     })
+    expect(confirm(open)).toEqual({ ok: false, reason: 'stale_preview' })
     const acknowledged = previewForCurrentSession()
     expect(acknowledged.ok).toBe(true)
     if (!acknowledged.ok) {
@@ -434,6 +471,7 @@ describe('#145 pure Context export preview', () => {
       decidedAt: '2026-10-16T00:02:00.000Z',
       evidenceRefs: ['pr:42']
     })
+    expect(confirm(acknowledged)).toEqual({ ok: false, reason: 'stale_preview' })
     const dismissed = previewForCurrentSession()
     expect(dismissed.ok).toBe(true)
     if (!dismissed.ok) {
@@ -443,6 +481,315 @@ describe('#145 pure Context export preview', () => {
     expect(dismissed.document.content.decisions).toContain(
       'public_api_change dismissed at 2026-10-16T00:02:00.000Z'
     )
+
+    // Exercise both producer and receiver over the same bytes a human would hand off.
+    const confirmed = confirm(dismissed)
+    if (!confirmed.ok) {
+      throw new Error(confirmed.reason)
+    }
+    const expected = {
+      projectId: 'project-a',
+      taskId: 'task-123',
+      contextId: 'handoff-001',
+      targetProvider: 'codex' as const,
+      revision: candidate().revision
+    }
+    const transfer = await prepareManualContextHandoffTransfer(
+      dismissed,
+      selection(),
+      candidate(),
+      session,
+      () => NOW
+    )
+    if (!transfer.ok) {
+      throw new Error(transfer.reason)
+    }
+    expect(transfer.json).toBe(confirmed.json)
+    const directory = mkdtempSync(join(tmpdir(), 'devcrew-reviewed-handoff-'))
+    try {
+      const file = join(directory, 'handoff.json')
+      const approval = {
+        path: file,
+        selection: selection(),
+        candidate: candidate(),
+        impactSession: session
+      }
+      let approvalReads = 0
+      await expect(
+        exportApprovedManualContextHandoffFile(
+          dismissed,
+          () => (++approvalReads === 1 ? approval : null),
+          () => NOW
+        )
+      ).resolves.toEqual({ ok: false, reason: 'approval_unavailable' })
+      expect(readdirSync(directory)).toEqual([])
+
+      let selectionReads = 0
+      await expect(
+        exportApprovedManualContextHandoffFile(
+          dismissed,
+          () =>
+            ++selectionReads === 1
+              ? approval
+              : {
+                  ...approval,
+                  selection: { ...selection(), selectionGeneration: 11 },
+                  candidate: { ...candidate(), selectionGeneration: 11 }
+                },
+          () => NOW
+        )
+      ).resolves.toEqual({ ok: false, reason: 'stale_selection' })
+      expect(readdirSync(directory)).toEqual([])
+
+      const exports = await Promise.all(
+        [1, 2].map(() =>
+          exportApprovedManualContextHandoffFile(
+            dismissed,
+            () => approval,
+            () => NOW
+          )
+        )
+      )
+      expect(exports).toContainEqual({ ok: true, pin: transfer.pin })
+      expect(exports).toContainEqual({ ok: false, reason: 'destination_exists' })
+      expect(readdirSync(directory)).toEqual(['handoff.json'])
+      await expect(
+        importSelectedManualContextHandoffFile(file, expected, transfer.pin, () => NOW)
+      ).resolves.toEqual({ ok: true, value: dismissed.document })
+      await expect(
+        importSelectedManualContextHandoffFile(
+          file,
+          { ...expected, taskId: 'task-999' },
+          transfer.pin,
+          () => NOW
+        )
+      ).resolves.toEqual({ ok: false, reason: 'scope_mismatch' })
+      await expect(
+        importSelectedManualContextHandoffFile(directory, expected, transfer.pin, () => NOW)
+      ).resolves.toEqual({ ok: false, reason: 'file_unavailable' })
+      const pickedFile = join(directory, 'picked.json')
+      let destroyed = false
+      const url = 'file:///devcrew/index.html'
+      let profile: 'personal' | 'corporate' = 'personal'
+      const contents = Object.assign(new EventEmitter(), {
+        id: 1,
+        session: {},
+        isDestroyed: () => destroyed,
+        isLoadingMainFrame: () => false,
+        mainFrame: { url, processId: 1, routingId: 1, isDestroyed: () => false }
+      })
+      const window = {
+        id: 1,
+        isDestroyed: () => destroyed,
+        webContents: contents
+      } as unknown as Parameters<typeof createManualContextHandoffDialogs>[0]
+      Object.assign(contents, { owner: window })
+      let saveCancelled = true
+      let savePath = pickedFile
+      let approvalRevoked = false
+      let revokeWhenSaving = false
+      let reloadWhenSaving = false
+      let generation = 1
+      let switchWhenOpening = false
+      const dialogs = createManualContextHandoffDialogs(
+        window,
+        {
+          showSaveDialog: async () => {
+            if (revokeWhenSaving) {
+              approvalRevoked = true
+            }
+            if (reloadWhenSaving) {
+              contents.emit('did-start-navigation', {}, url, false, true)
+            }
+            return { canceled: saveCancelled, filePath: savePath }
+          },
+          showOpenDialog: async () => {
+            if (switchWhenOpening) {
+              generation += 1
+            }
+            return { canceled: false, filePaths: [pickedFile] }
+          }
+        },
+        { expectedDocumentUrl: url, currentAppProfile: () => profile }
+      )
+      await expect(
+        dialogs.save(
+          dismissed,
+          () => approval,
+          () => NOW
+        )
+      ).resolves.toEqual({
+        ok: false,
+        reason: 'cancelled'
+      })
+      expect(readdirSync(directory)).toEqual(['handoff.json'])
+      saveCancelled = false
+      await expect(
+        dialogs.save(
+          dismissed,
+          () => approval,
+          () => NOW
+        )
+      ).resolves.toEqual({
+        ok: true,
+        pin: transfer.pin
+      })
+      revokeWhenSaving = true
+      savePath = join(directory, 'revoked.json')
+      await expect(
+        dialogs.save(
+          dismissed,
+          () => (approvalRevoked ? null : approval),
+          () => NOW
+        )
+      ).resolves.toEqual({ ok: false, reason: 'approval_unavailable' })
+      expect(readdirSync(directory).sort()).toEqual(['handoff.json', 'picked.json'])
+      revokeWhenSaving = false
+      reloadWhenSaving = true
+      savePath = join(directory, 'reload.json')
+      await expect(
+        dialogs.save(
+          dismissed,
+          () => approval,
+          () => NOW
+        )
+      ).resolves.toEqual({
+        ok: false,
+        reason: 'approval_unavailable'
+      })
+      expect(readdirSync(directory).sort()).toEqual(['handoff.json', 'picked.json'])
+      const readRecipient = () => ({ expected, generation })
+      profile = 'corporate'
+      await expect(dialogs.open(transfer.pin, readRecipient, () => NOW)).resolves.toEqual({
+        ok: false,
+        reason: 'approval_unavailable'
+      })
+      profile = 'personal'
+      await expect(dialogs.open(transfer.pin, readRecipient, () => NOW)).resolves.toEqual({
+        ok: true,
+        value: dismissed.document
+      })
+      let scopeReads = 0
+      await expect(
+        dialogs.open(
+          transfer.pin,
+          () => ({ expected, generation: ++scopeReads < 3 ? 1 : 2 }),
+          () => NOW
+        )
+      ).resolves.toEqual({ ok: false, reason: 'approval_unavailable' })
+      await expect(
+        dialogs.open(transfer.pin, readRecipient, () => {
+          contents.emit('render-process-gone')
+          return NOW
+        })
+      ).resolves.toEqual({ ok: false, reason: 'approval_unavailable' })
+      expect(contents.eventNames()).toEqual([])
+      switchWhenOpening = true
+      await expect(dialogs.open(transfer.pin, readRecipient, () => NOW)).resolves.toEqual({
+        ok: false,
+        reason: 'approval_unavailable'
+      })
+      destroyed = true
+      await expect(
+        dialogs.save(
+          dismissed,
+          () => approval,
+          () => NOW
+        )
+      ).resolves.toEqual({
+        ok: false,
+        reason: 'approval_unavailable'
+      })
+      const bytes = readFileSync(file)
+      const received = bytes.toString('utf8')
+      expect(received).toBe(confirmed.json)
+      await expect(
+        readPinnedManualContextHandoff(bytes, expected, transfer.pin, () => NOW)
+      ).resolves.toEqual({
+        ok: true,
+        value: dismissed.document
+      })
+      const modified = received.replace('public_api_change dismissed', 'public_api_change reopened')
+      expect(readManualContextHandoff(modified, expected, NOW).ok).toBe(true)
+      const foreign = join(directory, 'foreign.json')
+      writeFileSync(foreign, modified)
+      await expect(
+        importSelectedManualContextHandoffFile(foreign, expected, transfer.pin, () => NOW)
+      ).resolves.toEqual({ ok: false, reason: 'integrity_mismatch' })
+      writeFileSync(foreign, Buffer.alloc(32 * 1024 + 1))
+      await expect(
+        importSelectedManualContextHandoffFile(foreign, expected, transfer.pin, () => NOW)
+      ).resolves.toEqual({ ok: false, reason: 'oversized' })
+      await expect(
+        readPinnedManualContextHandoff(
+          new TextEncoder().encode(modified),
+          expected,
+          transfer.pin,
+          () => NOW
+        )
+      ).resolves.toEqual({
+        ok: false,
+        reason: 'integrity_mismatch'
+      })
+      expect(readManualContextHandoff(received, expected, NOW)).toEqual({
+        ok: true,
+        value: dismissed.document
+      })
+      for (const change of [
+        { projectId: 'another-project' },
+        { taskId: 'task-999' },
+        { contextId: 'another-handoff' },
+        { targetProvider: 'claude-code' as const }
+      ]) {
+        expect(readManualContextHandoff(received, { ...expected, ...change }, NOW)).toEqual({
+          ok: false,
+          reason: 'scope_mismatch'
+        })
+      }
+      expect(
+        readManualContextHandoff(received, { ...expected, revision: expected.revision + 1 }, NOW)
+      ).toEqual({
+        ok: false,
+        reason: 'revision_mismatch'
+      })
+      expect(
+        readManualContextHandoff(received, expected, Date.parse(confirmed.document.expiresAt))
+      ).toEqual({
+        ok: false,
+        reason: 'expired'
+      })
+      expect(
+        readManualContextHandoff(
+          received.replace('"schemaVersion": 1', '"schemaVersion": 2'),
+          expected,
+          NOW
+        )
+      ).toEqual({
+        ok: false,
+        reason: 'unsupported_version'
+      })
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('rechecks the selection after asynchronous preparation of the handoff pin', async () => {
+    const selected = selection()
+    const draft = candidate()
+    const reviewed = buildManualContextExportPreview(selected, draft, NOW)
+    if (!reviewed.ok) {
+      throw new Error(reviewed.reason)
+    }
+    const preparation = prepareManualContextHandoffTransfer(
+      reviewed,
+      selected,
+      draft,
+      undefined,
+      () => NOW
+    )
+    selected.selectionGeneration++
+    draft.selectionGeneration++
+    await expect(preparation).resolves.toEqual({ ok: false, reason: 'stale_selection' })
   })
 
   it('treats hostile natural-language content only as inert data', () => {

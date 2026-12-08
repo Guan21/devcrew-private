@@ -115,6 +115,7 @@ describe.skipIf(process.platform !== 'win32')('optional assignment startup failu
       'isolated-native:enabled',
       'isolated-native:prepare',
       'isolated-native:read',
+      'isolated-native:read-attempt',
       'isolated-native:revoke',
       'isolated-native:submit',
       'run-assignment:mutate',

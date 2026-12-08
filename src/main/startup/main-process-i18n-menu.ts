@@ -17,6 +17,10 @@ import {
 } from './main-window-actions'
 import { ensureAutoUpdaterConfigured } from '../window/attach-main-window-services'
 import { logStartupMilestone } from './startup-diagnostics'
+import {
+  exportNativeOfflineContext,
+  revokeNativeContextExport
+} from '../offline-context-native-export'
 
 export async function initializeMainProcessI18nAndMenu(): Promise<void> {
   const store = state.store
@@ -28,6 +32,16 @@ export async function initializeMainProcessI18nAndMenu(): Promise<void> {
   logStartupMilestone('i18n-ready')
   registerAppMenu({
     appMenuLabel: state.devInstanceIdentity?.name ?? app.name,
+    onExportOfflineContext: (window) => {
+      if (window instanceof BrowserWindow && window === state.mainWindow && !state.isServeMode) {
+        void exportNativeOfflineContext(window, store)
+      }
+    },
+    onRevokeOfflineContext: (window) => {
+      if (window instanceof BrowserWindow) {
+        revokeNativeContextExport(window)
+      }
+    },
     onSelectProjectSource: (window) => {
       if (window instanceof BrowserWindow) {
         state.projectSourceBootstrap?.openSelectionPicker(window)

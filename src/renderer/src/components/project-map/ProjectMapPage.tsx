@@ -2,6 +2,16 @@ import React, { useMemo, useState } from 'react'
 import { AlertTriangle, FolderKanban, Loader2, SearchX } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
+import {
+  ContextHandoffExport,
+  ContextHandoffPreviewRequest,
+  type ContextHandoffExportBinding
+} from './ContextHandoffExport'
+import {
+  ContextHandoffImport,
+  ContextHandoffRecipientRequest,
+  type ContextHandoffImportBinding
+} from './ContextHandoffImport'
 import { ProjectMapTaskDetail, lifecycleLabel } from './ProjectMapTaskDetail'
 import { ChangeImpactSection } from '../change-impact/ChangeImpactSection'
 import { ImpactReviewDelivery } from '../project-pulse/ImpactReviewDelivery'
@@ -11,6 +21,7 @@ import type {
   ProjectStateSnapshot,
   ProjectTaskState
 } from '../../../../shared/project-state/project-state'
+import type { OfflineContextHandoffApi } from '../../../../shared/shared-project-context/manual-handoff-ipc'
 import type { ChangeImpactSignal } from '../../../../shared/change-impact/change-impact'
 
 type ProjectMapPageProps = {
@@ -21,6 +32,10 @@ type ProjectMapPageProps = {
   errorMessage?: string
   impactDeliveryProjectId?: string
   impactReview?: Omit<ImpactReviewPanelProps, 'selection'>
+  contextHandoffExport?: ContextHandoffExportBinding
+  contextHandoffPreviewApi?: Pick<OfflineContextHandoffApi, 'preview' | 'save'>
+  contextHandoffImport?: ContextHandoffImportBinding
+  contextHandoffImportApi?: Pick<OfflineContextHandoffApi, 'recipient' | 'open'>
 }
 
 const EMPTY_SIGNALS: readonly ChangeImpactSignal[] = []
@@ -45,7 +60,11 @@ export function ProjectMapPage({
   state = 'ready',
   errorMessage,
   impactReview,
-  impactDeliveryProjectId
+  impactDeliveryProjectId,
+  contextHandoffExport,
+  contextHandoffPreviewApi,
+  contextHandoffImport,
+  contextHandoffImportApi
 }: ProjectMapPageProps): React.JSX.Element {
   useTranslation()
   const snapshot =
@@ -246,6 +265,32 @@ export function ProjectMapPage({
               {selected && snapshot ? (
                 <div className="space-y-6">
                   <ProjectMapTaskDetail task={selected} />
+                  {contextHandoffExport ? (
+                    <ContextHandoffExport
+                      binding={contextHandoffExport}
+                      projectId={snapshot.projectId}
+                      taskId={selected.taskId}
+                    />
+                  ) : contextHandoffPreviewApi ? (
+                    <ContextHandoffPreviewRequest
+                      key={`export:${taskSelectionKey(selected)}`}
+                      task={{ projectId: snapshot.projectId, taskId: selected.taskId }}
+                      api={contextHandoffPreviewApi}
+                    />
+                  ) : null}
+                  {contextHandoffImport ? (
+                    <ContextHandoffImport
+                      binding={contextHandoffImport}
+                      projectId={snapshot.projectId}
+                      taskId={selected.taskId}
+                    />
+                  ) : contextHandoffImportApi ? (
+                    <ContextHandoffRecipientRequest
+                      key={`import:${taskSelectionKey(selected)}`}
+                      task={{ projectId: snapshot.projectId, taskId: selected.taskId }}
+                      api={contextHandoffImportApi}
+                    />
+                  ) : null}
                   {impactReview ? (
                     <ImpactReviewPanel
                       {...impactReview}

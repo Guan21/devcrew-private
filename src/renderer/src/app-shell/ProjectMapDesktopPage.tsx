@@ -1,4 +1,4 @@
-import ProjectMapPage from '../components/project-map/ProjectMapPage'
+import { OfflineProjectMapPage } from '../components/project-map/OfflineProjectMapPage'
 import SelectedPrSourcePanel from '../components/project-map/SelectedPrSourcePanel'
 import { LocalRunRecordsPanel } from '../components/project-map/LocalRunRecordsPanel'
 import { SessionNativeExecutionPanel } from '../components/project-map/SessionNativeExecutionPanel'
@@ -20,10 +20,11 @@ export default function ProjectMapDesktopPage(): React.JSX.Element {
         <LocalRunRecordsPanel key={scopeKey} projectId={projectId} />
       )}
       <div className="min-h-0 flex-1">
-        <ProjectMapPage
+        <OfflineProjectMapPage
           key={scopeKey}
-          projectId={repo?.id}
-          {...(projectId ? { impactDeliveryProjectId: projectId } : {})}
+          repositoryId={repo?.id}
+          projectId={projectId}
+          api={window.api?.projectSource?.offlineContext}
         />
       </div>
     </div>

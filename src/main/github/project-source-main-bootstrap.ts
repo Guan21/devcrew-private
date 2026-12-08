@@ -1,3 +1,4 @@
+import type { OfflineContextHandoffApproval } from '../manual-context-handoff-ipc'
 import type { BrowserWindow, WebContents } from 'electron'
 import { MainCredentialEvidenceProvider } from './project-source-main-credential'
 import { MainProjectSourceIntegration } from './project-source-main-integration'
@@ -6,6 +7,8 @@ import type { MainProjectSelectionProducer } from './project-source-main-produce
 import { registerProjectSourceSelectionRetirement } from './project-source-selection-retirement'
 import { registerProjectSourceOperationOwner } from './project-source-operation-ipc'
 import { MainProjectSourceLifecycleBridge } from './project-source-production-lifecycle'
+import type { MainImpactReviewApproval } from './explicit-impact-review-window'
+import { attachOfflineProjectReviewWindow } from './offline-project-review-window'
 
 type AppProfile = 'personal' | 'corporate' | 'development'
 type Options = Readonly<{
@@ -14,6 +17,8 @@ type Options = Readonly<{
   expectedDocumentUrl: string
   currentAppProfile(): AppProfile
   currentProfileIdentity(): string | null
+  impactReview?: MainImpactReviewApproval
+  offlineContext?: OfflineContextHandoffApproval
 }>
 const windowOwners = new WeakMap<BrowserWindow, MainProjectSourceBootstrap>()
 const contentsOwners = new WeakMap<WebContents, MainProjectSourceBootstrap>()
@@ -30,6 +35,7 @@ export class MainProjectSourceBootstrap {
   private unsubscribe: (() => void) | null = null
   private retireSelectionIntent: (() => void) | null = null
   private retireOperationIntent: (() => void) | null = null
+  private retireOfflineReview: (() => void) | undefined
   private disposed = false
   private attaching = false
   private detaching = false
@@ -136,6 +142,11 @@ export class MainProjectSourceBootstrap {
       }
       const credential = new MainCredentialEvidenceProvider()
       this.credential = credential
+      const windowOrigin = {
+        expectedDocumentUrl: this.options.expectedDocumentUrl,
+        currentAppProfile: () =>
+          this.isCurrentProfile() ? this.appProfile : ('development' as const)
+      }
       const integration = new MainProjectSourceIntegration({
         enabled: false,
         approvedWebContents: contents,
@@ -144,8 +155,7 @@ export class MainProjectSourceBootstrap {
         origin: {
           approvedWindow: window,
           approvedSession,
-          expectedDocumentUrl: this.options.expectedDocumentUrl,
-          currentAppProfile: () => (this.isCurrentProfile() ? this.appProfile : 'development')
+          ...windowOrigin
         },
         runner: {
           executable: { path: '', realPath: '', dev: 0, ino: 0, size: 0, mtimeMs: 0, sha256: '' },
@@ -183,13 +193,11 @@ export class MainProjectSourceBootstrap {
         this.retireSelectionIntent = registerProjectSourceSelectionRetirement({
           producer: this.options.producer,
           window,
-          expectedDocumentUrl: this.options.expectedDocumentUrl,
-          currentAppProfile: () => (this.isCurrentProfile() ? this.appProfile : 'development')
+          ...windowOrigin
         })
         this.retireOperationIntent = registerProjectSourceOperationOwner({
           window,
-          expectedDocumentUrl: this.options.expectedDocumentUrl,
-          currentAppProfile: () => (this.isCurrentProfile() ? this.appProfile : 'development'),
+          ...windowOrigin,
           // No reviewed live credential, HEAD, confinement or delivery provider exists yet.
           isEnabled: () => false,
           register: (event) => integration.register(event),
@@ -204,6 +212,16 @@ export class MainProjectSourceBootstrap {
           }
         })
       }
+      const retireOfflineReview = attachOfflineProjectReviewWindow(
+        window,
+        windowOrigin,
+        this.options
+      )
+      if (this.disposed || this.window !== window || this.contents !== contents) {
+        retireOfflineReview?.()
+        return false
+      }
+      this.retireOfflineReview = retireOfflineReview
       window.on('closed', this.detach)
       contents.on('destroyed', this.detach)
       return true
@@ -248,6 +266,9 @@ export class MainProjectSourceBootstrap {
     this.credential = null
     this.window = null
     this.contents = null
+    const retireOfflineReview = this.retireOfflineReview
+    this.retireOfflineReview = undefined
+    cleanup(() => retireOfflineReview?.())
     const retireSelectionIntent = this.retireSelectionIntent
     this.retireSelectionIntent = null
     cleanup(() => retireSelectionIntent?.())
@@ -260,8 +281,6 @@ export class MainProjectSourceBootstrap {
     cleanup(() => credential?.dispose())
     if (window) {
       cleanup(() => this.options.catalog.invalidate())
-    }
-    if (window) {
       cleanup(() => window.removeListener('closed', this.detach))
       if (windowOwners.get(window) === this) {
         windowOwners.delete(window)

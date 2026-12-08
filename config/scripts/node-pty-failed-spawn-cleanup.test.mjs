@@ -154,7 +154,7 @@ describe.each(['lib/windowsPtyAgent.js', 'src/windowsPtyAgent.ts'])(
       ['in-socket', ['fd-10', 'native-1', 'socket-0', 'worker-dispose']],
       ['in-encoding', ['socket-1', 'native-1', 'socket-0', 'worker-dispose']]
     ]) {
-      it(`releases acquired pre-connect resources when ${setupFailure} throws`, () => {
+      it(`releases acquired pre-connect resources when ${String(setupFailure)} throws`, () => {
         const f = fixture({ setupFailure, file })
         let caught
         try {

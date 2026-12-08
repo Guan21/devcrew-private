@@ -28,6 +28,7 @@ import { ProjectMapPage } from '../../renderer/src/components/project-map/Projec
 import { ProjectPulsePage } from '../../renderer/src/components/project-pulse/ProjectPulsePage'
 import { createMainImpactReviewProducer } from './explicit-impact-review-main-composition'
 import { createMainImpactReviewHost } from './explicit-impact-review-host'
+import { attachMainImpactReviewWindow } from './explicit-impact-review-window'
 import { createMainImpactSnapshotReader } from './explicit-impact-snapshot-reader'
 
 const electron = vi.hoisted(() => ({
@@ -214,6 +215,28 @@ async function fixture(
       createMainImpactReviewProducer({ enabled: true, filePath, readGrant, readFacts })!,
     navigation,
     host,
+    attachWindow: () => {
+      host?.dispose()
+      const dispose = attachMainImpactReviewWindow(
+        windowOwner as never,
+        { expectedDocumentUrl: documentUrl, currentAppProfile: () => 'personal' },
+        {
+          auditPath: filePath,
+          snapshot: {
+            filePath: sourcePath,
+            sha256: createHash('sha256').update(approvedBytes).digest('hex')
+          },
+          readGrant,
+          readActorId: () => actor,
+          subscribeInvalidation: (listener) => {
+            invalidate = listener
+            return () => {}
+          }
+        }
+      )
+      cleanups.push(dispose)
+    },
+    replaceSnapshot: () => writeFileSync(sourcePath, '{}'),
     replay: (message: ImpactReviewDeliveryMessage) =>
       renderer.emit(IMPACT_REVIEW_EVENT_CHANNEL, {}, message),
     revoke: () => {
@@ -249,6 +272,51 @@ async function clickDecision(label: string) {
 }
 
 describe('Main durable review → IPC substitute → preload → Pulse DOM', () => {
+  it('waits for the first approved load, rebinds after reload, and clears on authority revocation', async () => {
+    const f = await fixture(true, undefined, 'owner-b')
+    f.attachWindow()
+    await render()
+    expect(container!.textContent).not.toContain(explanation)
+    await act(async () => {
+      f.sender.emit('did-finish-load')
+      await vi.waitFor(() => expect(f.sent.at(-1)?.type).toBe('state'))
+    })
+    expect(container!.textContent).toContain('owner-b: acknowledged')
+    expect(container!.textContent).toContain(explanation)
+
+    await act(async () => f.sender.emit('did-start-navigation', {}, documentUrl, false, true))
+    expect(container!.textContent).not.toContain(explanation)
+    await render('project-b')
+    await render()
+    await act(async () => {
+      f.sender.emit('did-finish-load')
+      await vi.waitFor(() => expect(f.sent.at(-1)?.type).toBe('state'))
+    })
+    expect(container!.textContent).toContain('owner-b: acknowledged')
+    await act(async () => f.revoke())
+    expect(container!.textContent).not.toContain(explanation)
+    expect(f.sender.listenerCount('did-finish-load')).toBe(0)
+    f.durableUnchanged()
+    expect(await f.ipc.invoke(IMPACT_REVIEW_SUBSCRIBE_CHANNEL, 'after-revoke', 'project-a')).toBe(
+      false
+    )
+  })
+
+  it('settles waiting subscriptions on load failure and rejects a replaced snapshot without changing audit bytes', async () => {
+    const f = await fixture()
+    f.attachWindow()
+    const pending = f.ipc.invoke(IMPACT_REVIEW_SUBSCRIBE_CHANNEL, 'load-failure', 'project-a')
+    f.sender.emit('did-fail-load', {}, -2, 'ERR_FAILED', documentUrl, true)
+    expect(await pending).toBe(false)
+    f.sender.emit('did-start-navigation', {}, documentUrl, false, true)
+    f.replaceSnapshot()
+    const rejected = f.ipc.invoke(IMPACT_REVIEW_SUBSCRIBE_CHANNEL, 'changed-snapshot', 'project-a')
+    f.sender.emit('did-finish-load')
+    expect(await rejected).toBe(false)
+    expect(f.sent).toEqual([])
+    f.durableUnchanged()
+  })
+
   it('shows authorized facts and persisted audit without exposing write controls or private evidence', async () => {
     const f = await fixture()
     await render()
