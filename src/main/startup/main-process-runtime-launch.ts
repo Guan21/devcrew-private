@@ -38,7 +38,7 @@ import { scheduleAllPendingHistoryTreeRemovals } from '../terminal-history-delet
 import { triggerStartupNotificationRegistration } from '../ipc/startup-notification-registration'
 import { mainProcessState as state } from './main-process-state'
 import { logStartupMilestone } from './startup-diagnostics'
-import { completeSessionNativeExecutionStartup } from '../run-project-assignment/session-native-main'
+import { completeRunProjectAssignmentStartup } from '../run-project-assignment/bootstrap'
 
 export type MainProcessRuntimeLaunchOptions = {
   openMainWindow: (options?: { revealOnDidFinishLoad?: boolean }) => BrowserWindow
@@ -232,7 +232,7 @@ async function launchDesktopMode(
         }
       )
   ])
-  completeSessionNativeExecutionStartup(win, runtimeRpcStartResult.ok)
+  completeRunProjectAssignmentStartup(win, runtimeRpcStartResult.ok)
   if (!runtimeRpcStartResult.ok) {
     // Why gated: this dialog is the only launch-phase text read through translateMain, and i18n
     // now settles alongside this phase — without the wait a non-English user could get the

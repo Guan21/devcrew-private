@@ -90,9 +90,29 @@ describe('electron-builder native rebuild hook', () => {
         process.execPath,
         ['config/scripts/rebuild-native-deps.mjs', '--platform=win32', '--arch=x64', '--force'],
         expect.objectContaining({ stdio: 'inherit' })
+      ],
+      [
+        process.execPath,
+        ['config/scripts/build-session-project-root.mjs', '--platform=win32', '--arch=x64'],
+        expect.objectContaining({ stdio: 'inherit', windowsHide: true })
       ]
     ])
   })
+
+  it.each(['x64', 'arm64'])(
+    'builds the macOS producer for the installer architecture %s',
+    (arch) => {
+      const calls = []
+      runElectronBuilderNativeRebuild({ platform: { nodeName: 'darwin' }, arch }, (...args) =>
+        calls.push(args)
+      )
+      expect(calls[1]).toEqual([
+        process.execPath,
+        ['config/scripts/build-session-project-root.mjs', '--platform=darwin', `--arch=${arch}`],
+        expect.objectContaining({ windowsHide: true })
+      ])
+    }
+  )
 
   it('rejects incomplete electron-builder contexts', () => {
     expect(() => buildNativeRebuildArgs({ arch: 'x64' })).toThrow(/platform/)

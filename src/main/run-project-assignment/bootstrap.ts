@@ -1,5 +1,8 @@
 import { app, dialog, ipcMain, type BrowserWindow } from 'electron'
-import { attachSessionNativeExecutionWindow } from './session-native-main'
+import {
+  attachSessionNativeExecutionWindow,
+  completeSessionNativeExecutionStartup
+} from './session-native-main'
 import { readFileSync, realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -13,6 +16,7 @@ import { candidatePolicy } from './candidate-policy'
 import { RunAssignmentController } from './controller'
 import { LocalRunRecordsReader } from './local-run-records'
 import { eligibleAssignmentProjects } from './project-eligibility'
+import { readPersonalExecutionProfile } from './personal-execution-main-profile'
 import {
   attachNativeRunAdmissions,
   invalidateNativeRunAdmissions,
@@ -29,6 +33,17 @@ const CHANNELS = [
   'run-assignment:records'
 ] as const
 let disposePrevious: (() => void) | undefined
+let pending: { window: BrowserWindow; install(): void } | undefined
+
+export function completeRunProjectAssignmentStartup(
+  window: BrowserWindow,
+  rpcStarted: boolean
+): void {
+  completeSessionNativeExecutionStartup(window, rpcStarted)
+  if (rpcStarted && pending?.window === window) {
+    pending.install()
+  }
+}
 
 function canonical(path: string): string {
   const actual = realpathSync.native(path)
@@ -37,6 +52,9 @@ function canonical(path: string): string {
 
 function policy(): boolean {
   try {
+    if (app.isPackaged) {
+      return readPersonalExecutionProfile() !== null
+    }
     if (process.platform !== 'win32') {
       return false
     }
@@ -81,6 +99,7 @@ export function attachRunProjectAssignment(window: BrowserWindow): void {
   attachSessionNativeExecutionWindow(window)
   disposePrevious?.()
   let controller: RunAssignmentController | undefined
+  let disposed = false
   const cleanups: (() => void)[] = []
   const invalidateRecords = (): void => {
     if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
@@ -88,7 +107,28 @@ export function attachRunProjectAssignment(window: BrowserWindow): void {
     }
   }
   const profile = app.isPackaged ? 'personal' : 'isolated-development'
-  if (policy() && state.runtime && state.projectSourceCatalog && state.store) {
+  const originalStore = state.store,
+    originalRuntime = state.runtime,
+    originalProfile = state.activeOrcaProfile,
+    originalRpc = state.runtimeRpc,
+    originalCatalog = state.projectSourceCatalog
+  const currentPolicy = () =>
+    !disposed &&
+    !window.isDestroyed() &&
+    !window.webContents.isDestroyed() &&
+    state.store === originalStore &&
+    state.runtime === originalRuntime &&
+    state.activeOrcaProfile === originalProfile &&
+    state.runtimeRpc === originalRpc &&
+    state.projectSourceCatalog === originalCatalog &&
+    policy()
+  const install = (): void => {
+    if (!currentPolicy() || !state.runtime || !state.projectSourceCatalog || !state.store) {
+      return
+    }
+    if (pending?.install === install) {
+      pending = undefined
+    }
     try {
       const runtime = state.runtime
       const catalog = state.projectSourceCatalog
@@ -99,7 +139,11 @@ export function attachRunProjectAssignment(window: BrowserWindow): void {
         .find((entry) => entry.name === 'main')?.file
       if (
         typeof dbFile !== 'string' ||
-        canonical(dbFile) !== canonical(join(RUN_ASSIGNMENT_CANDIDATE_ROOT, 'orchestration.db'))
+        canonical(dbFile) !==
+          canonical(
+            readPersonalExecutionProfile()?.database ??
+              join(RUN_ASSIGNMENT_CANDIDATE_ROOT, 'orchestration.db')
+          )
       ) {
         throw new Error('Assignment candidate database mismatch')
       }
@@ -109,7 +153,7 @@ export function attachRunProjectAssignment(window: BrowserWindow): void {
       cleanups.push(() => recordsReader?.close())
       ledger.maintenance()
       let healthy = true
-      cleanups.push(attachNativeRunAdmissions(runtime, () => healthy && policy()))
+      cleanups.push(attachNativeRunAdmissions(runtime, () => healthy && currentPolicy()))
       cleanups.push(catalog.subscribe(() => invalidateNativeRunAdmissions(runtime)))
       const inspectRun = (id: string): string | null => {
         const eligible = inspectAssignmentRun(db, runtime as unknown as LocalRuntimeInspection, id)
@@ -160,7 +204,7 @@ export function attachRunProjectAssignment(window: BrowserWindow): void {
           !app.isPackaged && process.env.ELECTRON_RENDERER_URL
             ? new URL(process.env.ELECTRON_RENDERER_URL).href
             : pathToFileURL(resolve(__dirname, '../renderer/index.html')).href,
-        enabled: () => healthy && policy(),
+        enabled: () => healthy && currentPolicy(),
         profile,
         ledger,
         readRecords: (scope) => {
@@ -213,6 +257,8 @@ export function attachRunProjectAssignment(window: BrowserWindow): void {
       controller = undefined
     }
   }
+  pending = { window, install }
+  install()
   const unavailable = (): never => {
     throw new Error('Assignment unavailable')
   }
@@ -232,6 +278,10 @@ export function attachRunProjectAssignment(window: BrowserWindow): void {
     controller ? controller.records(event, value) : unavailable()
   )
   const dispose = (): void => {
+    disposed = true
+    if (pending?.install === install) {
+      pending = undefined
+    }
     for (const cleanup of cleanups.splice(0)) {
       cleanup()
     }

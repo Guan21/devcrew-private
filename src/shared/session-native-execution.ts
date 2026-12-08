@@ -49,7 +49,20 @@ export type SessionNativeOperationResult =
       operationRef?: string
     })
 
+export type SessionNativeAttemptSummary = Readonly<{
+  attemptId: string
+  runId: string
+  taskId: string
+  terminalState: 'succeeded' | 'failed'
+  receivedAt: number
+}>
+
 export type SessionNativeExecutionApi = {
+  listAttempts?: (scope: {
+    projectId: string
+    workspaceId: string
+  }) => Promise<readonly SessionNativeAttemptSummary[]>
+  workspaces?: (scope: { projectId: string }) => Promise<readonly { id: string; label: string }[]>
   readAttempt?: (scope: SessionNativeAttemptSelector) => Promise<SessionNativeAttemptResult>
   enabled: () => Promise<boolean>
   authorize: (scope: {
@@ -59,6 +72,7 @@ export type SessionNativeExecutionApi = {
   prepare: (scope: {
     projectId: string
     workspaceId: string
+    prompt?: string
   }) => Promise<SessionNativeOperationResult>
   submit: (scope: { operationRef: string }) => Promise<SessionNativeOperationResult>
   read: (scope: {

@@ -6,8 +6,9 @@ import type {
   SessionNativeOperationResult
 } from '../../../../shared/session-native-execution'
 import { Button } from '../ui/button'
-import { Input } from '../ui/input'
 import { Label } from '../ui/label'
+import { Textarea } from '../ui/textarea'
+import { SessionNativeWorkspaceField } from './SessionNativeWorkspaceField'
 import { SessionNativeAttemptResultPanel } from './SessionNativeAttemptResultPanel'
 
 type Props = { projectId: string; workspaceId?: string; api?: SessionNativeExecutionApi }
@@ -26,21 +27,24 @@ function SessionGate({
 }: Props): React.JSX.Element | null {
   const [enabledFor, setEnabledFor] = useState<SessionNativeExecutionApi | null>(null)
   useEffect(() => {
-    let disposed = false
+    let disposed = false,
+      revision = 0
     const check = () => {
+      const request = ++revision
       void api
         ?.enabled()
         .then((enabled) => {
-          if (!disposed) {
+          if (!disposed && request === revision) {
             setEnabledFor(enabled === true ? api : null)
           }
         })
         .catch(() => {
-          if (!disposed) {
+          if (!disposed && request === revision) {
             setEnabledFor(null)
           }
         })
     }
+    const unsubscribe = api?.onInvalidated(check)
     if (document.readyState === 'complete') {
       check()
     } else {
@@ -48,6 +52,7 @@ function SessionGate({
     }
     return () => {
       disposed = true
+      unsubscribe?.()
       window.removeEventListener('load', check)
     }
   }, [api])
@@ -132,6 +137,7 @@ function SessionContent({
   const revision = useRef(0)
   const pending = useRef<symbol | null>(null)
   const [workspaceId, setWorkspaceId] = useState(initialWorkspaceId)
+  const [prompt, setPrompt] = useState('Summarize this project.')
   const [proof, setProof] = useState<Proof | null>(null)
   const [operation, setOperation] = useState<SessionNativeOperationResult | null>(null)
   const [preparedReference, setPreparedReference] = useState<string | null>(null)
@@ -218,7 +224,7 @@ function SessionContent({
         action === 'authorize'
           ? await api.authorize({ projectId, workspaceId })
           : action === 'prepare'
-            ? await api.prepare({ projectId, workspaceId })
+            ? await api.prepare({ projectId, workspaceId, prompt })
             : action === 'submit'
               ? await api.submit({ operationRef: reference! })
               : await api.read({ projectId })
@@ -257,21 +263,40 @@ function SessionContent({
       aria-label="Session native execution"
       className="space-y-2 border-b border-border p-3 text-xs"
     >
-      <div className="font-medium">Session native execution</div>
+      <div className="font-medium">Project execution</div>
+      <SessionNativeWorkspaceField
+        api={api}
+        projectId={projectId}
+        id={id}
+        value={workspaceId}
+        disabled={busy || !api}
+        setWorkspaceId={setWorkspaceId}
+        onChange={(value) => {
+          clear()
+          void api?.revoke().catch(() => {})
+          setWorkspaceId(value)
+        }}
+      />
       <div className="space-y-1">
-        <Label htmlFor={id}>Workspace</Label>
-        <Input
-          id={id}
-          value={workspaceId}
+        <Label htmlFor={`${id}-prompt`}>Codex task</Label>
+        <Textarea
+          id={`${id}-prompt`}
+          data-native-prompt
+          value={prompt}
+          maxLength={8000}
           disabled={busy || !api}
           onChange={(event) => {
             clear()
             void api?.revoke().catch(() => {})
-            setWorkspaceId(event.target.value)
+            setPrompt(event.target.value)
           }}
         />
+        <p className="text-muted-foreground">
+          Read-only execution. Review the task and account in the native confirmation before
+          executing.
+        </p>
       </div>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button
           size="sm"
           disabled={!api || busy || !workspaceId}
@@ -283,7 +308,7 @@ function SessionContent({
         <Button
           size="sm"
           variant="outline"
-          disabled={!api || busy || !workspaceId}
+          disabled={!api || busy || !workspaceId || !prompt.trim()}
           data-native-prepare
           onClick={() => void request('prepare')}
         >
@@ -302,7 +327,7 @@ function SessionContent({
           data-native-submit
           onClick={() => void request('submit')}
         >
-          Submit fixed prompt
+          Execute task
         </Button>
         <Button
           size="sm"
@@ -320,7 +345,7 @@ function SessionContent({
           data-native-revoke
           onClick={() => void request('revoke')}
         >
-          Revoke session
+          Cancel / revoke
         </Button>
       </div>
       {operation && 'state' in operation && (

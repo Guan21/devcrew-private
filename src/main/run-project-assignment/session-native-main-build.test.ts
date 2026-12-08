@@ -6,6 +6,7 @@ const f = vi.hoisted(() => {
   return {
     root,
     packaged: false,
+    installedProfile: null as { root: string; database: string } | null,
     userData: root,
     environmentData: root,
     storeFile: `${root}/profiles/local-default/orca-data.json`,
@@ -44,6 +45,17 @@ vi.mock('electron', () => ({
     handle: (name: string, fn: (...args: never[]) => unknown) => f.handlers.set(name, fn),
     removeHandler: (name: string) => f.handlers.delete(name)
   }
+}))
+vi.mock('./personal-execution-main-profile', () => ({
+  readPersonalExecutionProfile: () => f.installedProfile
+}))
+vi.mock('./personal-execution-account', () => ({
+  readPersonalExecutionAccount: () => null,
+  confirmPersonalExecutionTask: vi.fn(async () => false)
+}))
+vi.mock('./session-native-personal-launch', () => ({ readSessionNativePersonalLaunch: () => null }))
+vi.mock('../startup/login-shell-environment', () => ({
+  resolveLoginShellEnvironment: async () => ({})
 }))
 vi.mock('node:fs', () => ({
   readFileSync: () => JSON.stringify(f.config),
@@ -176,6 +188,7 @@ describe.skipIf(process.platform !== 'win32')('actual isolated Main build compos
   beforeEach(() => {
     Object.assign(f, {
       packaged: false,
+      installedProfile: null,
       activeGrant: true,
       userData: f.root,
       environmentData: f.root,
@@ -205,6 +218,39 @@ describe.skipIf(process.platform !== 'win32')('actual isolated Main build compos
     f.realpaths.clear()
     vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
     vi.stubGlobal('__ORCA_ISOLATED_NATIVE_BUILD__', 'windows-personal-offline-v1')
+  })
+  it('installs the Personal composition from its Main-owned normal profile', () => {
+    vi.stubGlobal(
+      'process',
+      Object.assign(Object.create(process), { resourcesPath: 'C:/DevCrew/resources' })
+    )
+    f.packaged = true
+    f.installedProfile = { root: f.root, database: `${f.root}/orchestration.db` }
+    expect(attach()).toBe(true)
+    expect(f.operation).toHaveBeenCalledWith(
+      expect.objectContaining({ personal: true, confirmPrompt: expect.any(Function) })
+    )
+    f.installedProfile = null
+    expect(f.handlers.get('isolated-native:enabled')!(event)).toBe(false)
+  })
+  it('resolves the installed profile after delayed RPC registry readiness', () => {
+    vi.stubGlobal(
+      'process',
+      Object.assign(Object.create(process), { resourcesPath: 'C:/DevCrew/resources' })
+    )
+    f.packaged = true
+    f.installedProfile = null
+    const window = attachWindow()
+    expect(f.source).not.toHaveBeenCalled()
+    const channels = [...f.handlers.keys()]
+    f.installedProfile = { root: f.root, database: `${f.root}/orchestration.db` }
+    completeSessionNativeExecutionStartup(window, false)
+    expect(f.source).not.toHaveBeenCalled()
+    completeSessionNativeExecutionStartup(window, true)
+    completeSessionNativeExecutionStartup(window, true)
+    expect(f.source).toHaveBeenCalledOnce()
+    expect(f.handlers.get('isolated-native:enabled')!(event)).toBe(true)
+    expect([...f.handlers.keys()]).toEqual(channels)
   })
   afterEach(() => vi.unstubAllGlobals())
 

@@ -33,7 +33,7 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 function fixture() {
-  let invalidated = () => {}
+  const listeners = new Set<() => void>()
   const api: SessionNativeExecutionApi = {
     enabled: vi.fn(async () => true),
     authorize: vi.fn(async (): Promise<SessionNativeExecutionResult> => ({
@@ -52,13 +52,20 @@ function fixture() {
     read: vi.fn(async () => ({ ...proof, snapshotExpiresAt: Date.now() + 500 })),
     revoke: vi.fn(async () => {}),
     onInvalidated: vi.fn((listener) => {
-      invalidated = listener
+      listeners.add(listener)
       return () => {
-        invalidated = () => {}
+        listeners.delete(listener)
       }
     })
   }
-  return { api, invalidate: () => invalidated() }
+  return {
+    api,
+    invalidate: () => {
+      for (const listener of listeners) {
+        listener()
+      }
+    }
+  }
 }
 async function click(action: string) {
   await act(async () =>
@@ -167,7 +174,7 @@ it('hides controls and sends no intents when isolated Main support is disabled',
   expect(element.textContent).toBe('')
   expect(f.api.authorize).not.toHaveBeenCalled()
   expect(f.api.read).not.toHaveBeenCalled()
-  expect(f.api.onInvalidated).not.toHaveBeenCalled()
+  expect(f.api.onInvalidated).toHaveBeenCalledOnce()
 })
 
 it('prepares separately and submits only the Main operation reference once', async () => {
@@ -176,7 +183,11 @@ it('prepares separately and submits only the Main operation reference once', asy
     root.render(<SessionNativeExecutionPanel projectId="p-a" workspaceId="w-1" api={f.api} />)
   )
   await click('prepare')
-  expect(f.api.prepare).toHaveBeenCalledWith({ projectId: 'p-a', workspaceId: 'w-1' })
+  expect(f.api.prepare).toHaveBeenCalledWith({
+    projectId: 'p-a',
+    workspaceId: 'w-1',
+    prompt: 'Summarize this project.'
+  })
   expect(f.api.submit).not.toHaveBeenCalled()
   expect(element.textContent).toContain('fixed Main prompt')
   await click('submit')
@@ -287,4 +298,52 @@ it('does not let a superseded authorization settle a newer pending request after
   expect(f.api.prepare).toHaveBeenCalledOnce()
   await act(async () => finishPreparation({ availability: 'NOT_PROVEN', state: 'BLOCKED' }))
   expect(element.querySelector<HTMLButtonElement>('[data-native-authorize]')!.disabled).toBe(false)
+})
+
+it('shows an editable bounded Codex task and sends the entered prompt to Main', async () => {
+  const f = fixture()
+  await act(async () =>
+    root.render(<SessionNativeExecutionPanel projectId="p-a" workspaceId="w-1" api={f.api} />)
+  )
+  const input = element.querySelector<HTMLTextAreaElement>('[data-native-prompt]')
+  expect(input).not.toBeNull()
+  expect(input!.maxLength).toBe(8000)
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+      input,
+      'Inspect README'
+    )
+    input!.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await click('prepare')
+  expect(f.api.prepare).toHaveBeenCalledWith({
+    projectId: 'p-a',
+    workspaceId: 'w-1',
+    prompt: 'Inspect README'
+  })
+})
+
+it('uses Main workspace labels instead of asking users for raw workspace IDs', async () => {
+  const f = fixture()
+  f.api.workspaces = vi.fn(async () => [{ id: 'w-1', label: 'My project folder' }])
+  await act(async () => root.render(<SessionNativeExecutionPanel projectId="p-a" api={f.api} />))
+  expect(f.api.workspaces).toHaveBeenCalledWith({ projectId: 'p-a' })
+  expect(element.querySelector('[data-native-workspace-select]')).not.toBeNull()
+  expect(element.querySelector('input')).toBeNull()
+  expect(element.textContent).toContain('My project folder')
+  await click('authorize')
+  expect(f.api.authorize).toHaveBeenCalledWith({ projectId: 'p-a', workspaceId: 'w-1' })
+})
+
+it('reveals execution when Main becomes ready after the initial document load', async () => {
+  const f = fixture()
+  vi.mocked(f.api.enabled).mockResolvedValue(false)
+  await act(async () =>
+    root.render(<SessionNativeExecutionPanel projectId="p-a" workspaceId="w-1" api={f.api} />)
+  )
+  expect(element.textContent).toBe('')
+  vi.mocked(f.api.enabled).mockResolvedValue(true)
+  await act(async () => f.invalidate())
+  expect(element.textContent).toContain('Project execution')
+  expect(f.api.enabled).toHaveBeenCalledTimes(2)
 })

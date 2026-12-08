@@ -3,6 +3,14 @@ import { getOrcaBuildProfile } from '../../shared/corporate-build-profile'
 import type { SessionNativeExecutionApi } from '../../shared/session-native-execution'
 
 export const sessionNativeExecutionApi: SessionNativeExecutionApi = {
+  listAttempts: ({ projectId, workspaceId }) =>
+    getOrcaBuildProfile() === 'corporate'
+      ? Promise.resolve([])
+      : ipcRenderer.invoke('isolated-native:list-attempts', { projectId, workspaceId }),
+  workspaces: ({ projectId }) =>
+    getOrcaBuildProfile() === 'corporate'
+      ? Promise.resolve([])
+      : ipcRenderer.invoke('isolated-native:workspaces', { projectId }),
   readAttempt: ({ projectId, workspaceId, attemptId }) =>
     getOrcaBuildProfile() === 'corporate'
       ? Promise.resolve({ availability: 'NOT_PROVEN', reason: 'AUTHORIZATION_REQUIRED' })
@@ -19,10 +27,14 @@ export const sessionNativeExecutionApi: SessionNativeExecutionApi = {
     getOrcaBuildProfile() === 'corporate'
       ? Promise.resolve({ availability: 'NOT_PROVEN' })
       : ipcRenderer.invoke('isolated-native:read', { projectId }),
-  prepare: ({ projectId, workspaceId }) =>
+  prepare: ({ projectId, workspaceId, prompt }) =>
     getOrcaBuildProfile() === 'corporate'
       ? Promise.resolve({ availability: 'NOT_PROVEN', state: 'BLOCKED' })
-      : ipcRenderer.invoke('isolated-native:prepare', { projectId, workspaceId }),
+      : ipcRenderer.invoke('isolated-native:prepare', {
+          projectId,
+          workspaceId,
+          ...(prompt === undefined ? {} : { prompt })
+        }),
   submit: ({ operationRef }) =>
     getOrcaBuildProfile() === 'corporate'
       ? Promise.resolve({ availability: 'NOT_PROVEN', state: 'BLOCKED' })

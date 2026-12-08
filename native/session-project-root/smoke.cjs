@@ -10,8 +10,13 @@ const root = path.join(parent, 'root')
 fs.mkdirSync(root, { recursive: true })
 const checks = []
 function check(name, run) {
-  run()
-  checks.push({ name, status: 'PASS' })
+  try {
+    run()
+    checks.push({ name, status: 'PASS' })
+  } catch (error) {
+    checks.push({ name, status: 'FAIL', reason: String(error) })
+    throw error
+  }
 }
 let custody
 try {
@@ -35,6 +40,13 @@ try {
     )
     assert(addon.inspect(custody))
   })
+  check('leaf deletion refused while custody held', () => {
+    assert.throws(
+      () => fs.rmdirSync(root),
+      (error) => ['EPERM', 'EBUSY', 'EACCES'].includes(error.code)
+    )
+    assert(addon.inspect(custody))
+  })
   check('closed custody never verifies and releases root rename', () => {
     addon.close(custody)
     assert.equal(addon.inspect(custody), null)
@@ -49,10 +61,27 @@ try {
     assert.equal(addon.acquire(path.join(junction, 'root')), null)
   })
   check('relative traversal UNC and alternate streams refused', () => {
-    for (const value of ['relative', `${root}\\..`, '\\\\localhost\\C$\\', `${root}:stream`]) {
+    for (const value of [
+      'relative',
+      `${root}\\..`,
+      '\\\\localhost\\C$\\',
+      `${root}:stream`,
+      `\\\\?\\${root}`,
+      `${root}\0hidden`
+    ]) {
       assert.equal(addon.acquire(value), null)
     }
   })
+  const symlink = path.join(fixture, 'symbolic-root')
+  try {
+    fs.symlinkSync(root, symlink, 'dir')
+    check('symbolic root refused', () => assert.equal(addon.acquire(symlink), null))
+  } catch (error) {
+    if (!['EPERM', 'EACCES'].includes(error.code)) {
+      throw error
+    }
+    checks.push({ name: 'symbolic root refused', status: 'NOT_RUN', reason: error.code })
+  }
   check('fresh acquisition succeeds after release', () => {
     const fresh = addon.acquire(root)
     assert(fresh)
@@ -68,6 +97,8 @@ try {
     JSON.stringify(
       {
         node: process.versions,
+        platform: process.platform,
+        arch: process.arch,
         fixture,
         checks
       },

@@ -84,7 +84,11 @@ export type SessionNativeOperationDependencies = {
   recordEvidence?(operation: SessionNativeOperation): void
 }
 export type SessionNativeOperationController = {
-  prepare(scope: { projectId: string; workspaceId: string }): Promise<SessionNativeOperationResult>
+  prepare(scope: {
+    projectId: string
+    workspaceId: string
+    prompt?: string
+  }): Promise<SessionNativeOperationResult>
   submit(reference: string): Promise<SessionNativeOperationResult>
   read(projectId: string): SessionNativeOperationResult | null
   revoke(): void

@@ -75,3 +75,40 @@ it('does not cross IPC in a Corporate build', async () => {
   expect(mocks.invoke).not.toHaveBeenCalled()
   expect(mocks.on).not.toHaveBeenCalled()
 })
+
+it('forwards task prompt and project workspace listing selectors', async () => {
+  await sessionNativeExecutionApi.prepare({
+    projectId: 'p',
+    workspaceId: 'w',
+    prompt: 'Inspect README'
+  })
+  expect(mocks.invoke).toHaveBeenCalledWith('isolated-native:prepare', {
+    projectId: 'p',
+    workspaceId: 'w',
+    prompt: 'Inspect README'
+  })
+  await sessionNativeExecutionApi.workspaces!({ projectId: 'p', injected: true } as never)
+  expect(mocks.invoke).toHaveBeenCalledWith('isolated-native:workspaces', { projectId: 'p' })
+  mocks.invoke.mockClear()
+  mocks.profile.mockReturnValue('corporate')
+  expect(await sessionNativeExecutionApi.workspaces!({ projectId: 'p' })).toEqual([])
+  expect(mocks.invoke).not.toHaveBeenCalled()
+})
+
+it('forwards bounded history scope and denies Corporate history without IPC', async () => {
+  await sessionNativeExecutionApi.listAttempts!({
+    projectId: 'p',
+    workspaceId: 'w',
+    result: 'forged'
+  } as never)
+  expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith('isolated-native:list-attempts', {
+    projectId: 'p',
+    workspaceId: 'w'
+  })
+  mocks.invoke.mockClear()
+  mocks.profile.mockReturnValue('corporate')
+  expect(
+    await sessionNativeExecutionApi.listAttempts!({ projectId: 'p', workspaceId: 'w' })
+  ).toEqual([])
+  expect(mocks.invoke).not.toHaveBeenCalled()
+})

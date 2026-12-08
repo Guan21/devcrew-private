@@ -1,9 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { SessionNativeAttemptSnapshot } from '../../../../shared/session-native-attempt-result'
-import type { SessionNativeExecutionApi } from '../../../../shared/session-native-execution'
+import type {
+  SessionNativeExecutionApi,
+  SessionNativeAttemptSummary
+} from '../../../../shared/session-native-execution'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { Label } from '../ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
 
 type Props = {
   api: SessionNativeExecutionApi
@@ -61,12 +65,14 @@ function AttemptResult({
   const attemptId = userSelection ?? currentAttemptId ?? ''
   const [snapshot, setSnapshot] = useState<SessionNativeAttemptSnapshot | null>(null)
   const [pending, setPending] = useState(false)
+  const [history, setHistory] = useState<readonly SessionNativeAttemptSummary[]>([])
   const generation = useRef(0)
 
   useEffect(() => {
     const invalidate = () => {
       generation.current++
       setSnapshot(null)
+      setHistory([])
       setPending(false)
     }
     invalidate()
@@ -77,6 +83,52 @@ function AttemptResult({
     }
   }, [api])
 
+  const readHistory = async () => {
+    if (!api.listAttempts || !projectId || !workspaceId) {
+      return
+    }
+    const request = ++generation.current
+    setSnapshot(null)
+    setHistory([])
+    setPending(true)
+    try {
+      const choices = await api.listAttempts({ projectId, workspaceId })
+      if (generation.current !== request) {
+        return
+      }
+      const valid = Array.isArray(choices)
+        ? choices
+            .filter(
+              (item) =>
+                item &&
+                [item.attemptId, item.runId, item.taskId].every(
+                  (id) => typeof id === 'string' && id.length > 0
+                ) &&
+                ['succeeded', 'failed'].includes(item.terminalState) &&
+                Number.isFinite(item.receivedAt)
+            )
+            .slice(0, 50)
+        : []
+      setHistory(valid)
+      setUserSelection(
+        valid.some((item) => item.attemptId === attemptId) ? attemptId : (valid[0]?.attemptId ?? '')
+      )
+    } catch {
+      if (generation.current === request) {
+        setHistory([])
+      }
+    } finally {
+      if (generation.current === request) {
+        setPending(false)
+      }
+    }
+  }
+  const select = (value: string) => {
+    generation.current++
+    setUserSelection(value)
+    setSnapshot(null)
+    setPending(false)
+  }
   const read = async () => {
     const readAttempt = api.readAttempt
     if (!readAttempt || !attemptId || !projectId || !workspaceId) {
@@ -119,20 +171,43 @@ function AttemptResult({
   return (
     <section className="space-y-2 border-t border-border pt-3" aria-label="Task attempt result">
       <Label htmlFor={inputId}>Task attempt</Label>
-      <div className="flex items-center gap-2">
-        <Input
-          id={inputId}
-          value={attemptId}
-          onChange={(event) => {
-            generation.current++
-            setUserSelection(event.target.value)
-            setSnapshot(null)
-            setPending(false)
-          }}
-        />
+      <div className="flex flex-wrap items-center gap-2">
+        {api.listAttempts ? (
+          <>
+            <Select value={attemptId} onValueChange={select} disabled={pending}>
+              <SelectTrigger id={inputId} data-native-attempt-select>
+                <SelectValue placeholder="Read saved task history" />
+              </SelectTrigger>
+              <SelectContent>
+                {currentAttemptId &&
+                  !history.some((item) => item.attemptId === currentAttemptId) && (
+                    <SelectItem value={currentAttemptId}>Current task attempt</SelectItem>
+                  )}
+                {history.map((item) => (
+                  <SelectItem key={item.attemptId} value={item.attemptId}>
+                    {item.terminalState} · Run {item.runId.slice(0, 8)} · Task{' '}
+                    {item.taskId.slice(0, 8)} · {new Date(item.receivedAt).toLocaleString()}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button
+              variant="outline"
+              size="sm"
+              data-native-history
+              disabled={pending || !projectId || !workspaceId}
+              onClick={() => void readHistory()}
+            >
+              Read history
+            </Button>
+          </>
+        ) : (
+          <Input id={inputId} value={attemptId} onChange={(event) => select(event.target.value)} />
+        )}
         <Button
           variant="outline"
           size="sm"
+          data-native-read-result
           disabled={pending || !attemptId || !projectId || !workspaceId}
           onClick={() => void read()}
         >
@@ -142,13 +217,33 @@ function AttemptResult({
       <div className="space-y-1 text-xs" aria-live="polite">
         {snapshot ? (
           <>
-            <div>Attempt: {snapshot.attemptId}</div>
+            <div className="font-medium">Saved structured execution</div>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 break-all">
+              {Object.entries({
+                Project: snapshot.projectId,
+                Workspace: snapshot.workspaceId,
+                Run: snapshot.runId,
+                Task: snapshot.taskId,
+                Agent: snapshot.provider,
+                'Agent instance': snapshot.agentInstanceId,
+                Attempt: snapshot.attemptId
+              }).map(([label, value]) => (
+                <div key={label} className="contents">
+                  <dt className="text-muted-foreground">{label}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+            </dl>
             <div>State: {snapshot.terminalState}</div>
             <pre className="whitespace-pre-wrap break-words font-mono">{snapshot.result}</pre>
             <dl className="space-y-1 break-all text-muted-foreground">
               <div>
                 <dt className="inline">Main request: </dt>
                 <dd className="inline">{snapshot.requestId}</dd>
+              </div>
+              <div>
+                <dt className="inline">Provider session: </dt>
+                <dd className="inline">{snapshot.providerSessionId}</dd>
               </div>
               <div>
                 <dt className="inline">Provider thread: </dt>

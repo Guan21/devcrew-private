@@ -119,6 +119,22 @@ it('persists one exact-attempt immutable terminal snapshot and treats identical 
   }
 })
 
+it('lists verified saved attempts only within their exact Project and workspace', () => {
+  const f = fixture()
+  f.emit()
+  expect(f.store.list({ projectId: 'project', workspaceId: 'workspace' })).toEqual([
+    {
+      attemptId: f.identity.attemptId,
+      runId: f.identity.runId,
+      taskId: f.identity.taskId,
+      terminalState: 'succeeded',
+      receivedAt: 30
+    }
+  ])
+  expect(f.store.list({ projectId: 'other', workspaceId: 'workspace' })).toEqual([])
+  expect(f.store.list({ projectId: 'project', workspaceId: 'other' })).toEqual([])
+})
+
 it('persists failed completion and removes snapshots only with their deleted attempt', () => {
   const f = fixture()
   f.emit({ ...f.event, terminalState: 'failed', result: 'fixture-failure' })

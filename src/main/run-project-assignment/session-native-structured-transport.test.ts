@@ -245,3 +245,32 @@ describe('isolated Main structured turn owner', () => {
     expect(f.request.mock.calls.filter(([method]) => method === 'turn/start')).toHaveLength(1)
   })
 })
+
+it('uses the Personal prompt in a read-only ephemeral thread without QA tools', async () => {
+  const f = fixture({
+    personal: true,
+    prompt: 'Explain the project',
+    readThreadConfig: () => ({ 'mcp_servers.example.enabled': false })
+  })
+  await f.owner.start()
+  expect(f.request.mock.calls[0][1]).toMatchObject({
+    ephemeral: true,
+    approvalPolicy: 'never',
+    sandbox: 'read-only'
+  })
+  expect(f.request.mock.calls[0][1]).not.toHaveProperty('dynamicTools')
+  expect(f.request.mock.calls[0][1]).not.toHaveProperty('baseInstructions')
+  expect(f.request.mock.calls[0][1]).toMatchObject({
+    config: { 'mcp_servers.example.enabled': false }
+  })
+  expect(f.request.mock.calls[1][1]).toMatchObject({
+    input: [{ type: 'text', text: 'Explain the project' }]
+  })
+  await f.owner.close()
+})
+
+it('refuses a Personal thread when effective isolated thread configuration is unavailable', async () => {
+  const f = fixture({ personal: true, prompt: 'Read project', readThreadConfig: () => null })
+  await expect(f.owner.start()).rejects.toThrow('PERSONAL_THREAD_CONFIG_UNPROVEN')
+  expect(f.request).not.toHaveBeenCalled()
+})

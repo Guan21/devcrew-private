@@ -83,6 +83,7 @@ export function createSessionNativeRetiredTerminalAudit(d: {
 
 export type SessionNativeStructuredOperationState = {
   reference: string
+  readonly prompt: string
   proof: SessionProjectProof
   document: object
   launch: SessionNativeOfflineLaunch
@@ -100,6 +101,15 @@ export type SessionNativeStructuredOperationState = {
   providerTurn?: { providerSessionId: string; providerThreadId: string; providerTurnId: string }
 }
 export type SessionNativeStructuredOperationDependencies = {
+  personal?: boolean
+  confirmPrompt?(
+    details: Readonly<{
+      prompt: string
+      canonicalRoot: string
+      projectId: string
+      workspaceId: string
+    }>
+  ): Promise<boolean>
   db: OrchestrationDb
   results: SessionNativeAttemptResults
   source: SessionProjectSource
@@ -109,6 +119,41 @@ export type SessionNativeStructuredOperationDependencies = {
   createTransport?: typeof createSessionNativeStructuredTransport
   now?(): number
   recordEvidence?(evidence: object): void
+}
+
+export function sessionNativeStructuredPrompt(
+  personal: boolean | undefined,
+  input?: string
+): string | null {
+  const prompt = personal ? input : SESSION_NATIVE_PROMPT
+  return typeof prompt === 'string' &&
+    prompt.trim() &&
+    prompt.length <= 8000 &&
+    !prompt.includes('\0')
+    ? prompt
+    : null
+}
+
+export async function confirmSessionNativeStructuredPrompt(
+  d: SessionNativeStructuredOperationDependencies,
+  op: SessionNativeStructuredOperationState,
+  check: () => void
+): Promise<void> {
+  if (!d.personal) {
+    return
+  }
+  const confirmed = await d.confirmPrompt?.(
+    Object.freeze({
+      prompt: op.prompt,
+      canonicalRoot: op.proof.canonicalRoot,
+      projectId: op.proof.projectId,
+      workspaceId: op.proof.workspaceId
+    })
+  )
+  check()
+  if (confirmed !== true) {
+    throw new Error('PROMPT_CONFIRMATION_DECLINED')
+  }
 }
 
 export function sessionNativeStructuredOperationSnapshot(
@@ -139,7 +184,7 @@ export function sessionNativeStructuredOperationSnapshot(
     projectId: op.proof.projectId,
     workspaceId: op.proof.workspaceId,
     expiresAt: Date.now() + Math.max(0, op.proof.expiresAt - now()),
-    prompt: SESSION_NATIVE_PROMPT,
+    prompt: op.prompt,
     ...(op.reason ? { reason: op.reason } : {})
   }
 }
@@ -245,4 +290,16 @@ export function retireSessionNativeStructuredOperation(
     })
   }
   notify()
+}
+
+export function canAuthorizeSessionNativeStructuredOperation(
+  op?: SessionNativeStructuredOperationState
+): boolean {
+  return (
+    !op ||
+    (!op.pending &&
+      op.state !== 'QUARANTINED' &&
+      (op.abort.signal.aborted || op.state === 'PROVEN') &&
+      (!op.owner || op.owner.cleanupState() === 'exited'))
+  )
 }

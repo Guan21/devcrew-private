@@ -2,10 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from 'node:fs'
 import { networkInterfaces } from 'node:os'
 import { dirname, isAbsolute, join, parse, relative, resolve } from 'node:path'
-import type {
-  CodexAppServerConnection,
-  CodexAppServerLaunch
-} from '../codex/codex-app-server-connection'
+import type { CodexAppServerConnection } from '../codex/codex-app-server-connection'
 import { CODEX_SPAWN_TOKEN_ENV } from '../codex/codex-structured-owner-identity'
 import {
   readWindowsProcessIdentityTableFresh,
@@ -15,18 +12,8 @@ import { verifySessionNativeOfflineEngine } from './session-native-offline-engin
 import { SESSION_NATIVE_OFFLINE_PROVENANCE } from './session-native-offline-provenance'
 import { assignHostProcessToKillOnCloseJob } from '../windows/windows-pty-job'
 
-export type SessionNativeOfflineLaunch = {
-  launch: CodexAppServerLaunch & { cwd: string }
-  current(): boolean
-  verifyEnvironment(): Promise<boolean>
-  readChildEvidence(): Readonly<{
-    pid: number
-    creationTimeMs: number
-    imagePath: string
-    codexHome: string
-  }> | null
-  acceptsConnection(connection: CodexAppServerConnection): Promise<boolean>
-}
+import type { SessionNativeLaunch as SessionNativeOfflineLaunch } from './session-native-launch-contract'
+export type { SessionNativeLaunch as SessionNativeOfflineLaunch } from './session-native-launch-contract'
 export const SESSION_NATIVE_OFFLINE_CONFIG = `model = "qwen3:0.6b-q4_K_M"
 model_provider = "qa_offline"
 model_context_window = 6144

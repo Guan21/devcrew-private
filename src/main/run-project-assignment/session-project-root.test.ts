@@ -10,11 +10,26 @@ describe('session Project root custody', () => {
       canonicalPath: () => 'E:\\workspace',
       close: vi.fn()
     }
-    const root = acquireSessionProjectRoot('E:/workspace', producer)
+    const root = acquireSessionProjectRoot('E:/workspace', producer, 'win32')
     expect(root?.current()).toBe(true)
     root?.close()
-    expect(acquireSessionProjectRoot('E:/parent/../workspace', producer)).toBeNull()
+    expect(acquireSessionProjectRoot('E:/parent/../workspace', producer, 'win32')).toBeNull()
     expect(acquire).toHaveBeenLastCalledWith('E:\\parent\\..\\workspace')
+  })
+  it('preserves POSIX separators and rejects a case alias', () => {
+    const acquire = vi.fn(() => ({})),
+      close = vi.fn()
+    const producer = {
+      acquire,
+      inspect: () => 'dev:inode',
+      canonicalPath: () => '/Users/Owner/Project',
+      close
+    }
+    const root = acquireSessionProjectRoot('/Users/Owner/Project', producer, 'darwin')
+    expect(root?.current()).toBe(true)
+    expect(acquire).toHaveBeenCalledWith('/Users/Owner/Project')
+    root?.close()
+    expect(acquireSessionProjectRoot('/users/owner/project', producer, 'darwin')).toBeNull()
   })
   it('fails closed without the Windows native producer', () => {
     expect(acquireSessionProjectRoot('E:\\workspace', undefined)).toBeNull()

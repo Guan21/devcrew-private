@@ -12,14 +12,15 @@ import {
   hasConsistentSessionNativeProviderIds
 } from './session-native-structured-completion'
 import { SESSION_NATIVE_PROMPT } from './session-native-operation-contracts'
-import {
-  createSessionNativeOfflineTool,
-  SESSION_NATIVE_OFFLINE_THREAD
-} from './session-native-offline-tool'
+import { createSessionNativeOfflineTool } from './session-native-offline-tool'
+import { sessionNativeThreadOptions } from './session-native-thread-options'
 import { createSessionNativeRetiredTerminalAudit } from './session-native-structured-operation-state'
 
 export type SessionNativeStructuredTransportDependencies = {
   identity: SessionNativeAttemptIdentity
+  prompt?: string
+  personal?: boolean
+  readThreadConfig?(): Readonly<Record<string, unknown>> | null
   launch: CodexAppServerLaunch & { cwd: string }
   signal: AbortSignal
   // A trusted Main caller must own launch isolation and the complete live authorization chain.
@@ -39,6 +40,8 @@ export type SessionNativeStructuredTransportDependencies = {
 export function createSessionNativeStructuredTransport(
   d: SessionNativeStructuredTransportDependencies
 ) {
+  const personal = d.personal === true
+  const prompt = personal ? d.prompt : SESSION_NATIVE_PROMPT
   const cancellation = new AbortController()
   const identity = Object.freeze({ ...d.identity })
   const launch = Object.freeze({
@@ -160,6 +163,14 @@ export function createSessionNativeStructuredTransport(
       consumed = true
       try {
         check()
+        if (
+          typeof prompt !== 'string' ||
+          !prompt.trim() ||
+          prompt.length > 8000 ||
+          prompt.includes('\0')
+        ) {
+          throw new Error('INVALID_PROMPT')
+        }
         if (!d.acceptsConnection) {
           throw new Error('STRUCTURED_CHILD_ATTESTATION_UNAVAILABLE')
         }
@@ -188,7 +199,7 @@ export function createSessionNativeStructuredTransport(
                 }
               },
               onServerRequest: (request) => {
-                if (!sent) {
+                if (!sent || personal) {
                   invalidate()
                 } else {
                   tool.receive(request)
@@ -221,7 +232,9 @@ export function createSessionNativeStructuredTransport(
           // Production request writes synchronously; no await separates admission from stdin.
           const response = await child.request(
             method,
-            method === 'thread/start' ? { ...params, ...SESSION_NATIVE_OFFLINE_THREAD } : params,
+            method === 'thread/start'
+              ? sessionNativeThreadOptions(params ?? {}, personal, d.readThreadConfig)
+              : params,
             options
           )
           check()
@@ -262,7 +275,7 @@ export function createSessionNativeStructuredTransport(
           body: {
             kind: 'message',
             role: 'user',
-            blocks: [{ type: 'text', text: SESSION_NATIVE_PROMPT }]
+            blocks: [{ type: 'text', text: prompt }]
           }
         })
         check()

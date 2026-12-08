@@ -1,0 +1,139 @@
+name: DevCrew desktop installers
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Platforms to build
+        type: choice
+        required: true
+        default: all
+        options:
+          - all
+          - macos-arm64
+          - windows-x64
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(inputs.target == 'windows-x64' && '{"include":[{"os":"windows-2022","platform":"windows-x64"}]}' || inputs.target == 'macos-arm64' && '{"include":[{"os":"macos-15","platform":"macos-arm64"}]}' || '{"include":[{"os":"windows-2022","platform":"windows-x64"},{"os":"macos-15-intel","platform":"macos-x64"},{"os":"macos-15","platform":"macos-arm64"}]}') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      ORCA_POWERSHELL_BIN: pwsh
+      ORCA_BUILD_COMMIT: ${{ github.sha }}
+    steps:
+      - name: Check out the selected workflow commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: package.json
+      - name: Install pnpm
+        run: |
+          npm install --global corepack
+          corepack enable
+          corepack prepare pnpm@12.0.0 --activate
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Run Project execution regressions
+        env:
+          ORCA_BACKGROUND_LAUNCH: '1'
+        run: pnpm test src/main/run-project-assignment src/renderer/src/components/project-map/SessionNativeExecutionPanel.test.tsx src/renderer/src/components/project-map/SessionNativeAttemptResultPanel.test.tsx src/preload/api/session-native-execution-bridge.test.ts config/scripts/electron-builder-native-rebuild.test.mjs --maxWorkers=1 --no-file-parallelism --exclude '**/*.electron.test.*'
+      - name: Build and exercise the real Project root producer
+        shell: bash
+        run: |
+          node config/scripts/build-session-project-root.mjs
+          node config/scripts/smoke-session-project-root.mjs native/session-project-root/.build/${{ runner.os == 'Windows' && 'win32' || 'darwin' }}-${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}/session-project-root.node dist/native-custody
+      - name: Build desktop application
+        if: runner.os != 'Windows'
+        run: pnpm run build:desktop
+      - name: Build desktop application with serial typechecks
+        if: runner.os == 'Windows'
+        run: |
+          pnpm run typecheck:node
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm run typecheck:cli
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm run typecheck:web
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm run build:relay
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm run build:cli
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm run build:electron-vite
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm run verify:built-skills-cli
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm run build:web-from-renderer
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build macOS native helpers
+        if: runner.os == 'macOS'
+        run: |
+          pnpm run build:computer-macos
+          pnpm run build:keyboard-layout-macos
+          pnpm run build:notification-status-macos
+      - name: Prepare Electron native runtime
+        run: pnpm run ensure:electron-runtime
+      - name: Package Windows installer
+        if: runner.os == 'Windows'
+        run: pnpm exec electron-builder --config config/electron-builder.config.cjs --win --x64 --publish never
+      - name: Package macOS installer
+        if: runner.os == 'macOS'
+        run: pnpm exec electron-builder --config config/electron-builder.config.cjs --mac dmg ${{ matrix.platform == 'macos-arm64' && '--arm64' || '--x64' }} --publish never
+      - name: Inspect Windows installer signature
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem -LiteralPath dist -Filter *.exe)
+          if ($files.Count -ne 1) { throw 'Expected one installer' }
+          Get-AuthenticodeSignature -LiteralPath $files[0].FullName | Select-Object Status, StatusMessage, @{n='Signer';e={$_.SignerCertificate.Subject}} | ConvertTo-Json -EnumsAsStrings | Set-Content -Encoding utf8 dist/signature-status.json
+      - name: Record source identity and checksums
+        id: identity
+        run: node config/scripts/record-installer-identity.mjs
+      - name: Install through the ordinary installer entry and check installed components
+        id: installation
+        continue-on-error: true
+        run: node config/scripts/install-desktop-candidate.mjs
+      - name: Upload installer and identity
+        if: ${{ always() && steps.identity.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: devcrew-${{ matrix.platform }}-${{ github.sha }}
+          path: |
+            dist/*.exe
+            dist/*.dmg
+            dist/installer-identity.json
+            dist/signature-status.json
+            dist/native-custody/native-custody-results.json
+            dist/installed-component-results.json
+            dist/installed-native-custody/native-custody-results.json
+            dist/installed-electron/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Preserve diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: diagnostics-${{ matrix.platform }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            dist/native-custody/native-custody-results.json
+            dist/signature-status.json
+            dist/installer-identity.json
+            dist/installed-component-results.json
+            dist/installed-native-custody/native-custody-results.json
+            dist/installed-electron/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Require installation component acceptance
+        if: steps.installation.outcome == 'failure'
+        shell: bash
+        run: exit 1

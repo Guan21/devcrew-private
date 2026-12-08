@@ -2,6 +2,8 @@ import { expect, it, vi } from 'vitest'
 import { createSessionNativeMainHandlers } from './session-native-main-handlers'
 
 function fixture() {
+  const listWorkspaces = vi.fn(() => [{ id: 'w', label: 'My project' }])
+  const listAttempts = vi.fn(() => [])
   let epoch: object | null = {}
   let accepted = true
   const source = {
@@ -18,6 +20,8 @@ function fixture() {
   }
   const handlers = createSessionNativeMainHandlers({
     enabled: () => accepted,
+    listWorkspaces,
+    listAttempts,
     document: { current: () => epoch },
     source,
     operations,
@@ -28,6 +32,8 @@ function fixture() {
   })
   return {
     handlers,
+    listWorkspaces,
+    listAttempts,
     source,
     operations,
     replace: () => {
@@ -59,7 +65,7 @@ it('reads only an explicit attempt selector from an accepted document', () => {
 it('rejects unknown fields, empty identities and foreign documents before side effects', async () => {
   const f = fixture()
   for (const scope of [
-    { projectId: 'p', workspaceId: 'w', prompt: 'x' },
+    { projectId: 'p', workspaceId: 'w', launch: 'forged' },
     { projectId: '', workspaceId: 'w' },
     ['p', 'w']
   ]) {
@@ -113,4 +119,49 @@ it('routes only selectors and operation references to Main operations', async ()
   await f.handlers.submit(event, { operationRef: 'ref' })
   expect(f.operations.prepare).toHaveBeenCalledExactlyOnceWith({ projectId: 'p', workspaceId: 'w' })
   expect(f.operations.submit).toHaveBeenCalledExactlyOnceWith('ref')
+})
+
+it('accepts only a bounded optional task prompt on prepare', async () => {
+  const f = fixture()
+  for (const prompt of ['', ' ', 'x'.repeat(8001), 12, 'bad\0prompt']) {
+    await f.handlers.prepare(event, { projectId: 'p', workspaceId: 'w', prompt })
+  }
+  expect(f.operations.prepare).not.toHaveBeenCalled()
+  await f.handlers.prepare(event, { projectId: 'p', workspaceId: 'w', prompt: 'Read README' })
+  expect(f.operations.prepare).toHaveBeenCalledExactlyOnceWith({
+    projectId: 'p',
+    workspaceId: 'w',
+    prompt: 'Read README'
+  })
+})
+
+it('lists workspace choices only for the accepted document and explicit project selector', () => {
+  const f = fixture()
+  expect(f.handlers.workspaces(event, { projectId: 'p' })).toEqual([
+    { id: 'w', label: 'My project' }
+  ])
+  expect(f.listWorkspaces).toHaveBeenCalledExactlyOnceWith('p')
+  for (const scope of [{ projectId: '' }, { projectId: 'p', workspaceId: 'w' }]) {
+    expect(f.handlers.workspaces(event, scope)).toEqual([])
+  }
+  f.reject()
+  expect(f.handlers.workspaces(event, { projectId: 'p' })).toEqual([])
+  expect(f.listWorkspaces).toHaveBeenCalledOnce()
+  expect(f.source.authorize).not.toHaveBeenCalled()
+})
+
+it('requires a current same-project grant to list saved attempt choices', () => {
+  const f = fixture()
+  f.handlers.listAttempts(event, { projectId: 'p', workspaceId: 'w' })
+  expect(f.listAttempts).toHaveBeenCalledExactlyOnceWith({ projectId: 'p', workspaceId: 'w' })
+  for (const scope of [
+    { projectId: 'other', workspaceId: 'w' },
+    { projectId: 'p', workspaceId: 'foreign' },
+    { projectId: 'p', workspaceId: 'w', attemptId: 'forged' }
+  ]) {
+    expect(f.handlers.listAttempts(event, scope)).toEqual([])
+  }
+  f.reject()
+  expect(f.handlers.listAttempts(event, { projectId: 'p', workspaceId: 'w' })).toEqual([])
+  expect(f.listAttempts).toHaveBeenCalledOnce()
 })

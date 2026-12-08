@@ -15,7 +15,8 @@ export type SessionProjectRoot = Readonly<{
 
 export function acquireSessionProjectRoot(
   root: string,
-  producer: SessionProjectRootProducer | undefined
+  producer: SessionProjectRootProducer | undefined,
+  platform: NodeJS.Platform = process.platform
 ): SessionProjectRoot | null {
   if (!producer) {
     return null
@@ -32,14 +33,16 @@ export function acquireSessionProjectRoot(
     }
   }
   try {
-    handle = producer.acquire(root.replaceAll('/', '\\'))
+    handle = producer.acquire(platform === 'win32' ? root.replaceAll('/', '\\') : root)
     if (!handle) {
       return null
     }
     const identity = producer.inspect(handle)
     const canonicalPath = producer.canonicalPath(handle)
     const spelling = (path: string): string =>
-      path.replaceAll('/', '\\').replace(/\\+$/, '').toLowerCase()
+      platform === 'win32'
+        ? path.replaceAll('/', '\\').replace(/\\+$/, '').toLowerCase()
+        : path.replace(/\/+$/, '') || '/'
     if (!identity || !canonicalPath || spelling(root) !== spelling(canonicalPath)) {
       close()
       return null

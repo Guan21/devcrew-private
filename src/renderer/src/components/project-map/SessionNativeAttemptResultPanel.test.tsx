@@ -110,6 +110,13 @@ it('reads the selected attempt without invoking execution or write operations', 
   for (const value of [
     'succeeded',
     'marker-attempt-a',
+    'Saved structured execution',
+    'project-a',
+    'workspace-a',
+    'run-a',
+    'task-a',
+    'codex',
+    'agent-a',
     'request-a',
     'thread-a',
     'turn-a',
@@ -249,4 +256,64 @@ it('rejects a pending response after changing project scope', async () => {
 it('hides when the attempt reader is unavailable', async () => {
   await render({ ...fixture().api, readAttempt: undefined })
   expect(element.textContent).toBe('')
+})
+
+it('reopens a saved result by choosing Main history without entering an attempt ID', async () => {
+  const f = fixture()
+  f.api.listAttempts = vi.fn<NonNullable<SessionNativeExecutionApi['listAttempts']>>(async () => [
+    {
+      attemptId: 'saved-attempt',
+      runId: 'run-a',
+      taskId: 'task-a',
+      terminalState: 'succeeded',
+      receivedAt: 2
+    }
+  ])
+  await render(f.api, '')
+  expect(element.querySelector('input')).toBeNull()
+  await act(async () => element.querySelector<HTMLButtonElement>('[data-native-history]')!.click())
+  expect(f.api.listAttempts).toHaveBeenCalledWith({
+    projectId: 'project-a',
+    workspaceId: 'workspace-a'
+  })
+  expect(element.querySelector('[data-native-attempt-select]')).not.toBeNull()
+  await act(async () =>
+    element.querySelector<HTMLButtonElement>('[data-native-read-result]')!.click()
+  )
+  expect(f.readAttempt).toHaveBeenCalledWith({
+    projectId: 'project-a',
+    workspaceId: 'workspace-a',
+    attemptId: 'saved-attempt'
+  })
+  expect(element.textContent).toContain('marker-saved-attempt')
+})
+
+it('discards history choices returned after authorization invalidation', async () => {
+  const f = fixture()
+  let finish!: (
+    value: Awaited<ReturnType<NonNullable<SessionNativeExecutionApi['listAttempts']>>>
+  ) => void
+  f.api.listAttempts = vi.fn<NonNullable<SessionNativeExecutionApi['listAttempts']>>(
+    () =>
+      new Promise<Awaited<ReturnType<NonNullable<SessionNativeExecutionApi['listAttempts']>>>>(
+        (resolve) => {
+          finish = resolve
+        }
+      )
+  )
+  await render(f.api, '')
+  await act(async () => element.querySelector<HTMLButtonElement>('[data-native-history]')!.click())
+  await act(async () => f.invalidate())
+  await act(async () =>
+    finish([
+      {
+        attemptId: 'late-saved',
+        runId: 'r',
+        taskId: 't',
+        terminalState: 'succeeded',
+        receivedAt: 2
+      }
+    ])
+  )
+  expect(element.textContent).not.toContain('late-saved')
 })

@@ -4,12 +4,14 @@ import type {
   SessionNativeOperationState
 } from '../../shared/session-native-execution'
 import type { SessionNativeOperationController } from './session-native-operation-contracts'
-import { SESSION_NATIVE_PROMPT } from './session-native-operation-contracts'
 import { createSessionNativeStructuredLedger } from './session-native-structured-ledger'
 import { createSessionNativeStructuredTransport } from './session-native-structured-transport'
 import { createSessionNativeAttemptCompletion } from './session-native-attempt-completion'
 import {
   sessionNativeStructuredOperationSnapshot,
+  canAuthorizeSessionNativeStructuredOperation,
+  sessionNativeStructuredPrompt,
+  confirmSessionNativeStructuredPrompt,
   createSessionNativeStructuredCurrent,
   retireSessionNativeStructuredOperation,
   recordSessionNativeStructuredOperation,
@@ -18,7 +20,7 @@ import {
   type SessionNativeStructuredOperationDependencies
 } from './session-native-structured-operation-state'
 
-// Installed only by the fixed development QA composition; no generic runtime authority is minted.
+// Main owns both the installed Personal and development QA compositions.
 export function createSessionNativeStructuredOperation(
   d: SessionNativeStructuredOperationDependencies
 ): SessionNativeOperationController {
@@ -85,6 +87,10 @@ export function createSessionNativeStructuredOperation(
       if (!controller.canAuthorize() || disposed || !d.enabled()) {
         return blocked('OPERATION_BUSY')
       }
+      const prompt = sessionNativeStructuredPrompt(d.personal, scope.prompt)
+      if (prompt === null) {
+        return blocked('INVALID_PROMPT')
+      }
       const proof = d.source.current(scope.workspaceId),
         document = d.document.current()
       if (!proof || !document || proof.projectId !== scope.projectId || now() >= proof.expiresAt) {
@@ -99,6 +105,7 @@ export function createSessionNativeStructuredOperation(
       }
       const op: Operation = {
         reference: randomUUID(),
+        prompt,
         proof,
         document,
         launch,
@@ -111,13 +118,14 @@ export function createSessionNativeStructuredOperation(
       used.add(proof.grantId)
       try {
         check(op)
+        await confirmSessionNativeStructuredPrompt(d, op, () => check(op))
         if (!(await op.launch.verifyEnvironment())) {
           throw new Error('OFFLINE_ENGINE_UNPROVEN')
         }
         check(op)
         op.ledger = createSessionNativeStructuredLedger(d.db, {
           current: () => live(op, false),
-          prompt: SESSION_NATIVE_PROMPT
+          prompt: op.prompt
         })
         check(op)
         op.state = 'PREPARED'
@@ -166,6 +174,9 @@ export function createSessionNativeStructuredOperation(
         check(op)
         op.owner = (d.createTransport ?? createSessionNativeStructuredTransport)({
           identity: op.identity,
+          prompt: op.prompt,
+          personal: d.personal,
+          readThreadConfig: () => op.launch.readThreadConfig?.() ?? null,
           launch: op.launch.launch,
           signal: op.abort.signal,
           current: () => live(op),
@@ -275,15 +286,7 @@ export function createSessionNativeStructuredOperation(
         retire(operation, 'REVOKED', 'REVOKED')
       }
     },
-    canAuthorize() {
-      return (
-        !operation ||
-        (!operation.pending &&
-          operation.state !== 'QUARANTINED' &&
-          (operation.abort.signal.aborted || operation.state === 'PROVEN') &&
-          (!operation.owner || operation.owner.cleanupState() === 'exited'))
-      )
-    },
+    canAuthorize: () => canAuthorizeSessionNativeStructuredOperation(operation),
     subscribe(listener) {
       listeners.add(listener)
       return () => {

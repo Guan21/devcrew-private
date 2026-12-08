@@ -1,18 +1,14 @@
+import {
+  SESSION_NATIVE_PROFILE,
+  sessionNativeDevelopmentPolicy
+} from './session-native-development-profile'
 import { app, dialog, ipcMain, type BrowserWindow } from 'electron'
 import { createRequire } from 'node:module'
-import { lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { getAppEnvironment } from '../../shared/app-environment'
-import { isSessionNativeDevelopmentBuild } from '../../shared/session-native-build-contract'
-import { DEFAULT_LOCAL_ORCA_PROFILE_ID } from '../../shared/orca-profiles'
 import { splitWorktreeId } from '../../shared/worktree/id'
 import { mainProcessState as state } from '../startup/main-process-state'
-import {
-  getOrcaProfileDataFile,
-  getOrcaProfileDirectory,
-  getOrcaProfilesDirectory
-} from '../orca-profiles/profile-storage-paths'
 import { eligibleAssignmentProjects } from './project-eligibility'
 import { acquireSessionProjectRoot, type SessionProjectRootProducer } from './session-project-root'
 import { SessionProjectSource } from './session-project-source'
@@ -22,8 +18,16 @@ import { readSessionNativeOfflineLaunch } from './session-native-offline-launch'
 import { recordSessionNativeAdmissionEvidence } from './session-native-operation-evidence'
 import { createSessionNativeMainHandlers } from './session-native-main-handlers'
 import { SessionNativeAttemptResults } from './session-native-attempt-results'
+import { readPersonalExecutionProfile } from './personal-execution-main-profile'
+import {
+  readPersonalExecutionAccount,
+  confirmPersonalExecutionTask
+} from './personal-execution-account'
+import { readSessionNativePersonalLaunch } from './session-native-personal-launch'
+import { resolveLoginShellEnvironment } from '../startup/login-shell-environment'
+import { listSessionNativeWorkspaces } from './session-native-workspaces'
 
-export const SESSION_NATIVE_PROFILE = 'C:/dae9/profile'
+export { SESSION_NATIVE_PROFILE } from './session-native-development-profile'
 const channels = [
   'isolated-native:enabled',
   'isolated-native:authorize',
@@ -31,7 +35,9 @@ const channels = [
   'isolated-native:revoke',
   'isolated-native:prepare',
   'isolated-native:submit',
-  'isolated-native:read-attempt'
+  'isolated-native:read-attempt',
+  'isolated-native:workspaces',
+  'isolated-native:list-attempts'
 ] as const
 let previous: (() => void) | undefined
 let pending: { window: BrowserWindow; install: () => void } | undefined
@@ -44,61 +50,13 @@ export function completeSessionNativeExecutionStartup(
     pending.install()
   }
 }
-const canonical = (path: string): string => realpathSync.native(path).toLowerCase()
-const spelling = (path: string): string => path.replaceAll('\\', '/').toLowerCase()
-const fixedPath = (actual: unknown, expected: string): boolean =>
-  typeof actual === 'string' &&
-  spelling(actual) === spelling(expected) &&
-  !lstatSync(expected).isSymbolicLink() &&
-  spelling(canonical(actual)) === spelling(expected)
-
-function fixedProfileStore(file: unknown): boolean {
-  const active = state.activeOrcaProfile
-  const profiles = getOrcaProfilesDirectory(SESSION_NATIVE_PROFILE)
-  const directory = getOrcaProfileDirectory(DEFAULT_LOCAL_ORCA_PROFILE_ID, SESSION_NATIVE_PROFILE)
-  const dataFile = getOrcaProfileDataFile(DEFAULT_LOCAL_ORCA_PROFILE_ID, SESSION_NATIVE_PROFILE)
-  return (
-    active?.index.activeProfileId === DEFAULT_LOCAL_ORCA_PROFILE_ID &&
-    active.profile.id === DEFAULT_LOCAL_ORCA_PROFILE_ID &&
-    active.profile.kind === 'local' &&
-    fixedPath(app.getPath('userData'), SESSION_NATIVE_PROFILE) &&
-    fixedPath(getAppEnvironment().getPath('userData'), SESSION_NATIVE_PROFILE) &&
-    fixedPath(profiles, profiles) &&
-    fixedPath(active.profileDirectory, directory) &&
-    fixedPath(active.dataFile, dataFile) &&
-    fixedPath(file, dataFile)
-  )
-}
-
+const canonical = (path: string): string =>
+  process.platform === 'win32' ? realpathSync.native(path).toLowerCase() : realpathSync.native(path)
 function policy(): boolean {
-  try {
-    const store = state.store
-    const file = (store as unknown as { runtime?: { dataFile?: string } })?.runtime?.dataFile
-    const config = JSON.parse(
-      readFileSync(join(SESSION_NATIVE_PROFILE, 'session-native.json'), 'utf8')
-    )
-    return (
-      process.platform === 'win32' &&
-      !app.isPackaged &&
-      isSessionNativeDevelopmentBuild(
-        (globalThis as { __ORCA_BUILD_PROFILE__?: unknown }).__ORCA_BUILD_PROFILE__,
-        (globalThis as { __ORCA_ISOLATED_NATIVE_BUILD__?: unknown }).__ORCA_ISOLATED_NATIVE_BUILD__
-      ) &&
-      !state.isServeMode &&
-      state.desktopRelayStatus === 'offline' &&
-      !!state.runtimeRpc?.getDeviceRegistry() &&
-      state.runtimeRpc.getDeviceRegistry()!.listDevices().length === 0 &&
-      fixedProfileStore(file) &&
-      config?.schemaVersion === 1 &&
-      config.enabled === true &&
-      Object.keys(config).length === 2
-    )
-  } catch {
-    return false
-  }
+  return app.isPackaged ? readPersonalExecutionProfile() !== null : sessionNativeDevelopmentPolicy()
 }
 
-// Only the fixed, isolated development profile can install this composition.
+// Main derives installed Personal authority separately from the isolated QA profile.
 export function attachSessionNativeExecutionWindow(window: BrowserWindow): void {
   previous?.()
   let source: SessionProjectSource | undefined
@@ -109,6 +67,15 @@ export function attachSessionNativeExecutionWindow(window: BrowserWindow): void 
     runtime = state.runtime,
     runtimeRpc = state.runtimeRpc
   const activeProfile = state.activeOrcaProfile
+  const personal = app.isPackaged
+  let environment: NodeJS.ProcessEnv | null = null
+  if (personal) {
+    void resolveLoginShellEnvironment()
+      .then((value) => {
+        environment = value
+      })
+      .catch(() => {})
+  }
   let disposed = false
   const contextCurrent = (): boolean =>
     !disposed &&
@@ -143,6 +110,7 @@ export function attachSessionNativeExecutionWindow(window: BrowserWindow): void 
       pending = undefined
     }
     try {
+      const profileRoot = personal ? readPersonalExecutionProfile()?.root : SESSION_NATIVE_PROFILE
       const database = runtime
         .getOrchestrationDb()
         .db.prepare('PRAGMA database_list')
@@ -150,12 +118,15 @@ export function attachSessionNativeExecutionWindow(window: BrowserWindow): void 
         .find((row) => row.name === 'main')?.file
       if (
         typeof database !== 'string' ||
-        canonical(database) !== canonical(join(SESSION_NATIVE_PROFILE, 'orchestration.db'))
+        !profileRoot ||
+        canonical(database) !== canonical(join(profileRoot, 'orchestration.db'))
       ) {
         throw new Error('Wrong isolated database')
       }
       // The ahead-of-time addon is packaged beside this exact Main build, never renderer-selected.
-      const addon = join(__dirname, 'session-project-root.node')
+      const addon = app.isPackaged
+        ? join(process.resourcesPath, 'session-native', 'session-project-root.node')
+        : join(__dirname, 'session-project-root.node')
       const producer = createRequire(addon)(addon) as SessionProjectRootProducer
       const catalog = () => ({
         projects: store.getProjects(),
@@ -224,7 +195,9 @@ export function attachSessionNativeExecutionWindow(window: BrowserWindow): void 
           (
             await dialog.showMessageBox(window, {
               type: 'question',
-              message: 'Authorize isolated native Project scope',
+              message: personal
+                ? 'Authorize local Project scope for 60 seconds'
+                : 'Authorize isolated native Project scope',
               detail,
               buttons: ['Cancel', 'Authorize once'],
               defaultId: 0,
@@ -240,9 +213,30 @@ export function attachSessionNativeExecutionWindow(window: BrowserWindow): void 
         source,
         document,
         enabled: enabledPolicy,
-        readLaunch: (cwd) => readSessionNativeOfflineLaunch(SESSION_NATIVE_PROFILE, cwd),
+        personal,
+        confirmPrompt: personal
+          ? ({ prompt, canonicalRoot }) =>
+              confirmPersonalExecutionTask(
+                window,
+                environment,
+                enabledPolicy,
+                prompt,
+                canonicalRoot
+              )
+          : undefined,
+        readLaunch: (cwd) =>
+          personal
+            ? readSessionNativePersonalLaunch(cwd, {
+                selection: () => readPersonalExecutionAccount(environment)
+              })
+            : readSessionNativeOfflineLaunch(SESSION_NATIVE_PROFILE, cwd),
         recordEvidence: (evidence) =>
-          recordSessionNativeAdmissionEvidence(SESSION_NATIVE_PROFILE, evidence)
+          recordSessionNativeAdmissionEvidence(
+            personal
+              ? join(profileRoot, 'profiles', activeProfile!.profile.id)
+              : SESSION_NATIVE_PROFILE,
+            evidence
+          )
       })
       cleanups.push(
         operations.subscribe(invalidate),
@@ -250,6 +244,7 @@ export function attachSessionNativeExecutionWindow(window: BrowserWindow): void 
         source.subscribe(invalidate),
         () => source?.dispose()
       )
+      invalidate()
     } catch {
       operations?.dispose()
       operations = undefined
@@ -272,12 +267,16 @@ export function attachSessionNativeExecutionWindow(window: BrowserWindow): void 
       return operations
     },
     readAttempt: (selector) =>
-      results?.read(selector) ?? { availability: 'NOT_PROVEN', reason: 'AUTHORIZATION_REQUIRED' }
+      results?.read(selector) ?? { availability: 'NOT_PROVEN', reason: 'AUTHORIZATION_REQUIRED' },
+    listWorkspaces: listSessionNativeWorkspaces,
+    listAttempts: (scope) => results?.list(scope) ?? []
   })
   for (const action of ['enabled', 'authorize', 'read', 'revoke', 'prepare', 'submit'] as const) {
     ipcMain.handle(`isolated-native:${action}`, handlers[action])
   }
   ipcMain.handle('isolated-native:read-attempt', handlers.readAttempt)
+  ipcMain.handle('isolated-native:workspaces', handlers.workspaces)
+  ipcMain.handle('isolated-native:list-attempts', handlers.listAttempts)
   const dispose = (): void => {
     disposed = true
     if (pending?.install === install) {

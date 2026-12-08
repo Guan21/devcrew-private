@@ -13,6 +13,7 @@ const {
 } = require('./packaged-runtime-node-modules.cjs')
 const { verifyLinuxGlibcFloor } = require('./scripts/verify-linux-glibc-floor.cjs')
 const { writeMacBuildCompatibility } = require('./scripts/mac-build-compatibility.cjs')
+const { writePackagedSourceIdentity } = require('./scripts/packaged-source-identity.cjs')
 const { verifyPackagedPluginResources } = require('./scripts/verify-packaged-plugin-resources.cjs')
 const {
   verifyPackagedNodePtyJobOwnership
@@ -363,6 +364,7 @@ module.exports = {
       writeMacBuildCompatibility(resourcesDir, { version, commit, architecture })
     }
     stampPackagedCliMetadata(resourcesDir, context.packager.appInfo.version)
+    writePackagedSourceIdentity(resourcesDir)
     prunePackagedRuntimeNodeModules(resourcesDir, context.electronPlatformName, context.arch)
     verifyPackagedMainRuntimeDeps(resourcesDir)
     // Why: boot the packaged daemon-entry under plain Node, but only for the
@@ -373,6 +375,23 @@ module.exports = {
     const archEnumByNodeArch = { ia32: 0, x64: 1, armv7l: 2, arm64: 3 }
     const hostArchEnum = archEnumByNodeArch[process.arch]
     const canExecuteTargetArch = context.arch === hostArchEnum || context.arch === 4
+    if (['win32', 'darwin'].includes(context.electronPlatformName)) {
+      const addon = join(resourcesDir, 'session-native', 'session-project-root.node')
+      if (!existsSync(addon)) {
+        throw new Error(`Missing packaged session root producer: ${addon}`)
+      }
+      if (canExecuteTargetArch) {
+        execFileSync(
+          process.execPath,
+          [
+            '-e',
+            'const a=require(process.argv[1]);for(const k of ["acquire","inspect","close","canonicalPath"])if(typeof a[k]!=="function")throw Error("Missing producer export "+k)',
+            addon
+          ],
+          { stdio: 'inherit', windowsHide: true }
+        )
+      }
+    }
     if (context.electronPlatformName === 'win32') {
       if (process.platform === 'win32' && canExecuteTargetArch) {
         verifyPackagedNodePtyJobOwnership(resourcesDir)
@@ -459,6 +478,10 @@ module.exports = {
       ...commonExtraResources,
       ...corporateIdentityResources,
       ...createPackagedRuntimeNodeModuleResources('win32'),
+      {
+        from: 'native/session-project-root/.build/win32-${arch}/session-project-root.node',
+        to: 'session-native/session-project-root.node'
+      },
       winSpeechNativeResource,
       {
         from: 'resources/win32/bin/orca.cmd',
@@ -535,6 +558,10 @@ module.exports = {
       ...commonExtraResources,
       ...corporateIdentityResources,
       ...createPackagedRuntimeNodeModuleResources('darwin'),
+      {
+        from: 'native/session-project-root/.build/darwin-${arch}/session-project-root.node',
+        to: 'session-native/session-project-root.node'
+      },
       macSpeechNativeResource,
       {
         from: 'resources/darwin/bin/orca',

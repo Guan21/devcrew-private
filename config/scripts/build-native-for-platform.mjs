@@ -2,6 +2,9 @@
 
 import { spawnSync } from 'node:child_process'
 import { resolvePnpmCliInvocation } from './pnpm-cli-invocation.mjs'
+import { buildSessionProjectRoot } from './build-session-project-root.mjs'
+
+buildSessionProjectRoot()
 
 if (process.platform === 'win32') {
   runNodeScript('config/scripts/build-windows-cli-launcher.mjs')

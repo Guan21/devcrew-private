@@ -13,6 +13,7 @@
     "../src/renderer/src/components/project-map/task-receipt-panel-integration.test.tsx",
     "../src/renderer/src/components/project-map/LocalRunRecordsPanel.tsx",
     "../src/renderer/src/components/project-map/SessionNativeExecutionPanel.tsx",
+    "../src/renderer/src/components/project-map/SessionNativeWorkspaceField.tsx",
     "../src/renderer/src/components/project-map/SessionNativeAttemptResultPanel.tsx",
     "../src/renderer/src/components/project-map/TaskCreateReceiptControls.tsx",
     "../src/renderer/src/components/project-pulse/ProjectPulsePage.tsx",

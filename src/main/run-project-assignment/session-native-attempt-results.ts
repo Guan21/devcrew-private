@@ -95,4 +95,27 @@ export class SessionNativeAttemptResults {
     }
     return { availability: 'PROVEN', snapshot }
   }
+
+  list(scope: { projectId: string; workspaceId: string }) {
+    const rows = this.db.db
+      .prepare(`SELECT attempt_id AS attemptId FROM session_native_attempt_results
+      WHERE project_id = ? AND workspace_id = ? ORDER BY rowid DESC LIMIT 50`)
+      .all(scope.projectId, scope.workspaceId) as { attemptId: string }[]
+    return rows.flatMap(({ attemptId }) => {
+      const result = this.read({ ...scope, attemptId })
+      if (result.availability !== 'PROVEN') {
+        return []
+      }
+      const snapshot = result.snapshot
+      return [
+        {
+          attemptId,
+          runId: snapshot.runId,
+          taskId: snapshot.taskId,
+          terminalState: snapshot.terminalState,
+          receivedAt: snapshot.receivedAt
+        }
+      ]
+    })
+  }
 }

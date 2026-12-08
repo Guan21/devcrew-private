@@ -90,7 +90,7 @@ describe('startup ordering', () => {
     )
     expect(desktopStartup).toContain('recordRuntimeRpcStartFailure(')
     expect(desktopStartup).toContain(
-      'completeSessionNativeExecutionStartup(win, runtimeRpcStartResult.ok)'
+      'completeRunProjectAssignmentStartup(win, runtimeRpcStartResult.ok)'
     )
     // Why: `void`, not `await` — awaiting the dialog would park the rest of startup behind a modal.
     // It chains off the i18n barrier (published before this phase starts) so the translated strings

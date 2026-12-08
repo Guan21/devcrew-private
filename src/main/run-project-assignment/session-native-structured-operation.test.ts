@@ -14,7 +14,7 @@ afterEach(() => {
   }
   vi.useRealTimers()
 })
-function fixture(now: () => number = () => 1) {
+function fixture(now: () => number = () => 1, personal = false) {
   const db = new OrchestrationDb(':memory:')
   databases.push(db)
   const results = new SessionNativeAttemptResults(db)
@@ -38,7 +38,11 @@ function fixture(now: () => number = () => 1) {
   const start = vi.fn(async () => {})
   const verifyEnvironment = vi.fn(async () => true)
   const recordEvidence = vi.fn()
+  const confirmPrompt = vi.fn(async () => true)
+  const transport = vi.fn()
   const c = createSessionNativeStructuredOperation({
+    personal,
+    confirmPrompt,
     db,
     results,
     source: { current: () => (authorized ? proof : null), subscribe: () => () => {} },
@@ -57,6 +61,7 @@ function fixture(now: () => number = () => 1) {
           }
         : null,
     createTransport: (d) => {
+      transport(d)
       identity = d.identity
       return {
         start,
@@ -81,6 +86,8 @@ function fixture(now: () => number = () => 1) {
   controllers.push(c)
   return {
     c,
+    confirmPrompt,
+    transport,
     results,
     db,
     start,
@@ -296,4 +303,56 @@ it('keeps the original expiry during a late Submit and rejects completion at tha
   expect(f.close).toHaveBeenCalled()
   await f.c.submit(ready.operationRef!)
   expect(f.start).toHaveBeenCalledOnce()
+})
+
+it('confirms and freezes the Personal prompt for ledger, transport and persisted result', async () => {
+  const f = fixture(undefined, true)
+  const scope = { projectId: 'p', workspaceId: 'w', prompt: 'Explain this project' }
+  f.confirmPrompt.mockImplementation(async () => {
+    scope.prompt = 'changed after confirmation'
+    return true
+  })
+  const ready = await f.c.prepare(scope)
+  expect(ready).toMatchObject({ state: 'PREPARED', prompt: 'Explain this project' })
+  expect(f.confirmPrompt).toHaveBeenCalledWith(
+    expect.objectContaining({ prompt: 'Explain this project' })
+  )
+  const pending = f.c.submit(ready.operationRef!)
+  await vi.waitFor(() => expect(f.start).toHaveBeenCalledOnce())
+  await Promise.resolve()
+  expect(f.transport).toHaveBeenCalledWith(
+    expect.objectContaining({ personal: true, prompt: 'Explain this project' })
+  )
+  f.complete()
+  const completed = await pending
+  if (completed.availability !== 'PROVEN') {
+    throw new Error('missing result')
+  }
+  expect(f.db.getTask(completed.taskId)?.spec).toBe('Explain this project')
+})
+
+it.each(['', '   ', 'x'.repeat(8001)])(
+  'rejects invalid Personal prompts before confirmation or launch',
+  async (prompt) => {
+    const f = fixture(undefined, true)
+    expect(await f.c.prepare({ projectId: 'p', workspaceId: 'w', prompt })).toMatchObject({
+      state: 'BLOCKED',
+      reason: 'INVALID_PROMPT'
+    })
+    expect(f.confirmPrompt).not.toHaveBeenCalled()
+    expect(f.verifyEnvironment).not.toHaveBeenCalled()
+  }
+)
+
+it('retires a grant revoked during prompt confirmation before creating records', async () => {
+  const f = fixture(undefined, true)
+  f.confirmPrompt.mockImplementation(async () => {
+    f.revoke()
+    return true
+  })
+  expect(
+    await f.c.prepare({ projectId: 'p', workspaceId: 'w', prompt: 'Read project' })
+  ).toMatchObject({ state: 'REVOKED' })
+  expect(f.db.db.prepare('SELECT count(*) n FROM runs WHERE legacy = 0').get()?.n).toBe(0)
+  expect(f.start).not.toHaveBeenCalled()
 })
