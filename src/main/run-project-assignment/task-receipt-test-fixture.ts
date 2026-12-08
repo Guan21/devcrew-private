@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { vi } from 'vitest'
@@ -14,7 +14,7 @@ import { IsolatedTaskReceiptSession } from './task-receipt-session'
 
 // Explicit test policy, document, catalog, locality and confirmation injection; no real user approval.
 export async function taskReceiptFixture() {
-  const root = mkdtempSync(join(tmpdir(), 'isolated-task-receipt-'))
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'isolated-task-receipt-')))
   const file = join(root, 'orchestration.db'),
     db = new OrchestrationDb(file)
   installRunProjectAssignmentSchema(db.db)
