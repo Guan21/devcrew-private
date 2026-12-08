@@ -30,6 +30,8 @@ const f = vi.hoisted(() => {
     authorize: vi.fn(async () => undefined),
     documentEpoch: {},
     operation: vi.fn<(options: { readLaunch(cwd: string): unknown }) => void>(),
+    prepareAccount: vi.fn(() => false),
+    personalLaunch: vi.fn(() => null),
     handlers: new Map<string, (...args: never[]) => unknown>()
   }
 })
@@ -51,9 +53,12 @@ vi.mock('./personal-execution-main-profile', () => ({
 }))
 vi.mock('./personal-execution-account', () => ({
   readPersonalExecutionAccount: () => null,
+  preparePersonalExecutionAccount: () => f.prepareAccount(),
   confirmPersonalExecutionTask: vi.fn(async () => false)
 }))
-vi.mock('./session-native-personal-launch', () => ({ readSessionNativePersonalLaunch: () => null }))
+vi.mock('./session-native-personal-launch', () => ({
+  readSessionNativePersonalLaunch: () => f.personalLaunch()
+}))
 vi.mock('../startup/login-shell-environment', () => ({
   resolveLoginShellEnvironment: async () => ({})
 }))
@@ -214,6 +219,8 @@ describe.skipIf(process.platform !== 'win32')('actual isolated Main build compos
     f.readOperation.mockClear()
     f.source.mockClear()
     f.operation.mockClear()
+    f.prepareAccount.mockReset().mockReturnValue(false)
+    f.personalLaunch.mockReset().mockReturnValue(null)
     f.links.clear()
     f.realpaths.clear()
     vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
@@ -230,6 +237,16 @@ describe.skipIf(process.platform !== 'win32')('actual isolated Main build compos
     expect(f.operation).toHaveBeenCalledWith(
       expect.objectContaining({ personal: true, confirmPrompt: expect.any(Function) })
     )
+    const readLaunch = f.operation.mock.calls[0]![0].readLaunch
+    expect(readLaunch('E:/actual-project')).toBeNull()
+    expect(f.personalLaunch).not.toHaveBeenCalled()
+    f.prepareAccount.mockImplementationOnce(() => {
+      expect(f.personalLaunch).not.toHaveBeenCalled()
+      return true
+    })
+    readLaunch('E:/actual-project')
+    expect(f.prepareAccount).toHaveBeenCalledTimes(2)
+    expect(f.personalLaunch).toHaveBeenCalledOnce()
     f.installedProfile = null
     expect(f.handlers.get('isolated-native:enabled')!(event)).toBe(false)
   })

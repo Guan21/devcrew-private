@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrowserWindow } from 'electron'
 import {
   readPersonalExecutionAccount,
+  preparePersonalExecutionAccount,
   confirmPersonalExecutionTask
 } from './personal-execution-account'
 
@@ -10,6 +11,14 @@ const fixture = vi.hoisted(() => {
   const runtime = {
     isHostSystemDefaultRealHome: vi.fn(() => false),
     getSelectedHostAccountCodexHomePath: vi.fn((): string | null => 'E:/managed/account-a'),
+    getMirroredHostHomePathForStatus: vi.fn(
+      (): { kind: 'ready'; homePath: string | null } | { kind: 'unavailable' } => ({
+        kind: 'unavailable'
+      })
+    ),
+    prepareForCodexLaunch: vi.fn(
+      (_target: unknown, _environment: unknown): string | null => 'E:/runtime/home'
+    ),
     prepareLaunch: vi.fn(() => {
       throw new Error('must not materialize or sync auth')
     }),
@@ -45,6 +54,8 @@ beforeEach(() => {
   fixture.state.codexRuntimeHome = fixture.runtime
   fixture.runtime.isHostSystemDefaultRealHome.mockReturnValue(false)
   fixture.runtime.getSelectedHostAccountCodexHomePath.mockReturnValue('E:/managed/account-a')
+  fixture.runtime.getMirroredHostHomePathForStatus.mockReturnValue({ kind: 'unavailable' })
+  fixture.runtime.prepareForCodexLaunch.mockReturnValue('E:/runtime/home')
   fixture.messageBox.mockResolvedValue({ response: 0 })
 })
 
@@ -59,6 +70,7 @@ describe('Personal Main account selection', () => {
     expect(fixture.systemHome).not.toHaveBeenCalled()
     expect(fixture.runtime.prepareLaunch).not.toHaveBeenCalled()
     expect(fixture.runtime.prepareHostCodexHomeForLaunch).not.toHaveBeenCalled()
+    expect(fixture.runtime.prepareForCodexLaunch).not.toHaveBeenCalled()
   })
 
   it('never falls back to system home when the selected managed home is unavailable', () => {
@@ -79,6 +91,26 @@ describe('Personal Main account selection', () => {
       codexHome: 'E:/system/.codex'
     })
     expect(fixture.runtime.getSelectedHostAccountCodexHomePath).not.toHaveBeenCalled()
+  })
+
+  it('reads the trusted Windows default mirror without preparing or falling back', () => {
+    fixture.settings.activeCodexManagedAccountId = null
+    fixture.runtime.getMirroredHostHomePathForStatus.mockReturnValue({
+      kind: 'ready',
+      homePath: 'E:/runtime/home'
+    })
+    expect(readPersonalExecutionAccount({ PATH: 'E:/bin' })).toMatchObject({
+      accountId: null,
+      codexHome: 'E:/runtime/home'
+    })
+    expect(fixture.runtime.isHostSystemDefaultRealHome).toHaveBeenCalledWith({ PATH: 'E:/bin' })
+    expect(fixture.runtime.prepareForCodexLaunch).not.toHaveBeenCalled()
+    expect(fixture.systemHome).not.toHaveBeenCalled()
+    fixture.runtime.getMirroredHostHomePathForStatus.mockReturnValue({
+      kind: 'ready',
+      homePath: null
+    })
+    expect(readPersonalExecutionAccount({})).toBeNull()
   })
 
   it('fails closed on missing context or a home-service exception', () => {
@@ -132,4 +164,64 @@ describe('Personal native task confirmation', () => {
     expect(await confirm()).toBe(false)
     expect(fixture.messageBox).not.toHaveBeenCalled()
   })
+
+  it('prepares the default mirror synchronously before launch issuance, never in confirmation', async () => {
+    fixture.settings.activeCodexManagedAccountId = null
+    fixture.runtime.getMirroredHostHomePathForStatus.mockReturnValue({
+      kind: 'ready',
+      homePath: 'E:/runtime/home'
+    })
+    expect(preparePersonalExecutionAccount({})).toBe(true)
+    expect(fixture.runtime.prepareForCodexLaunch).toHaveBeenCalledExactlyOnceWith(
+      { runtime: 'host' },
+      {}
+    )
+    fixture.runtime.prepareForCodexLaunch.mockClear()
+    fixture.messageBox.mockResolvedValueOnce({ response: 1 })
+    expect(await confirm()).toBe(true)
+    expect(fixture.runtime.prepareForCodexLaunch).not.toHaveBeenCalled()
+    expect(fixture.messageBox.mock.calls[0]?.[1]?.detail).toContain('E:/runtime/home')
+  })
+
+  it.each(['throws', 'different-home', 'account-change'])(
+    'declines unsafe mirror preparation: %s',
+    async (failure) => {
+      fixture.settings.activeCodexManagedAccountId = null
+      fixture.runtime.getMirroredHostHomePathForStatus.mockReturnValue({
+        kind: 'ready',
+        homePath: 'E:/runtime/home'
+      })
+      fixture.runtime.prepareForCodexLaunch.mockImplementationOnce(() => {
+        if (failure === 'throws') {
+          throw new Error('preparation unavailable')
+        }
+        if (failure === 'account-change') {
+          fixture.settings.activeCodexManagedAccountId = 'managed-b'
+        }
+        return failure === 'different-home' ? 'E:/other/home' : 'E:/runtime/home'
+      })
+      expect(preparePersonalExecutionAccount({})).toBe(false)
+      expect(fixture.messageBox).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['account', 'profile', 'revoked'])(
+    'rejects an approval after a pending %s change',
+    async (change) => {
+      let enabled = true
+      fixture.messageBox.mockImplementationOnce(async () => {
+        if (change === 'account') {
+          fixture.settings.activeCodexManagedAccountId = 'managed-b'
+        }
+        if (change === 'profile') {
+          fixture.state.activeOrcaProfile = { profile: { id: 'other-profile' } }
+        }
+        if (change === 'revoked') {
+          enabled = false
+        }
+        return { response: 1 }
+      })
+      expect(await confirm(() => enabled)).toBe(false)
+    }
+  )
 })

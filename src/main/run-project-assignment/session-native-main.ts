@@ -21,6 +21,7 @@ import { SessionNativeAttemptResults } from './session-native-attempt-results'
 import { readPersonalExecutionProfile } from './personal-execution-main-profile'
 import {
   readPersonalExecutionAccount,
+  preparePersonalExecutionAccount,
   confirmPersonalExecutionTask
 } from './personal-execution-account'
 import { readSessionNativePersonalLaunch } from './session-native-personal-launch'
@@ -226,9 +227,11 @@ export function attachSessionNativeExecutionWindow(window: BrowserWindow): void 
           : undefined,
         readLaunch: (cwd) =>
           personal
-            ? readSessionNativePersonalLaunch(cwd, {
-                selection: () => readPersonalExecutionAccount(environment)
-              })
+            ? preparePersonalExecutionAccount(environment)
+              ? readSessionNativePersonalLaunch(cwd, {
+                  selection: () => readPersonalExecutionAccount(environment)
+                })
+              : null
             : readSessionNativeOfflineLaunch(SESSION_NATIVE_PROFILE, cwd),
         recordEvidence: (evidence) =>
           recordSessionNativeAdmissionEvidence(
