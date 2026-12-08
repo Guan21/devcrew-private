@@ -11,6 +11,7 @@ on:
         options:
           - all
           - macos-arm64
+          - windows-x64
 
 permissions:
   contents: read
@@ -19,7 +20,7 @@ jobs:
   package:
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(inputs.target == 'macos-arm64' && '{"include":[{"os":"macos-15","platform":"macos-arm64"}]}' || '{"include":[{"os":"windows-2022","platform":"windows-x64"},{"os":"macos-15-intel","platform":"macos-x64"},{"os":"macos-15","platform":"macos-arm64"}]}') }}
+      matrix: ${{ fromJSON(inputs.target == 'windows-x64' && '{"include":[{"os":"windows-2022","platform":"windows-x64"}]}' || inputs.target == 'macos-arm64' && '{"include":[{"os":"macos-15","platform":"macos-arm64"}]}' || '{"include":[{"os":"windows-2022","platform":"windows-x64"},{"os":"macos-15-intel","platform":"macos-x64"},{"os":"macos-15","platform":"macos-arm64"}]}') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
@@ -43,7 +44,27 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Build desktop application
+        if: runner.os != 'Windows'
         run: pnpm run build:desktop
+      - name: Build desktop application with serial typechecks
+        if: runner.os == 'Windows'
+        run: |
+          pnpm run typecheck:node
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm run typecheck:cli
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm run typecheck:web
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm run build:relay
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm run build:cli
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm run build:electron-vite
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm run verify:built-skills-cli
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm run build:web-from-renderer
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build macOS native helpers
         if: runner.os == 'macOS'
         run: |
