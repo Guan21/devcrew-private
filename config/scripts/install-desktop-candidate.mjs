@@ -1,8 +1,16 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync
+} from 'node:fs'
+import { isAbsolute, join, relative } from 'node:path'
 
 if (process.env.GITHUB_ACTIONS !== 'true' || process.env.RUNNER_ENVIRONMENT !== 'github-hosted') {
   throw new Error('Installation checks require a disposable GitHub-hosted runner')
@@ -61,7 +69,21 @@ try {
         throw new Error('Expected one application in disk image')
       }
       const application = join(destination, applications[0])
-      cpSync(join(mount, applications[0]), application, { recursive: true })
+      cpSync(join(mount, applications[0]), application, { recursive: true, verbatimSymlinks: true })
+      const framework = realpathSync.native(
+        join(
+          application,
+          'Contents',
+          'Frameworks',
+          'Electron Framework.framework',
+          'Electron Framework'
+        )
+      )
+      const frameworkPath = relative(application, framework)
+      if (frameworkPath.startsWith('..') || isAbsolute(frameworkPath)) {
+        throw new Error('Installed Electron framework escaped its application bundle')
+      }
+      result.frameworkWithinInstalledBundle = 'PASS'
       resources = join(application, 'Contents', 'Resources')
       executable = join(application, 'Contents', 'MacOS', applications[0].slice(0, -4))
     } finally {

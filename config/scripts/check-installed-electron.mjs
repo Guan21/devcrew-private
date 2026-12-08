@@ -29,7 +29,7 @@ try {
     executablePath,
     args: [],
     timeout: 60000,
-    env: { ...process.env, ORCA_BACKGROUND_LAUNCH: '1' }
+    env: { ...process.env, ORCA_BACKGROUND_LAUNCH: '1', DEBUG: 'pw:browser' }
   })
   result.launch = 'PASS'
   const page = await application.firstWindow({ timeout: 60000 })
