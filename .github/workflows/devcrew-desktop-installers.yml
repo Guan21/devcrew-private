@@ -2,6 +2,15 @@ name: DevCrew desktop installers
 
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: Platforms to build
+        type: choice
+        required: true
+        default: all
+        options:
+          - all
+          - macos-arm64
 
 permissions:
   contents: read
@@ -10,14 +19,7 @@ jobs:
   package:
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: windows-2022
-            platform: windows-x64
-          - os: macos-15-intel
-            platform: macos-x64
-          - os: macos-15
-            platform: macos-arm64
+      matrix: ${{ fromJSON(inputs.target == 'macos-arm64' && '{"include":[{"os":"macos-15","platform":"macos-arm64"}]}' || '{"include":[{"os":"windows-2022","platform":"windows-x64"},{"os":"macos-15-intel","platform":"macos-x64"},{"os":"macos-15","platform":"macos-arm64"}]}') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
