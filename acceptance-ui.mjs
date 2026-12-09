@@ -39,6 +39,11 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
     child = app.process()
     pid = child.pid
     report.pid = pid
+    const main = await app.evaluate(({ app }) => ({ packaged: app.isPackaged, userData: app.getPath('userData') }))
+    if (!main.packaged || path.resolve(main.userData).toLowerCase() !== path.resolve(userDataDir).toLowerCase()) {
+      throw new Error('Installed app did not select the requested fresh ordinary user-data directory')
+    }
+    report.main = main
     ui = uiFactory(child, path.join(outDir, `native-${pid}`))
     page = await app.firstWindow({ timeout: 90000 })
     page.setDefaultTimeout(30000)
