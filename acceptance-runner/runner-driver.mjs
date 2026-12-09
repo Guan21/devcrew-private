@@ -7,11 +7,14 @@ import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { pathToFileURL } from 'node:url'
 
+const windows = process.platform === 'win32'
 if (process.env.GITHUB_ACTIONS !== 'true' || process.env.RUNNER_ENVIRONMENT !== 'github-hosted' ||
-    process.env.RUNNER_OS !== 'Windows' || process.platform !== 'win32' ||
-    process.env.RUNNER_ARCH !== 'X64' || process.env.GITHUB_REPOSITORY !== 'Guan21/devcrew-private') {
-  throw new Error('Acceptance is limited to the authorized disposable GitHub-hosted Windows X64 runner')
+    !['win32', 'darwin'].includes(process.platform) ||
+    !['X64', 'ARM64'].includes(process.env.RUNNER_ARCH) || process.env.GITHUB_REPOSITORY !== 'Guan21/devcrew-private') {
+  throw new Error('Acceptance is limited to the authorized disposable GitHub-hosted desktop runner')
 }
+const platform = windows ? 'windows-x64' : `macos-${process.arch}`
+const python = windows ? 'python' : 'python3'
 const checkout = resolve(import.meta.dirname, '..')
 const temp = process.env.RUNNER_TEMP
 if (!temp || !isAbsolute(temp)) throw new Error('RUNNER_TEMP is required')
@@ -64,7 +67,7 @@ try {
   ])
   const tree = commit.tree?.sha
   if (artifact.expired || artifact.workflow_run?.id !== Number(productRun) ||
-      artifact.workflow_run?.head_sha !== productSha || artifact.name !== `devcrew-windows-x64-${productSha}` ||
+      artifact.workflow_run?.head_sha !== productSha || artifact.name !== `devcrew-${platform}-${productSha}` ||
       artifact.digest !== `sha256:${expectedDigest}` || sourceRun.head_sha !== productSha ||
       sourceRun.conclusion !== 'success' || sourceRun.status !== 'completed' ||
       sourceRun.path !== '.github/workflows/devcrew-desktop-installers.yml' || !/^[0-9a-f]{40}$/.test(tree ?? '')) {
@@ -90,13 +93,13 @@ try {
     throw new Error('Downloaded artifact ZIP fingerprint differs from the approved input')
   }
   const extracted = join(root, 'artifact')
-  run('python', [join(import.meta.dirname, 'safe-extract.py'), archive, extracted])
+  run(python, [join(import.meta.dirname, 'safe-extract.py'), archive, extracted])
   const manifest = JSON.parse(readFileSync(join(extracted, 'installer-identity.json'), 'utf8'))
-  if (manifest.commit !== productSha || manifest.tree !== tree || manifest.platform !== 'Windows' ||
-      manifest.architecture !== 'X64' || manifest.product?.commit !== productSha ||
+  if (manifest.commit !== productSha || manifest.tree !== tree || manifest.platform !== (windows ? 'Windows' : 'macOS') ||
+      manifest.architecture !== process.env.RUNNER_ARCH || manifest.product?.commit !== productSha ||
       manifest.product?.tree !== tree || manifest.product?.dirty !== false ||
       !/^[0-9a-f]{64}$/.test(manifest.product?.appAsarSha256 ?? '') ||
-      typeof manifest.file !== 'string' || !/^[^\\/:]+\.exe$/i.test(manifest.file) ||
+      typeof manifest.file !== 'string' || !(windows ? /^[^\\/:]+\.exe$/i : /^[^\\/:]+\.dmg$/i).test(manifest.file) ||
       await hash(join(extracted, manifest.file)) !== manifest.sha256) {
     throw new Error('Installer manifest, installer bytes or embedded source identity mismatch')
   }
@@ -111,7 +114,7 @@ try {
   stage = 'installation'
   const workspace = join(root, 'installation-workspace')
   mkdirSync(workspace)
-  symlinkSync(join(checkout, 'config'), join(workspace, 'config'), 'junction')
+  symlinkSync(join(checkout, 'config'), join(workspace, 'config'), windows ? 'junction' : 'dir')
   const installedEvidence = join(workspace, 'dist')
   mkdirSync(installedEvidence)
   copyFileSync(join(extracted, manifest.file), join(installedEvidence, manifest.file))
@@ -120,7 +123,9 @@ try {
   })
   const component = JSON.parse(readFileSync(join(installedEvidence, 'installed-component-results.json'), 'utf8'))
   const destination = join(temp, 'devcrew-installed-candidate')
-  const resources = join(destination, 'resources')
+  const applications = windows ? [] : readdirSync(destination).filter((file) => file.endsWith('.app'))
+  if (!windows && applications.length !== 1) throw new Error('Installed application is ambiguous')
+  const resources = windows ? join(destination, 'resources') : join(destination, applications[0], 'Contents', 'Resources')
   const installed = JSON.parse(readFileSync(join(resources, 'source-identity.json'), 'utf8'))
   if (component.installerEntry !== 'PASS' || installed.commit !== productSha || installed.tree !== tree ||
       installed.dirty !== false || installed.appAsarSha256 !== manifest.product.appAsarSha256 ||
@@ -135,22 +140,26 @@ try {
   stage = 'nativeUiHelper'
   const nativeHelper = join(root, 'native-helper')
   mkdirSync(nativeHelper)
-  for (const name of ['binding.gyp', 'native-dialogs.cc', 'build.mjs', 'dialogs.mjs', 'README.md']) {
-    copyFileSync(join(checkout, 'acceptance-win-ui', name), join(nativeHelper, name))
-  }
+  cpSync(join(checkout, windows ? 'acceptance-win-ui' : 'acceptance-mac-ui'), nativeHelper, { recursive: true })
   run(process.execPath, [join(nativeHelper, 'build.mjs'), checkout])
   report.nativeUiHelper = 'PASS_COMPILED_ONLY'
   save()
   stage = 'provider'
   const providerRoot = join(root, 'provider')
-  run('pwsh', ['-NoProfile', '-File', join(checkout, 'acceptance-provider/provision-windows.ps1'), '-Root', providerRoot])
+  if (windows) {
+    run('pwsh', ['-NoProfile', '-File', join(checkout, 'acceptance-provider/provision-windows.ps1'), '-Root', providerRoot])
+  } else {
+    run(python, [join(checkout, 'acceptance-provider/provision-macos.py'), '--root', providerRoot, '--source-sha', productSha])
+  }
   const provider = JSON.parse(readFileSync(join(providerRoot, 'provider-ready.json'), 'utf8').replace(/^\uFEFF/, ''))
   if (provider.providerProvisioning !== 'PASS' || provider.modelWarmup !== 'PASS') throw new Error('Real provider not warm')
   report.provider = 'PASS_REAL_LOCAL_MODEL'
   report.providerReceipt = provider
   save()
   stage = 'normalUiAcceptance'
-  const executables = readdirSync(destination).filter((file) => /\.exe$/i.test(file) && !/^uninstall/i.test(file))
+  const executables = windows
+    ? readdirSync(destination).filter((file) => /\.exe$/i.test(file) && !/^uninstall/i.test(file))
+    : [join(applications[0], 'Contents', 'MacOS', applications[0].slice(0, -4))]
   if (executables.length !== 1) throw new Error('Installed executable is ambiguous')
   const repoPath = join(root, 'normal-local-project')
   mkdirSync(repoPath)
@@ -164,10 +173,12 @@ try {
     userDataDir: join(root, 'normal-product-user-data'), outDir: join(output, 'normal-ui'),
     sourceSha: productSha, providerKind: 'real-provider',
     uiFactory: (child, evidenceDir) => createNativeDialogs(child, evidenceDir),
-    env: { PATH: `${provider.bin};${process.env.PATH}`, CODEX_HOME: provider.codexHome },
+    env: { ...provider.environment, PATH: `${provider.bin}${windows ? ';' : ':'}${process.env.PATH}`, CODEX_HOME: provider.codexHome },
     prompt: 'Reply with INSTALLED_PERSONAL_UI_OK. Do not use tools. /no_think',
     expectedResult: 'INSTALLED_PERSONAL_UI_OK', exerciseRunningCancellation: true,
-    stopProvider: async () => run('pwsh', ['-NoProfile', '-File', join(import.meta.dirname, 'stop-provider.ps1'), '-Root', providerRoot]) })
+    stopProvider: async () => windows
+      ? run('pwsh', ['-NoProfile', '-File', join(import.meta.dirname, 'stop-provider.ps1'), '-Root', providerRoot])
+      : run(python, [join(checkout, 'acceptance-provider/provision-macos.py'), '--stop', providerRoot]) })
   report.normalUiAcceptance = ui.status
   report.ui = ui
   if (ui.status !== 'PASS') throw new Error('Normal installed UI acceptance did not pass')
