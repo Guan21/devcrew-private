@@ -3,6 +3,11 @@ name: DevCrew installed Windows UI acceptance
 on:
   workflow_dispatch:
     inputs:
+      target:
+        description: Isolated native acceptance platform
+        type: choice
+        default: all
+        options: [all, windows-x64, macos-x64, macos-arm64]
       product_sha:
         description: Exact 40-character immutable product source SHA
         required: true
@@ -38,7 +43,7 @@ permissions:
 
 jobs:
   macos-native-ui-preflight:
-    if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch'
+    if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && inputs.target == 'all'
     strategy:
       fail-fast: false
       matrix:
@@ -69,7 +74,7 @@ jobs:
     if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(inputs.mac_intel_artifact_id != '' && inputs.mac_arm_artifact_id != '' && '{"include":[{"os":"windows-2022","platform":"windows-x64"},{"os":"macos-15-intel","platform":"macos-x64"},{"os":"macos-15","platform":"macos-arm64"}]}' || '{"include":[{"os":"windows-2022","platform":"windows-x64"}]}') }}
+      matrix: ${{ fromJSON(inputs.target == 'macos-arm64' && '{"include":[{"os":"macos-15","platform":"macos-arm64"}]}' || inputs.target == 'macos-x64' && '{"include":[{"os":"macos-15-intel","platform":"macos-x64"}]}' || inputs.target == 'windows-x64' && '{"include":[{"os":"windows-2022","platform":"windows-x64"}]}' || inputs.mac_intel_artifact_id != '' && inputs.mac_arm_artifact_id != '' && '{"include":[{"os":"windows-2022","platform":"windows-x64"},{"os":"macos-15-intel","platform":"macos-x64"},{"os":"macos-15","platform":"macos-arm64"}]}' || '{"include":[{"os":"windows-2022","platform":"windows-x64"}]}') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:

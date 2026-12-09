@@ -28,6 +28,27 @@ static id Attr(AXUIElementRef el, CFStringRef name) {
   return CFBridgingRelease(value);
 }
 static NSString *Text(id value) { return [value isKindOfClass:NSString.class] ? value : @""; }
+static NSArray *Actions(AXUIElementRef el) {
+  CFArrayRef values = NULL;
+  if (AXUIElementCopyActionNames(el, &values) != kAXErrorSuccess || !values) return @[];
+  id array = CFBridgingRelease(values);
+  NSMutableArray *names = NSMutableArray.new;
+  if ([array isKindOfClass:NSArray.class]) for (id name in array) if ([name isKindOfClass:NSString.class] && names.count < 128) [names addObject:name];
+  return names;
+}
+static NSDictionary *Writable(AXUIElementRef el) {
+  NSMutableDictionary *result = NSMutableDictionary.new;
+  for (NSString *name in @[@"AXSelected", @"AXSelectedRows", @"AXValue", @"AXURL", @"AXFocused"]) {
+    Boolean writable = false;
+    AXError status = AXUIElementIsAttributeSettable(el, (__bridge CFStringRef)name, &writable);
+    result[name] = @{@"status":@(status), @"settable":@(status == kAXErrorSuccess && writable)};
+  }
+  return result;
+}
+static NSString *URLText(id value) {
+  if ([value isKindOfClass:NSURL.class]) return [(NSURL *)value absoluteString] ?: @"";
+  return Text(value);
+}
 static BOOL NativeDialog(NSDictionary *node) {
   if ([node[@"ownerPid"] intValue] != target || [node[@"readOnlyForeign"] boolValue]) return NO;
   return [node[@"role"] isEqual:@"AXSheet"] || [node[@"role"] isEqual:@"AXDialog"] || [node[@"subrole"] containsString:@"Dialog"];
@@ -58,6 +79,16 @@ static void Walk(AXUIElementRef el, NSInteger parent, NSUInteger depth, NSMutabl
   BOOL foreign = pidStatus != kAXErrorSuccess || actual != target;
   NSUInteger index = nodes.count;
   NSMutableDictionary *node = [@{@"element":(__bridge id)el, @"index":@(index), @"parent":@(parent), @"depth":@(depth), @"ownerPid":@(actual), @"axPidStatus":@(pidStatus), @"readOnlyForeign":@(foreign), @"actionEligible":@(!foreign), @"role":Text(Attr(el, kAXRoleAttribute)), @"subrole":Text(Attr(el, kAXSubroleAttribute)), @"title":Text(Attr(el, kAXTitleAttribute)), @"description":Text(Attr(el, kAXDescriptionAttribute)), @"value":Text(Attr(el, kAXValueAttribute)), @"enabled":Attr(el, kAXEnabledAttribute) ?: @YES, @"focused":Attr(el, kAXFocusedAttribute) ?: @NO} mutableCopy];
+  if (!foreign) {
+    node[@"actions"] = Actions(el);
+    node[@"settable"] = Writable(el);
+    node[@"url"] = URLText(Attr(el, kAXURLAttribute));
+    id selected = Attr(el, kAXSelectedAttribute);
+    node[@"selected"] = [selected isKindOfClass:NSNumber.class] ? selected : NSNull.null;
+    id rows = Attr(el, kAXRowsAttribute), columns = Attr(el, kAXColumnsAttribute);
+    node[@"rowsCount"] = [rows isKindOfClass:NSArray.class] ? @([rows count]) : NSNull.null;
+    node[@"columnsCount"] = [columns isKindOfClass:NSArray.class] ? @([columns count]) : NSNull.null;
+  }
   [nodes addObject:node];
   if (foreign) {
     node[@"deniedReason"] = @"FOREIGN_AX_OWNER_SKIPPED";
@@ -204,13 +235,51 @@ static void FocusPicker(NSArray *nodes, NSDictionary *picker) {
     usleep(100000);
   }
 }
+static NSDictionary *WherePopup(NSArray *nodes, NSDictionary *root) {
+  NSMutableArray *matches = NSMutableArray.new;
+  for (NSDictionary *node in Descendants(nodes, root)) {
+    if ([node[@"ownerPid"] intValue] == target && ![node[@"readOnlyForeign"] boolValue] && [node[@"role"] isEqual:@"AXPopUpButton"] && [node[@"title"] isEqual:@"Where:"] && [node[@"value"] length] > 0) [matches addObject:node];
+  }
+  return Unique(matches, @"own native picker Where popup");
+}
+static void ExploreWhereOnly(NSArray *initial, NSDictionary *initialPicker, NSString *focusReason) {
+  Check();
+  NSDictionary *original = WherePopup(initial, initialPicker);
+  NSArray *nodes = Tree();
+  NSDictionary *root = FindDialog(nodes, @"", YES);
+  NSDictionary *popup = WherePopup(nodes, root);
+  if (!CFEqual((__bridge AXUIElementRef)initialPicker[@"element"], (__bridge AXUIElementRef)root[@"element"]) || !CFEqual((__bridge AXUIElementRef)original[@"element"], (__bridge AXUIElementRef)popup[@"element"]) || ![original[@"value"] isEqual:popup[@"value"]]) Fail(@"Native picker or exact Where popup changed before diagnostic expansion");
+  Diagnostic(@"pure-AX-Where-before-expansion");
+  AXUIElementRef el = (__bridge AXUIElementRef)popup[@"element"];
+  NSArray *actions = Actions(el);
+  NSString *action = [actions containsObject:@"AXPress"] ? @"AXPress" : ([actions containsObject:@"AXShowMenu"] ? @"AXShowMenu" : nil);
+  if (!action) Fail(@"BLOCKED_NATIVE_FOCUS_UNAVAILABLE: own native Where popup advertises no Press/ShowMenu; action metadata retained");
+  Check();
+  pid_t owner = -1;
+  if (AXUIElementGetPid(el, &owner) != kAXErrorSuccess || owner != target || ![popup[@"enabled"] boolValue]) Fail(@"Native Where popup owner or enabled state changed");
+  if (AXUIElementPerformAction(el, (__bridge CFStringRef)action) != kAXErrorSuccess) Fail(@"BLOCKED_NATIVE_FOCUS_UNAVAILABLE: advertised own-native Where popup action failed");
+  usleep(250000);
+  Diagnostic(@"pure-AX-Where-after-expansion");
+  NSMutableArray *popupNodes = NSMutableArray.new;
+  NSMutableSet *seen = NSMutableSet.new;
+  Walk(el, -1, 0, popupNodes, seen);
+  NSDictionary *record = @{@"phase":@"pure-AX-Where-popup-subtree", @"focusFailure":focusReason ?: @"", @"action":action, @"rows":Diagnostics(popupNodes)};
+  NSData *json = [NSJSONSerialization dataWithJSONObject:record options:0 error:nil];
+  if (json) { fwrite(json.bytes, 1, json.length, stderr); fputc('\n', stderr); }
+  Fail(@"BLOCKED_NATIVE_FOCUS_UNAVAILABLE: pure-AX Where menu diagnostics retained; absolute-path traversal awaits verified ancestor URL/action evidence");
+}
 static void Choose(NSString *directory) {
   struct stat info;
   if (![directory isAbsolutePath] || lstat(directory.fileSystemRepresentation, &info) || !S_ISDIR(info.st_mode) || S_ISLNK(info.st_mode)) Fail(@"An existing absolute non-symlink directory is required");
   NSArray *initial = Tree();
   NSDictionary *pickerRoot = FindDialog(initial, @"", YES);
   Diagnostic(@"picker-before-focus");
-  FocusPicker(initial, pickerRoot);
+  @try { FocusPicker(initial, pickerRoot); }
+  @catch (NSException *focusError) {
+    Diagnostic(@"picker-focus-unavailable");
+    ExploreWhereOnly(initial, pickerRoot, focusError.reason);
+    @throw;
+  }
   Diagnostic(@"picker-after-focus");
   BOOL systemKeyboard = NO;
   Key(5, kCGEventFlagMaskCommand | kCGEventFlagMaskShift, NO); // Cmd-Shift-G in the PID-owned picker.

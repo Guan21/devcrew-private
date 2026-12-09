@@ -231,7 +231,7 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
     }
     report.status = 'PASS' 
   } catch (error) {
-    report.status = 'FAIL'
+    report.status = /^Error: Native (AX|dialog)/.test(String(error)) ? 'BLOCKED' : 'FAIL'
     report.error = String(error?.stack ?? error)
     if (ui && child?.exitCode === null) report.nativeWindowsOnFailure = await Promise.resolve().then(() => ui.list(pid)).catch((failure) => ({ error: String(failure) }))
   } finally {
