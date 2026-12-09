@@ -42,11 +42,10 @@ export function createNativeDialogs(child, evidenceDirectory, { mainPid = child?
     writeFileSync(join(evidence, `${prefix}-diagnostics.json`), JSON.stringify(native.diagnostics(target), null, 2))
     if (expectedDialogText) {
       writeFileSync(join(evidence, `${prefix}-recognition.json`), JSON.stringify(native.recognize(target, expectedDialogText), null, 2))
-      try {
-        writeFileSync(join(evidence, `${prefix}.bmp`), native.screenshot(target, expectedDialogText))
-      } catch (error) {
-        writeFileSync(join(evidence, `${prefix}-screenshot-error.txt`), String(error))
-      }
+      writeFileSync(join(evidence, `${prefix}-screenshot.json`), JSON.stringify({
+        status: 'NOT_RUN',
+        reason: 'Synchronous PrintWindow has no bounded completion; owned dialog tree and recognition are retained.'
+      }, null, 2))
     }
     return rows
   }
