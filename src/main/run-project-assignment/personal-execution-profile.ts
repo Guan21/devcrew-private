@@ -24,7 +24,8 @@ type ProfileInput = {
 }
 
 export function inspectPersonalExecutionProfile(
-  input: ProfileInput
+  input: ProfileInput,
+  readiness: { allowMissingDataFile?: boolean } = {}
 ): { root: string; database: string } | null {
   try {
     const active = input.active
@@ -52,6 +53,19 @@ export function inspectPersonalExecutionProfile(
     const root = realpathSync.native(input.userData)
     const directory = join(root, 'profiles', DEFAULT_LOCAL_ORCA_PROFILE_ID)
     const dataFile = join(directory, 'orca-data.json')
+    const coherentDataFile = (actual: unknown) => {
+      if (typeof actual !== 'string' || spelling(actual) !== spelling(dataFile)) {
+        return false
+      }
+      try {
+        return exact(actual, dataFile)
+      } catch (error) {
+        return (
+          readiness.allowMissingDataFile === true &&
+          (error as NodeJS.ErrnoException).code === 'ENOENT'
+        )
+      }
+    }
     if (
       ![
         input.userData,
@@ -60,8 +74,8 @@ export function inspectPersonalExecutionProfile(
         input.profileUserData
       ].every((path) => exact(path, root)) ||
       !exact(active.profileDirectory, directory) ||
-      !exact(active.dataFile, dataFile) ||
-      !exact(input.storeFile, dataFile)
+      !coherentDataFile(active.dataFile) ||
+      !coherentDataFile(input.storeFile)
     ) {
       return null
     }

@@ -14,6 +14,8 @@ The selected native Codex account remains owned by the existing Main account ser
 
 Main verifies the normal user-data root, local-default profile store and runtime database. A packaged native producer owns the project root: Windows retains NTFS ancestor handles; macOS retains ancestor descriptors and revalidates device/inode identities. Descriptor validation is not a filesystem sandbox and POSIX cannot prevent rename between separate system calls.
 
+On a fresh installation, Main uses the existing bounded persistence barrier to make its initialized local profile durable before retrying pending execution/assignment installation. Admission still requires the real profile data file and unchanged Store, profile, runtime and window identities. A failed persistence barrier remains denied for that Store lifetime; it is not retried by weakening file checks.
+
 Before starting a thread, Main reads the effective file-backed Codex configuration, disables hooks/plugins/notify and each configured MCP server, and checks configuration observations before request/result boundaries. Unknown, cloud-managed and unobservable configuration layers are refused. Codex reloads configuration during thread creation; its current protocol has no atomic expected-configuration-version contract. Changes by another local process in that final reload interval are a remaining isolation limitation.
 
 Execution-created structured Runs are associated through immutable attempt snapshots. They do not acquire a PTY coordinator or generic Worker/native admission. The separate ordinary Run declaration panel continues to apply its existing eligibility checks.

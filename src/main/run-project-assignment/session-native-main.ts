@@ -18,7 +18,10 @@ import { readSessionNativeOfflineLaunch } from './session-native-offline-launch'
 import { recordSessionNativeAdmissionEvidence } from './session-native-operation-evidence'
 import { createSessionNativeMainHandlers } from './session-native-main-handlers'
 import { SessionNativeAttemptResults } from './session-native-attempt-results'
-import { readPersonalExecutionProfile } from './personal-execution-main-profile'
+import {
+  readPersonalExecutionProfile,
+  afterPersonalExecutionProfilePersistence
+} from './personal-execution-main-profile'
 import {
   readPersonalExecutionAccount,
   preparePersonalExecutionAccount,
@@ -105,6 +108,15 @@ export function attachSessionNativeExecutionWindow(window: BrowserWindow): void 
   cleanups.push(() => document.dispose())
   const install = (): void => {
     if (!enabledPolicy() || !store || !runtime) {
+      if (personal) {
+        cleanups.push(
+          afterPersonalExecutionProfilePersistence(contextCurrent, () => {
+            if (pending?.install === install) {
+              install()
+            }
+          })
+        )
+      }
       return
     }
     if (pending?.install === install) {

@@ -29,6 +29,7 @@ vi.mock('electron', () => ({
   }
 }))
 vi.mock('./personal-execution-main-profile', () => ({
+  afterPersonalExecutionProfilePersistence: () => () => {},
   readPersonalExecutionProfile: () =>
     f.packaged && f.registryReady ? { root: f.root, database: `${f.root}\\orchestration.db` } : null
 }))

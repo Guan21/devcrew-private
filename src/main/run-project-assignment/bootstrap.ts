@@ -16,7 +16,10 @@ import { candidatePolicy } from './candidate-policy'
 import { RunAssignmentController } from './controller'
 import { LocalRunRecordsReader } from './local-run-records'
 import { eligibleAssignmentProjects } from './project-eligibility'
-import { readPersonalExecutionProfile } from './personal-execution-main-profile'
+import {
+  readPersonalExecutionProfile,
+  afterPersonalExecutionProfilePersistence
+} from './personal-execution-main-profile'
 import {
   attachNativeRunAdmissions,
   invalidateNativeRunAdmissions,
@@ -112,7 +115,7 @@ export function attachRunProjectAssignment(window: BrowserWindow): void {
     originalProfile = state.activeOrcaProfile,
     originalRpc = state.runtimeRpc,
     originalCatalog = state.projectSourceCatalog
-  const currentPolicy = () =>
+  const contextCurrent = () =>
     !disposed &&
     !window.isDestroyed() &&
     !window.webContents.isDestroyed() &&
@@ -120,10 +123,19 @@ export function attachRunProjectAssignment(window: BrowserWindow): void {
     state.runtime === originalRuntime &&
     state.activeOrcaProfile === originalProfile &&
     state.runtimeRpc === originalRpc &&
-    state.projectSourceCatalog === originalCatalog &&
-    policy()
+    state.projectSourceCatalog === originalCatalog
+  const currentPolicy = () => contextCurrent() && policy()
   const install = (): void => {
     if (!currentPolicy() || !state.runtime || !state.projectSourceCatalog || !state.store) {
+      if (app.isPackaged) {
+        cleanups.push(
+          afterPersonalExecutionProfilePersistence(contextCurrent, () => {
+            if (pending?.install === install) {
+              install()
+            }
+          })
+        )
+      }
       return
     }
     if (pending?.install === install) {

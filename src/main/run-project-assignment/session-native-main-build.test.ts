@@ -21,6 +21,7 @@ const f = vi.hoisted(() => {
     relay: 'offline',
     devices: [] as string[],
     registryReady: true,
+    persistenceReady: new Set<() => void>(),
     readOperation: vi.fn(() => ({ state: 'IDLE' })),
     addonAvailable: true,
     documentAccepted: true,
@@ -49,7 +50,16 @@ vi.mock('electron', () => ({
   }
 }))
 vi.mock('./personal-execution-main-profile', () => ({
-  readPersonalExecutionProfile: () => f.installedProfile
+  readPersonalExecutionProfile: () => f.installedProfile,
+  afterPersonalExecutionProfilePersistence: (current: () => boolean, ready: () => void) => {
+    const callback = () => {
+      if (current()) {
+        ready()
+      }
+    }
+    f.persistenceReady.add(callback)
+    return () => f.persistenceReady.delete(callback)
+  }
 }))
 vi.mock('./personal-execution-account', () => ({
   readPersonalExecutionAccount: () => null,
@@ -223,6 +233,7 @@ describe.skipIf(process.platform !== 'win32')('actual isolated Main build compos
     f.personalLaunch.mockReset().mockReturnValue(null)
     f.links.clear()
     f.realpaths.clear()
+    f.persistenceReady.clear()
     vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
     vi.stubGlobal('__ORCA_ISOLATED_NATIVE_BUILD__', 'windows-personal-offline-v1')
   })
@@ -268,6 +279,23 @@ describe.skipIf(process.platform !== 'win32')('actual isolated Main build compos
     expect(f.source).toHaveBeenCalledOnce()
     expect(f.handlers.get('isolated-native:enabled')!(event)).toBe(true)
     expect([...f.handlers.keys()]).toEqual(channels)
+  })
+  it('installs once when persistence becomes ready after both initial startup attempts', () => {
+    vi.stubGlobal(
+      'process',
+      Object.assign(Object.create(process), { resourcesPath: 'C:/DevCrew/resources' })
+    )
+    f.packaged = true
+    f.installedProfile = null
+    const window = attachWindow()
+    completeSessionNativeExecutionStartup(window, true)
+    expect(f.source).not.toHaveBeenCalled()
+    f.installedProfile = { root: f.root, database: `${f.root}/orchestration.db` }
+    for (const callback of f.persistenceReady) {
+      callback()
+    }
+    expect(f.source).toHaveBeenCalledOnce()
+    expect(f.handlers.get('isolated-native:enabled')!(event)).toBe(true)
   })
   afterEach(() => vi.unstubAllGlobals())
 
