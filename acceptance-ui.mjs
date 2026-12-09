@@ -3,6 +3,7 @@ import { mkdir, writeFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
+import { observeGracefulQuit, withinDeadline } from './acceptance-runner/bounded-operations.mjs'
 
 // Actual installed executable; all product state changes below use renderer controls/native dialogs.
 export async function runAcceptance({ executablePath, repoPath, userDataDir, outDir, uiFactory, exerciseRunningCancellation = false, stopProvider, env = {}, prompt = 'Reply exactly INSTALLED_PERSONAL_UI_OK without using tools.', expectedResult = 'INSTALLED_PERSONAL_UI_OK', sourceSha, providerKind = 'UNSPECIFIED' }) {
@@ -20,14 +21,27 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
   const save = async (stage) => {
     const stem = `${String(++screenshotIndex).padStart(2, '0')}-${stage}`
     if (page && !page.isClosed()) {
-      await page.screenshot({ path: path.join(outDir, `${stem}.png`), fullPage: true }).catch(() => {})
-      await writeFile(path.join(outDir, `${stem}.html`), await page.content()).catch(() => {})
+      const errors = []
+      try {
+        await withinDeadline(() => page.screenshot({ path: path.join(outDir, `${stem}.png`), fullPage: true, timeout: 3000 }), 3500, 'Renderer screenshot')
+      } catch (error) { errors.push({ operation: 'screenshot', error: String(error) }) }
+      try {
+        const html = await withinDeadline(() => page.content(), 3000, 'Renderer HTML')
+        await writeFile(path.join(outDir, `${stem}.html`), html)
+      } catch (error) { errors.push({ operation: 'html', error: String(error) }) }
+      if (errors.length) await writeFile(path.join(outDir, `${stem}-capture-errors.json`), JSON.stringify(errors, null, 2))
     }
   }
   const stage = async (name, work) => {
     const entry = { name, startedAt: new Date().toISOString(), status: 'RUNNING' }
     report.stages.push(entry)
-    try { await work(); entry.status = 'PASS' } catch (error) { entry.status = 'FAIL'; entry.error = String(error?.stack ?? error); throw error } finally { entry.endedAt = new Date().toISOString(); await save(name); await writeFile(path.join(outDir, 'ui-report.json'), JSON.stringify(report, null, 2)) }
+    await writeFile(path.join(outDir, 'ui-report.json'), JSON.stringify(report, null, 2))
+    try { await work(); entry.status = 'PASS' } catch (error) { entry.status = 'FAIL'; entry.error = String(error?.stack ?? error); throw error } finally {
+      entry.endedAt = new Date().toISOString()
+      await writeFile(path.join(outDir, 'ui-report.json'), JSON.stringify(report, null, 2))
+      try { await save(name) } catch (error) { entry.captureError = String(error) }
+      await writeFile(path.join(outDir, 'ui-report.json'), JSON.stringify(report, null, 2))
+    }
   }
   const launch = async () => {
     const cleanEnv = { ...process.env, ...env, NODE_ENV: 'production', ORCA_BACKGROUND_LAUNCH: '1' }
@@ -96,21 +110,21 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
     }
     if (exit().exited) { observation.mainExit = exit(); app = undefined; return observation.mainExit }
     if (ui?.cancelOwnedDialogs) observation.cancelledDialogs = ui.cancelOwnedDialogs(pid)
-    await app.evaluate(({ app }) => { setTimeout(() => app.quit(), 0) }).catch((error) => { observation.quitRequestError = String(error) })
-    const deadline = Date.now() + 45000
-    while (!exit().exited && Date.now() < deadline) {
-      const confirmation = page?.getByRole('dialog', { name: 'Close Window?', exact: true })
-      if (confirmation && await confirmation.isVisible().catch(() => false)) {
-        await confirmation.getByRole('button', { name: 'Close', exact: true }).click({ timeout: 3000 })
-        observation.rendererConfirmation = 'Clicked actual Close Window? / Close control'
+    await observeGracefulQuit({
+      observation, readExit: exit,
+      requestQuit: () => app.evaluate(({ app }) => { setTimeout(() => app.quit(), 0) }),
+      probeRenderer: async () => {
+        const confirmation = page?.getByRole('dialog', { name: 'Close Window?', exact: true })
+        if (confirmation && await confirmation.isVisible()) {
+          await confirmation.getByRole('button', { name: 'Close', exact: true }).click({ timeout: 400 })
+          observation.rendererConfirmation = 'Clicked actual Close Window? / Close control'
+        }
       }
-      await delay(200)
-    }
-    observation.mainExit = exit()
+    })
     observation.endedAt = new Date().toISOString()
     if (!observation.mainExit.exited) {
       observation.forced = true
-      if (ui?.stopOwnedMain) observation.forcedCleanup = ui.stopOwnedMain(pid, Date.now() - (deadline - 45000))
+      if (ui?.stopOwnedMain) observation.forcedCleanup = ui.stopOwnedMain(pid, observation.gracefulElapsedMs)
       else if (process.platform !== 'win32' && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
       await Promise.race([app.close().catch(() => {}), delay(5000)])
       throw new Error('Normal installed quit did not complete within the bounded deadline')
