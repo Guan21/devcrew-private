@@ -111,6 +111,18 @@ try {
   for (const key of ['GITHUB_TOKEN', 'GH_TOKEN', 'ACTIONS_RUNTIME_TOKEN', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN']) {
     delete process.env[key]
   }
+  stage = 'provider'
+  const providerRoot = join(root, 'provider')
+  if (windows) {
+    run('pwsh', ['-NoProfile', '-File', join(checkout, 'acceptance-provider/provision-windows.ps1'), '-Root', providerRoot])
+  } else {
+    run(python, [join(checkout, 'acceptance-provider/provision-macos.py'), '--root', providerRoot, '--source-sha', productSha])
+  }
+  const provider = JSON.parse(readFileSync(join(providerRoot, 'provider-ready.json'), 'utf8').replace(/^\uFEFF/, ''))
+  if (provider.providerProvisioning !== 'PASS' || provider.modelWarmup !== 'PASS') throw new Error('Real provider not warm')
+  report.provider = 'PASS_REAL_LOCAL_MODEL'
+  report.providerReceipt = provider
+  save()
   stage = 'installation'
   const workspace = join(root, 'installation-workspace')
   mkdirSync(workspace)
@@ -143,18 +155,6 @@ try {
   cpSync(join(checkout, windows ? 'acceptance-win-ui' : 'acceptance-mac-ui'), nativeHelper, { recursive: true })
   run(process.execPath, [join(nativeHelper, 'build.mjs'), checkout])
   report.nativeUiHelper = 'PASS_COMPILED_ONLY'
-  save()
-  stage = 'provider'
-  const providerRoot = join(root, 'provider')
-  if (windows) {
-    run('pwsh', ['-NoProfile', '-File', join(checkout, 'acceptance-provider/provision-windows.ps1'), '-Root', providerRoot])
-  } else {
-    run(python, [join(checkout, 'acceptance-provider/provision-macos.py'), '--root', providerRoot, '--source-sha', productSha])
-  }
-  const provider = JSON.parse(readFileSync(join(providerRoot, 'provider-ready.json'), 'utf8').replace(/^\uFEFF/, ''))
-  if (provider.providerProvisioning !== 'PASS' || provider.modelWarmup !== 'PASS') throw new Error('Real provider not warm')
-  report.provider = 'PASS_REAL_LOCAL_MODEL'
-  report.providerReceipt = provider
   save()
   stage = 'normalUiAcceptance'
   const executables = windows
@@ -189,6 +189,10 @@ try {
   report.failures.push({ stage, error: String(error?.stack ?? error) })
   process.exitCode = 1
 } finally {
+  const admissions = join(root, 'normal-product-user-data', 'profiles', 'local-default', 'session-native-admission-evidence')
+  if (existsSync(admissions)) {
+    cpSync(admissions, join(output, 'main-admission-evidence'), { recursive: true })
+  }
   const freshInstallation = join(root, 'installation-workspace', 'dist')
   for (const name of ['installed-component-results.json', 'installed-native-custody', 'installed-electron']) {
     if (existsSync(join(freshInstallation, name))) {
