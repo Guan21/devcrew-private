@@ -21,6 +21,7 @@ export function createNativeDialogs(child, evidenceDirectory) {
   const evidence = resolve(evidenceDirectory)
   mkdirSync(evidence, { recursive: true })
   writeFileSync(join(evidence, 'target-identity.json'), JSON.stringify(identity, null, 2))
+  writeFileSync(join(evidence, 'target-initial-diagnostics.json'), JSON.stringify(native.diagnostics(target), null, 2))
   let sequence = 0
   const check = (pid) => {
     gate()
@@ -34,6 +35,7 @@ export function createNativeDialogs(child, evidenceDirectory) {
     const prefix = `${String(++sequence).padStart(3, '0')}-${label.replace(/[^a-z0-9_-]/gi, '_')}`
     const rows = native.list(target)
     writeFileSync(join(evidence, `${prefix}-tree.json`), JSON.stringify(rows, null, 2))
+    writeFileSync(join(evidence, `${prefix}-diagnostics.json`), JSON.stringify(native.diagnostics(target), null, 2))
     if (expectedDialogText) {
       try {
         writeFileSync(join(evidence, `${prefix}.bmp`), native.screenshot(target, expectedDialogText))
@@ -46,6 +48,7 @@ export function createNativeDialogs(child, evidenceDirectory) {
   return {
     identity,
     list(pid) { check(pid); return native.list(target) },
+    diagnostics(pid) { check(pid); return native.diagnostics(target) },
     capture,
     async waitForDialog(pid, expectedDialogText, timeoutMs = 15000) {
       const until = Date.now() + Math.min(timeoutMs, 60000)

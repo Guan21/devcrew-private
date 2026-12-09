@@ -56,6 +56,12 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
     page.setDefaultTimeout(30000)
     page.on('console', (message) => { if (message.type() === 'error') report.rendererErrors = [...(report.rendererErrors ?? []), message.text()] })
     await page.waitForLoadState('domcontentloaded')
+    report.mainAfterRendererReady = await app.evaluate(({ BrowserWindow }) => ({
+      processId: process.pid,
+      windows: BrowserWindow.getAllWindows().map((window) => ({
+        visible: window.isVisible(), handle: window.getNativeWindowHandle().toString('hex')
+      }))
+    }))
   }
   const dismissTour = async () => {
     for (let i = 0; i < 3; i++) {

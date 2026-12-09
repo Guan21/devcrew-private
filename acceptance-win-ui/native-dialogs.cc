@@ -11,6 +11,7 @@
 #include <vector>
 #include <cstdint>
 #include <cstring>
+#include <algorithm>
 
 struct Target {
   DWORD pid;
@@ -62,6 +63,44 @@ static void Number(napi_env env, napi_value object, const char* key, double numb
 }
 static void Boolean(napi_env env, napi_value object, const char* key, bool boolean) {
   napi_value value; napi_get_boolean(env, boolean, &value); napi_set_named_property(env, object, key, value);
+}
+static void Property(napi_env env, napi_value object, const char* key, const std::wstring& text) {
+  napi_set_named_property(env, object, key, Wide(env, text));
+}
+static napi_value UserObject(napi_env env, HANDLE handle) {
+  napi_value value; napi_create_object(env, &value);
+  Number(env, value, "handle", static_cast<double>(reinterpret_cast<uintptr_t>(handle)));
+  if (!handle) { Boolean(env, value, "available", false); return value; }
+  wchar_t name[1024]{}; DWORD needed = 0;
+  SetLastError(ERROR_SUCCESS);
+  BOOL named = GetUserObjectInformationW(handle, UOI_NAME, name, sizeof(name), &needed);
+  DWORD nameError = GetLastError();
+  Boolean(env, value, "available", named != FALSE);
+  Number(env, value, "nameError", nameError);
+  if (named) Property(env, value, "name", name);
+  USEROBJECTFLAGS flags{};
+  SetLastError(ERROR_SUCCESS);
+  BOOL flagged = GetUserObjectInformationW(handle, UOI_FLAGS, &flags, sizeof(flags), &needed);
+  Number(env, value, "flagsError", GetLastError());
+  if (flagged) Number(env, value, "flags", flags.dwFlags);
+  return value;
+}
+static napi_value WindowIdentity(napi_env env, Target* target, HWND window) {
+  napi_value row; napi_create_object(env, &row);
+  DWORD pid = 0; DWORD tid = GetWindowThreadProcessId(window, &pid);
+  Number(env, row, "hwnd", static_cast<double>(reinterpret_cast<uintptr_t>(window)));
+  Number(env, row, "pid", pid); Number(env, row, "threadId", tid);
+  Boolean(env, row, "owned", Owned(target, window));
+  if (Owned(target, window)) {
+    Property(env, row, "class", Class(window)); Property(env, row, "text", Text(window));
+    Boolean(env, row, "visible", IsWindowVisible(window) != FALSE);
+    Boolean(env, row, "enabled", IsWindowEnabled(window) != FALSE);
+    Number(env, row, "parent", static_cast<double>(reinterpret_cast<uintptr_t>(GetParent(window))));
+    Number(env, row, "owner", static_cast<double>(reinterpret_cast<uintptr_t>(GetWindow(window, GW_OWNER))));
+    Number(env, row, "root", static_cast<double>(reinterpret_cast<uintptr_t>(GetAncestor(window, GA_ROOT))));
+    Number(env, row, "controlId", GetDlgCtrlID(window));
+  }
+  return row;
 }
 static bool Args(napi_env env, napi_callback_info info, size_t size, napi_value* args, Target*& target) {
   size_t count = size; void* pointer = nullptr;
@@ -170,6 +209,102 @@ static napi_value Identity(napi_env env, napi_callback_info info) {
   Number(env, value, "creationTimeMs", static_cast<double>(time.QuadPart / 10000ULL - 11644473600000ULL));
   return value;
 }
+struct Enumeration {
+  Target* target;
+  std::vector<HWND> owned;
+  unsigned total = 0;
+};
+static BOOL CALLBACK DiagnosticCollect(HWND window, LPARAM context) {
+  auto* data = reinterpret_cast<Enumeration*>(context);
+  ++data->total;
+  if (Owned(data->target, window)) data->owned.push_back(window);
+  return TRUE;
+}
+static napi_value EnumerationResult(napi_env env, Target* target, const Enumeration& data, BOOL returned, DWORD error) {
+  napi_value result, windows; napi_create_object(env, &result); napi_create_array(env, &windows);
+  Boolean(env, result, "returned", returned != FALSE); Number(env, result, "lastError", error);
+  Number(env, result, "totalHandlesEnumerated", data.total);
+  Number(env, result, "ownedHandleCount", static_cast<double>(data.owned.size()));
+  uint32_t index = 0;
+  for (HWND window : data.owned) napi_set_element(env, windows, index++, WindowIdentity(env, target, window));
+  napi_set_named_property(env, result, "ownedHandles", windows); return result;
+}
+static napi_value Diagnostics(napi_env env, napi_callback_info info) {
+  napi_value args[1]; Target* target = nullptr;
+  if (!Args(env, info, 1, args, target)) return Fail(env, "TARGET_EXPIRED");
+  napi_value result; napi_create_object(env, &result);
+  Number(env, result, "targetPid", target->pid); Number(env, result, "driverPid", GetCurrentProcessId());
+  std::vector<HWND> allOwned;
+  const auto remember = [&](HWND root) {
+    auto windows = Children(target, root); windows.insert(windows.begin(), root);
+    for (HWND window : windows) {
+      if (Owned(target, window) && std::find(allOwned.begin(), allOwned.end(), window) == allOwned.end())
+        allOwned.push_back(window);
+    }
+  };
+  Number(env, result, "driverThreadId", GetCurrentThreadId());
+  DWORD ownSession = 0, targetSession = 0;
+  Boolean(env, result, "driverSessionAvailable", ProcessIdToSessionId(GetCurrentProcessId(), &ownSession) != FALSE);
+  Boolean(env, result, "targetSessionAvailable", ProcessIdToSessionId(target->pid, &targetSession) != FALSE);
+  Number(env, result, "driverSession", ownSession); Number(env, result, "targetSession", targetSession);
+  Number(env, result, "activeConsoleSession", WTSGetActiveConsoleSessionId());
+  napi_set_named_property(env, result, "processWindowStation", UserObject(env, GetProcessWindowStation()));
+  HDESK desktop = GetThreadDesktop(GetCurrentThreadId());
+  napi_set_named_property(env, result, "driverThreadDesktop", UserObject(env, desktop));
+  SetLastError(ERROR_SUCCESS);
+  HDESK inputDesktop = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+  Number(env, result, "openInputDesktopError", GetLastError());
+  napi_set_named_property(env, result, "inputDesktop", UserObject(env, inputDesktop));
+  if (inputDesktop) CloseDesktop(inputDesktop);
+  wchar_t image[32768]{}; DWORD imageLength = 32768;
+  SetLastError(ERROR_SUCCESS);
+  BOOL imaged = QueryFullProcessImageNameW(target->process, 0, image, &imageLength);
+  Number(env, result, "targetImageError", GetLastError());
+  if (imaged) Property(env, result, "targetImage", std::wstring(image, imageLength));
+  Enumeration global{target, {}, 0}; SetLastError(ERROR_SUCCESS);
+  BOOL enumerated = EnumWindows(DiagnosticCollect, reinterpret_cast<LPARAM>(&global));
+  DWORD enumerationError = GetLastError();
+  napi_set_named_property(env, result, "enumWindows", EnumerationResult(env, target, global, enumerated, enumerationError));
+  for (HWND window : global.owned) remember(window);
+  Enumeration local{target, {}, 0}; SetLastError(ERROR_SUCCESS);
+  BOOL desktopEnumerated = desktop ? EnumDesktopWindows(desktop, DiagnosticCollect, reinterpret_cast<LPARAM>(&local)) : FALSE;
+  DWORD desktopError = GetLastError();
+  napi_set_named_property(env, result, "enumDriverDesktopWindows", EnumerationResult(env, target, local, desktopEnumerated, desktopError));
+  for (HWND window : local.owned) remember(window);
+  HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+  Number(env, result, "threadSnapshotError", snapshot == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS);
+  napi_value threads; napi_create_array(env, &threads); uint32_t index = 0;
+  if (snapshot != INVALID_HANDLE_VALUE) {
+    THREADENTRY32 thread{}; thread.dwSize = sizeof(thread);
+    if (Thread32First(snapshot, &thread)) do {
+      if (thread.th32OwnerProcessID != target->pid || !Current(target)) continue;
+      napi_value row; napi_create_object(env, &row); Number(env, row, "threadId", thread.th32ThreadID);
+      SetLastError(ERROR_SUCCESS); HDESK assigned = GetThreadDesktop(thread.th32ThreadID);
+      Number(env, row, "desktopLookupError", GetLastError());
+      napi_set_named_property(env, row, "desktop", UserObject(env, assigned));
+      Enumeration assignedWindows{target, {}, 0}; SetLastError(ERROR_SUCCESS);
+      BOOL assignedReturned = assigned ? EnumDesktopWindows(assigned, DiagnosticCollect,
+        reinterpret_cast<LPARAM>(&assignedWindows)) : FALSE;
+      DWORD assignedError = GetLastError();
+      napi_set_named_property(env, row, "enumAssignedDesktopWindows",
+        EnumerationResult(env, target, assignedWindows, assignedReturned, assignedError));
+      for (HWND window : assignedWindows.owned) remember(window);
+      Enumeration owned{target, {}, 0}; SetLastError(ERROR_SUCCESS);
+      BOOL found = EnumThreadWindows(thread.th32ThreadID, DiagnosticCollect, reinterpret_cast<LPARAM>(&owned));
+      DWORD threadError = GetLastError();
+      napi_set_named_property(env, row, "enumThreadWindows", EnumerationResult(env, target, owned, found, threadError));
+      for (HWND window : owned.owned) remember(window);
+      napi_set_element(env, threads, index++, row);
+    } while (Thread32Next(snapshot, &thread));
+    CloseHandle(snapshot);
+  }
+  napi_set_named_property(env, result, "targetThreads", threads);
+  napi_value handles; napi_create_array(env, &handles); uint32_t handleIndex = 0;
+  for (HWND window : allOwned) napi_set_element(env, handles, handleIndex++, WindowIdentity(env, target, window));
+  napi_set_named_property(env, result, "ownedAllHandles", handles);
+  Boolean(env, result, "targetStillCurrent", Current(target));
+  return result;
+}
 static napi_value Confirm(napi_env env, napi_callback_info info) {
   napi_value args[3]; Target* target = nullptr;
   if (!Args(env, info, 3, args, target)) return Fail(env, "TARGET_EXPIRED");
@@ -247,6 +382,7 @@ static napi_value Init(napi_env env, napi_value exports) {
   const napi_property_descriptor properties[] = {
     {"bind", nullptr, Bind, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"identity", nullptr, Identity, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"diagnostics", nullptr, Diagnostics, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"list", nullptr, List, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"confirm", nullptr, Confirm, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"chooseDirectory", nullptr, Choose, nullptr, nullptr, nullptr, napi_default, nullptr},

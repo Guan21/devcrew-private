@@ -57,3 +57,15 @@ trees do not expose Chromium's DOM; renderer control belongs to the separate CDP
 driver. This helper alone proves no installation, model execution, or billing
 outcome. All platform acceptance claims must use the final product SHA and the
 actual installer and ordinary product UI.
+
+Diagnostic-only exports now record the process window station, driver thread
+desktop and read-only input desktop names/flags, target/driver/active-console
+sessions, exact target image, and every target thread's desktop and window
+enumeration result. Global, driver-desktop, target-thread-desktop and target-thread
+enumeration return values/errors are preserved. Foreign HWND text is never read;
+only aggregate enumeration counts and exact target-owned HWND metadata are
+returned. `ownedAllHandles` includes deduplicated owned roots and descendants
+discovered by these read-only paths. Initial and every capture diagnostics are
+saved to JSON, including timeouts. No desktop is switched and existing action
+matching/ownership checks are unchanged. Successful enumerations can retain an
+incidental Win32 last-error value; assess `returned` alongside `lastError`.
