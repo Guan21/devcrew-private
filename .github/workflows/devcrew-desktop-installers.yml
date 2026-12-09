@@ -78,12 +78,10 @@ jobs:
       - name: Install pinned package manager
         shell: pwsh
         run: |
-          npm install --global corepack
+          $packageManagerRoot = Join-Path $env:RUNNER_TEMP 'devcrew-pnpm'
+          npm install --prefix $packageManagerRoot pnpm@12.0.0 --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          corepack enable
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          corepack prepare pnpm@12.0.0 --activate
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Join-Path $packageManagerRoot 'node_modules/.bin' | Add-Content -LiteralPath $env:GITHUB_PATH
       - name: Install harness dependencies without product builds or lifecycle scripts
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Verify artifact and ordinarily install then exercise native product UI

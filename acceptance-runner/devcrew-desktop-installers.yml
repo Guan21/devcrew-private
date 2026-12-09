@@ -25,6 +25,34 @@ permissions:
   actions: read
 
 jobs:
+  macos-native-ui-preflight:
+    if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    env:
+      INPUT_PRODUCT_SHA: ${{ inputs.product_sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read native UI automation prerequisites without privacy changes
+        run: |
+          mkdir -p "$RUNNER_TEMP/native-ui-preflight"
+          swiftc acceptance-runner/macos-accessibility.swift -o "$RUNNER_TEMP/native-ui-preflight/probe"
+          "$RUNNER_TEMP/native-ui-preflight/probe" > "$RUNNER_TEMP/native-ui-preflight/result.json"
+          cat "$RUNNER_TEMP/native-ui-preflight/result.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: macos-native-ui-preflight-${{ matrix.os }}-${{ github.sha }}
+          path: ${{ runner.temp }}/native-ui-preflight/result.json
+          if-no-files-found: warn
+          retention-days: 14
   windows-installed-ui:
     if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch'
     runs-on: windows-2022
@@ -50,12 +78,10 @@ jobs:
       - name: Install pinned package manager
         shell: pwsh
         run: |
-          npm install --global corepack
+          $packageManagerRoot = Join-Path $env:RUNNER_TEMP 'devcrew-pnpm'
+          npm install --prefix $packageManagerRoot pnpm@12.0.0 --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          corepack enable
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          corepack prepare pnpm@12.0.0 --activate
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Join-Path $packageManagerRoot 'node_modules/.bin' | Add-Content -LiteralPath $env:GITHUB_PATH
       - name: Install harness dependencies without product builds or lifecycle scripts
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Verify artifact and ordinarily install then exercise native product UI
