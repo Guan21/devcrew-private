@@ -8,6 +8,7 @@
 static pid_t target;
 static uint64_t startSec, startUsec;
 static BOOL bound;
+static AXUIElementRef pickerWindow;
 static void Fail(NSString *message) { @throw [NSException exceptionWithName:@"NativeDialogGuard" reason:message userInfo:nil]; }
 static void Gate(void) {
   NSDictionary *e = NSProcessInfo.processInfo.environment;
@@ -56,7 +57,7 @@ static void Walk(AXUIElementRef el, NSInteger parent, NSUInteger depth, NSMutabl
   AXError pidStatus = AXUIElementGetPid(el, &actual);
   BOOL foreign = pidStatus != kAXErrorSuccess || actual != target;
   NSUInteger index = nodes.count;
-  NSMutableDictionary *node = [@{@"element":(__bridge id)el, @"index":@(index), @"parent":@(parent), @"depth":@(depth), @"ownerPid":@(actual), @"axPidStatus":@(pidStatus), @"readOnlyForeign":@(foreign), @"actionEligible":@(!foreign), @"role":Text(Attr(el, kAXRoleAttribute)), @"subrole":Text(Attr(el, kAXSubroleAttribute)), @"title":Text(Attr(el, kAXTitleAttribute)), @"description":Text(Attr(el, kAXDescriptionAttribute)), @"value":Text(Attr(el, kAXValueAttribute)), @"enabled":Attr(el, kAXEnabledAttribute) ?: @YES} mutableCopy];
+  NSMutableDictionary *node = [@{@"element":(__bridge id)el, @"index":@(index), @"parent":@(parent), @"depth":@(depth), @"ownerPid":@(actual), @"axPidStatus":@(pidStatus), @"readOnlyForeign":@(foreign), @"actionEligible":@(!foreign), @"role":Text(Attr(el, kAXRoleAttribute)), @"subrole":Text(Attr(el, kAXSubroleAttribute)), @"title":Text(Attr(el, kAXTitleAttribute)), @"description":Text(Attr(el, kAXDescriptionAttribute)), @"value":Text(Attr(el, kAXValueAttribute)), @"enabled":Attr(el, kAXEnabledAttribute) ?: @YES, @"focused":Attr(el, kAXFocusedAttribute) ?: @NO} mutableCopy];
   [nodes addObject:node];
   if (foreign) {
     node[@"deniedReason"] = @"FOREIGN_AX_OWNER_SKIPPED";
@@ -129,12 +130,33 @@ static void Press(NSDictionary *node) {
   if (AXUIElementGetPid(el, &pid) != kAXErrorSuccess || pid != target) Fail(@"Button owner changed");
   if (AXUIElementPerformAction(el, kAXPressAction) != kAXErrorSuccess) Fail(@"Native AX press failed");
 }
-static void Key(CGKeyCode code, CGEventFlags flags) {
+static void CheckKeyboardFocus(void) {
   Check();
+  if (!pickerWindow) Fail(@"Keyboard input requires the exact bound picker window");
+  AXUIElementRef system = AXUIElementCreateSystemWide();
+  id focusedApp = Attr(system, kAXFocusedApplicationAttribute);
+  CFRelease(system);
+  pid_t pid = -1;
+  if (!focusedApp || AXUIElementGetPid((__bridge AXUIElementRef)focusedApp, &pid) != kAXErrorSuccess || pid != target || ![Attr((__bridge AXUIElementRef)focusedApp, kAXFrontmostAttribute) boolValue]) Fail(@"Frontmost application differs from the pinned native target");
+  id focused = Attr((__bridge AXUIElementRef)focusedApp, kAXFocusedWindowAttribute);
+  BOOL scoped = NO;
+  for (int depth = 0; focused && depth < 24; depth++) {
+    AXUIElementRef el = (__bridge AXUIElementRef)focused;
+    if (AXUIElementGetPid(el, &pid) != kAXErrorSuccess || pid != target) Fail(@"Focused window ancestry crossed a process boundary");
+    if (CFEqual(el, pickerWindow)) { scoped = YES; break; }
+    focused = Attr(el, kAXParentAttribute);
+  }
+  if (!scoped) Fail(@"Focused window is outside the exact native picker ancestry");
+}
+static void Key(CGKeyCode code, CGEventFlags flags, BOOL systemKeyboard) {
+  CheckKeyboardFocus();
   CGEventRef down = CGEventCreateKeyboardEvent(NULL, code, true), up = CGEventCreateKeyboardEvent(NULL, code, false);
-  if (!down || !up) Fail(@"Unable to create target-only keyboard event");
+  if (!down || !up) Fail(@"Unable to create guarded native keyboard event");
   CGEventSetFlags(down, flags); CGEventSetFlags(up, flags);
-  CGEventPostToPid(target, down); CGEventPostToPid(target, up);
+  CheckKeyboardFocus();
+  if (systemKeyboard) CGEventPost(kCGHIDEventTap, down); else CGEventPostToPid(target, down);
+  CheckKeyboardFocus();
+  if (systemKeyboard) CGEventPost(kCGHIDEventTap, up); else CGEventPostToPid(target, up);
   CFRelease(down); CFRelease(up);
 }
 static NSArray *Diagnostics(NSArray *nodes) {
@@ -142,13 +164,64 @@ static NSArray *Diagnostics(NSArray *nodes) {
   for (NSDictionary *node in nodes) { NSMutableDictionary *copy = node.mutableCopy; [copy removeObjectForKey:@"element"]; [rows addObject:copy]; }
   return rows;
 }
+static void Diagnostic(NSString *phase) {
+  AXUIElementRef system = AXUIElementCreateSystemWide();
+  id app = Attr(system, kAXFocusedApplicationAttribute);
+  CFRelease(system);
+  pid_t frontPid = -1, windowPid = -1;
+  if (app) AXUIElementGetPid((__bridge AXUIElementRef)app, &frontPid);
+  id window = app ? Attr((__bridge AXUIElementRef)app, kAXFocusedWindowAttribute) : nil;
+  if (window) AXUIElementGetPid((__bridge AXUIElementRef)window, &windowPid);
+  NSDictionary *record = @{@"phase":phase, @"frontmostPid":@(frontPid), @"focusedWindowPid":@(windowPid), @"focusedWindowRole":window ? Text(Attr((__bridge AXUIElementRef)window, kAXRoleAttribute)) : @"", @"rows":Diagnostics(Tree())};
+  NSData *json = [NSJSONSerialization dataWithJSONObject:record options:0 error:nil];
+  if (json) { fwrite(json.bytes, 1, json.length, stderr); fputc('\n', stderr); }
+}
+static void FocusPicker(NSArray *nodes, NSDictionary *picker) {
+  Check();
+  NSDictionary *window = picker;
+  while ([window[@"parent"] integerValue] >= 0) window = nodes[[window[@"parent"] integerValue]];
+  if (![window[@"role"] isEqual:@"AXWindow"] || [window[@"ownerPid"] intValue] != target || [window[@"readOnlyForeign"] boolValue]) Fail(@"Native picker has no exact same-process app window ancestry");
+  pickerWindow = (__bridge AXUIElementRef)window[@"element"];
+  CFRetain(pickerWindow);
+  AXUIElementRef app = AXUIElementCreateApplication(target);
+  Boolean writable = false;
+  Check();
+  if (AXUIElementIsAttributeSettable(app, kAXFrontmostAttribute, &writable) != kAXErrorSuccess || !writable || AXUIElementSetAttributeValue(app, kAXFrontmostAttribute, kCFBooleanTrue) != kAXErrorSuccess) Fail(@"Unable to establish frontmost state for the exact native picker app");
+  Check();
+  if (AXUIElementPerformAction(pickerWindow, kAXRaiseAction) != kAXErrorSuccess) Fail(@"Unable to raise exact native picker parent window");
+  AXUIElementRef sheet = (__bridge AXUIElementRef)picker[@"element"];
+  if (AXUIElementPerformAction(sheet, kAXRaiseAction) != kAXErrorSuccess) {
+    // AppKit sheets may not implement Raise; the exact window remains the required focus proof.
+  }
+  writable = false;
+  if (AXUIElementIsAttributeSettable(app, kAXFocusedWindowAttribute, &writable) == kAXErrorSuccess && writable) {
+    Check();
+    if (AXUIElementSetAttributeValue(app, kAXFocusedWindowAttribute, pickerWindow) != kAXErrorSuccess) Fail(@"Unable to focus the exact picker parent window");
+  }
+  CFRelease(app);
+  for (int attempt = 0; attempt < 20; attempt++) {
+    @try { CheckKeyboardFocus(); return; } @catch (NSException *error) { if (attempt == 19) @throw; }
+    usleep(100000);
+  }
+}
 static void Choose(NSString *directory) {
   struct stat info;
   if (![directory isAbsolutePath] || lstat(directory.fileSystemRepresentation, &info) || !S_ISDIR(info.st_mode) || S_ISLNK(info.st_mode)) Fail(@"An existing absolute non-symlink directory is required");
-  FindDialog(Tree(), @"", YES);
-  Key(5, kCGEventFlagMaskCommand | kCGEventFlagMaskShift); // Cmd-Shift-G in the PID-owned picker.
+  NSArray *initial = Tree();
+  NSDictionary *pickerRoot = FindDialog(initial, @"", YES);
+  Diagnostic(@"picker-before-focus");
+  FocusPicker(initial, pickerRoot);
+  Diagnostic(@"picker-after-focus");
+  BOOL systemKeyboard = NO;
+  Key(5, kCGEventFlagMaskCommand | kCGEventFlagMaskShift, NO); // Cmd-Shift-G in the PID-owned picker.
   NSDictionary *field = nil;
   for (int attempt = 0; attempt < 50 && !field; attempt++) {
+    if (attempt == 15) {
+      Diagnostic(@"picker-before-guarded-session-key-fallback");
+      CheckKeyboardFocus();
+      systemKeyboard = YES;
+      Key(5, kCGEventFlagMaskCommand | kCGEventFlagMaskShift, YES);
+    }
     usleep(100000);
     NSArray *nodes = Tree();
     NSMutableArray *goRoots = NSMutableArray.new;
@@ -168,12 +241,13 @@ static void Choose(NSString *directory) {
     }
     if (fields.count == 1) field = fields.firstObject;
   }
-  if (!field) Fail(@"Unambiguous native Go To Folder field unavailable");
+  Diagnostic(@"picker-after-GoToFolder-shortcut");
+  if (!field) Fail(@"Unambiguous native Go To Folder field unavailable after verified native focus and guarded keyboard delivery");
   Check();
   AXUIElementRef input = (__bridge AXUIElementRef)field[@"element"];
   if (AXUIElementSetAttributeValue(input, kAXValueAttribute, (__bridge CFStringRef)directory) != kAXErrorSuccess || ![Text(Attr(input, kAXValueAttribute)) isEqual:directory]) Fail(@"Native path entry was not accepted");
   if (AXUIElementSetAttributeValue(input, kAXFocusedAttribute, kCFBooleanTrue) != kAXErrorSuccess) Fail(@"Unable to focus PID-owned native path entry");
-  Key(36, 0); // Native Return accepts Go To Folder, never a product IPC reply.
+  Key(36, 0, systemKeyboard); // Native Return accepts Go To Folder, never a product IPC reply.
   usleep(400000);
   NSArray *nodes = Tree();
   NSDictionary *picker = FindDialog(nodes, @"", YES);

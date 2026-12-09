@@ -39,7 +39,13 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
     child = app.process()
     pid = child.pid
     report.pid = pid
-    const main = await app.evaluate(({ app }) => ({ packaged: app.isPackaged, userData: app.getPath('userData') }))
+    const main = await app.evaluate(({ app, BrowserWindow }) => ({
+      packaged: app.isPackaged, userData: app.getPath('userData'), processId: process.pid,
+      windows: BrowserWindow.getAllWindows().map((window) => ({
+        visible: window.isVisible(), handle: window.getNativeWindowHandle().toString('hex')
+      }))
+    }))
+    if (main.processId !== pid) throw new Error('Installed Main PID differs from the retained owned ChildProcess')
     const normalizePath = (value) => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value)
     if (!main.packaged || normalizePath(main.userData) !== normalizePath(userDataDir)) {
       throw new Error('Installed app did not select the requested fresh ordinary user-data directory')
@@ -118,6 +124,8 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
       await expect(choices.first()).toBeVisible()
       if (await choices.count() !== 1) throw new Error('Unexpected multiple workspace choices in single-repository acceptance profile')
       report.workspaceLabel = await choices.first().innerText()
+      const normalizeRoot = (value) => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value)
+      expect(normalizeRoot(report.workspaceLabel)).toBe(normalizeRoot(repoPath))
       await choices.first().click()
       await projectPanel().locator('[data-native-prompt]').fill(prompt)
     })
