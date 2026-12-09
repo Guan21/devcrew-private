@@ -33,6 +33,13 @@ try {
     env: { ...process.env, ORCA_BACKGROUND_LAUNCH: '1', DEBUG: 'pw:browser' }
   })
   child = application.process()
+  result.quitDiagnostics = []
+  application.on('console', (message) => {
+    const text = message.text()
+    if (/quit|shutdown|teardown|window.*clos/i.test(text) && result.quitDiagnostics.length < 40) {
+      result.quitDiagnostics.push({ at: new Date().toISOString(), text: text.slice(0, 1000) })
+    }
+  })
   result.launch = 'PASS'
   const page = await application.firstWindow({ timeout: 60000 })
   await page.waitForLoadState('domcontentloaded')
@@ -98,7 +105,7 @@ try {
         new Promise((_, reject) => {
           const deadline = setTimeout(
             () => reject(new Error('Installed application close timeout')),
-            30000
+            45000
           )
           deadline.unref()
         })

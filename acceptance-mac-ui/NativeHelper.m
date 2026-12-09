@@ -28,7 +28,24 @@ static id Attr(AXUIElementRef el, CFStringRef name) {
 }
 static NSString *Text(id value) { return [value isKindOfClass:NSString.class] ? value : @""; }
 static BOOL NativeDialog(NSDictionary *node) {
+  if ([node[@"ownerPid"] intValue] != target || [node[@"readOnlyForeign"] boolValue]) return NO;
   return [node[@"role"] isEqual:@"AXSheet"] || [node[@"role"] isEqual:@"AXDialog"] || [node[@"subrole"] containsString:@"Dialog"];
+}
+static NSDictionary *OwnerMetadata(pid_t pid) {
+  NSMutableDictionary *result = [@{@"pid":@(pid), @"verified":@NO} mutableCopy];
+  if (pid <= 1) return result;
+  struct proc_bsdinfo info = {0};
+  int count = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info));
+  if (count == sizeof(info) && info.pbi_pid == pid) {
+    result[@"verified"] = @YES;
+    result[@"ppid"] = @(info.pbi_ppid);
+    result[@"uid"] = @(info.pbi_uid);
+    result[@"startSec"] = [NSString stringWithFormat:@"%llu", info.pbi_start_tvsec];
+    result[@"startUsec"] = [NSString stringWithFormat:@"%llu", info.pbi_start_tvusec];
+    char image[PROC_PIDPATHINFO_MAXSIZE] = {0};
+    if (proc_pidpath(pid, image, sizeof(image)) > 0) result[@"image"] = [NSString stringWithUTF8String:image] ?: @"";
+  }
+  return result;
 }
 static void Walk(AXUIElementRef el, NSInteger parent, NSUInteger depth, NSMutableArray *nodes, NSMutableSet *seen) {
   if (depth > 22 || nodes.count >= 6000) Fail(@"Native AX tree exceeded bounded traversal");
@@ -36,9 +53,17 @@ static void Walk(AXUIElementRef el, NSInteger parent, NSUInteger depth, NSMutabl
   if ([seen containsObject:key]) return;
   [seen addObject:key];
   pid_t actual = -1;
-  if (AXUIElementGetPid(el, &actual) != kAXErrorSuccess || actual != target) Fail(@"AX element is owned by another process");
+  AXError pidStatus = AXUIElementGetPid(el, &actual);
+  BOOL foreign = pidStatus != kAXErrorSuccess || actual != target;
   NSUInteger index = nodes.count;
-  [nodes addObject:@{@"element":(__bridge id)el, @"index":@(index), @"parent":@(parent), @"depth":@(depth), @"role":Text(Attr(el, kAXRoleAttribute)), @"subrole":Text(Attr(el, kAXSubroleAttribute)), @"title":Text(Attr(el, kAXTitleAttribute)), @"description":Text(Attr(el, kAXDescriptionAttribute)), @"value":Text(Attr(el, kAXValueAttribute)), @"enabled":Attr(el, kAXEnabledAttribute) ?: @YES}];
+  NSMutableDictionary *node = [@{@"element":(__bridge id)el, @"index":@(index), @"parent":@(parent), @"depth":@(depth), @"ownerPid":@(actual), @"axPidStatus":@(pidStatus), @"readOnlyForeign":@(foreign), @"actionEligible":@(!foreign), @"role":Text(Attr(el, kAXRoleAttribute)), @"subrole":Text(Attr(el, kAXSubroleAttribute)), @"title":Text(Attr(el, kAXTitleAttribute)), @"description":Text(Attr(el, kAXDescriptionAttribute)), @"value":Text(Attr(el, kAXValueAttribute)), @"enabled":Attr(el, kAXEnabledAttribute) ?: @YES} mutableCopy];
+  [nodes addObject:node];
+  if (foreign) {
+    node[@"deniedReason"] = @"FOREIGN_AX_OWNER_SKIPPED";
+    node[@"ownerMetadata"] = OwnerMetadata(actual);
+    // Read the boundary node only; renderer/XPC subtrees receive no traversal or action authority.
+    return;
+  }
   id children = Attr(el, kAXChildrenAttribute);
   if ([children isKindOfClass:NSArray.class]) for (id child in children) Walk((__bridge AXUIElementRef)child, index, depth + 1, nodes, seen);
 }
@@ -97,6 +122,7 @@ static NSDictionary *FindDialog(NSArray *nodes, NSString *text, BOOL picker) {
 }
 static void Press(NSDictionary *node) {
   Check();
+  if ([node[@"ownerPid"] intValue] != target || [node[@"readOnlyForeign"] boolValue]) Fail(@"Foreign AX nodes are read-only diagnostics, never input targets");
   if (![node[@"role"] isEqual:@"AXButton"] || ![node[@"enabled"] boolValue]) Fail(@"Native button unavailable");
   AXUIElementRef el = (__bridge AXUIElementRef)node[@"element"];
   pid_t pid;
