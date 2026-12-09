@@ -154,15 +154,15 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
     })
     await stage('installed-execute-and-saved-result', async () => {
       await projectPanel().locator('[data-native-submit]').click()
-      // Main snapshots expire after 500 ms; sample rendered evidence frequently enough to retain it.
-      const chain = await page.waitForFunction(() => document.querySelector('[data-native-proof]')?.textContent || false, undefined, { polling: 50, timeout: 55000 })
-      report.liveChainText = await chain.jsonValue()
-      // Select the sole persisted attempt so reading is independent of the short-lived proof display.
+      await expect(projectPanel().locator('[data-native-read]')).toBeEnabled({ timeout: 55000 })
+      report.liveChainText = await projectPanel().locator('[data-native-proof]').innerText().catch(() => null)
+      // A completed owner's live proof may retire; require its immutable completion receipt below.
       await projectPanel().locator('[data-native-history]').click()
       await expect(projectPanel().locator('[data-native-attempt-select]')).not.toContainText('Read saved task history')
       await projectPanel().locator('[data-native-read-result]').click()
       const results = page.getByRole('region', { name: 'Task attempt result', exact: true })
       await expect(results).toContainText('Saved structured execution')
+      await expect(results).toContainText('State: succeeded')
       await expect(results.locator('pre')).toContainText(expectedResult)
       report.savedResultText = await results.innerText()
       report.resultSha256 = await results.locator('dd').last().innerText()

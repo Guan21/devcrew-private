@@ -24,7 +24,7 @@ export function createNativeDialogs(child, evidenceDirectory) {
   const invoke = (command, extra = []) => {
     check(child.pid)
     const args = [command, String(child.pid), ...(identity ? [identity.startSec, identity.startUsec] : []), ...extra]
-    const result = spawnSync(binary, args, { encoding: 'utf8', timeout: 15000, shell: false })
+    const result = spawnSync(binary, args, { encoding: 'utf8', timeout: command === 'choose' ? 90000 : 15000, shell: false })
     const record = { command, args, status: result.status, signal: result.signal, stdout: result.stdout, stderr: result.stderr, error: result.error?.message, at: new Date().toISOString() }
     writeFileSync(join(evidence, `${String(++sequence).padStart(4, '0')}-${command}.json`), JSON.stringify(record, null, 2))
     if (result.error || result.status !== 0) throw new Error(`Native AX ${command}: ${result.error?.message ?? result.stderr ?? result.signal}`)

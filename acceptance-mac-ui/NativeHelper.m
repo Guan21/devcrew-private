@@ -4,6 +4,7 @@
 #include <sys/proc_info.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <pwd.h>
 
 static pid_t target;
 static uint64_t startSec, startUsec;
@@ -242,31 +243,137 @@ static NSDictionary *WherePopup(NSArray *nodes, NSDictionary *root) {
   }
   return Unique(matches, @"own native picker Where popup");
 }
-static void ExploreWhereOnly(NSArray *initial, NSDictionary *initialPicker, NSString *focusReason) {
+static void OwnAction(NSDictionary *node, NSString *action) {
   Check();
-  NSDictionary *original = WherePopup(initial, initialPicker);
+  AXUIElementRef el = (__bridge AXUIElementRef)node[@"element"];
+  pid_t owner = -1;
+  if ([node[@"readOnlyForeign"] boolValue] || AXUIElementGetPid(el, &owner) != kAXErrorSuccess || owner != target || ![node[@"enabled"] boolValue] || ![Actions(el) containsObject:action]) Fail(@"BLOCKED_PURE_AX_PATH: exact own native control lacks its advertised action");
+  if (AXUIElementPerformAction(el, (__bridge CFStringRef)action) != kAXErrorSuccess) Fail(@"BLOCKED_PURE_AX_PATH: advertised native control action failed");
+}
+static NSArray *OpenWhere(NSArray **outNodes, NSDictionary **outRoot, NSDictionary **outMenu) {
   NSArray *nodes = Tree();
   NSDictionary *root = FindDialog(nodes, @"", YES);
   NSDictionary *popup = WherePopup(nodes, root);
-  if (!CFEqual((__bridge AXUIElementRef)initialPicker[@"element"], (__bridge AXUIElementRef)root[@"element"]) || !CFEqual((__bridge AXUIElementRef)original[@"element"], (__bridge AXUIElementRef)popup[@"element"]) || ![original[@"value"] isEqual:popup[@"value"]]) Fail(@"Native picker or exact Where popup changed before diagnostic expansion");
-  Diagnostic(@"pure-AX-Where-before-expansion");
-  AXUIElementRef el = (__bridge AXUIElementRef)popup[@"element"];
-  NSArray *actions = Actions(el);
-  NSString *action = [actions containsObject:@"AXPress"] ? @"AXPress" : ([actions containsObject:@"AXShowMenu"] ? @"AXShowMenu" : nil);
-  if (!action) Fail(@"BLOCKED_NATIVE_FOCUS_UNAVAILABLE: own native Where popup advertises no Press/ShowMenu; action metadata retained");
+  NSMutableArray *menus = NSMutableArray.new;
+  for (NSDictionary *n in Descendants(nodes, popup)) if ([n[@"role"] isEqual:@"AXMenu"] && [n[@"ownerPid"] intValue] == target) [menus addObject:n];
+  if (!menus.count) {
+    NSString *action = [popup[@"actions"] containsObject:@"AXPress"] ? @"AXPress" : @"AXShowMenu";
+    OwnAction(popup, action);
+    usleep(150000);
+    nodes = Tree(); root = FindDialog(nodes, @"", YES); popup = WherePopup(nodes, root);
+    for (NSDictionary *n in Descendants(nodes, popup)) if ([n[@"role"] isEqual:@"AXMenu"] && [n[@"ownerPid"] intValue] == target) [menus addObject:n];
+  }
+  NSDictionary *menu = Unique(menus, @"own native Where menu");
+  NSMutableArray *items = NSMutableArray.new;
+  for (NSDictionary *n in nodes) if ([n[@"parent"] isEqual:menu[@"index"]] && [n[@"role"] isEqual:@"AXMenuItem"] && [n[@"ownerPid"] intValue] == target && ![n[@"readOnlyForeign"] boolValue]) [items addObject:n];
+  *outNodes = nodes; *outRoot = root; *outMenu = menu;
+  return items;
+}
+static NSArray *ExpectedAncestry(NSString *directory, NSString *volume) {
+  NSMutableArray *names = NSMutableArray.new;
+  for (NSString *part in [directory.pathComponents reverseObjectEnumerator]) if (![part isEqual:@"/"]) [names addObject:part];
+  [names addObject:volume];
+  return names;
+}
+static BOOL TitlesMatch(NSArray *items, NSUInteger offset, NSArray *expected) {
+  if (offset + expected.count > items.count) return NO;
+  for (NSUInteger i = 0; i < expected.count; i++) if (![items[offset + i][@"title"] isEqual:expected[i]]) return NO;
+  return YES;
+}
+static void VerifyWhere(NSString *directory, NSString *volume) {
+  NSArray *nodes; NSDictionary *root, *menu;
+  NSArray *items = OpenWhere(&nodes, &root, &menu);
+  NSArray *expected = ExpectedAncestry(directory, volume);
+  if (!TitlesMatch(items, 0, expected)) {
+    Diagnostic(@"pure-AX-path-ancestry-mismatch");
+    Fail(@"BLOCKED_PURE_AX_PATH: native Where ancestor sequence does not prove requested directory");
+  }
+  NSString *url = WherePopup(nodes, root)[@"url"];
+  if (url.length) {
+    NSURL *value = [NSURL URLWithString:url];
+    if (!value.isFileURL || ![value.path.stringByStandardizingPath isEqual:directory]) Fail(@"BLOCKED_PURE_AX_PATH: native Where URL contradicts ancestor sequence");
+  }
+  OwnAction(menu, @"AXCancel");
+}
+static void WaitWhereValue(NSString *name) {
+  for (int attempt = 0; attempt < 20; attempt++) {
+    NSArray *nodes = Tree(); NSDictionary *root = FindDialog(nodes, @"", YES);
+    if ([WherePopup(nodes, root)[@"value"] isEqual:name]) return;
+    usleep(100000);
+  }
+  Diagnostic(@"pure-AX-path-location-not-updated");
+  Fail(@"BLOCKED_PURE_AX_PATH: own native location did not move to selected component");
+}
+static void NavigateWithoutFocus(NSString *directory, NSArray *initial, NSDictionary *initialPicker, NSString *focusReason) {
   Check();
-  pid_t owner = -1;
-  if (AXUIElementGetPid(el, &owner) != kAXErrorSuccess || owner != target || ![popup[@"enabled"] boolValue]) Fail(@"Native Where popup owner or enabled state changed");
-  if (AXUIElementPerformAction(el, (__bridge CFStringRef)action) != kAXErrorSuccess) Fail(@"BLOCKED_NATIVE_FOCUS_UNAVAILABLE: advertised own-native Where popup action failed");
-  usleep(250000);
-  Diagnostic(@"pure-AX-Where-after-expansion");
-  NSMutableArray *popupNodes = NSMutableArray.new;
-  NSMutableSet *seen = NSMutableSet.new;
-  Walk(el, -1, 0, popupNodes, seen);
-  NSDictionary *record = @{@"phase":@"pure-AX-Where-popup-subtree", @"focusFailure":focusReason ?: @"", @"action":action, @"rows":Diagnostics(popupNodes)};
-  NSData *json = [NSJSONSerialization dataWithJSONObject:record options:0 error:nil];
-  if (json) { fwrite(json.bytes, 1, json.length, stderr); fputc('\n', stderr); }
-  Fail(@"BLOCKED_NATIVE_FOCUS_UNAVAILABLE: pure-AX Where menu diagnostics retained; absolute-path traversal awaits verified ancestor URL/action evidence");
+  struct passwd *account = getpwuid(geteuid());
+  if (!account || !account->pw_dir) Fail(@"BLOCKED_PURE_AX_PATH: same-uid home unavailable");
+  NSString *home = [[NSString stringWithUTF8String:account->pw_dir] stringByStandardizingPath];
+  directory = directory.stringByStandardizingPath;
+  if (![directory hasPrefix:[home stringByAppendingString:@"/"]] || directory.pathComponents.count > 32) Fail(@"BLOCKED_PURE_AX_PATH: only bounded descendants of the actual same-uid home are supported");
+  NSString *prefix = @"/";
+  for (NSString *part in directory.pathComponents) {
+    if ([part isEqual:@"/"]) continue;
+    prefix = [prefix stringByAppendingPathComponent:part];
+    struct stat info;
+    if (lstat(prefix.fileSystemRepresentation, &info) || !S_ISDIR(info.st_mode) || S_ISLNK(info.st_mode)) Fail(@"BLOCKED_PURE_AX_PATH: directory component is missing, non-directory or symlink");
+  }
+  id volumeValue = nil;
+  if (![[NSURL fileURLWithPath:@"/"] getResourceValue:&volumeValue forKey:NSURLVolumeNameKey error:nil] || ![volumeValue isKindOfClass:NSString.class] || ![volumeValue length]) Fail(@"BLOCKED_PURE_AX_PATH: filesystem root volume label unavailable");
+  NSString *volume = volumeValue;
+  NSArray *nodes; NSDictionary *root, *menu;
+  NSArray *items = OpenWhere(&nodes, &root, &menu);
+  if (!CFEqual((__bridge AXUIElementRef)initialPicker[@"element"], (__bridge AXUIElementRef)root[@"element"])) Fail(@"Native picker changed before pure AX path traversal");
+  NSArray *expectedHome = ExpectedAncestry(home, volume);
+  NSMutableArray *homeMatches = NSMutableArray.new;
+  for (NSUInteger i = 0; i < items.count; i++) if (TitlesMatch(items, i, expectedHome)) [homeMatches addObject:items[i]];
+  NSDictionary *homeItem = Unique(homeMatches, @"native Where home ancestor with verified filesystem-root sequence");
+  Diagnostic(@"pure-AX-home-before-pick");
+  OwnAction(homeItem, [homeItem[@"actions"] containsObject:@"AXPick"] ? @"AXPick" : @"AXPress");
+  WaitWhereValue(home.lastPathComponent);
+  Diagnostic(@"pure-AX-home-after-pick");
+  VerifyWhere(home, volume);
+  NSString *current = home;
+  NSArray *parts = [[directory substringFromIndex:home.length + 1] pathComponents];
+  for (NSString *component in parts) {
+    nodes = Tree(); root = FindDialog(nodes, @"", YES);
+    NSMutableArray *browsers = NSMutableArray.new;
+    for (NSDictionary *n in Descendants(nodes, root)) if ([n[@"role"] isEqual:@"AXBrowser"] && [n[@"ownerPid"] intValue] == target && ![n[@"readOnlyForeign"] boolValue]) [browsers addObject:n];
+    NSDictionary *browser = Unique(browsers, @"own native column browser");
+    NSMutableArray *matches = NSMutableArray.new;
+    for (NSDictionary *candidate in Descendants(nodes, browser)) {
+      if ([candidate[@"ownerPid"] intValue] != target || [candidate[@"readOnlyForeign"] boolValue] || ![@[@"AXCell", @"AXRow"] containsObject:candidate[@"role"]]) continue;
+      BOOL exact = NO;
+      for (NSDictionary *n in Descendants(nodes, candidate)) if (ExactText(n, component)) { exact = YES; break; }
+      if (exact && ([candidate[@"actions"] containsObject:@"AXOpen"] || [candidate[@"actions"] containsObject:@"AXPress"] || [candidate[@"actions"] containsObject:@"AXConfirm"] || [candidate[@"settable"][@"AXSelected"][@"settable"] boolValue])) [matches addObject:candidate];
+    }
+    NSMutableArray *deepest = NSMutableArray.new;
+    for (NSDictionary *candidate in matches) {
+      BOOL ancestor = NO;
+      for (NSDictionary *other in matches) if (candidate != other && Inside(nodes, other, candidate)) { ancestor = YES; break; }
+      if (!ancestor) [deepest addObject:candidate];
+    }
+    if (deepest.count != 1) { Diagnostic(@"pure-AX-component-capability-unavailable"); Fail(@"BLOCKED_PURE_AX_PATH: next exact browser component is ambiguous or lacks advertised native capability"); }
+    NSDictionary *item = deepest.firstObject;
+    NSString *action = [item[@"actions"] containsObject:@"AXOpen"] ? @"AXOpen" : ([item[@"actions"] containsObject:@"AXPress"] ? @"AXPress" : ([item[@"actions"] containsObject:@"AXConfirm"] ? @"AXConfirm" : nil));
+    if (action) OwnAction(item, action);
+    else {
+      Check();
+      AXUIElementRef el = (__bridge AXUIElementRef)item[@"element"];
+      pid_t owner = -1; Boolean writable = false;
+      if (AXUIElementGetPid(el, &owner) != kAXErrorSuccess || owner != target || AXUIElementIsAttributeSettable(el, kAXSelectedAttribute, &writable) != kAXErrorSuccess || !writable || AXUIElementSetAttributeValue(el, kAXSelectedAttribute, kCFBooleanTrue) != kAXErrorSuccess) Fail(@"BLOCKED_PURE_AX_PATH: advertised native folder selection failed");
+    }
+    current = [current stringByAppendingPathComponent:component];
+    Diagnostic([@"pure-AX-component-after-" stringByAppendingString:component]);
+    WaitWhereValue(component);
+    VerifyWhere(current, volume);
+  }
+  if (![current isEqual:directory]) Fail(@"BLOCKED_PURE_AX_PATH: verified native path differs from requested directory");
+  Diagnostic(@"pure-AX-final-directory-verified");
+  nodes = Tree(); root = FindDialog(nodes, @"", YES);
+  NSMutableArray *buttons = NSMutableArray.new;
+  for (NSDictionary *n in Descendants(nodes, root)) if ([n[@"role"] isEqual:@"AXButton"] && [n[@"title"] isEqual:@"Open"] && [n[@"ownerPid"] intValue] == target && [n[@"enabled"] boolValue]) [buttons addObject:n];
+  OwnAction(Unique(buttons, @"actual native Open folder button"), @"AXPress");
 }
 static void Choose(NSString *directory) {
   struct stat info;
@@ -277,8 +384,8 @@ static void Choose(NSString *directory) {
   @try { FocusPicker(initial, pickerRoot); }
   @catch (NSException *focusError) {
     Diagnostic(@"picker-focus-unavailable");
-    ExploreWhereOnly(initial, pickerRoot, focusError.reason);
-    @throw;
+    NavigateWithoutFocus(directory, initial, pickerRoot, focusError.reason);
+    return;
   }
   Diagnostic(@"picker-after-focus");
   BOOL systemKeyboard = NO;

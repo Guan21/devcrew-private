@@ -12,7 +12,7 @@ Native message boxes require one native AXSheet/AXDialog with the exact expected
 
 Each invocation stores the complete AX diagnostic tree/result. Renderer screenshots remain the UI harness responsibility. No native screenshots or screen recording permission are required.
 
-Native compile, NSOpenPanel behavior, and execution are NOT_RUN on the Windows authoring host. Changes are scratch acceptance code, not product code. No replacement Main producer, fake IPC reply, seeded store, DB edit, credential read, or target activation is used.
+Native compile, NSOpenPanel behavior, and execution are NOT_RUN on the Windows authoring host. Changes are scratch acceptance code, not product code. No replacement Main producer, fake IPC reply, seeded store, DB edit, credential read, is used. Native focus changes are permitted only for the exact bound app/picker on the explicitly isolated Actions runner.
 
 Primary API references: Apple AXUIElement.h documentation and apple/darwin-xnu `bsd/sys/proc_info.h`.
 
@@ -23,3 +23,27 @@ The first actual arm64 installed run `48240917827` reached normal onboarding, th
 The repaired walker records one read-only foreign boundary node with AX owner PID/status, role/title/description/value, process parent/UID/start identity and executable path when available, then skips that subtree. Same-PID native sheets remain discoverable. NativeDialog and Press explicitly reject foreign markers; all keyboard input remains pinned to the original installed app PID. No XPC delegation authority was added. If the native file picker is actually hosted by OpenAndSavePanelService, this attempt remains BLOCKED with actionable owner metadata until exact app-window ancestry and system service identity are independently verified.
 
 Native recompilation and rerun remain NOT_RUN on the authoring host. Historical failed evidence was not changed.
+
+## Native folder-shortcut delivery repair
+
+Arm run `48241953462` compiled the helper and matched the own-PID native file picker. Its pre/post tree is unchanged: PID 2360, AXSheet index 13 description `open`, AXBrowser, `Where:` Downloads, only AXTextField index 102 subrole AXSearchField, Cancel/Open. There is no Go To Folder field in the retained post-key tree. The failure is absent shortcut delivery, not a demonstrated field-selector mismatch.
+
+The helper now verifies the exact native picker belongs under an own-PID AXWindow, sets that app frontmost, raises that exact native window/sheet, and sets its focused window when supported. Each keyboard down/up independently verifies pinned process identity, focused application PID, and focused-window ancestry within that exact picker parent. It first uses PID-targeted Cmd-Shift-G. Only if no Go dialog appears after 1.5 seconds, it uses a guarded session keyboard event while the exact app/window focus proof is still live. No unrelated app is activated or controlled, and every native input path remains CI-gated. Pre/post focus and shortcut AX trees plus frontmost/focused-window PIDs are retained in the choose command stderr evidence. Existing Go-field selection is unchanged pending actual post-shortcut evidence.
+
+This revision has JS syntax checks only on the Windows authoring host; new native compile and runtime acceptance are NOT_RUN. Previous failed artifacts are preserved unchanged.
+
+## Focusless hosted-session diagnostics
+
+Arm run `48243210662` retained `frontmostPid=-1` and `focusedWindowPid=-1` after the exact app/window focus attempt. The keyboard focus guard correctly rejected input. Its own-PID native picker is present, but its Downloads AXBrowser list is empty; there is no retained ancestor menu, action list, writable-selected property, or URL evidence proving a safe absolute-path traversal.
+
+This revision keeps the keyboard guard. On focus failure only, it records action names, settable Selected/Rows/Value/URL/Focused metadata, selected state, URL strings, and bounded row/column counts for own-PID nodes. It verifies the same native picker, exact existing Where popup and unchanged value, then expands that popup only if AXPress or AXShowMenu is actually advertised. It retains the expanded application tree and exact popup subtree, and intentionally returns `BLOCKED_NATIVE_FOCUS_UNAVAILABLE` awaiting real ancestor URL/action evidence. No directory is guessed or selected, no keyboard is posted, no foreign node is acted on, and no product API is invoked.
+
+This is a diagnostic acceptance-helper repair, not evidence of a product defect. Native compile/rerun is NOT_RUN on the authoring host; previous failed runs remain unchanged.
+
+## Capability-driven native path traversal
+
+Arm diagnostic run `48244413726` established a same-PID Where menu: Downloads → runner → Users → Macintosh HD → runner-host recent item. Its native menu items advertise AXPick/AXPress/AXCancel, and the menu advertises AXCancel. AXURL values are empty. This supports selecting the actual home ancestor through the native UI, rather than sending an unverified keyboard shortcut.
+
+On focus failure the helper now restricts traversal to non-symlink directory descendants of `getpwuid(geteuid())->pw_dir`. It reads the filesystem root volume label and requires the native Where menu's complete reversed ancestry to match the same-uid home through that root volume. It picks that actual home ancestor via its advertised AXPick/AXPress. For each requested component it searches only the own-PID native browser for one exact labeled cell/row with an advertised AXOpen/AXPress/AXConfirm or a writable AXSelected property. It uses only that discovered capability, requires the actual Where location to change, then verifies the entire reversed native ancestor chain to the root volume before continuing. Any exposed URL must also agree. Only after the whole requested path is verified does it press the actual native Open button. No foreign input, keyboard fallback with unknown focus, direct Main callback or seeded product state is used.
+
+Diagnostics are retained after home selection and every component. Unsupported cells, ambiguous labels, no location update, or contradictory ancestor/URL data stop BLOCKED before authorization. Native compile and execution of this traversal are NOT_RUN on the Windows authoring host; real browser cell capabilities will be established by the next isolated runner execution. The choose CLI has a bounded 90-second deadline so multi-component AX traversal can finish before any product grant exists.
