@@ -1,0 +1,77 @@
+import { createRequire } from 'node:module'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { resolve, join, isAbsolute } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+
+function gate() {
+  if (process.platform !== 'win32' || process.env.GITHUB_ACTIONS !== 'true' ||
+      process.env.RUNNER_OS !== 'Windows' || process.env.ORCA_DISPOSABLE_NATIVE_UI !== '1') {
+    throw new Error('Native dialog input is restricted to the explicitly enabled disposable Windows runner')
+  }
+}
+
+export function createNativeDialogs(child, evidenceDirectory) {
+  gate()
+  if (!child?.pid || typeof child.kill !== 'function' || !evidenceDirectory) {
+    throw new Error('Pass the installed app ChildProcess owned directly by this Node acceptance driver')
+  }
+  const native = createRequire(import.meta.url)('./build/Release/native_dialogs.node')
+  const target = native.bind(child.pid)
+  const identity = native.identity(target)
+  const evidence = resolve(evidenceDirectory)
+  mkdirSync(evidence, { recursive: true })
+  writeFileSync(join(evidence, 'target-identity.json'), JSON.stringify(identity, null, 2))
+  let sequence = 0
+  const check = (pid) => {
+    gate()
+    if (pid !== identity.pid || child.exitCode !== null || child.signalCode !== null) {
+      throw new Error('Target PID or owned child lifetime differs')
+    }
+    native.identity(target)
+  }
+  const capture = (expectedDialogText = '', label = 'dialog') => {
+    check(identity.pid)
+    const prefix = `${String(++sequence).padStart(3, '0')}-${label.replace(/[^a-z0-9_-]/gi, '_')}`
+    const rows = native.list(target)
+    writeFileSync(join(evidence, `${prefix}-tree.json`), JSON.stringify(rows, null, 2))
+    if (expectedDialogText) {
+      try {
+        writeFileSync(join(evidence, `${prefix}.bmp`), native.screenshot(target, expectedDialogText))
+      } catch (error) {
+        writeFileSync(join(evidence, `${prefix}-screenshot-error.txt`), String(error))
+      }
+    }
+    return rows
+  }
+  return {
+    identity,
+    list(pid) { check(pid); return native.list(target) },
+    capture,
+    async waitForDialog(pid, expectedDialogText, timeoutMs = 15000) {
+      const until = Date.now() + Math.min(timeoutMs, 60000)
+      while (Date.now() < until) {
+        check(pid)
+        const rows = native.list(target)
+        const dialogs = rows.filter((row) => row.class === '#32770' && row.visible)
+        if (dialogs.some((root) => rows.filter((row) => row.root === root.hwnd)
+          .map((row) => row.text).join('\n').includes(expectedDialogText))) return capture(expectedDialogText, 'ready')
+        await delay(150)
+      }
+      capture(expectedDialogText, 'timeout')
+      throw new Error(`Native dialog did not appear: ${expectedDialogText}`)
+    },
+    confirm(pid, expectedDialogText, buttonText) {
+      check(pid)
+      capture(expectedDialogText, 'before-confirm')
+      try { return native.confirm(target, expectedDialogText, buttonText) }
+      catch (error) { capture(expectedDialogText, 'confirm-failed'); throw error }
+    },
+    chooseDirectory(pid, path, expectedDialogText = 'Select Folder', buttonText = 'Select Folder') {
+      check(pid)
+      if (!isAbsolute(path)) throw new Error('Folder picker requires an absolute directory')
+      capture(expectedDialogText, 'before-folder')
+      try { return native.chooseDirectory(target, path, expectedDialogText, buttonText) }
+      catch (error) { capture(expectedDialogText, 'folder-failed'); throw error }
+    }
+  }
+}

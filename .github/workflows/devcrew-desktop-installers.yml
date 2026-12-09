@@ -1,34 +1,44 @@
-name: DevCrew desktop installers
+name: DevCrew installed Windows UI acceptance
 
 on:
   workflow_dispatch:
     inputs:
-      target:
-        description: Platforms to build
-        type: choice
+      product_sha:
+        description: Exact 40-character immutable product source SHA
         required: true
-        default: all
-        options:
-          - all
-          - macos-arm64
-          - windows-x64
+        type: string
+      product_run:
+        description: Successful product installer workflow run ID
+        required: true
+        type: string
+      artifact_id:
+        description: Exact Windows x64 installer artifact ID from that run
+        required: true
+        type: string
+      artifact_digest:
+        description: Expected artifact ZIP SHA-256 (sha256 prefix optional)
+        required: true
+        type: string
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  package:
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(inputs.target == 'windows-x64' && '{"include":[{"os":"windows-2022","platform":"windows-x64"}]}' || inputs.target == 'macos-arm64' && '{"include":[{"os":"macos-15","platform":"macos-arm64"}]}' || '{"include":[{"os":"windows-2022","platform":"windows-x64"},{"os":"macos-15-intel","platform":"macos-x64"},{"os":"macos-15","platform":"macos-arm64"}]}') }}
-    runs-on: ${{ matrix.os }}
+  windows-installed-ui:
+    if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch'
+    runs-on: windows-2022
     timeout-minutes: 90
     env:
-      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      ORCA_BACKGROUND_LAUNCH: '1'
+      ORCA_DISPOSABLE_NATIVE_UI: '1'
       ORCA_POWERSHELL_BIN: pwsh
-      ORCA_BUILD_COMMIT: ${{ github.sha }}
+      INPUT_PRODUCT_SHA: ${{ inputs.product_sha }}
+      INPUT_PRODUCT_RUN: ${{ inputs.product_run }}
+      INPUT_ARTIFACT_ID: ${{ inputs.artifact_id }}
+      INPUT_ARTIFACT_DIGEST: ${{ inputs.artifact_digest }}
     steps:
-      - name: Check out the selected workflow commit
+      - name: Check out the exact acceptance harness commit
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.sha }}
@@ -37,103 +47,33 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version-file: package.json
-      - name: Install pnpm
-        run: |
-          npm install --global corepack
-          corepack enable
-          corepack prepare pnpm@12.0.0 --activate
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Run Project execution regressions
-        env:
-          ORCA_BACKGROUND_LAUNCH: '1'
-        run: pnpm test src/main/run-project-assignment src/renderer/src/components/project-map/SessionNativeExecutionPanel.test.tsx src/renderer/src/components/project-map/SessionNativeAttemptResultPanel.test.tsx src/preload/api/session-native-execution-bridge.test.ts config/scripts/electron-builder-native-rebuild.test.mjs --maxWorkers=1 --no-file-parallelism --exclude '**/*.electron.test.*'
-      - name: Build and exercise the real Project root producer
-        shell: bash
-        run: |
-          node config/scripts/build-session-project-root.mjs
-          node config/scripts/smoke-session-project-root.mjs native/session-project-root/.build/${{ runner.os == 'Windows' && 'win32' || 'darwin' }}-${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}/session-project-root.node dist/native-custody
-      - name: Build desktop application
-        if: runner.os != 'Windows'
-        run: pnpm run build:desktop
-      - name: Build desktop application with serial typechecks
-        if: runner.os == 'Windows'
-        run: |
-          pnpm run typecheck:node
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm run typecheck:cli
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm run typecheck:web
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm run build:relay
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm run build:cli
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm run build:electron-vite
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm run verify:built-skills-cli
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm run build:web-from-renderer
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Build macOS native helpers
-        if: runner.os == 'macOS'
-        run: |
-          pnpm run build:computer-macos
-          pnpm run build:keyboard-layout-macos
-          pnpm run build:notification-status-macos
-      - name: Prepare Electron native runtime
-        run: pnpm run ensure:electron-runtime
-      - name: Package Windows installer
-        if: runner.os == 'Windows'
-        run: pnpm exec electron-builder --config config/electron-builder.config.cjs --win --x64 --publish never
-      - name: Package macOS installer
-        if: runner.os == 'macOS'
-        run: pnpm exec electron-builder --config config/electron-builder.config.cjs --mac dmg ${{ matrix.platform == 'macos-arm64' && '--arm64' || '--x64' }} --config.mac.identity=- --publish never
-      - name: Inspect Windows installer signature
-        if: runner.os == 'Windows'
+      - name: Install pinned package manager
         shell: pwsh
         run: |
-          $files = @(Get-ChildItem -LiteralPath dist -Filter *.exe)
-          if ($files.Count -ne 1) { throw 'Expected one installer' }
-          Get-AuthenticodeSignature -LiteralPath $files[0].FullName | Select-Object Status, StatusMessage, @{n='Signer';e={$_.SignerCertificate.Subject}} | ConvertTo-Json -EnumsAsStrings | Set-Content -Encoding utf8 dist/signature-status.json
-      - name: Record source identity and checksums
-        id: identity
-        run: node config/scripts/record-installer-identity.mjs
-      - name: Install through the ordinary installer entry and check installed components
-        id: installation
-        continue-on-error: true
-        run: node config/scripts/install-desktop-candidate.mjs
-      - name: Upload installer and identity
-        if: ${{ always() && steps.identity.outcome == 'success' }}
+          npm install --global corepack
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          corepack enable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          corepack prepare pnpm@12.0.0 --activate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install harness dependencies without product builds or lifecycle scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Verify artifact and ordinarily install then exercise native product UI
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node acceptance-runner/runner-driver.mjs
+      - name: Preserve acceptance evidence including failures and dependent NOT_RUN stages
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: devcrew-${{ matrix.platform }}-${{ github.sha }}
+          name: installed-ui-windows-${{ inputs.product_sha }}-harness-${{ github.sha }}-${{ github.run_attempt }}
           path: |
-            dist/*.exe
-            dist/*.dmg
-            dist/installer-identity.json
-            dist/signature-status.json
-            dist/native-custody/native-custody-results.json
-            dist/installed-component-results.json
-            dist/installed-native-custody/native-custody-results.json
-            dist/installed-electron/
-          if-no-files-found: error
-          retention-days: 7
-      - name: Preserve diagnostics on failure
-        if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: diagnostics-${{ matrix.platform }}-${{ github.sha }}-${{ github.run_attempt }}
-          path: |
-            dist/native-custody/native-custody-results.json
-            dist/signature-status.json
-            dist/installer-identity.json
-            dist/installed-component-results.json
-            dist/installed-native-custody/native-custody-results.json
-            dist/installed-electron/
+            ${{ runner.temp }}/devcrew-installed-ui-${{ github.run_id }}-${{ github.run_attempt }}/evidence/**
+            ${{ runner.temp }}/devcrew-installed-ui-${{ github.run_id }}-${{ github.run_attempt }}/artifact/installed-component-results.json
+            ${{ runner.temp }}/devcrew-installed-ui-${{ github.run_id }}-${{ github.run_attempt }}/artifact/installer-identity.json
+            ${{ runner.temp }}/devcrew-installed-ui-${{ github.run_id }}-${{ github.run_attempt }}/artifact/installed-native-custody/**
+            ${{ runner.temp }}/devcrew-installed-ui-${{ github.run_id }}-${{ github.run_attempt }}/artifact/installed-electron/**
+            ${{ runner.temp }}/devcrew-installed-ui-${{ github.run_id }}-${{ github.run_attempt }}/provider/*.json
+            ${{ runner.temp }}/devcrew-installed-ui-${{ github.run_id }}-${{ github.run_attempt }}/provider/*.log
           if-no-files-found: warn
-          retention-days: 7
-      - name: Require installation component acceptance
-        if: steps.installation.outcome == 'failure'
-        shell: bash
-        run: exit 1
+          retention-days: 14

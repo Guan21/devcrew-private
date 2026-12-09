@@ -1,0 +1,59 @@
+# Disposable Windows runner dialog driver
+
+Acceptance-only native Win32 helper. It never imports or patches the product's
+Main, preload, IPC, dialog functions, settings, or stores. Do not run it on the
+Owner's desktop. `build.mjs` and `dialogs.mjs` require `GITHUB_ACTIONS=true` and
+`ORCA_DISPOSABLE_NATIVE_UI=1`; operations additionally require `RUNNER_OS=Windows`.
+
+Build ahead of time on the disposable runner after dependencies are installed:
+
+```
+node <helper-directory>/build.mjs <product-checkout>
+```
+
+This uses the product checkout's existing node-gyp toolchain, targets the
+acceptance driver's Node version, and adds no dependency. Keep the helper path
+short on the runner to avoid Windows compiler intermediate-path limits. Source
+and compiler logs should accompany acceptance artifacts.
+
+The same Node driver that launches the installed app must import the wrapper:
+
+```js
+import { spawn } from 'node:child_process'
+import { createNativeDialogs } from './dialogs.mjs'
+const child = spawn(installedExe, normalArgs, { windowsHide: true, env })
+const dialogs = createNativeDialogs(child, evidenceDirectory)
+await dialogs.waitForDialog(child.pid, 'Authorize local Project scope')
+dialogs.confirm(child.pid, 'Authorize local Project scope', 'Authorize once')
+```
+
+`list(pid)` returns only the bound process's HWND tree, classes, control IDs,
+text, rectangles, visibility, and enabled state. Native binding requires a direct
+child of the current Node driver in its same Windows session; the retained
+process handle and creation time are checked before every operation. PID reuse,
+child exit, unrelated windows, ambiguous dialog matches, or missing exact buttons
+are refusal conditions. Passing a PID found by process-name search is unsupported.
+
+`confirm(pid, expectedDialogText, buttonText)` sends BM_CLICK to the real matching
+#32770 dialog's exact enabled native Button. Ampersand mnemonic markers are
+ignored for matching. It captures the actual dialog tree and PrintWindow BMP
+first. BMP or capture failure text remains in evidence; blank/occluded screenshots
+must not be represented as a successful visual check.
+
+`chooseDirectory(pid, path, expectedDialogText, buttonText)` uses the real native
+folder dialog: foreground activation, Ctrl+L, Unicode keyboard input, Enter,
+then the exact native selection button. Foreground is checked before each input
+batch. This is permitted only on the disposable runner desktop. The driver must
+verify the resulting normal UI shows the expected path and the product's root
+identity checks accept it. A picker requiring a different shell layout or labels
+must be diagnosed from the saved real HWND tree; never replace it with a Main
+dialog return stub.
+
+Feasibility limits: the runner must have an unlocked interactive desktop in the
+same session, matching integrity level, and allow foreground input. A service,
+locked desktop, UIPI restriction, custom non-Win32 dialog, Electron relaunch into
+a different process, or unavailable control text is BLOCKED. Native Win32 HWND
+trees do not expose Chromium's DOM; renderer control belongs to the separate CDP
+driver. This helper alone proves no installation, model execution, or billing
+outcome. All platform acceptance claims must use the final product SHA and the
+actual installer and ordinary product UI.

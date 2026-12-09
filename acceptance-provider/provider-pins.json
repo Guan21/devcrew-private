@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "codex": {
+    "version": "0.163.0",
+    "url": "https://github.com/openai/codex/releases/download/rust-v0.163.0/codex-x86_64-pc-windows-msvc.exe",
+    "bytes": 341270320,
+    "sha256": "2692c8c7bb2cf8b0aefe638741fc90236f4b824c59578ce84994f9de58200993"
+  },
+  "ollama": {
+    "version": "0.40.21",
+    "url": "https://github.com/ollama/ollama/releases/download/v0.40.21/ollama-windows-amd64.zip",
+    "bytes": 1742541101,
+    "sha256": "fa72024c5efea1161a595d09838e045f2a100feb8ab0c01f4d5b3c9d92c64130",
+    "executableSha256": "38f6f442525d79d538e2902a2c879de299ca055c7d586d59eb5f8c26473de73e"
+  },
+  "model": {
+    "name": "qwen3:0.6b-q4_K_M",
+    "url": "https://registry.ollama.ai/v2/library/qwen3/manifests/0.6b-q4_K_M",
+    "bytes": 858,
+    "sha256": "7df6b6e09427a769808717c0a93cadc4ae99ed4eb8bf5ca557c90846becea435",
+    "blobs": [
+      { "sha256": "b0830f4ff6a0220cfd995455206353b0ed23c0aee865218b154b7a75087b4e55", "bytes": 490 },
+      { "sha256": "7f4030143c1c477224c5434f8272c662a8b042079a0a584f0a27a1684fe2e1fa", "bytes": 522640096 },
+      { "sha256": "ae370d884f108d16e7cc8fd5259ebc5773a0afa6e078b11f4ed7e39a27e0dfc4", "bytes": 1723 },
+      { "sha256": "d18a5cc71b84bc4af394a31116bd3932b42241de70c77d2b76d69a314ec8aa12", "bytes": 11338 },
+      { "sha256": "cff3f395ef3756ab63e58b0ad1b32bb6f802905cae1472e6a12034e4246fbbdb", "bytes": 120 }
+    ]
+  },
+  "productBaseline": "c4c5130719eee97d59a1469c81d0a67229a5d150",
+  "baselineWindowsAccountStatus": "BLOCKED_WINDOWS_SYSTEM_DEFAULT_ROUTE",
+  "verification": "Codex and Ollama release metadata re-read 2026-12-09; model pins retained from independently hashed official manifest and blobs. All bytes reverified on hosted runner before execution."
+}

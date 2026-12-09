@@ -1,0 +1,11 @@
+# Real local provider for installed acceptance
+
+`provision-windows.ps1` may run only on disposable GitHub-hosted Windows X64 runners. It downloads pinned official binaries and content-addressed public model blobs, verifies every hash, starts Ollama on `127.0.0.1:11434` with cloud disabled, and warms actual Qwen inference before opening a 60-second UI grant. It creates only the runner user's previously absent real `~/.codex/config.toml`, with an ordinary local Responses provider and no auth. Nothing copies credentials, creates managed account metadata, changes product databases, or emits fake model responses.
+
+Run the script in its own workflow step before the installed-app harness. Read `provider-ready.json`; provider warmup is distinct from installed acceptance. The output directory, server identity, downloads, hashes and real warmup output are retained for artifact upload. No files are deleted. The runner disposes the temporary engine after the job. The receipt records the exact server identity for targeted cleanup if needed.
+
+**Immutable c4 Windows admission is BLOCKED.** `c4c5130719eee97d59a1469c81d0a67229a5d150` uses `readPersonalExecutionAccount` -> `isHostSystemDefaultRealHome` -> `isHostSystemDefaultRealHomeSelected` -> `isShellStartupEnvProbeSupported()`, which returns false on Windows. Consequently normal fresh system-default accounts cannot prepare Personal execution in that installer, even with this legitimate provider. Do not fabricate a managed account, patch the installed app, or call a hidden IPC shortcut to hide the defect. A real product successor with its own final SHA/build is needed to accept Windows system default; the c4 outcome remains BLOCKED/NOT_RUN.
+
+On macOS the shell-probe capability is available, but the real-home lane gate must still be current and true. No macOS provisioner or installed-acceptance result is claimed by this Windows script.
+
+Official release metadata was re-read on 2026-12-09. Codex rust-v0.163.0 raw Windows binary exactly matches the previously observed signed 0.163.0 binary hash. Ollama v0.40.21 and the exact Qwen manifest/blob pins match the retained official-source verification; runtime rechecks make drift a failure rather than silently following a mutable model tag. Hashes and URLs are in `provider-pins.json`.

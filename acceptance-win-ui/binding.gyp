@@ -1,0 +1,1 @@
+{"targets":[{"target_name":"native_dialogs","sources":["native-dialogs.cc"],"defines":["NAPI_VERSION=8","UNICODE","_UNICODE"],"libraries":["user32.lib","gdi32.lib"],"msvs_settings":{"VCCLCompilerTool":{"AdditionalOptions":["/std:c++17","/W4","/WX"]}}}]}
