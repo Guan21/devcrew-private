@@ -89,3 +89,26 @@ discovered by these read-only paths. Initial and every capture diagnostics are
 saved to JSON, including timeouts. No desktop is switched and existing action
 matching/ownership checks are unchanged. Successful enumerations can retain an
 incidental Win32 last-error value; assess `returned` alongside `lastError`.
+
+Owner accepted the Project grant popup's display/recognition without readable
+body text in Issue #25 comment 7548854963. For the exact Project-scope expected
+phrase, recognition now requires the bound Main's single matching visible #32770
+dialog, title `DevCrew`, and exactly two unique visible enabled native buttons:
+`Cancel` and `Authorize once`. The task confirmation similarly requires title
+`Execute Codex task`, `Cancel` and `Confirm task`. Native matching, JavaScript
+waiting, screenshots and affirmative confirmation share the same recognizer.
+Every affirmative click still requires the exact requested real native button.
+Recognition evidence records `ownerAcceptedScopeRecognition` explicitly; prior
+body-recognition failure receipts remain unchanged. No UIAutomation dependency,
+COM body read, or new product authority is introduced.
+
+Failure cleanup may call `cancelOwnedDialogs(actualMainPid)` to post WM_CLOSE
+only to visible exact-owned #32770 windows; it never selects an affirmative
+button. After a measured graceful quit attempt of at least 45000ms has failed,
+the harness may call `stopOwnedMain(actualMainPid, elapsedMs)`. This uses only the
+previously retained Main process handle, verifies its creation time and image
+again, and terminates/waits on that handle. It does not reopen a PID, terminate
+the wrapper, or enumerate/stop child processes. The wrapper may already have
+exited. The resulting receipt explicitly sets `forcedCleanup: true` and
+`normalExitAcceptance: false`; forced cleanup is never normal-exit acceptance.
+Both cleanup methods remain disposable-runner gated and write evidence receipts.

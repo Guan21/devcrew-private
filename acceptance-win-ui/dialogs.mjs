@@ -41,6 +41,7 @@ export function createNativeDialogs(child, evidenceDirectory, { mainPid = child?
     writeFileSync(join(evidence, `${prefix}-tree.json`), JSON.stringify(rows, null, 2))
     writeFileSync(join(evidence, `${prefix}-diagnostics.json`), JSON.stringify(native.diagnostics(target), null, 2))
     if (expectedDialogText) {
+      writeFileSync(join(evidence, `${prefix}-recognition.json`), JSON.stringify(native.recognize(target, expectedDialogText), null, 2))
       try {
         writeFileSync(join(evidence, `${prefix}.bmp`), native.screenshot(target, expectedDialogText))
       } catch (error) {
@@ -58,6 +59,22 @@ export function createNativeDialogs(child, evidenceDirectory, { mainPid = child?
       writeFileSync(join(evidence, `retained-main-exit-${String(++sequence).padStart(3, '0')}.json`), JSON.stringify(result, null, 2))
       return result
     },
+    stopOwnedMain(pid, gracefulWaitMs) {
+      gate()
+      if (pid !== identity.pid || !Number.isInteger(gracefulWaitMs) || gracefulWaitMs < 45000) {
+        throw new Error('Emergency cleanup requires the retained actual Main and at least 45 seconds failed graceful quit')
+      }
+      const result = native.stopOwnedMain(target, gracefulWaitMs)
+      writeFileSync(join(evidence, `forced-main-cleanup-${String(++sequence).padStart(3, '0')}.json`), JSON.stringify(result, null, 2))
+      return result
+    },
+    cancelOwnedDialogs(pid = identity.pid) {
+      gate()
+      if (pid !== identity.pid) throw new Error('Cleanup PID differs from retained actual Main')
+      const result = native.cancelOwnedDialogs(target)
+      writeFileSync(join(evidence, `cancel-owned-dialogs-${String(++sequence).padStart(3, '0')}.json`), JSON.stringify(result, null, 2))
+      return result
+    },
     list(pid) { check(pid); return native.list(target) },
     diagnostics(pid) { check(pid); return native.diagnostics(target) },
     capture,
@@ -65,10 +82,13 @@ export function createNativeDialogs(child, evidenceDirectory, { mainPid = child?
       const until = Date.now() + Math.min(timeoutMs, 60000)
       while (Date.now() < until) {
         check(pid)
-        const rows = native.list(target)
-        const dialogs = rows.filter((row) => row.class === '#32770' && row.visible)
-        if (dialogs.some((root) => rows.filter((row) => row.root === root.hwnd)
-          .map((row) => row.text).join('\n').includes(expectedDialogText))) return capture(expectedDialogText, 'ready')
+        const recognition = native.recognize(target, expectedDialogText)
+        if (recognition.matched) {
+          if (recognition.ownerAcceptedScopeRecognition) {
+            writeFileSync(join(evidence, `owner-accepted-scope-recognition-${String(++sequence).padStart(3, '0')}.json`), JSON.stringify(recognition, null, 2))
+          }
+          return capture(expectedDialogText, 'ready')
+        }
         await delay(150)
       }
       capture(expectedDialogText, 'timeout')

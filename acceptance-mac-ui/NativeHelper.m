@@ -342,7 +342,9 @@ static void NavigateWithoutFocus(NSString *directory, NSArray *initial, NSDictio
     NSDictionary *browser = Unique(browsers, @"own native column browser");
     NSMutableArray *matches = NSMutableArray.new;
     for (NSDictionary *candidate in Descendants(nodes, browser)) {
-      if ([candidate[@"ownerPid"] intValue] != target || [candidate[@"readOnlyForeign"] boolValue] || ![@[@"AXCell", @"AXRow"] containsObject:candidate[@"role"]]) continue;
+      BOOL filename = [candidate[@"role"] isEqual:@"AXTextField"] && [candidate[@"subrole"] length] == 0 && [candidate[@"value"] isEqual:component] && [candidate[@"actions"] containsObject:@"AXOpen"] && [[NSURL URLWithString:candidate[@"url"]] isFileURL];
+      if ([candidate[@"ownerPid"] intValue] != target || [candidate[@"readOnlyForeign"] boolValue] || (![@[@"AXCell", @"AXRow"] containsObject:candidate[@"role"]] && !filename)) continue;
+      // Native filename fields expose AXOpen; AXValue is deliberately never mutated (rename).
       BOOL exact = NO;
       for (NSDictionary *n in Descendants(nodes, candidate)) if (ExactText(n, component)) { exact = YES; break; }
       if (exact && ([candidate[@"actions"] containsObject:@"AXOpen"] || [candidate[@"actions"] containsObject:@"AXPress"] || [candidate[@"actions"] containsObject:@"AXConfirm"] || [candidate[@"settable"][@"AXSelected"][@"settable"] boolValue])) [matches addObject:candidate];

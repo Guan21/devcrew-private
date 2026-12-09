@@ -131,14 +131,35 @@ static std::vector<HWND> Top(Target* target) {
 static std::vector<HWND> Children(Target* target, HWND root) {
   Windows data{target, {}}; EnumChildWindows(root, Collect, reinterpret_cast<LPARAM>(&data)); return data.windows;
 }
+static HWND Button(Target* target, HWND dialog, const std::wstring& expected);
+static std::wstring ConcreteSignature(Target* target, HWND root, const std::wstring& expected) {
+  if (!Owned(target, root) || Class(root) != L"#32770" || !IsWindowVisible(root)) return {};
+  const bool scope = expected == L"Authorize local Project scope for 60 seconds" || expected == L"Authorize local Project scope";
+  const bool task = expected == L"Run this read-only task with your configured Codex provider?" || expected == L"Execute Codex task";
+  if ((!scope && !task) || Text(root) != (scope ? L"DevCrew" : L"Execute Codex task")) return {};
+  if (!Button(target, root, L"Cancel") || !Button(target, root, scope ? L"Authorize once" : L"Confirm task")) return {};
+  unsigned buttons = 0;
+  for (HWND child : Children(target, root))
+    if (Class(child) == L"Button" && IsWindowVisible(child) && IsWindowEnabled(child)) ++buttons;
+  if (buttons != 2) return {};
+  return scope ? L"Owner accepted Project dialog display/recognition; exact DevCrew title, Cancel and Authorize once; body text not required (Issue #25 comment 7548854963)"
+    : L"Exact Execute Codex task title, Cancel and Confirm task; body text not required";
+}
 static HWND Dialog(Target* target, const std::wstring& expected) {
   HWND match = nullptr;
   if (expected.empty()) return nullptr;
   for (HWND root : Top(target)) {
     if (!IsWindowVisible(root) || Class(root) != L"#32770") continue;
-    std::wstring text = Text(root);
-    for (HWND child : Children(target, root)) text += L"\n" + Text(child);
-    if (text.find(expected) != std::wstring::npos) {
+    const bool concrete = expected == L"Authorize local Project scope for 60 seconds" ||
+      expected == L"Authorize local Project scope" || expected == L"Run this read-only task with your configured Codex provider?" ||
+      expected == L"Execute Codex task";
+    bool matched = !ConcreteSignature(target, root, expected).empty();
+    if (!concrete) {
+      std::wstring text = Text(root);
+      for (HWND child : Children(target, root)) text += L"\n" + Text(child);
+      matched = text.find(expected) != std::wstring::npos;
+    }
+    if (matched) {
       if (match) return nullptr;
       match = root;
     }
@@ -156,6 +177,23 @@ static HWND Button(Target* target, HWND dialog, const std::wstring& expected) {
   }
   return match;
 }
+static napi_value Recognize(napi_env env, napi_callback_info info) {
+  napi_value args[2]; Target* target = nullptr;
+  if (!Args(env, info, 2, args, target)) return Fail(env, "TARGET_EXPIRED");
+  const auto expected = String(env, args[1]);
+  HWND dialog = Dialog(target, expected);
+  napi_value result; napi_create_object(env, &result);
+  Boolean(env, result, "matched", dialog != nullptr); Number(env, result, "pid", target->pid);
+  Property(env, result, "expected", expected);
+  if (dialog) {
+    Number(env, result, "hwnd", static_cast<double>(reinterpret_cast<uintptr_t>(dialog)));
+    Property(env, result, "title", Text(dialog));
+    const auto signature = ConcreteSignature(target, dialog, expected);
+    Property(env, result, "matchKind", signature.empty() ? L"native text" : L"exact title and two unique native buttons");
+    if (!signature.empty()) Property(env, result, "ownerAcceptedScopeRecognition", signature);
+  }
+  return result;
+}
 static bool Click(Target* target, HWND dialog, HWND button) {
   if (!Owned(target, dialog) || !Owned(target, button) || !IsChild(dialog, button)) return false;
   DWORD_PTR ignored = 0;
@@ -169,7 +207,7 @@ static napi_value Bind(napi_env env, napi_callback_info info) {
   const auto expectedImage = String(env, args[2]);
   if (expectedImage.size() < 3 || expectedImage[1] != L':') return Fail(env, "EXACT_INSTALLED_IMAGE_REQUIRED");
   HANDLE rootProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, rootPid);
-  HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
+  HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE | PROCESS_TERMINATE, FALSE, pid);
   FILETIME c{}, rootCreated{}, e{}, k{}, u{};
   if (!rootProcess || !process || !GetProcessTimes(rootProcess, &rootCreated, &e, &k, &u) ||
       !GetProcessTimes(process, &c, &e, &k, &u)) {
@@ -271,6 +309,48 @@ static napi_value ReadExit(napi_env env, napi_callback_info info) {
   Boolean(env, result, "exitCodeAvailable", exitAvailable != FALSE);
   if (exitAvailable) Number(env, result, "exitCode", code);
   Boolean(env, result, "rootAlive", LiveHandle(target->rootProcess, target->rootCreated));
+  return result;
+}
+static bool RetainedMain(Target* target) {
+  if (!target || !LiveHandle(target->process, target->created)) return false;
+  wchar_t image[32768]{}; DWORD length = 32768;
+  return QueryFullProcessImageNameW(target->process, 0, image, &length) &&
+    std::wstring(image, length) == target->image;
+}
+static napi_value StopOwnedMain(napi_env env, napi_callback_info info) {
+  napi_value args[2]; Target* target = nullptr; uint32_t gracefulWaitMs = 0;
+  if (!RawArgs(env, info, 2, args, target) ||
+      napi_get_value_uint32(env, args[1], &gracefulWaitMs) != napi_ok || gracefulWaitMs < 45000)
+    return Fail(env, "PROVEN_45_SECOND_GRACEFUL_TIMEOUT_REQUIRED");
+  if (!RetainedMain(target)) return Fail(env, "RETAINED_MAIN_NOT_LIVE_OR_IMAGE_CHANGED");
+  const BOOL stopped = TerminateProcess(target->process, 0xE000D001);
+  const DWORD stopError = stopped ? ERROR_SUCCESS : GetLastError();
+  const DWORD waited = stopped ? WaitForSingleObject(target->process, 10000) : WAIT_FAILED;
+  DWORD code = 0; const BOOL coded = GetExitCodeProcess(target->process, &code);
+  napi_value result; napi_create_object(env, &result);
+  Number(env, result, "pid", target->pid); Number(env, result, "rootPid", target->rootPid);
+  Number(env, result, "gracefulWaitMs", gracefulWaitMs);
+  Boolean(env, result, "forcedCleanup", true); Boolean(env, result, "normalExitAcceptance", false);
+  Boolean(env, result, "terminateReturned", stopped != FALSE); Number(env, result, "terminateError", stopError);
+  Number(env, result, "waitResult", waited); Boolean(env, result, "observedExited", waited == WAIT_OBJECT_0);
+  if (coded) Number(env, result, "exitCode", code);
+  return result;
+}
+static napi_value CancelOwnedDialogs(napi_env env, napi_callback_info info) {
+  napi_value args[1]; Target* target = nullptr;
+  if (!RawArgs(env, info, 1, args, target) || !RetainedMain(target)) return Fail(env, "RETAINED_MAIN_UNAVAILABLE");
+  napi_value result; napi_create_array(env, &result); uint32_t index = 0;
+  // Failure cleanup sends close only; no confirmation or affirmative button is selected.
+  for (HWND root : Top(target)) {
+    if (!Owned(target, root) || Class(root) != L"#32770" || !IsWindowVisible(root)) continue;
+    napi_value row = WindowIdentity(env, target, root);
+    if (RetainedMain(target) && Owned(target, root)) {
+      const BOOL posted = PostMessageW(root, WM_CLOSE, 0, 0);
+      Boolean(env, row, "closePosted", posted != FALSE);
+      Number(env, row, "postError", posted ? ERROR_SUCCESS : GetLastError());
+    }
+    napi_set_element(env, result, index++, row);
+  }
   return result;
 }
 struct Enumeration {
@@ -447,8 +527,11 @@ static napi_value Init(napi_env env, napi_value exports) {
     {"bind", nullptr, Bind, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"identity", nullptr, Identity, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"readExit", nullptr, ReadExit, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"stopOwnedMain", nullptr, StopOwnedMain, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"cancelOwnedDialogs", nullptr, CancelOwnedDialogs, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"diagnostics", nullptr, Diagnostics, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"list", nullptr, List, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"recognize", nullptr, Recognize, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"confirm", nullptr, Confirm, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"chooseDirectory", nullptr, Choose, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"screenshot", nullptr, Screenshot, nullptr, nullptr, nullptr, napi_default, nullptr}

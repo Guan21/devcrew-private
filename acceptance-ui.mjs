@@ -2,6 +2,7 @@ import { _electron, expect } from '@playwright/test'
 import { mkdir, writeFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
 
 // Actual installed executable; all product state changes below use renderer controls/native dialogs.
 export async function runAcceptance({ executablePath, repoPath, userDataDir, outDir, uiFactory, exerciseRunningCancellation = false, stopProvider, env = {}, prompt = 'Reply exactly INSTALLED_PERSONAL_UI_OK without using tools.', expectedResult = 'INSTALLED_PERSONAL_UI_OK', sourceSha, providerKind = 'UNSPECIFIED' }) {
@@ -84,6 +85,39 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
   const projectPanel = () => page.getByRole('region', { name: 'Session native execution', exact: true })
   const bind = async () => {
     await nativeAction(projectPanel().locator('[data-native-authorize]'), 'Authorize local Project scope for 60 seconds', 'Authorize once')
+  }
+  const closeInstalled = async (label) => {
+    if (!app) return
+    const observation = { label, startedAt: new Date().toISOString(), method: 'standard Electron quit with normal renderer confirmation', forced: false }
+    report.closeObservations = [...(report.closeObservations ?? []), observation]
+    const exit = () => ui?.readExit ? ui.readExit(pid) : {
+      pid, exited: child.exitCode !== null || child.signalCode !== null,
+      exitCode: child.exitCode, signalCode: child.signalCode
+    }
+    if (exit().exited) { observation.mainExit = exit(); app = undefined; return observation.mainExit }
+    if (ui?.cancelOwnedDialogs) observation.cancelledDialogs = ui.cancelOwnedDialogs(pid)
+    await app.evaluate(({ app }) => { setTimeout(() => app.quit(), 0) }).catch((error) => { observation.quitRequestError = String(error) })
+    const deadline = Date.now() + 45000
+    while (!exit().exited && Date.now() < deadline) {
+      const confirmation = page?.getByRole('dialog', { name: 'Close Window?', exact: true })
+      if (confirmation && await confirmation.isVisible().catch(() => false)) {
+        await confirmation.getByRole('button', { name: 'Close', exact: true }).click({ timeout: 3000 })
+        observation.rendererConfirmation = 'Clicked actual Close Window? / Close control'
+      }
+      await delay(200)
+    }
+    observation.mainExit = exit()
+    observation.endedAt = new Date().toISOString()
+    if (!observation.mainExit.exited) {
+      observation.forced = true
+      if (ui?.stopOwnedMain) observation.forcedCleanup = ui.stopOwnedMain(pid, Date.now() - (deadline - 45000))
+      else if (process.platform !== 'win32' && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+      await Promise.race([app.close().catch(() => {}), delay(5000)])
+      throw new Error('Normal installed quit did not complete within the bounded deadline')
+    }
+    await Promise.race([app.close().catch(() => {}), delay(5000)])
+    app = undefined
+    return observation.mainExit
   }
   try {
     await stage('installed-launch', launch)
@@ -168,11 +202,7 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
       report.resultSha256 = await results.locator('dd').last().innerText()
     })
     await stage('close-and-reopen-installed-app', async () => {
-      await app.close()
-      report.reopenMainExit = ui.readExit ? ui.readExit(pid) : {
-        pid, exited: child.exitCode !== null || child.signalCode !== null,
-        exitCode: child.exitCode, signalCode: child.signalCode
-      }
+      report.reopenMainExit = await closeInstalled('reopen')
       if (!report.reopenMainExit.exited) throw new Error('Actual installed Main exit was not observed before reopening')
       app = undefined
       await launch()
@@ -244,7 +274,7 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
     report.error = String(error?.stack ?? error)
     if (ui && child?.exitCode === null) report.nativeWindowsOnFailure = await Promise.resolve().then(() => ui.list(pid)).catch((failure) => ({ error: String(failure) }))
   } finally {
-    if (app) await app.close().catch((error) => { report.closeError = String(error) })
+    if (app) await closeInstalled('final').catch((error) => { report.closeError = String(error); report.status = 'BLOCKED' })
     if (ui?.readExit) {
       try { report.finalMainExit = ui.readExit(pid) } catch (error) { report.finalMainExit = { status: 'UNVERIFIABLE', error: String(error) } }
     }
