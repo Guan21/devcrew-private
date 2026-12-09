@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { createReadStream, createWriteStream, copyFileSync, mkdirSync, readFileSync,
-  readdirSync, symlinkSync, writeFileSync, openSync, closeSync } from 'node:fs'
+  readdirSync, symlinkSync, writeFileSync, openSync, closeSync, cpSync, existsSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -112,11 +112,13 @@ try {
   const workspace = join(root, 'installation-workspace')
   mkdirSync(workspace)
   symlinkSync(join(checkout, 'config'), join(workspace, 'config'), 'junction')
-  symlinkSync(extracted, join(workspace, 'dist'), 'junction')
+  const installedEvidence = join(workspace, 'dist')
+  mkdirSync(installedEvidence)
+  copyFileSync(join(extracted, manifest.file), join(installedEvidence, manifest.file))
   run(process.execPath, [join(checkout, 'config/scripts/install-desktop-candidate.mjs')], {
     cwd: workspace, env: { ...process.env, ORCA_BUILD_COMMIT: productSha, ORCA_BACKGROUND_LAUNCH: '1' }
   })
-  const component = JSON.parse(readFileSync(join(extracted, 'installed-component-results.json'), 'utf8'))
+  const component = JSON.parse(readFileSync(join(installedEvidence, 'installed-component-results.json'), 'utf8'))
   const destination = join(temp, 'devcrew-installed-candidate')
   const resources = join(destination, 'resources')
   const installed = JSON.parse(readFileSync(join(resources, 'source-identity.json'), 'utf8'))
@@ -176,6 +178,12 @@ try {
   report.failures.push({ stage, error: String(error?.stack ?? error) })
   process.exitCode = 1
 } finally {
+  const freshInstallation = join(root, 'installation-workspace', 'dist')
+  for (const name of ['installed-component-results.json', 'installed-native-custody', 'installed-electron']) {
+    if (existsSync(join(freshInstallation, name))) {
+      cpSync(join(freshInstallation, name), join(output, `fresh-${name}`), { recursive: true })
+    }
+  }
   report.endedAt = new Date().toISOString()
   save()
   console.log(JSON.stringify({ root, productSha, harnessSha: report.harnessSha, status: report.status,
