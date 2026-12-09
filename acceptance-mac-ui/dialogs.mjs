@@ -1,8 +1,8 @@
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve, isAbsolute } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
+import { runNativeHelperProcess } from './native-helper-process.mjs'
 
 function gate() {
   if (process.platform !== 'darwin' || process.env.GITHUB_ACTIONS !== 'true' || process.env.RUNNER_OS !== 'macOS' || process.env.ORCA_DISPOSABLE_NATIVE_UI !== '1') {
@@ -24,10 +24,15 @@ export function createNativeDialogs(child, evidenceDirectory) {
   const invoke = (command, extra = []) => {
     check(child.pid)
     const args = [command, String(child.pid), ...(identity ? [identity.startSec, identity.startUsec] : []), ...extra]
-    const result = spawnSync(binary, args, { encoding: 'utf8', timeout: command === 'choose' ? 90000 : 15000, shell: false })
-    const record = { command, args, status: result.status, signal: result.signal, stdout: result.stdout, stderr: result.stderr, error: result.error?.message, at: new Date().toISOString() }
-    writeFileSync(join(evidence, `${String(++sequence).padStart(4, '0')}-${command}.json`), JSON.stringify(record, null, 2))
-    if (result.error || result.status !== 0) throw new Error(`Native AX ${command}: ${result.error?.message ?? result.stderr ?? result.signal}`)
+    const stem = `${String(++sequence).padStart(4, '0')}-${command}`
+    const result = runNativeHelperProcess(binary, args, {
+      timeout: command === 'choose' ? 90000 : 15000, stderrPath: join(evidence, `${stem}.stderr.log`)
+    })
+    const record = { command, args, status: result.status, signal: result.signal, stdout: result.stdout, stderr: result.stderr, stderrPath: result.stderrPath, stderrBytes: result.stderrBytes, stderrTruncated: result.stderrTruncated, error: result.error?.message, at: new Date().toISOString() }
+    writeFileSync(join(evidence, `${stem}.json`), JSON.stringify(record, null, 2))
+    if (result.error || result.status !== 0) {
+      throw new Error(`Native AX ${command}: ${result.error?.message ?? result.signal ?? `exit ${result.status}`}; stderr tail: ${result.stderr}; full stderr: ${result.stderrPath}`)
+    }
     return JSON.parse(result.stdout)
   }
   identity = invoke('identity')
