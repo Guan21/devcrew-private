@@ -150,7 +150,7 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
   }
   const nativeAction = async (control, text, button) => {
     // Helper waits for the actual PID-owned native dialog and clicks its real control.
-    const clicking = control.click()
+    const clicking = control.click({ timeout: 120000 })
     await ui.waitForDialog(pid, text)
     await ui.confirm(pid, text, button)
     await clicking
@@ -214,7 +214,8 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
       await page.locator('[data-sidebar-header-actions]').getByRole('button', { name: 'Add project', exact: true }).click()
       const dialog = page.getByRole('dialog', { name: 'Add a project', exact: true })
       await expect(dialog).toBeVisible()
-      const browsing = dialog.getByRole('button', { name: /^Browse folder/ }).click()
+      // Native selection may consume its 90s deadline before Electron acknowledges the click.
+      const browsing = dialog.getByRole('button', { name: /^Browse folder/ }).click({ timeout: 120000 })
       await ui.waitForDialog(pid, 'Select Folder')
       await ui.chooseDirectory(pid, repoPath)
       await browsing
