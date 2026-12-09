@@ -5,6 +5,65 @@ import { pathToFileURL, fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { observeGracefulQuit, withinDeadline } from './acceptance-runner/bounded-operations.mjs'
 
+// Runs inside the renderer; return counts/statuses only, never catalog records or error payloads.
+export async function readExecutionPanelDiagnostics({ requestedPath, timeoutMs = 1000 }) {
+  const api = window.api
+  const read = async (owner, key) => {
+    if (typeof owner?.[key] !== 'function') { return { status: 'API_MISSING' } }
+    let timer
+    try {
+      return await Promise.race([
+        Promise.resolve().then(() => owner[key]()).then(
+          (value) => ({ status: 'READ', value }), () => ({ status: 'ERROR' })
+        ),
+        new Promise((resolve) => { timer = setTimeout(() => resolve({ status: 'TIMEOUT' }), timeoutMs) })
+      ])
+    } finally { clearTimeout(timer) }
+  }
+  const [capability, repos, projects, setups] = await Promise.all([
+    read(api?.sessionNativeExecution, 'enabled'), read(api?.repos, 'list'),
+    read(api?.projects, 'list'), read(api?.projects, 'listHostSetups')
+  ])
+  const result = {
+    capability: { status: capability.status === 'READ'
+      ? capability.value === true ? 'ENABLED' : capability.value === false ? 'DISABLED' : 'INVALID_REPLY'
+      : capability.status, source: 'public-sessionNativeExecution.enabled-bridge' },
+    reads: Object.fromEntries(Object.entries({ repos, projects, setups }).map(([key, reply]) => [
+      key, reply.status === 'READ' && (!Array.isArray(reply.value) || reply.value.length > 1000)
+        ? 'INVALID_OR_OVERSIZED_REPLY' : reply.status
+    ])),
+    localProjectMapping: { status: 'UNVERIFIABLE' },
+    rendererSelection: 'UNVERIFIABLE_FROM_PUBLIC_READ_APIS'
+  }
+  if (Object.values(result.reads).some((status) => status !== 'READ')) { return result }
+  // Preserve case: a case-only alternate root must never become positive identity evidence.
+  const normalize = (value) => typeof value === 'string' ? value.replace(/\\/g, '/').replace(/\/$/, '') : null
+  const exactRepos = repos.value.filter((repo) => repo && repo.kind !== 'folder' &&
+    typeof repo.id === 'string' && typeof repo.path === 'string' &&
+    (!repo.executionHostId || repo.executionHostId === 'local') &&
+    (!repo.connectionId || repo.executionHostId === 'local') && normalize(repo.path) === normalize(requestedPath))
+  const exactRepoIds = new Set(exactRepos.map((repo) => repo.id))
+  const localSetups = new Map()
+  for (const setup of setups.value) {
+    if (setup?.hostId !== 'local' || !exactRepoIds.has(setup.repoId)) { continue }
+    if (!localSetups.has(setup.projectId)) { localSetups.set(setup.projectId, new Set()) }
+    localSetups.get(setup.projectId).add(setup.repoId)
+  }
+  if (projects.value.some((project) => project?.sourceRepoIds?.length > 1000)) {
+    result.reads.projects = 'INVALID_OR_OVERSIZED_REPLY'
+    return result
+  }
+  const matches = projects.value.filter((project) => project && Array.isArray(project.sourceRepoIds) &&
+    typeof project.id === 'string' && project.sourceRepoIds.some((repoId) => localSetups.get(project.id)?.has(repoId)))
+  result.localProjectMapping = {
+    status: matches.length === 0 ? 'NO_EXACT_LOCAL_MATCH'
+      : matches.length === 1 && exactRepos.length === 1 ? 'UNIQUE_EXACT_LOCAL_MATCH' : 'AMBIGUOUS_EXACT_LOCAL_MATCH',
+    exactLocalRepositoryCount: exactRepos.length, matchingProjectCount: matches.length,
+    source: 'public-catalog-reads-for-requested-root; renderer-selection-not-observed'
+  }
+  return result
+}
+
 // Actual installed executable; all product state changes below use renderer controls/native dialogs.
 export async function runAcceptance({ executablePath, repoPath, userDataDir, outDir, uiFactory, exerciseRunningCancellation = false, stopProvider, env = {}, prompt = 'Reply exactly INSTALLED_PERSONAL_UI_OK without using tools.', expectedResult = 'INSTALLED_PERSONAL_UI_OK', sourceSha, providerKind = 'UNSPECIFIED' }) {
   await mkdir(outDir, { recursive: true })
@@ -286,6 +345,16 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
   } catch (error) {
     report.status = /^Error: Native (AX|dialog)/.test(String(error)) ? 'BLOCKED' : 'FAIL'
     report.error = String(error?.stack ?? error)
+    if (page && !page.isClosed() && report.stages.at(-1)?.name === 'project-map-local-selection') {
+      try {
+        report.executionPanelDiagnostics = await withinDeadline(
+          () => page.evaluate(readExecutionPanelDiagnostics, { requestedPath: repoPath }),
+          2000, 'Read-only execution panel diagnostics'
+        )
+      } catch {
+        report.executionPanelDiagnostics = { status: 'UNVERIFIABLE', reason: 'DIAGNOSTIC_READ_FAILED_OR_TIMED_OUT' }
+      }
+    }
     if (ui && child?.exitCode === null) report.nativeWindowsOnFailure = await Promise.resolve().then(() => ui.list(pid)).catch((failure) => ({ error: String(failure) }))
   } finally {
     if (app) await closeInstalled('final').catch((error) => { report.closeError = String(error); report.status = 'BLOCKED' })

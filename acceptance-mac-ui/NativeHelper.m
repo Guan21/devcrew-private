@@ -39,7 +39,7 @@ static NSArray *Actions(AXUIElementRef el) {
 }
 static NSDictionary *Writable(AXUIElementRef el) {
   NSMutableDictionary *result = NSMutableDictionary.new;
-  for (NSString *name in @[@"AXSelected", @"AXSelectedRows", @"AXValue", @"AXURL", @"AXFocused"]) {
+  for (NSString *name in @[@"AXSelected", @"AXSelectedRows", @"AXSelectedChildren", @"AXValue", @"AXURL", @"AXFocused"]) {
     Boolean writable = false;
     AXError status = AXUIElementIsAttributeSettable(el, (__bridge CFStringRef)name, &writable);
     result[name] = @{@"status":@(status), @"settable":@(status == kAXErrorSuccess && writable)};
@@ -86,6 +86,8 @@ static void Walk(AXUIElementRef el, NSInteger parent, NSUInteger depth, NSMutabl
     node[@"url"] = URLText(Attr(el, kAXURLAttribute));
     id selected = Attr(el, kAXSelectedAttribute);
     node[@"selected"] = [selected isKindOfClass:NSNumber.class] ? selected : NSNull.null;
+    id selectedChildren = Attr(el, kAXSelectedChildrenAttribute);
+    node[@"selectedChildrenCount"] = [selectedChildren isKindOfClass:NSArray.class] ? @([selectedChildren count]) : NSNull.null;
     id rows = Attr(el, kAXRowsAttribute), columns = Attr(el, kAXColumnsAttribute);
     node[@"rowsCount"] = [rows isKindOfClass:NSArray.class] ? @([rows count]) : NSNull.null;
     node[@"columnsCount"] = [columns isKindOfClass:NSArray.class] ? @([columns count]) : NSNull.null;
@@ -251,6 +253,7 @@ static NSString *AXStatusName(AXError status) {
     case kAXErrorInvalidUIElement: return @"kAXErrorInvalidUIElement";
     case kAXErrorCannotComplete: return @"kAXErrorCannotComplete";
     case kAXErrorActionUnsupported: return @"kAXErrorActionUnsupported";
+    case kAXErrorAttributeUnsupported: return @"kAXErrorAttributeUnsupported";
     case kAXErrorNotImplemented: return @"kAXErrorNotImplemented";
     case kAXErrorAPIDisabled: return @"kAXErrorAPIDisabled";
     default: return @"AXErrorUnmapped";
@@ -325,6 +328,58 @@ static void WaitWhereValue(NSString *name) {
   Diagnostic(@"pure-AX-path-location-not-updated");
   Fail(@"BLOCKED_PURE_AX_PATH: own native location did not move to selected component");
 }
+static void SelectExactNativeChild(NSArray *nodes, NSDictionary *browser, NSDictionary *item) {
+  Check();
+  NSDictionary *child = item, *container = nil;
+  NSInteger index = [item[@"parent"] integerValue];
+  while (index >= 0) {
+    NSDictionary *ancestor = nodes[index];
+    if ([ancestor[@"ownerPid"] intValue] != target || [ancestor[@"readOnlyForeign"] boolValue]) Fail(@"BLOCKED_NATIVE_LIST_SELECTION: native filename ancestry crosses an owner boundary");
+    if ([@[@"AXList", @"AXTable", @"AXOutline"] containsObject:ancestor[@"role"]]) { container = ancestor; break; }
+    if ([ancestor[@"index"] isEqual:browser[@"index"]]) break;
+    child = ancestor; index = [ancestor[@"parent"] integerValue];
+  }
+  if (!container || !Inside(nodes, container, browser)) Fail(@"BLOCKED_NATIVE_LIST_SELECTION: exact browser filename has no supported native list ancestor");
+  AXUIElementRef list = (__bridge AXUIElementRef)container[@"element"], chosen = (__bridge AXUIElementRef)child[@"element"];
+  pid_t listPid = -1, childPid = -1;
+  if (AXUIElementGetPid(list, &listPid) != kAXErrorSuccess || listPid != target || AXUIElementGetPid(chosen, &childPid) != kAXErrorSuccess || childPid != target) Fail(@"BLOCKED_NATIVE_LIST_SELECTION: native list/child identity changed");
+  id actualChildren = Attr(list, kAXChildrenAttribute);
+  BOOL direct = NO;
+  if ([actualChildren isKindOfClass:NSArray.class]) for (id value in actualChildren) if (CFEqual((__bridge CFTypeRef)value, chosen)) { direct = YES; break; }
+  if (!direct) Fail(@"BLOCKED_NATIVE_LIST_SELECTION: requested child is no longer directly exposed by this native list");
+  Boolean writable = false;
+  AXError capability = AXUIElementIsAttributeSettable(list, kAXSelectedChildrenAttribute, &writable);
+  CFStringRef attribute = kAXSelectedChildrenAttribute;
+  if ((capability != kAXErrorSuccess || !writable) && [child[@"role"] isEqual:@"AXRow"]) {
+    attribute = kAXSelectedRowsAttribute;
+    capability = AXUIElementIsAttributeSettable(list, attribute, &writable);
+  }
+  NSDictionary *metadata = @{@"phase":@"native-list-selection-capability", @"listIndex":container[@"index"], @"listRole":container[@"role"], @"childIndex":child[@"index"], @"childRole":child[@"role"], @"filenameIndex":item[@"index"], @"filename":item[@"value"], @"fileURL":item[@"url"], @"attribute":(__bridge NSString *)attribute, @"status":@(capability), @"statusName":AXStatusName(capability), @"settable":@(writable)};
+  NSData *record = [NSJSONSerialization dataWithJSONObject:metadata options:0 error:nil];
+  if (record) { fwrite(record.bytes, 1, record.length, stderr); fputc('\n', stderr); }
+  if (capability != kAXErrorSuccess || !writable) {
+    Diagnostic(@"native-list-selection-unsupported");
+    Fail(@"BLOCKED_NATIVE_LIST_SELECTION: exact native list exposes neither writable SelectedChildren nor applicable SelectedRows; no filename action or rename fallback");
+  }
+  Check();
+  AXUIElementRef filename = (__bridge AXUIElementRef)item[@"element"];
+  pid_t filenamePid = -1;
+  if (AXUIElementGetPid(filename, &filenamePid) != kAXErrorSuccess || filenamePid != target || ![Text(Attr(filename, kAXValueAttribute)) isEqual:item[@"value"]] || ![URLText(Attr(filename, kAXURLAttribute)) isEqual:item[@"url"]]) Fail(@"BLOCKED_NATIVE_LIST_SELECTION: exact native filename identity changed before selection");
+  NSArray *selection = @[(__bridge id)chosen];
+  AXError status = AXUIElementSetAttributeValue(list, attribute, (__bridge CFArrayRef)selection);
+  NSDictionary *outcome = @{@"phase":@"native-list-selection-result", @"status":@(status), @"statusName":AXStatusName(status), @"attribute":(__bridge NSString *)attribute, @"listIndex":container[@"index"], @"childIndex":child[@"index"], @"filename":item[@"value"]};
+  record = [NSJSONSerialization dataWithJSONObject:outcome options:0 error:nil];
+  if (record) { fwrite(record.bytes, 1, record.length, stderr); fputc('\n', stderr); }
+  RequireActionSuccess(status, (__bridge NSString *)attribute);
+  BOOL verified = NO;
+  for (int attempt = 0; attempt < 10 && !verified; attempt++) {
+    Check();
+    id readback = Attr(list, attribute);
+    if ([readback isKindOfClass:NSArray.class] && [readback count] == 1) verified = CFEqual((__bridge CFTypeRef)[readback firstObject], chosen);
+    if (!verified) usleep(100000);
+  }
+  if (!verified) { Diagnostic(@"native-list-selected-child-unproven"); Fail(@"BLOCKED_NATIVE_LIST_SELECTION: native selected-child readback did not retain the exact requested child"); }
+}
 static void NavigateWithoutFocus(NSString *directory, NSArray *initial, NSDictionary *initialPicker, NSString *focusReason) {
   Check();
   struct passwd *account = getpwuid(geteuid());
@@ -363,12 +418,12 @@ static void NavigateWithoutFocus(NSString *directory, NSArray *initial, NSDictio
     NSDictionary *browser = Unique(browsers, @"own native column browser");
     NSMutableArray *matches = NSMutableArray.new;
     for (NSDictionary *candidate in Descendants(nodes, browser)) {
-      BOOL filename = [candidate[@"role"] isEqual:@"AXTextField"] && [candidate[@"subrole"] length] == 0 && [candidate[@"value"] isEqual:component] && [candidate[@"actions"] containsObject:@"AXOpen"] && [[NSURL URLWithString:candidate[@"url"]] isFileURL];
+      BOOL filename = [candidate[@"role"] isEqual:@"AXTextField"] && [candidate[@"subrole"] length] == 0 && [candidate[@"value"] isEqual:component] && [[NSURL URLWithString:candidate[@"url"]] isFileURL];
       if ([candidate[@"ownerPid"] intValue] != target || [candidate[@"readOnlyForeign"] boolValue] || (![@[@"AXCell", @"AXRow"] containsObject:candidate[@"role"]] && !filename)) continue;
-      // Native filename fields expose AXOpen; AXValue is deliberately never mutated (rename).
+      // AXValue is never mutated: a filename field would rename the entry.
       BOOL exact = NO;
       for (NSDictionary *n in Descendants(nodes, candidate)) if (ExactText(n, component)) { exact = YES; break; }
-      if (exact && ([candidate[@"actions"] containsObject:@"AXOpen"] || [candidate[@"actions"] containsObject:@"AXPress"] || [candidate[@"actions"] containsObject:@"AXConfirm"] || [candidate[@"settable"][@"AXSelected"][@"settable"] boolValue])) [matches addObject:candidate];
+      if (exact) [matches addObject:candidate];
     }
     NSMutableArray *deepest = NSMutableArray.new;
     for (NSDictionary *candidate in matches) {
@@ -378,31 +433,8 @@ static void NavigateWithoutFocus(NSString *directory, NSArray *initial, NSDictio
     }
     if (deepest.count != 1) { Diagnostic(@"pure-AX-component-capability-unavailable"); Fail(@"BLOCKED_PURE_AX_PATH: next exact browser component is ambiguous or lacks advertised native capability"); }
     NSDictionary *item = deepest.firstObject;
-    NSString *action = [item[@"actions"] containsObject:@"AXOpen"] ? @"AXOpen" : ([item[@"actions"] containsObject:@"AXPress"] ? @"AXPress" : ([item[@"actions"] containsObject:@"AXConfirm"] ? @"AXConfirm" : nil));
-    if (action) {
-      AXError status = TryOwnAction(item, action);
-      if (status == kAXErrorActionUnsupported && [action isEqual:@"AXOpen"] && [item[@"actions"] containsObject:@"AXConfirm"]) {
-        Diagnostic(@"AXOpen-definitively-unsupported-before-conditional-confirm");
-        // Unsupported is the only alternate-action gate; CannotComplete never retries another action.
-        VerifyWhere(current, volume);
-        NSArray *fresh = Tree(); NSDictionary *freshRoot = FindDialog(fresh, @"", YES);
-        NSMutableArray *sameBrowser = NSMutableArray.new;
-        for (NSDictionary *n in Descendants(fresh, freshRoot)) if ([n[@"role"] isEqual:@"AXBrowser"] && [n[@"ownerPid"] intValue] == target && ![n[@"readOnlyForeign"] boolValue]) [sameBrowser addObject:n];
-        NSDictionary *browserNow = Unique(sameBrowser, @"same own browser before conditional confirm");
-        NSMutableArray *sameItems = NSMutableArray.new;
-        for (NSDictionary *n in Descendants(fresh, browserNow)) {
-          if ([n[@"ownerPid"] intValue] == target && ![n[@"readOnlyForeign"] boolValue] && [n[@"role"] isEqual:item[@"role"]] && [n[@"value"] isEqual:item[@"value"]] && [n[@"url"] isEqual:item[@"url"]] && [n[@"actions"] containsObject:@"AXConfirm"]) [sameItems addObject:n];
-        }
-        NSDictionary *same = Unique(sameItems, @"exact unchanged native browser item before conditional confirm");
-        status = TryOwnAction(same, @"AXConfirm");
-        RequireActionSuccess(status, @"AXConfirm");
-      } else RequireActionSuccess(status, action);
-    } else {
-      Check();
-      AXUIElementRef el = (__bridge AXUIElementRef)item[@"element"];
-      pid_t owner = -1; Boolean writable = false;
-      if (AXUIElementGetPid(el, &owner) != kAXErrorSuccess || owner != target || AXUIElementIsAttributeSettable(el, kAXSelectedAttribute, &writable) != kAXErrorSuccess || !writable || AXUIElementSetAttributeValue(el, kAXSelectedAttribute, kCFBooleanTrue) != kAXErrorSuccess) Fail(@"BLOCKED_PURE_AX_PATH: advertised native folder selection failed");
-    }
+    // Filename AXOpen returned AttributeUnsupported; require writable native list selection.
+    SelectExactNativeChild(nodes, browser, item);
     current = [current stringByAppendingPathComponent:component];
     Diagnostic([@"pure-AX-component-after-" stringByAppendingString:component]);
     WaitWhereValue(component);
