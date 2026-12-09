@@ -95,14 +95,20 @@ jobs:
         shell: pwsh
         run: |
           $packageManagerRoot = Join-Path $env:RUNNER_TEMP 'devcrew-pnpm'
-          npm install --prefix $packageManagerRoot pnpm@12.0.0 --no-audit --no-fund
+          npm install --prefix $packageManagerRoot pnpm@12.0.0 --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Join-Path $packageManagerRoot 'node_modules/.bin' | Add-Content -LiteralPath $env:GITHUB_PATH
+          node (Join-Path $packageManagerRoot 'node_modules/pnpm/install.js')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $packageManagerRoot 'node_modules/pnpm/pnpm.exe') --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Join-Path $packageManagerRoot 'node_modules/pnpm' | Add-Content -LiteralPath $env:GITHUB_PATH
       - name: Install pinned package manager under temporary Mac directory
         if: runner.os == 'macOS'
         run: |
-          npm install --prefix "$RUNNER_TEMP/devcrew-pnpm" pnpm@12.0.0 --no-audit --no-fund
-          echo "$RUNNER_TEMP/devcrew-pnpm/node_modules/.bin" >> "$GITHUB_PATH"
+          npm install --prefix "$RUNNER_TEMP/devcrew-pnpm" pnpm@12.0.0 --ignore-scripts --no-audit --no-fund
+          node "$RUNNER_TEMP/devcrew-pnpm/node_modules/pnpm/install.js"
+          "$RUNNER_TEMP/devcrew-pnpm/node_modules/pnpm/pnpm" --version
+          echo "$RUNNER_TEMP/devcrew-pnpm/node_modules/pnpm" >> "$GITHUB_PATH"
       - name: Install harness dependencies without product builds or lifecycle scripts
         run: |
           pnpm --version
