@@ -243,13 +243,34 @@ static NSDictionary *WherePopup(NSArray *nodes, NSDictionary *root) {
   }
   return Unique(matches, @"own native picker Where popup");
 }
-static void OwnAction(NSDictionary *node, NSString *action) {
+static NSString *AXStatusName(AXError status) {
+  switch (status) {
+    case kAXErrorSuccess: return @"kAXErrorSuccess";
+    case kAXErrorFailure: return @"kAXErrorFailure";
+    case kAXErrorIllegalArgument: return @"kAXErrorIllegalArgument";
+    case kAXErrorInvalidUIElement: return @"kAXErrorInvalidUIElement";
+    case kAXErrorCannotComplete: return @"kAXErrorCannotComplete";
+    case kAXErrorActionUnsupported: return @"kAXErrorActionUnsupported";
+    case kAXErrorNotImplemented: return @"kAXErrorNotImplemented";
+    case kAXErrorAPIDisabled: return @"kAXErrorAPIDisabled";
+    default: return @"AXErrorUnmapped";
+  }
+}
+static AXError TryOwnAction(NSDictionary *node, NSString *action) {
   Check();
   AXUIElementRef el = (__bridge AXUIElementRef)node[@"element"];
   pid_t owner = -1;
   if ([node[@"readOnlyForeign"] boolValue] || AXUIElementGetPid(el, &owner) != kAXErrorSuccess || owner != target || ![node[@"enabled"] boolValue] || ![Actions(el) containsObject:action]) Fail(@"BLOCKED_PURE_AX_PATH: exact own native control lacks its advertised action");
-  if (AXUIElementPerformAction(el, (__bridge CFStringRef)action) != kAXErrorSuccess) Fail(@"BLOCKED_PURE_AX_PATH: advertised native control action failed");
+  AXError status = AXUIElementPerformAction(el, (__bridge CFStringRef)action);
+  NSDictionary *record = @{@"phase":@"native-action-result", @"ownerPid":@(owner), @"action":action, @"status":@(status), @"statusName":AXStatusName(status), @"role":node[@"role"], @"title":node[@"title"], @"value":node[@"value"], @"url":node[@"url"] ?: @"", @"nodeIndex":node[@"index"]};
+  NSData *json = [NSJSONSerialization dataWithJSONObject:record options:0 error:nil];
+  if (json) { fwrite(json.bytes, 1, json.length, stderr); fputc('\n', stderr); }
+  return status;
 }
+static void RequireActionSuccess(AXError status, NSString *action) {
+  if (status != kAXErrorSuccess) Fail([NSString stringWithFormat:@"BLOCKED_PURE_AX_PATH: native %@ returned %d (%@); no unproven alternative action attempted", action, status, AXStatusName(status)]);
+}
+static void OwnAction(NSDictionary *node, NSString *action) { RequireActionSuccess(TryOwnAction(node, action), action); }
 static NSArray *OpenWhere(NSArray **outNodes, NSDictionary **outRoot, NSDictionary **outMenu) {
   NSArray *nodes = Tree();
   NSDictionary *root = FindDialog(nodes, @"", YES);
@@ -358,8 +379,25 @@ static void NavigateWithoutFocus(NSString *directory, NSArray *initial, NSDictio
     if (deepest.count != 1) { Diagnostic(@"pure-AX-component-capability-unavailable"); Fail(@"BLOCKED_PURE_AX_PATH: next exact browser component is ambiguous or lacks advertised native capability"); }
     NSDictionary *item = deepest.firstObject;
     NSString *action = [item[@"actions"] containsObject:@"AXOpen"] ? @"AXOpen" : ([item[@"actions"] containsObject:@"AXPress"] ? @"AXPress" : ([item[@"actions"] containsObject:@"AXConfirm"] ? @"AXConfirm" : nil));
-    if (action) OwnAction(item, action);
-    else {
+    if (action) {
+      AXError status = TryOwnAction(item, action);
+      if (status == kAXErrorActionUnsupported && [action isEqual:@"AXOpen"] && [item[@"actions"] containsObject:@"AXConfirm"]) {
+        Diagnostic(@"AXOpen-definitively-unsupported-before-conditional-confirm");
+        // Unsupported is the only alternate-action gate; CannotComplete never retries another action.
+        VerifyWhere(current, volume);
+        NSArray *fresh = Tree(); NSDictionary *freshRoot = FindDialog(fresh, @"", YES);
+        NSMutableArray *sameBrowser = NSMutableArray.new;
+        for (NSDictionary *n in Descendants(fresh, freshRoot)) if ([n[@"role"] isEqual:@"AXBrowser"] && [n[@"ownerPid"] intValue] == target && ![n[@"readOnlyForeign"] boolValue]) [sameBrowser addObject:n];
+        NSDictionary *browserNow = Unique(sameBrowser, @"same own browser before conditional confirm");
+        NSMutableArray *sameItems = NSMutableArray.new;
+        for (NSDictionary *n in Descendants(fresh, browserNow)) {
+          if ([n[@"ownerPid"] intValue] == target && ![n[@"readOnlyForeign"] boolValue] && [n[@"role"] isEqual:item[@"role"]] && [n[@"value"] isEqual:item[@"value"]] && [n[@"url"] isEqual:item[@"url"]] && [n[@"actions"] containsObject:@"AXConfirm"]) [sameItems addObject:n];
+        }
+        NSDictionary *same = Unique(sameItems, @"exact unchanged native browser item before conditional confirm");
+        status = TryOwnAction(same, @"AXConfirm");
+        RequireActionSuccess(status, @"AXConfirm");
+      } else RequireActionSuccess(status, action);
+    } else {
       Check();
       AXUIElementRef el = (__bridge AXUIElementRef)item[@"element"];
       pid_t owner = -1; Boolean writable = false;
