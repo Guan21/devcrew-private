@@ -1,4 +1,5 @@
 name: DevCrew desktop installers
+run-name: 'Installers · ${{ inputs.target }} · ${{ github.ref_name }}'
 
 on:
   workflow_dispatch:
@@ -10,8 +11,9 @@ on:
         default: all
         options:
           - all
-          - macos-arm64
           - windows-x64
+          - macos-x64
+          - macos-arm64
 
 permissions:
   contents: read
@@ -20,7 +22,7 @@ jobs:
   package:
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(inputs.target == 'windows-x64' && '{"include":[{"os":"windows-2022","platform":"windows-x64"}]}' || inputs.target == 'macos-arm64' && '{"include":[{"os":"macos-15","platform":"macos-arm64"}]}' || '{"include":[{"os":"windows-2022","platform":"windows-x64"},{"os":"macos-15-intel","platform":"macos-x64"},{"os":"macos-15","platform":"macos-arm64"}]}') }}
+      matrix: ${{ fromJSON(inputs.target == 'windows-x64' && '{"include":[{"os":"windows-2022","platform":"windows-x64"}]}' || inputs.target == 'macos-x64' && '{"include":[{"os":"macos-15-intel","platform":"macos-x64"}]}' || inputs.target == 'macos-arm64' && '{"include":[{"os":"macos-15","platform":"macos-arm64"}]}' || '{"include":[{"os":"windows-2022","platform":"windows-x64"},{"os":"macos-15-intel","platform":"macos-x64"},{"os":"macos-15","platform":"macos-arm64"}]}') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
@@ -104,6 +106,7 @@ jobs:
         continue-on-error: true
         run: node config/scripts/install-desktop-candidate.mjs
       - name: Upload installer and identity
+        id: upload_installer
         if: ${{ always() && steps.identity.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -137,3 +140,29 @@ jobs:
         if: steps.installation.outcome == 'failure'
         shell: bash
         run: exit 1
+      - name: Summarize platform result
+        if: always()
+        shell: bash
+        env:
+          BUILD_PLATFORM: ${{ matrix.platform }}
+          BUILD_SHA: ${{ github.sha }}
+          BUILD_TARGET: ${{ inputs.target }}
+          BUILD_STATUS: ${{ job.status }}
+          PACKAGE_IDENTITY: ${{ steps.identity.outcome }}
+          INSTALLATION_CHECK: ${{ steps.installation.outcome }}
+          ARTIFACT_UPLOAD: ${{ steps.upload_installer.outcome }}
+          ARTIFACT_URL: ${{ steps.upload_installer.outputs.artifact-url }}
+        run: |
+          {
+            echo "## ${BUILD_PLATFORM} installer"
+            echo ""
+            echo "- Source SHA: \`${BUILD_SHA}\`"
+            echo "- Requested target: \`${BUILD_TARGET}\`"
+            echo "- Job status: \`${BUILD_STATUS}\`"
+            echo "- Source identity: \`${PACKAGE_IDENTITY:-not run}\`"
+            echo "- Installed component check: \`${INSTALLATION_CHECK:-not run}\`"
+            echo "- Artifact upload: \`${ARTIFACT_UPLOAD:-not run}\`"
+            if [ -n "${ARTIFACT_URL}" ]; then
+              echo "- [Download installer artifact](${ARTIFACT_URL})"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
