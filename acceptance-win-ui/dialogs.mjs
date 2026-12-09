@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { resolve, join, isAbsolute } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -10,13 +10,17 @@ function gate() {
   }
 }
 
-export function createNativeDialogs(child, evidenceDirectory) {
+export function createNativeDialogs(child, evidenceDirectory, { mainPid = child?.pid, executablePath = child?.spawnfile } = {}) {
   gate()
   if (!child?.pid || typeof child.kill !== 'function' || !evidenceDirectory) {
     throw new Error('Pass the installed app ChildProcess owned directly by this Node acceptance driver')
   }
   const native = createRequire(import.meta.url)('./build/Release/native_dialogs.node')
-  const target = native.bind(child.pid)
+  if (!Number.isInteger(mainPid) || !executablePath || !isAbsolute(executablePath) ||
+      /(?:^|[\\/])cmd\.exe$/i.test(executablePath)) {
+    throw new Error('Supply the actual Main PID and exact installed executable path for Playwright shell launches')
+  }
+  const target = native.bind(child.pid, mainPid, realpathSync.native(executablePath))
   const identity = native.identity(target)
   const evidence = resolve(evidenceDirectory)
   mkdirSync(evidence, { recursive: true })
@@ -47,6 +51,13 @@ export function createNativeDialogs(child, evidenceDirectory) {
   }
   return {
     identity,
+    readExit(pid = identity.pid) {
+      gate()
+      if (pid !== identity.pid) throw new Error('Target PID differs from retained actual Main')
+      const result = native.readExit(target)
+      writeFileSync(join(evidence, `retained-main-exit-${String(++sequence).padStart(3, '0')}.json`), JSON.stringify(result, null, 2))
+      return result
+    },
     list(pid) { check(pid); return native.list(target) },
     diagnostics(pid) { check(pid); return native.diagnostics(target) },
     capture,

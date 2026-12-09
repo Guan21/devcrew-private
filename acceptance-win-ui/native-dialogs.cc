@@ -17,15 +17,23 @@ struct Target {
   DWORD pid;
   HANDLE process;
   FILETIME created;
-  ~Target() { CloseHandle(process); }
+  DWORD rootPid;
+  HANDLE rootProcess;
+  FILETIME rootCreated;
+  std::wstring image;
+  std::wstring rootImage;
+  ~Target() { CloseHandle(process); CloseHandle(rootProcess); }
 };
 static napi_value Fail(napi_env env, const char* text) {
   napi_throw_error(env, nullptr, text); return nullptr;
 }
-static bool Current(Target* t) {
+static bool LiveHandle(HANDLE process, const FILETIME& created) {
   FILETIME c{}, e{}, k{}, u{};
-  return t && WaitForSingleObject(t->process, 0) == WAIT_TIMEOUT &&
-    GetProcessTimes(t->process, &c, &e, &k, &u) && CompareFileTime(&c, &t->created) == 0;
+  return process && WaitForSingleObject(process, 0) == WAIT_TIMEOUT &&
+    GetProcessTimes(process, &c, &e, &k, &u) && CompareFileTime(&c, &created) == 0;
+}
+static bool Current(Target* t) {
+  return t && LiveHandle(t->process, t->created) && LiveHandle(t->rootProcess, t->rootCreated);
 }
 static bool Owned(Target* t, HWND window) {
   DWORD pid = 0; GetWindowThreadProcessId(window, &pid);
@@ -102,11 +110,14 @@ static napi_value WindowIdentity(napi_env env, Target* target, HWND window) {
   }
   return row;
 }
-static bool Args(napi_env env, napi_callback_info info, size_t size, napi_value* args, Target*& target) {
+static bool RawArgs(napi_env env, napi_callback_info info, size_t size, napi_value* args, Target*& target) {
   size_t count = size; void* pointer = nullptr;
   if (napi_get_cb_info(env, info, &count, args, nullptr, nullptr) != napi_ok || count != size ||
       napi_get_value_external(env, args[0], &pointer) != napi_ok) return false;
-  target = static_cast<Target*>(pointer); return Current(target);
+  target = static_cast<Target*>(pointer); return target != nullptr;
+}
+static bool Args(napi_env env, napi_callback_info info, size_t size, napi_value* args, Target*& target) {
+  return RawArgs(env, info, size, args, target) && Current(target);
 }
 struct Windows { Target* target; std::vector<HWND> windows; };
 static BOOL CALLBACK Collect(HWND window, LPARAM context) {
@@ -151,25 +162,56 @@ static bool Click(Target* target, HWND dialog, HWND button) {
   return SendMessageTimeoutW(button, BM_CLICK, 0, 0, SMTO_ABORTIFHUNG, 2000, &ignored) != 0;
 }
 static napi_value Bind(napi_env env, napi_callback_info info) {
-  size_t count = 1; napi_value args[1]; uint32_t pid = 0;
-  if (napi_get_cb_info(env, info, &count, args, nullptr, nullptr) != napi_ok || count != 1 ||
-      napi_get_value_uint32(env, args[0], &pid) != napi_ok || !pid) return Fail(env, "INVALID_PID");
+  size_t count = 3; napi_value args[3]; uint32_t rootPid = 0, pid = 0;
+  if (napi_get_cb_info(env, info, &count, args, nullptr, nullptr) != napi_ok || count != 3 ||
+      napi_get_value_uint32(env, args[0], &rootPid) != napi_ok || !rootPid ||
+      napi_get_value_uint32(env, args[1], &pid) != napi_ok || !pid) return Fail(env, "INVALID_PID_CHAIN");
+  const auto expectedImage = String(env, args[2]);
+  if (expectedImage.size() < 3 || expectedImage[1] != L':') return Fail(env, "EXACT_INSTALLED_IMAGE_REQUIRED");
+  HANDLE rootProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, rootPid);
+  HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
+  FILETIME c{}, rootCreated{}, e{}, k{}, u{};
+  if (!rootProcess || !process || !GetProcessTimes(rootProcess, &rootCreated, &e, &k, &u) ||
+      !GetProcessTimes(process, &c, &e, &k, &u)) {
+    if (rootProcess) CloseHandle(rootProcess); if (process) CloseHandle(process);
+    return Fail(env, "TARGET_CHAIN_HANDLES_UNAVAILABLE");
+  }
+  auto* target = new Target{pid, process, c, rootPid, rootProcess, rootCreated, {}, {}};
   HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-  if (snapshot == INVALID_HANDLE_VALUE) return Fail(env, "PROCESS_SNAPSHOT_FAILED");
-  PROCESSENTRY32W entry{}; entry.dwSize = sizeof(entry); bool parent = false;
+  if (snapshot == INVALID_HANDLE_VALUE) { delete target; return Fail(env, "PROCESS_SNAPSHOT_FAILED"); }
+  PROCESSENTRY32W entry{}; entry.dwSize = sizeof(entry); DWORD rootParent = 0, targetParent = 0;
   if (Process32FirstW(snapshot, &entry)) do {
-    if (entry.th32ProcessID == pid) { parent = entry.th32ParentProcessID == GetCurrentProcessId(); break; }
+    if (entry.th32ProcessID == rootPid) rootParent = entry.th32ParentProcessID;
+    if (entry.th32ProcessID == pid) targetParent = entry.th32ParentProcessID;
   } while (Process32NextW(snapshot, &entry));
   CloseHandle(snapshot);
-  DWORD session = 0, ownSession = 0;
-  if (!parent || !ProcessIdToSessionId(pid, &session) ||
-      !ProcessIdToSessionId(GetCurrentProcessId(), &ownSession) || session != ownSession)
-    return Fail(env, "TARGET_NOT_DIRECT_CHILD_IN_SAME_SESSION");
-  HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
-  FILETIME c{}, e{}, k{}, u{};
-  if (!process) return Fail(env, "TARGET_OPEN_FAILED");
-  if (!GetProcessTimes(process, &c, &e, &k, &u)) { CloseHandle(process); return Fail(env, "TARGET_TIME_FAILED"); }
-  auto* target = new Target{pid, process, c}; napi_value value;
+  DWORD session = 0, ownSession = 0, rootSession = 0;
+  if (rootParent != GetCurrentProcessId() || targetParent != (rootPid == pid ? GetCurrentProcessId() : rootPid) ||
+      !ProcessIdToSessionId(pid, &session) || !ProcessIdToSessionId(rootPid, &rootSession) ||
+      !ProcessIdToSessionId(GetCurrentProcessId(), &ownSession) || session != ownSession || rootSession != ownSession ||
+      CompareFileTime(&c, &rootCreated) < 0) {
+    delete target; return Fail(env, "TARGET_NOT_EXACT_OWNED_LAUNCH_CHAIN");
+  }
+  const auto image = [](HANDLE handle) {
+    wchar_t path[32768]{}; DWORD length = 32768;
+    return QueryFullProcessImageNameW(handle, 0, path, &length) ? std::wstring(path, length) : std::wstring();
+  };
+  const auto sameImage = [](std::wstring left, std::wstring right) {
+    for (auto* path : {&left, &right}) {
+      if (path->rfind(L"\\\\?\\", 0) == 0) path->erase(0, 4);
+      std::replace(path->begin(), path->end(), L'/', L'\\');
+    }
+    return CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_EQUAL;
+  };
+  target->image = image(process); target->rootImage = image(rootProcess);
+  wchar_t systemDirectory[MAX_PATH]{}; const UINT systemLength = GetSystemDirectoryW(systemDirectory, MAX_PATH);
+  const std::wstring cmd = systemLength && systemLength < MAX_PATH
+    ? std::wstring(systemDirectory) + L"\\cmd.exe" : std::wstring();
+  if (target->image.empty() || !sameImage(target->image, expectedImage) ||
+      (rootPid != pid && (cmd.empty() || !sameImage(target->rootImage, cmd)))) {
+    delete target; return Fail(env, "LAUNCH_WRAPPER_OR_INSTALLED_IMAGE_MISMATCH");
+  }
+  napi_value value;
   if (!Current(target) || napi_create_external(env, target, [](napi_env, void* data, void*) {
       delete static_cast<Target*>(data);
     }, nullptr, &value) != napi_ok) { delete target; return Fail(env, "TARGET_BIND_FAILED"); }
@@ -205,9 +247,31 @@ static napi_value Identity(napi_env env, napi_callback_info info) {
   napi_value value; napi_create_object(env, &value);
   ULARGE_INTEGER time{}; time.LowPart = target->created.dwLowDateTime; time.HighPart = target->created.dwHighDateTime;
   Number(env, value, "pid", target->pid);
-  Number(env, value, "parentPid", GetCurrentProcessId());
+  Number(env, value, "parentPid", target->rootPid == target->pid ? GetCurrentProcessId() : target->rootPid);
+  Number(env, value, "driverPid", GetCurrentProcessId()); Number(env, value, "rootPid", target->rootPid);
   Number(env, value, "creationTimeMs", static_cast<double>(time.QuadPart / 10000ULL - 11644473600000ULL));
+  time.LowPart = target->rootCreated.dwLowDateTime; time.HighPart = target->rootCreated.dwHighDateTime;
+  Number(env, value, "rootCreationTimeMs", static_cast<double>(time.QuadPart / 10000ULL - 11644473600000ULL));
+  Property(env, value, "image", target->image); Property(env, value, "rootImage", target->rootImage);
   return value;
+}
+static napi_value ReadExit(napi_env env, napi_callback_info info) {
+  napi_value args[1]; Target* target = nullptr;
+  if (!RawArgs(env, info, 1, args, target)) return Fail(env, "TARGET_HANDLE_REQUIRED");
+  napi_value result; napi_create_object(env, &result);
+  FILETIME c{}, e{}, k{}, u{};
+  const bool identityCurrent = GetProcessTimes(target->process, &c, &e, &k, &u) &&
+    CompareFileTime(&c, &target->created) == 0;
+  const DWORD wait = WaitForSingleObject(target->process, 0);
+  DWORD code = 0; const BOOL exitAvailable = GetExitCodeProcess(target->process, &code);
+  Number(env, result, "pid", target->pid); Number(env, result, "rootPid", target->rootPid);
+  Boolean(env, result, "retainedIdentityMatches", identityCurrent);
+  Number(env, result, "waitResult", wait);
+  Boolean(env, result, "exited", identityCurrent && wait == WAIT_OBJECT_0);
+  Boolean(env, result, "exitCodeAvailable", exitAvailable != FALSE);
+  if (exitAvailable) Number(env, result, "exitCode", code);
+  Boolean(env, result, "rootAlive", LiveHandle(target->rootProcess, target->rootCreated));
+  return result;
 }
 struct Enumeration {
   Target* target;
@@ -382,6 +446,7 @@ static napi_value Init(napi_env env, napi_value exports) {
   const napi_property_descriptor properties[] = {
     {"bind", nullptr, Bind, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"identity", nullptr, Identity, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"readExit", nullptr, ReadExit, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"diagnostics", nullptr, Diagnostics, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"list", nullptr, List, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"confirm", nullptr, Confirm, nullptr, nullptr, nullptr, napi_default, nullptr},

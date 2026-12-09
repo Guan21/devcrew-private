@@ -45,13 +45,17 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
         visible: window.isVisible(), handle: window.getNativeWindowHandle().toString('hex')
       }))
     }))
-    if (main.processId !== pid) throw new Error('Installed Main PID differs from the retained owned ChildProcess')
+    report.launcherPid = child.pid
+    pid = main.processId
+    report.pid = pid
+    report.main = main
+    if (process.platform !== 'win32' && main.processId !== child.pid) throw new Error('Installed Main PID differs from the retained owned ChildProcess')
     const normalizePath = (value) => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value)
     if (!main.packaged || normalizePath(main.userData) !== normalizePath(userDataDir)) {
       throw new Error('Installed app did not select the requested fresh ordinary user-data directory')
     }
     report.main = main
-    ui = uiFactory(child, path.join(outDir, `native-${pid}`))
+    ui = uiFactory(child, path.join(outDir, `native-${pid}`), { mainPid: pid, executablePath })
     page = await app.firstWindow({ timeout: 90000 })
     page.setDefaultTimeout(30000)
     page.on('console', (message) => { if (message.type() === 'error') report.rendererErrors = [...(report.rendererErrors ?? []), message.text()] })
@@ -165,6 +169,11 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
     })
     await stage('close-and-reopen-installed-app', async () => {
       await app.close()
+      report.reopenMainExit = ui.readExit ? ui.readExit(pid) : {
+        pid, exited: child.exitCode !== null || child.signalCode !== null,
+        exitCode: child.exitCode, signalCode: child.signalCode
+      }
+      if (!report.reopenMainExit.exited) throw new Error('Actual installed Main exit was not observed before reopening')
       app = undefined
       await launch()
       await dismissTour()
@@ -236,6 +245,9 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
     if (ui && child?.exitCode === null) report.nativeWindowsOnFailure = await Promise.resolve().then(() => ui.list(pid)).catch((failure) => ({ error: String(failure) }))
   } finally {
     if (app) await app.close().catch((error) => { report.closeError = String(error) })
+    if (ui?.readExit) {
+      try { report.finalMainExit = ui.readExit(pid) } catch (error) { report.finalMainExit = { status: 'UNVERIFIABLE', error: String(error) } }
+    }
     report.endedAt = new Date().toISOString()
     await writeFile(path.join(outDir, 'ui-report.json'), JSON.stringify(report, null, 2))
   }

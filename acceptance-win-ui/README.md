@@ -27,10 +27,30 @@ await dialogs.waitForDialog(child.pid, 'Authorize local Project scope')
 dialogs.confirm(child.pid, 'Authorize local Project scope', 'Authorize once')
 ```
 
+For Playwright Electron on Windows, the pinned SDK's
+`playwright-core/lib/server/electron/electron.js` sets `shell=true` and quotes the
+Electron command. Its `app.process()` is consequently the owned cmd.exe wrapper,
+not the actual Electron Main. Obtain `mainPid` with read-only
+`app.evaluate(() => process.pid)` and pass
+`createNativeDialogs(app.process(), evidenceDirectory, { mainPid, executablePath })`.
+The native binding verifies only the exact allowed chain: driver Node → retained
+direct child System32/cmd.exe → retained direct child installed executable, or
+driver Node → installed executable when root and Main PIDs are equal. Both live
+process handles and exact creation times are retained; same-session ownership,
+actual installed image, wrapper image and Main creation after wrapper are checked.
+All controls require both retained processes still alive. Identity reports the
+actual Main PID and wrapper PID/start/image separately. No broad ancestry or
+process-name-only lookup is accepted.
+
+`readExit(actualMainPid)` is read-only and intentionally does not require a live
+wrapper or Main. It reads the retained Main handle's exact creation time, wait
+state and exit code, so a cmd.exe exit alone cannot be reported as Electron exit.
+It records an exit receipt. All other methods continue refusing dead processes.
+
 `list(pid)` returns only the bound process's HWND tree, classes, control IDs,
-text, rectangles, visibility, and enabled state. Native binding requires a direct
-child of the current Node driver in its same Windows session; the retained
-process handle and creation time are checked before every operation. PID reuse,
+text, rectangles, visibility, and enabled state. Native binding requires the exact
+owned launch chain described above in the driver's Windows session; both retained
+process handles and creation times are checked before every action. PID reuse,
 child exit, unrelated windows, ambiguous dialog matches, or missing exact buttons
 are refusal conditions. Passing a PID found by process-name search is unsupported.
 

@@ -172,7 +172,7 @@ try {
   const ui = await runAcceptance({ executablePath: join(destination, executables[0]), repoPath,
     userDataDir: join(root, 'normal-product-user-data'), outDir: join(output, 'normal-ui'),
     sourceSha: productSha, providerKind: 'real-provider',
-    uiFactory: (child, evidenceDir) => createNativeDialogs(child, evidenceDir),
+    uiFactory: (child, evidenceDir, identity) => createNativeDialogs(child, evidenceDir, identity),
     env: { ...provider.environment, PATH: `${provider.bin}${windows ? ';' : ':'}${process.env.PATH}`, CODEX_HOME: provider.codexHome },
     prompt: 'Reply with INSTALLED_PERSONAL_UI_OK. Do not use tools. /no_think',
     expectedResult: 'INSTALLED_PERSONAL_UI_OK', exerciseRunningCancellation: true,
