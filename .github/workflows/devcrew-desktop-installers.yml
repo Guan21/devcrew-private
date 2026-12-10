@@ -53,9 +53,17 @@ jobs:
         run: |
           node config/scripts/build-session-project-root.mjs
           node config/scripts/smoke-session-project-root.mjs native/session-project-root/.build/${{ runner.os == 'Windows' && 'win32' || 'darwin' }}-${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}/session-project-root.node dist/native-custody
-      - name: Build desktop application
+      - name: Build desktop application with serial typechecks on macOS
         if: runner.os != 'Windows'
-        run: pnpm run build:desktop
+        run: |
+          pnpm run typecheck:node
+          pnpm run typecheck:cli
+          pnpm run typecheck:web
+          pnpm run build:relay
+          pnpm run build:cli
+          pnpm run build:electron-vite
+          pnpm run verify:built-skills-cli
+          pnpm run build:web-from-renderer
       - name: Build desktop application with serial typechecks
         if: runner.os == 'Windows'
         run: |
