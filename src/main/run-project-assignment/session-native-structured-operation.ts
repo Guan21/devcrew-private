@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { readSessionNativeAttestationFailure } from './session-native-launch-contract'
 import type {
   SessionNativeOperationResult,
   SessionNativeOperationState
@@ -188,6 +189,18 @@ export function createSessionNativeStructuredOperation(
           ),
           acceptsConnection: async (connection) => {
             const accepted = await op.launch.acceptsConnection(connection)
+            if (!accepted) {
+              d.recordEvidence?.({
+                version: 3,
+                transport: 'app-server',
+                kind: 'child-attestation',
+                decision: 'DENY',
+                reason:
+                  readSessionNativeAttestationFailure(op.launch.readAttestationFailure?.()) ??
+                  'ATTESTATION_REASON_UNAVAILABLE',
+                identity: op.identity
+              })
+            }
             check(op)
             if (accepted) {
               op.child = op.launch.readChildEvidence()

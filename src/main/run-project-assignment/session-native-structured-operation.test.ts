@@ -3,6 +3,7 @@ import { OrchestrationDb } from '../runtime/orchestration/db/orchestration-db'
 import { SessionNativeAttemptResults } from './session-native-attempt-results'
 import { createSessionNativeStructuredOperation } from './session-native-structured-operation'
 import type { SessionNativeCompletionEvent } from './session-native-attempt-completion'
+import type { SessionNativeAttestationFailure } from './session-native-launch-contract'
 const databases: OrchestrationDb[] = []
 const controllers: { dispose(): void }[] = []
 afterEach(() => {
@@ -40,6 +41,8 @@ function fixture(now: () => number = () => 1, personal = false) {
   const recordEvidence = vi.fn()
   const confirmPrompt = vi.fn(async () => true)
   const transport = vi.fn()
+  const acceptsConnection = vi.fn(async () => true)
+  const readAttestationFailure = vi.fn<() => SessionNativeAttestationFailure | null>(() => null)
   const c = createSessionNativeStructuredOperation({
     personal,
     confirmPrompt,
@@ -57,7 +60,8 @@ function fixture(now: () => number = () => 1, personal = false) {
             current: () => configured,
             verifyEnvironment,
             readChildEvidence: () => null,
-            acceptsConnection: async () => true
+            acceptsConnection,
+            readAttestationFailure
           }
         : null,
     createTransport: (d) => {
@@ -94,6 +98,8 @@ function fixture(now: () => number = () => 1, personal = false) {
     close,
     verifyEnvironment,
     recordEvidence,
+    acceptsConnection,
+    readAttestationFailure,
     unconfigure: () => {
       configured = false
     },
@@ -115,6 +121,62 @@ function fixture(now: () => number = () => 1, personal = false) {
       })
   }
 }
+it.each([
+  ['PROCESS_START_TIME_UNAVAILABLE', 'PROCESS_START_TIME_UNAVAILABLE'],
+  ['raw secret /private/config', 'ATTESTATION_REASON_UNAVAILABLE'],
+  [null, 'ATTESTATION_REASON_UNAVAILABLE']
+])(
+  'persists sanitized attestation denial before generic transport failure: %s',
+  async (reason, expected) => {
+    const f = fixture()
+    f.acceptsConnection.mockResolvedValue(false)
+    f.readAttestationFailure.mockReturnValue(reason as SessionNativeAttestationFailure | null)
+    f.start.mockImplementation(async () => {
+      const transport = f.transport.mock.calls[0][0]
+      expect(await transport.acceptsConnection({})).toBe(false)
+      expect(f.recordEvidence).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: 'child-attestation',
+          decision: 'DENY',
+          reason: expected
+        })
+      )
+      throw new Error('STRUCTURED_CHILD_ATTESTATION_DENIED')
+    })
+    const ready = await f.c.prepare({ projectId: 'p', workspaceId: 'w' })
+    expect(await f.c.submit(ready.operationRef!)).toMatchObject({
+      state: 'FAILED',
+      reason: 'STRUCTURED_CHILD_ATTESTATION_DENIED'
+    })
+    expect(f.db.db.prepare('SELECT count(*) n FROM session_native_attempt_results').get()?.n).toBe(
+      0
+    )
+    expect(JSON.stringify(f.recordEvidence.mock.calls)).not.toContain('raw secret')
+  }
+)
+
+it('retains negative attestation evidence when the launch retires during the check', async () => {
+  const f = fixture()
+  f.readAttestationFailure.mockReturnValue('LAUNCH_FACTS_CHANGED')
+  f.acceptsConnection.mockImplementation(async () => {
+    f.unconfigure()
+    return false
+  })
+  f.start.mockImplementation(async () => {
+    await f.transport.mock.calls[0][0].acceptsConnection({})
+  })
+  const ready = await f.c.prepare({ projectId: 'p', workspaceId: 'w' })
+  expect(await f.c.submit(ready.operationRef!)).toMatchObject({ availability: 'NOT_PROVEN' })
+  expect(f.recordEvidence).toHaveBeenCalledWith(
+    expect.objectContaining({
+      kind: 'child-attestation',
+      decision: 'DENY',
+      reason: 'LAUNCH_FACTS_CHANGED'
+    })
+  )
+  expect(f.db.db.prepare('SELECT count(*) n FROM session_native_attempt_results').get()?.n).toBe(0)
+})
+
 it('blocks missing verified launch without creating Run/Task or starting a child', async () => {
   const f = fixture()
   f.unconfigure()

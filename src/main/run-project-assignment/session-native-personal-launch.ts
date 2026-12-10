@@ -13,6 +13,10 @@ import {
 import type { CodexAppServerConnection } from '../codex/codex-app-server-connection'
 import type { SessionNativeOfflineLaunch } from './session-native-offline-launch'
 import {
+  readSessionNativeAttestationFailure,
+  type SessionNativeAttestationFailure
+} from './session-native-launch-contract'
+import {
   inspectSessionNativePersonalConfiguration,
   SESSION_NATIVE_PERSONAL_CONFIG_OVERRIDES
 } from './session-native-personal-configuration'
@@ -127,6 +131,11 @@ export function readSessionNativePersonalLaunch(
       .filter((arg) => isAbsolute(arg) && /\.[cm]?js$/i.test(arg))
       .map((path) => ({ path: realpathSync.native(path), stamp: stamp(realpathSync.native(path)) }))
     let retired = false
+    let attestationFailure: SessionNativeAttestationFailure | null = null
+    const deny = (reason: SessionNativeAttestationFailure): false => {
+      attestationFailure = reason
+      return false
+    }
     let bound: CodexAppServerConnection | undefined
     let child: ReturnType<SessionNativeOfflineLaunch['readChildEvidence']> = null
     let configuration:
@@ -185,64 +194,84 @@ export function readSessionNativePersonalLaunch(
       readThreadConfig: () =>
         current() && bound && configuration ? configuration.overrides : null,
       readChildEvidence: () => (current() ? child : null),
+      readAttestationFailure: () => attestationFailure,
       async acceptsConnection(connection) {
+        attestationFailure = null
         try {
-          if (
-            !current() ||
-            connection.closed ||
-            !connection.pid ||
-            !connection.initializedCodexHome ||
-            !samePath(realpathSync.native(connection.initializedCodexHome), home) ||
-            (bound && bound !== connection)
-          ) {
-            return false
+          if (!current()) {
+            return deny('LAUNCH_FACTS_CHANGED')
+          }
+          if (connection.closed) {
+            return deny('CONNECTION_CLOSED')
+          }
+          if (!connection.pid) {
+            return deny('CONNECTION_PID_UNAVAILABLE')
+          }
+          if (!connection.initializedCodexHome) {
+            return deny('INITIALIZED_HOME_UNAVAILABLE')
+          }
+          if (!samePath(realpathSync.native(connection.initializedCodexHome), home)) {
+            return deny('INITIALIZED_HOME_MISMATCH')
+          }
+          if (bound && bound !== connection) {
+            return deny('CONNECTION_ALREADY_BOUND')
           }
           const creationTimeMs = await readStartTime(connection.pid, platform)
-          if (
-            !current() ||
-            connection.closed ||
-            !Number.isFinite(creationTimeMs) ||
-            !creationTimeMs
-          ) {
-            return false
+          if (!current()) {
+            return deny('LAUNCH_FACTS_CHANGED')
+          }
+          if (connection.closed) {
+            return deny('CONNECTION_CLOSED')
+          }
+          if (!Number.isFinite(creationTimeMs) || !creationTimeMs) {
+            return deny('PROCESS_START_TIME_UNAVAILABLE')
           }
           if (platform === 'win32') {
             const row = (await readWindowsProcessIdentityTableFresh()).find(
               (value) => value.pid === connection.pid && value.ppid === process.pid
             )
             const image = await readWindowsProcessImageSnapshot(connection.pid, creationTimeMs)
-            if (
-              row?.creationTimeMs !== creationTimeMs ||
-              image.status !== 'available' ||
-              !samePath(image.imagePath, ownerImage)
-            ) {
-              return false
+            if (row?.creationTimeMs !== creationTimeMs) {
+              return deny('WINDOWS_PROCESS_IDENTITY_MISMATCH')
+            }
+            if (image.status !== 'available') {
+              return deny('WINDOWS_PROCESS_IMAGE_UNAVAILABLE')
+            }
+            if (!samePath(image.imagePath, ownerImage)) {
+              return deny('WINDOWS_PROCESS_IMAGE_MISMATCH')
             }
           } else {
             const table = await (d.readProcessTable ?? readProcessTable)()
             const row = table.rows.find((value) => value.pid === connection.pid)
-            if (
-              row?.ppid !== process.pid ||
-              row.pgid !== connection.pid ||
-              Date.parse(row.startedAt) !== creationTimeMs
-            ) {
-              return false
+            if (row?.ppid !== process.pid) {
+              return deny('POSIX_PROCESS_OWNER_MISMATCH')
+            }
+            if (row.pgid !== connection.pid) {
+              return deny('POSIX_PROCESS_GROUP_MISMATCH')
+            }
+            if (Date.parse(row.startedAt) !== creationTimeMs) {
+              return deny('POSIX_PROCESS_START_TIME_MISMATCH')
             }
           }
-          if (
-            !current() ||
-            connection.closed ||
-            (await readStartTime(connection.pid, platform)) !== creationTimeMs
-          ) {
-            return false
+          if (!current()) {
+            return deny('LAUNCH_FACTS_CHANGED')
+          }
+          if (connection.closed) {
+            return deny('CONNECTION_CLOSED')
+          }
+          if ((await readStartTime(connection.pid, platform)) !== creationTimeMs) {
+            return deny('PROCESS_START_TIME_CHANGED')
           }
           const inspected = await inspectSessionNativePersonalConfiguration({
             connection,
             cwd,
             current
           })
-          if (!current() || connection.closed) {
-            return false
+          if (!current()) {
+            return deny('LAUNCH_FACTS_CHANGED')
+          }
+          if (connection.closed) {
+            return deny('CONNECTION_CLOSED')
           }
           configuration = inspected
           bound = connection
@@ -254,8 +283,14 @@ export function readSessionNativePersonalLaunch(
             codexHome: home
           })
           return true
-        } catch {
-          return false
+        } catch (error) {
+          const message = error instanceof Error ? error.message : null
+          const reason = readSessionNativeAttestationFailure(message)
+          return deny(
+            reason && (reason.startsWith('PERSONAL_CONFIG_') || reason.startsWith('PERSONAL_MCP_'))
+              ? reason
+              : 'ATTESTATION_QUERY_FAILED'
+          )
         }
       }
     }

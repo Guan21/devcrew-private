@@ -69,6 +69,46 @@ function fixture() {
 }
 
 describe('Personal Main-owned launch issuer', () => {
+  it.each([
+    [{ closed: true }, 'CONNECTION_CLOSED'],
+    [{ pid: undefined }, 'CONNECTION_PID_UNAVAILABLE'],
+    [{ initializedCodexHome: undefined }, 'INITIALIZED_HOME_UNAVAILABLE']
+  ] as const)(
+    'distinguishes connection rejection gates without granting evidence',
+    async (change, reason) => {
+      const f = fixture(),
+        launch = f.launch()!
+      expect(await launch.acceptsConnection(f.connection(change))).toBe(false)
+      expect(launch.readAttestationFailure?.()).toBe(reason)
+      expect(launch.readChildEvidence()).toBeNull()
+    }
+  )
+
+  it('distinguishes unavailable start time and changed launch facts', async () => {
+    const f = fixture(),
+      launch = f.launch()!
+    f.changeStartTime(null)
+    expect(await launch.acceptsConnection(f.connection())).toBe(false)
+    expect(launch.readAttestationFailure?.()).toBe('PROCESS_START_TIME_UNAVAILABLE')
+    f.changeAccount()
+    expect(await launch.acceptsConnection(f.connection())).toBe(false)
+    expect(launch.readAttestationFailure?.()).toBe('LAUNCH_FACTS_CHANGED')
+  })
+
+  it.each([
+    ['provider secret token=/private/config', 'ATTESTATION_QUERY_FAILED'],
+    ['PERSONAL_CONFIG_ISOLATION_UNPROVEN', 'PERSONAL_CONFIG_ISOLATION_UNPROVEN']
+  ])('sanitizes configuration rejection %s', async (message, reason) => {
+    const f = fixture(),
+      launch = f.launch()!
+    const request = vi.fn(async () => {
+      throw new Error(message)
+    })
+    expect(await launch.acceptsConnection(f.connection({ request }))).toBe(false)
+    expect(launch.readAttestationFailure?.()).toBe(reason)
+    expect(launch.readChildEvidence()).toBeNull()
+  })
+
   it('uses the Main selection and bounds the ordinary configured provider to read-only execution', () => {
     const f = fixture()
     const launch = f.launch()!
