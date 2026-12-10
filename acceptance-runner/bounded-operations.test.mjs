@@ -1,6 +1,21 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { spawnSync } from 'node:child_process'
 import { observeGracefulQuit, withinDeadline } from './bounded-operations.mjs'
+
+test('saved report finalization exits its driver despite lingering automation handles', () => {
+  const moduleUrl = new URL('./bounded-operations.mjs', import.meta.url).href
+  for (const exitCode of [0, 7]) {
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+      import { finishAcceptanceDriver } from ${JSON.stringify(moduleUrl)};
+      setInterval(() => {}, 10000);
+      finishAcceptanceDriver({ status: 'RECORDED', descendantExitClaimed: false }, ${exitCode});
+    `], { encoding: 'utf8', timeout: 2000, windowsHide: true })
+    assert.equal(result.error, undefined, result.error?.message)
+    assert.equal(result.status, exitCode)
+    assert.deepEqual(JSON.parse(result.stdout), { status: 'RECORDED', descendantExitClaimed: false })
+  }
+})
 
 test('a permanently pending evidence operation has a bounded wait', async () => {
   await assert.rejects(withinDeadline(() => new Promise(() => {}), 5, 'HTML evidence'), /HTML evidence exceeded/)

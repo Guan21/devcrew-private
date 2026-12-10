@@ -1,5 +1,9 @@
 import { setTimeout as delay } from 'node:timers/promises'
 
+export function finishAcceptanceDriver(summary, exitCode) {
+  process.stdout.write(`${JSON.stringify(summary)}\n`, () => process.exit(exitCode))
+}
+
 export async function withinDeadline(operation, milliseconds, label) {
   let timer
   try {

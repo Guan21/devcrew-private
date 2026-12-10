@@ -1,7 +1,7 @@
 # Separate acceptance harness branch
 
-Scratch files only; these have not been dispatched or written to the product
-checkout. To prepare the CI-only branch, put this directory at `acceptance-runner`,
+This CI-only harness is kept separate from the product branch and installer bytes.
+To prepare a harness branch, put this directory at `acceptance-runner`,
 the native helper at `acceptance-win-ui`, provider provisioning at
 `acceptance-provider`, and renderer harness at root `acceptance-ui.mjs`. Replace
 only that branch's registered `.github/workflows/devcrew-desktop-installers.yml`
@@ -39,7 +39,16 @@ download/model payloads while retaining command logs, identity receipts, native
 trees/screenshots, renderer screenshots/HTML, and test results. Source scripts
 remain tied to the immutable harness commit.
 
-Unverified here: native helper compilation, hosted interactive desktop behavior,
+Windows run `48429591035` saved its final FAIL report and exact Main exit at
+23:25 UTC, but lingering automation resources kept its driver alive until the
+workflow was cancelled at 23:42 UTC. The driver now explicitly exits its own
+process after synchronously saving evidence and flushing the compact stdout
+summary. The exit code follows the recorded outcome; this does not prove any
+descendant exited. Main/native/provider exit evidence remains separate. A real
+Node child regression keeps an interval alive to verify that both success and
+failure exit codes finish without waiting for abandoned automation handles.
+
+Historical authoring baseline (before the retained CI attempts): native helper compilation, hosted interactive desktop behavior,
 actual artifact metadata/download, installer execution, provider provisioning,
 and all installed UI flows. No download, GUI launch, or runner dispatch occurred
 while preparing these files.

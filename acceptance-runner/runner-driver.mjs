@@ -6,6 +6,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { pathToFileURL } from 'node:url'
+import { finishAcceptanceDriver } from './bounded-operations.mjs'
 
 const windows = process.platform === 'win32'
 if (process.env.GITHUB_ACTIONS !== 'true' || process.env.RUNNER_ENVIRONMENT !== 'github-hosted' ||
@@ -200,7 +201,9 @@ try {
     }
   }
   report.endedAt = new Date().toISOString()
+  report.driverFinalization = { explicitOwnProcessExit: true, descendantExitClaimed: false }
   save()
-  console.log(JSON.stringify({ root, productSha, harnessSha: report.harnessSha, status: report.status,
-    artifact: report.artifact, installation: report.installation, normalUiAcceptance: report.normalUiAcceptance }))
+  finishAcceptanceDriver({ root, productSha, harnessSha: report.harnessSha, status: report.status,
+    artifact: report.artifact, installation: report.installation, normalUiAcceptance: report.normalUiAcceptance,
+    descendantExitClaimed: false }, report.status === 'PASS' ? 0 : 1)
 }
