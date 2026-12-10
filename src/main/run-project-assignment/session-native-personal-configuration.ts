@@ -1,5 +1,6 @@
 import { lstatSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import type { CodexAppServerConnection } from '../codex/codex-app-server-connection'
 
 const record = (value: unknown): Record<string, unknown> | null =>
@@ -121,8 +122,14 @@ export async function inspectSessionNativePersonalConfiguration(d: {
     }
   }
   const second = await read()
-  if (second.serialized !== first.serialized || !current()) {
-    throw new Error('PERSONAL_CONFIG_CHANGED')
+  if (!current()) {
+    throw new Error('PERSONAL_CONFIG_FILE_CHANGED')
+  }
+  if (second.serialized !== first.serialized) {
+    const orderOnly = isDeepStrictEqual(JSON.parse(first.serialized), JSON.parse(second.serialized))
+    throw new Error(
+      orderOnly ? 'PERSONAL_CONFIG_PROPERTY_ORDER_CHANGED' : 'PERSONAL_CONFIG_RESPONSE_CHANGED'
+    )
   }
   const overrides: Record<string, unknown> = { ...SESSION_NATIVE_PERSONAL_CONFIG_OVERRIDES }
   for (const name of Object.keys(servers)) {

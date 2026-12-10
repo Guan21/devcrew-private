@@ -79,6 +79,29 @@ describe('Personal effective configuration isolation', () => {
       f.response.layers[0]!.version = 'replacement-v2'
       return f.response
     })
-    await expect(f.inspect()).rejects.toThrow('PERSONAL_CONFIG_CHANGED')
+    await expect(f.inspect()).rejects.toThrow('PERSONAL_CONFIG_RESPONSE_CHANGED')
+  })
+
+  it('identifies property ordering without treating it as a proven content change', async () => {
+    const f = fixture()
+    f.request.mockImplementationOnce(async () => structuredClone(f.response))
+    f.request.mockImplementationOnce(async () => ({
+      layers: f.response.layers,
+      config: {
+        mcp_servers: f.response.config.mcp_servers,
+        features: { plugin_hooks: false, plugins: false, hooks: false }
+      }
+    }))
+    await expect(f.inspect()).rejects.toThrow('PERSONAL_CONFIG_PROPERTY_ORDER_CHANGED')
+  })
+
+  it('distinguishes file changes even when both response objects remain identical', async () => {
+    const f = fixture()
+    f.request.mockImplementationOnce(async () => structuredClone(f.response))
+    f.request.mockImplementationOnce(async () => {
+      writeFileSync(f.file, 'model = "changed-during-read"')
+      return f.response
+    })
+    await expect(f.inspect()).rejects.toThrow('PERSONAL_CONFIG_FILE_CHANGED')
   })
 })
