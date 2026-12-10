@@ -61,7 +61,8 @@ export async function inspectSessionNativePersonalConfiguration(d: {
     if (!d.current() || !serialized || Buffer.byteLength(serialized) > 262_144) {
       throw new Error('PERSONAL_CONFIG_UNBOUNDED')
     }
-    return { raw, serialized }
+    // Keep the comparison baseline independent of later reply mutations.
+    return { raw: JSON.parse(serialized) as unknown }
   }
   const first = await read()
   const response = record(first.raw),
@@ -125,11 +126,8 @@ export async function inspectSessionNativePersonalConfiguration(d: {
   if (!current()) {
     throw new Error('PERSONAL_CONFIG_FILE_CHANGED')
   }
-  if (second.serialized !== first.serialized) {
-    const orderOnly = isDeepStrictEqual(JSON.parse(first.serialized), JSON.parse(second.serialized))
-    throw new Error(
-      orderOnly ? 'PERSONAL_CONFIG_PROPERTY_ORDER_CHANGED' : 'PERSONAL_CONFIG_RESPONSE_CHANGED'
-    )
+  if (!isDeepStrictEqual(second.raw, first.raw)) {
+    throw new Error('PERSONAL_CONFIG_RESPONSE_CHANGED')
   }
   const overrides: Record<string, unknown> = { ...SESSION_NATIVE_PERSONAL_CONFIG_OVERRIDES }
   for (const name of Object.keys(servers)) {
@@ -146,7 +144,7 @@ export async function inspectSessionNativePersonalConfiguration(d: {
         return false
       }
       const next = await read()
-      return next.serialized === first.serialized && current()
+      return isDeepStrictEqual(next.raw, first.raw) && current()
     }
   }
 }

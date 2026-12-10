@@ -82,7 +82,7 @@ describe('Personal effective configuration isolation', () => {
     await expect(f.inspect()).rejects.toThrow('PERSONAL_CONFIG_RESPONSE_CHANGED')
   })
 
-  it('identifies property ordering without treating it as a proven content change', async () => {
+  it('accepts equivalent object members in a different order during initial inspection', async () => {
     const f = fixture()
     f.request.mockImplementationOnce(async () => structuredClone(f.response))
     f.request.mockImplementationOnce(async () => ({
@@ -92,8 +92,43 @@ describe('Personal effective configuration isolation', () => {
         features: { plugin_hooks: false, plugins: false, hooks: false }
       }
     }))
-    await expect(f.inspect()).rejects.toThrow('PERSONAL_CONFIG_PROPERTY_ORDER_CHANGED')
+    const configuration = await f.inspect()
+    expect(configuration.current()).toBe(true)
+    expect(configuration.overrides['mcp_servers."service.name".enabled']).toBe(false)
   })
+
+  it('accepts equivalent object members in a different order during later verification', async () => {
+    const f = fixture(),
+      configuration = await f.inspect()
+    f.request.mockImplementationOnce(async () => ({
+      layers: structuredClone(f.response.layers),
+      config: {
+        mcp_servers: structuredClone(f.response.config.mcp_servers),
+        features: { plugin_hooks: false, plugins: false, hooks: false }
+      }
+    }))
+    expect(await configuration.verify()).toBe(true)
+  })
+
+  it.each(['initial', 'later'])(
+    'rejects changed layer precedence during %s checks',
+    async (phase) => {
+      const f = fixture()
+      f.response.layers.push({ ...structuredClone(f.response.layers[0]!), version: 'second-layer' })
+      if (phase === 'initial') {
+        f.request.mockImplementationOnce(async () => structuredClone(f.response))
+        f.request.mockImplementationOnce(async () => {
+          f.response.layers.reverse()
+          return f.response
+        })
+        await expect(f.inspect()).rejects.toThrow('PERSONAL_CONFIG_RESPONSE_CHANGED')
+      } else {
+        const configuration = await f.inspect()
+        f.response.layers.reverse()
+        expect(await configuration.verify()).toBe(false)
+      }
+    }
+  )
 
   it('distinguishes file changes even when both response objects remain identical', async () => {
     const f = fixture()
