@@ -11,6 +11,7 @@ export type SessionNativeStructuredFailureReason =
   | 'STRUCTURED_TRANSPORT_INVALIDATED'
   | 'STRUCTURED_PROVIDER_EXITED'
   | 'STRUCTURED_PROVIDER_ERROR'
+  | 'STRUCTURED_PROVIDER_RECOVERY_TIMEOUT'
 const record = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -54,10 +55,16 @@ export function createSessionNativeStructuredCompletion(d: {
   let retainedBytes = 0,
     eventCount = 0
   let terminal: SessionNativeCompletionEvent | undefined
+  let recovery: ReturnType<typeof setTimeout> | undefined
+  const clearRecovery = () => {
+    clearTimeout(recovery)
+    recovery = undefined
+  }
   const pending: Observed[] = []
   const messages = new Map<string, string>()
   const listeners = new Set<(event: SessionNativeCompletionEvent) => void>()
   const deny = () => {
+    clearRecovery()
     d.invalidate()
     pending.length = 0
     listeners.clear()
@@ -101,6 +108,14 @@ export function createSessionNativeStructuredCompletion(d: {
       }
       if (!willRetry) {
         d.invalidate('STRUCTURED_PROVIDER_ERROR')
+      } else if (!recovery) {
+        // Only a validated provider retry opens this fixed local recovery interval.
+        recovery = setTimeout(() => {
+          if (!terminal && d.live()) {
+            d.invalidate('STRUCTURED_PROVIDER_RECOVERY_TIMEOUT')
+          }
+        }, 30_000)
+        recovery.unref?.()
       }
       return
     }
@@ -160,6 +175,7 @@ export function createSessionNativeStructuredCompletion(d: {
       }
       return
     }
+    clearRecovery()
     terminal = {
       ...d.identity,
       provider: 'codex',
@@ -268,6 +284,7 @@ export function createSessionNativeStructuredCompletion(d: {
       }
     } satisfies SessionNativeCompletionSource,
     clear() {
+      clearRecovery()
       pending.length = 0
       listeners.clear()
       messages.clear()
