@@ -9,7 +9,8 @@ import { startCodexTurn } from '../codex/codex-structured-turn-start'
 import { readCodexThreadId, readCodexTurnId } from '../codex/codex-structured-thread-facts'
 import {
   createSessionNativeStructuredCompletion,
-  hasConsistentSessionNativeProviderIds
+  hasConsistentSessionNativeProviderIds,
+  type SessionNativeStructuredFailureReason
 } from './session-native-structured-completion'
 import { SESSION_NATIVE_PROMPT } from './session-native-operation-contracts'
 import { createSessionNativeOfflineTool } from './session-native-offline-tool'
@@ -33,6 +34,8 @@ export type SessionNativeStructuredTransportDependencies = {
   now?(): number
   recordToolEvidence?(evidence: object): void
   recordRetiredTerminalEvidence?(evidence: object): void
+  recordProviderErrorEvidence?(evidence: object): void
+  onInvalidated?(reason: SessionNativeStructuredFailureReason): void
   openConnection?: typeof openCodexAppServerConnection
 }
 
@@ -106,7 +109,12 @@ export function createSessionNativeStructuredTransport(
     invalidate()
     return false
   }
-  const completion = createSessionNativeStructuredCompletion({ identity, live, invalidate })
+  const completion = createSessionNativeStructuredCompletion({
+    identity,
+    live,
+    invalidate,
+    recordProviderErrorEvidence: d.recordProviderErrorEvidence
+  })
   const tool = createSessionNativeOfflineTool({
     connection: () => connection,
     current: live,
@@ -118,10 +126,14 @@ export function createSessionNativeStructuredTransport(
     identity,
     recordEvidence: d.recordRetiredTerminalEvidence
   })
-  function invalidate() {
-    retired = true
-    completion.clear()
+  function invalidate(
+    reason: SessionNativeStructuredFailureReason = 'STRUCTURED_TRANSPORT_INVALIDATED'
+  ) {
+    if (retired) {
+      return
+    }
     void close()
+    d.onInvalidated?.(reason)
   }
   function check() {
     if (!live()) {
@@ -132,7 +144,7 @@ export function createSessionNativeStructuredTransport(
     retired = true
     completion.clear()
     cancellation.abort()
-    d.signal.removeEventListener('abort', invalidate)
+    d.signal.removeEventListener('abort', onAbort)
     if (closing) {
       return closing
     }
@@ -151,7 +163,8 @@ export function createSessionNativeStructuredTransport(
     })()
     return closing
   }
-  d.signal.addEventListener('abort', invalidate, { once: true })
+  const onAbort = () => void close()
+  d.signal.addEventListener('abort', onAbort, { once: true })
   return {
     bind: completion.source.bind,
     cleanupState: () => cleanup,
@@ -187,7 +200,7 @@ export function createSessionNativeStructuredTransport(
                 }
                 if (
                   !sent &&
-                  ['turn/started', 'item/completed', 'turn/completed'].includes(method)
+                  ['turn/started', 'item/completed', 'turn/completed', 'error'].includes(method)
                 ) {
                   invalidate()
                   return
@@ -205,8 +218,8 @@ export function createSessionNativeStructuredTransport(
                   tool.receive(request)
                 }
               },
-              onUnhandledFrame: invalidate,
-              onExit: invalidate
+              onUnhandledFrame: () => invalidate(),
+              onExit: () => invalidate('STRUCTURED_PROVIDER_EXITED')
             }
           )
         })

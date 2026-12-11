@@ -183,6 +183,21 @@ export function createSessionNativeStructuredOperation(
           current: () => live(op),
           verifyEnvironment: () => op.launch.verifyEnvironment(),
           recordToolEvidence: createSessionNativeAuditRecorder('offline-tool', d.recordEvidence),
+          recordProviderErrorEvidence: createSessionNativeAuditRecorder(
+            'provider-error',
+            d.recordEvidence
+          ),
+          onInvalidated: (reason) => {
+            if (operation !== op || op.abort.signal.aborted || op.state === 'PROVEN') {
+              return
+            }
+            try {
+              check(op)
+            } catch {
+              return
+            }
+            retire(op, 'FAILED', reason)
+          },
           recordRetiredTerminalEvidence: createSessionNativeAuditRecorder(
             'retired-provider-terminal',
             d.recordEvidence

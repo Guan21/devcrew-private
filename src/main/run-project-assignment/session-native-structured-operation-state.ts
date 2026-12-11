@@ -18,7 +18,7 @@ import { readCodexThreadId, readCodexTurnId } from '../codex/codex-structured-th
 import { hasConsistentSessionNativeProviderIds } from './session-native-structured-completion'
 
 export function createSessionNativeAuditRecorder(
-  kind: 'offline-tool' | 'retired-provider-terminal',
+  kind: 'offline-tool' | 'retired-provider-terminal' | 'provider-error',
   recorder?: (evidence: object) => void
 ) {
   return (evidence: object) =>

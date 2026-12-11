@@ -5,6 +5,58 @@ import { createSessionNativeAttemptCompletion } from './session-native-attempt-c
 import { fixture, identity, launch } from './session-native-structured-transport-fixture'
 
 describe('structured owner authority and completion integration', () => {
+  it.each(['exit', 'frame', 'error'])(
+    'notifies its owner once after provider %s retirement starts',
+    async (kind) => {
+      const onInvalidated = vi.fn()
+      const f = fixture({ onInvalidated })
+      onInvalidated.mockImplementation(() => {
+        expect(f.owner.bind(identity)).toBeNull()
+        expect(f.owner.cleanupState()).not.toBe('not-started')
+      })
+      await f.owner.start()
+      const handlers = f.openConnection.mock.calls[0][1]!
+      if (kind === 'exit') {
+        handlers.onExit?.(new Error('secret'))
+      } else if (kind === 'frame') {
+        handlers.onUnhandledFrame?.('invalid', 'secret')
+      } else {
+        f.emit('error', {
+          threadId: 'thread',
+          turnId: 'turn',
+          error: { message: 'secret' },
+          willRetry: false
+        })
+      }
+      handlers.onExit?.(new Error('duplicate'))
+      handlers.onUnhandledFrame?.('duplicate', 'secret')
+      expect(onInvalidated).toHaveBeenCalledExactlyOnceWith(
+        kind === 'exit'
+          ? 'STRUCTURED_PROVIDER_EXITED'
+          : kind === 'error'
+            ? 'STRUCTURED_PROVIDER_ERROR'
+            : 'STRUCTURED_TRANSPORT_INVALIDATED'
+      )
+      await f.owner.close()
+      expect(f.close).toHaveBeenCalledOnce()
+    }
+  )
+
+  it.each(['abort', 'close'])('does not notify failure for normal %s', async (kind) => {
+    const onInvalidated = vi.fn(),
+      f = fixture({ onInvalidated })
+    await f.owner.start()
+    if (kind === 'abort') {
+      f.abort.abort()
+    } else {
+      await f.owner.close()
+    }
+    f.openConnection.mock.calls[0][1]!.onExit?.(new Error('late'))
+    expect(onInvalidated).not.toHaveBeenCalled()
+    await f.owner.close()
+    expect(f.close).toHaveBeenCalledOnce()
+  })
+
   it('uses the exact failed turn error when no assistant item exists', async () => {
     const f = fixture()
     await f.owner.start()

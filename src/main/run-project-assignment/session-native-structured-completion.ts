@@ -7,6 +7,10 @@ import { readCodexThreadId, readCodexTurnId } from '../codex/codex-structured-th
 import { readCodexThreadItem } from '../codex/codex-thread-item-identity'
 
 type Observed = { method: string; params: Record<string, unknown>; at: number }
+export type SessionNativeStructuredFailureReason =
+  | 'STRUCTURED_TRANSPORT_INVALIDATED'
+  | 'STRUCTURED_PROVIDER_EXITED'
+  | 'STRUCTURED_PROVIDER_ERROR'
 const record = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -41,7 +45,8 @@ export function hasConsistentSessionNativeProviderIds(payload: unknown): boolean
 export function createSessionNativeStructuredCompletion(d: {
   identity: SessionNativeAttemptIdentity
   live(): boolean
-  invalidate(): void
+  invalidate(reason?: SessionNativeStructuredFailureReason): void
+  recordProviderErrorEvidence?(evidence: object): void
 }) {
   let threadId: string | undefined,
     turnId: string | undefined,
@@ -65,6 +70,38 @@ export function createSessionNativeStructuredCompletion(d: {
     const actualTurn = readCodexTurnId(event.params)
     if (readCodexThreadId(event.params) !== threadId || actualTurn !== turnId) {
       deny()
+      return
+    }
+    if (event.method === 'error') {
+      if (terminal) {
+        return
+      }
+      const error = record(event.params.error),
+        willRetry = event.params.willRetry
+      if (
+        !error ||
+        typeof error.message !== 'string' ||
+        !error.message.trim() ||
+        typeof willRetry !== 'boolean'
+      ) {
+        deny()
+        return
+      }
+      try {
+        d.recordProviderErrorEvidence?.({
+          classification: willRetry ? 'retryable' : 'nonretryable',
+          willRetry,
+          providerThreadId: threadId,
+          providerTurnId: turnId,
+          observedAt: event.at
+        })
+      } catch {
+        deny()
+        return
+      }
+      if (!willRetry) {
+        d.invalidate('STRUCTURED_PROVIDER_ERROR')
+      }
       return
     }
     if (event.method === 'turn/started') {
@@ -149,7 +186,10 @@ export function createSessionNativeStructuredCompletion(d: {
   }
   return {
     observe(method: string, params: unknown, at: number) {
-      if (!['turn/started', 'item/completed', 'turn/completed'].includes(method) || !d.live()) {
+      if (
+        !['turn/started', 'item/completed', 'turn/completed', 'error'].includes(method) ||
+        !d.live()
+      ) {
         return
       }
       const value = record(params)
