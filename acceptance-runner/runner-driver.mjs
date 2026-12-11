@@ -175,8 +175,8 @@ try {
     sourceSha: productSha, providerKind: 'real-provider',
     uiFactory: (child, evidenceDir, identity) => createNativeDialogs(child, evidenceDir, identity),
     env: { ...provider.environment, PATH: `${provider.bin}${windows ? ';' : ':'}${process.env.PATH}`, CODEX_HOME: provider.codexHome },
-    prompt: 'Reply with INSTALLED_PERSONAL_UI_OK. Do not use tools. /no_think',
-    expectedResult: 'INSTALLED_PERSONAL_UI_OK', exerciseRunningCancellation: true,
+    prompt: 'Reply with exactly OK. Do not use tools. /no_think',
+    expectedResult: 'OK', exerciseRunningCancellation: true,
     stopProvider: async () => windows
       ? run('pwsh', ['-NoProfile', '-File', join(import.meta.dirname, 'stop-provider.ps1'), '-Root', providerRoot])
       : run(python, [join(checkout, 'acceptance-provider/provision-macos.py'), '--stop', providerRoot]) })
