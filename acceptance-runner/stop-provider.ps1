@@ -8,7 +8,7 @@ $identity = Get-Content -LiteralPath (Join-Path $taskRoot 'server-identity.json'
 $receipt = Get-Content -LiteralPath (Join-Path $taskRoot 'provider-ready.json') -Raw | ConvertFrom-Json
 if ($receipt.ollamaPid -ne $identity.pid) { throw 'Provider receipts disagree' }
 $owned = Get-Process -Id $identity.pid -ErrorAction Stop
-if ($owned.StartTime.ToUniversalTime().ToString('o') -ne $identity.startTimeUtc -or
+if ($owned.StartTime.ToUniversalTime().Ticks -ne ([DateTime]$identity.startTimeUtc).ToUniversalTime().Ticks -or
     -not [String]::Equals($owned.Path, $identity.image, [StringComparison]::OrdinalIgnoreCase)) {
   throw 'Provider PID, creation time or image changed; refusing outage injection'
 }
