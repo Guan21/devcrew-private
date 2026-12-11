@@ -64,6 +64,22 @@ export async function readExecutionPanelDiagnostics({ requestedPath, timeoutMs =
   return result
 }
 
+export async function openProjectMap(page, { timeoutMs = 60000 } = {}) {
+  const promotion = page.getByRole('dialog', {
+    name: 'Let agents drive DevCrew with the DevCrew CLI', exact: true
+  })
+  await page.addLocatorHandler(promotion, async (dialog) => {
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  })
+  const panel = page.getByRole('region', { name: 'Session native execution', exact: true })
+  const launcher = page.getByRole('button', { name: 'Project Map', exact: true })
+  await expect(panel.or(launcher).first()).toBeVisible({ timeout: timeoutMs })
+  if (!(await panel.isVisible())) {
+    await launcher.click({ timeout: timeoutMs })
+  }
+  await expect(panel).toBeVisible({ timeout: timeoutMs })
+}
+
 // Actual installed executable; all product state changes below use renderer controls/native dialogs.
 export async function runAcceptance({ executablePath, repoPath, userDataDir, outDir, uiFactory, exerciseRunningCancellation = false, stopProvider, env = {}, prompt = 'Reply exactly INSTALLED_PERSONAL_UI_OK without using tools.', expectedResult = 'INSTALLED_PERSONAL_UI_OK', sourceSha, providerKind = 'UNSPECIFIED' }) {
   await mkdir(outDir, { recursive: true })
@@ -233,8 +249,7 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
       await dismissTour()
     })
     await stage('project-map-local-selection', async () => {
-      await page.getByRole('button', { name: 'Project Map', exact: true }).click()
-      await expect(projectPanel()).toBeVisible({ timeout: 60000 })
+      await openProjectMap(page)
       const workspace = projectPanel().locator('[data-native-workspace-select]')
       await expect(workspace).toBeEnabled({ timeout: 60000 })
       await workspace.click()
@@ -281,8 +296,7 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
       app = undefined
       await launch()
       await dismissTour()
-      await page.getByRole('button', { name: 'Project Map', exact: true }).click()
-      await expect(projectPanel()).toBeVisible({ timeout: 60000 })
+      await openProjectMap(page)
       await expect(projectPanel().locator('[data-native-workspace-select]')).toBeEnabled({ timeout: 60000 })
     })
     await stage('reauthorize-and-reopen-saved-history', async () => {
