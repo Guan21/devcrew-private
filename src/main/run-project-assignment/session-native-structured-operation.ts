@@ -191,6 +191,11 @@ export function createSessionNativeStructuredOperation(
             if (operation !== op || op.abort.signal.aborted || op.state === 'PROVEN') {
               return
             }
+            // An observed exit may retire failure, never authorize execution or results.
+            if (reason === 'STRUCTURED_PROVIDER_EXITED' && live(op, false, false)) {
+              retire(op, 'FAILED', reason)
+              return
+            }
             try {
               check(op)
             } catch {

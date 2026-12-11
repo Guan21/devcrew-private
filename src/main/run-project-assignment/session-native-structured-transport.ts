@@ -132,8 +132,13 @@ export function createSessionNativeStructuredTransport(
     if (retired) {
       return
     }
-    void close()
-    d.onInvalidated?.(reason)
+    retired = true
+    completion.clear()
+    try {
+      d.onInvalidated?.(reason)
+    } finally {
+      void close()
+    }
   }
   function check() {
     if (!live()) {
@@ -145,23 +150,17 @@ export function createSessionNativeStructuredTransport(
     completion.clear()
     cancellation.abort()
     d.signal.removeEventListener('abort', onAbort)
-    if (closing) {
-      return closing
-    }
-    cleanup = 'pending'
-    closing = (async () => {
+    return (closing ??= (async () => {
+      cleanup = 'pending'
       try {
         const child = connection ?? (await acquiring)
-        const exited = child ? await child.close() : true
         // Connection/root exit proof does not attest every detached descendant is gone.
-        cleanup = exited ? 'exited' : 'unverifiable'
-        return exited
+        cleanup = (child ? await child.close() : true) ? 'exited' : 'unverifiable'
       } catch {
         cleanup = 'unverifiable'
-        return false
       }
-    })()
-    return closing
+      return cleanup === 'exited'
+    })())
   }
   const onAbort = () => void close()
   d.signal.addEventListener('abort', onAbort, { once: true })

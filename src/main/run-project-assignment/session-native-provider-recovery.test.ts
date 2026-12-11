@@ -168,63 +168,102 @@ it('buffers pre-bind retryable errors and starts recovery only for the named tur
   expect(onInvalidated).toHaveBeenCalledExactlyOnceWith('STRUCTURED_PROVIDER_RECOVERY_TIMEOUT')
 })
 
-it('settles Main Submit with a retired task and no immutable result at recovery expiry', async () => {
-  const db = new OrchestrationDb(':memory:')
-  disposals.push(() => db.close())
-  const proof = {
-    projectId: 'p',
-    workspaceId: 'w',
-    grantId: 'g',
-    ownershipEpoch: 'e',
-    sessionId: 's',
-    expiresAt: 60_000,
-    canonicalRoot: 'E:/isolated'
-  }
-  const document = {}
-  let owned!: ReturnType<typeof fixture>
-  const c = createSessionNativeStructuredOperation({
-    personal: true,
-    confirmPrompt: async () => true,
-    db,
-    results: new SessionNativeAttemptResults(db),
-    now: () => 1,
-    source: { current: () => proof, subscribe: () => () => {} },
-    document: { current: () => document },
-    enabled: () => true,
-    readLaunch: () => ({
-      launch: { command: 'pinned', args: [], cwd: proof.canonicalRoot },
-      current: () => true,
-      verifyEnvironment: async () => true,
-      readChildEvidence: () => null,
-      acceptsConnection: async () => true,
-      readThreadConfig: () => ({})
-    }),
-    createTransport: (d) => {
-      owned = fixture(d)
-      return owned.owner
+it.each([
+  ['nonretryable', true],
+  ['recovery-timeout', true],
+  ['nonretryable', false],
+  ['recovery-timeout', false]
+] as const)(
+  'settles Main %s before cleanup changes launch authority, verified cleanup=%s',
+  async (kind, verified) => {
+    const db = new OrchestrationDb(':memory:')
+    disposals.push(() => db.close())
+    const proof = {
+      projectId: 'p',
+      workspaceId: 'w',
+      grantId: 'g',
+      ownershipEpoch: 'e',
+      sessionId: 's',
+      expiresAt: 60_000,
+      canonicalRoot: 'E:/isolated'
     }
-  })
-  disposals.push(() => c.dispose())
-  const ready = await c.prepare({ projectId: 'p', workspaceId: 'w', prompt: 'Read project' })
-  const pending = c.submit(ready.operationRef!),
-    settled = vi.fn()
-  void pending.then(settled)
-  await vi.advanceTimersByTimeAsync(0)
-  expect(c.read('p')?.state).toBe('OBSERVING')
-  retry(owned)
-  await vi.advanceTimersByTimeAsync(29_999)
-  expect(settled).not.toHaveBeenCalled()
-  await vi.advanceTimersByTimeAsync(1)
-  expect(settled).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({
-      availability: 'NOT_PROVEN',
-      state: 'FAILED',
-      reason: 'STRUCTURED_PROVIDER_RECOVERY_TIMEOUT'
+    const document = {}
+    const recordEvidence = vi.fn()
+    let connectionClosed = false
+    let owned!: ReturnType<typeof fixture>
+    const c = createSessionNativeStructuredOperation({
+      personal: true,
+      confirmPrompt: async () => true,
+      db,
+      results: new SessionNativeAttemptResults(db),
+      now: () => 1,
+      source: { current: () => proof, subscribe: () => () => {} },
+      document: { current: () => document },
+      enabled: () => true,
+      recordEvidence,
+      readLaunch: () => ({
+        launch: { command: 'pinned', args: [], cwd: proof.canonicalRoot },
+        current: () => !owned?.connection.closed,
+        verifyEnvironment: async () => true,
+        readChildEvidence: () => null,
+        acceptsConnection: async () => true,
+        readThreadConfig: () => ({})
+      }),
+      createTransport: (d) => {
+        owned = fixture(d)
+        Object.defineProperty(owned.connection, 'closed', { get: () => connectionClosed })
+        owned.close.mockImplementation(async () => {
+          connectionClosed = true
+          return verified
+        })
+        return owned.owner
+      }
     })
-  )
-  expect(db.db.prepare('SELECT status FROM tasks').all()).toEqual([{ status: 'failed' }])
-  expect(owned.close).toHaveBeenCalledOnce()
-  owned.item()
-  owned.complete()
-  expect(db.db.prepare('SELECT count(*) n FROM session_native_attempt_results').get()?.n).toBe(0)
-})
+    disposals.push(() => c.dispose())
+    const ready = await c.prepare({ projectId: 'p', workspaceId: 'w', prompt: 'Read project' })
+    const pending = c.submit(ready.operationRef!),
+      settled = vi.fn()
+    void pending.then(settled)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(c.read('p')?.state).toBe('OBSERVING')
+    if (kind === 'recovery-timeout') {
+      retry(owned)
+      await vi.advanceTimersByTimeAsync(29_999)
+      expect(settled).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+    } else {
+      owned.emit('error', {
+        threadId: 'thread',
+        turnId: 'turn',
+        error: { message: 'secret' },
+        willRetry: false
+      })
+      await vi.advanceTimersByTimeAsync(0)
+    }
+    const reason =
+      kind === 'recovery-timeout'
+        ? 'STRUCTURED_PROVIDER_RECOVERY_TIMEOUT'
+        : 'STRUCTURED_PROVIDER_ERROR'
+    expect(settled).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        availability: 'NOT_PROVEN',
+        state: 'FAILED',
+        reason
+      })
+    )
+    expect(recordEvidence).toHaveBeenCalledWith(
+      expect.objectContaining({ state: 'FAILED', reason })
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    expect(c.read('p')).toMatchObject({
+      state: verified ? 'FAILED' : 'QUARANTINED',
+      reason: verified ? reason : 'CHILD_EXIT_UNVERIFIABLE'
+    })
+    expect(c.canAuthorize()).toBe(verified)
+    expect(db.db.prepare('SELECT status FROM tasks').all()).toEqual([{ status: 'failed' }])
+    expect(owned.close).toHaveBeenCalledOnce()
+    owned.item()
+    owned.complete()
+    expect(db.db.prepare('SELECT count(*) n FROM session_native_attempt_results').get()?.n).toBe(0)
+  }
+)

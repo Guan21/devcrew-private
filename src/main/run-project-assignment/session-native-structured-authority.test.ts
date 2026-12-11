@@ -10,9 +10,10 @@ describe('structured owner authority and completion integration', () => {
     async (kind) => {
       const onInvalidated = vi.fn()
       const f = fixture({ onInvalidated })
+      let closeCallsAtNotification: number | undefined
       onInvalidated.mockImplementation(() => {
         expect(f.owner.bind(identity)).toBeNull()
-        expect(f.owner.cleanupState()).not.toBe('not-started')
+        closeCallsAtNotification = f.close.mock.calls.length
       })
       await f.owner.start()
       const handlers = f.openConnection.mock.calls[0][1]!
@@ -37,10 +38,28 @@ describe('structured owner authority and completion integration', () => {
             ? 'STRUCTURED_PROVIDER_ERROR'
             : 'STRUCTURED_TRANSPORT_INVALIDATED'
       )
+      expect(closeCallsAtNotification).toBe(0)
       await f.owner.close()
       expect(f.close).toHaveBeenCalledOnce()
     }
   )
+
+  it('closes the exact child even if its invalidation callback throws or reenters', async () => {
+    const onInvalidated = vi.fn(),
+      f = fixture({ onInvalidated })
+    await f.owner.start()
+    const handlers = f.openConnection.mock.calls[0][1]!
+    onInvalidated.mockImplementation(() => {
+      expect(f.owner.bind(identity)).toBeNull()
+      handlers.onExit?.(new Error('duplicate'))
+      throw new Error('callback failure')
+    })
+    expect(() => handlers.onExit?.(new Error('exit'))).toThrow('callback failure')
+    expect(f.close).toHaveBeenCalledOnce()
+    expect(await f.owner.close()).toBe(true)
+    expect(onInvalidated).toHaveBeenCalledOnce()
+    expect(f.close).toHaveBeenCalledOnce()
+  })
 
   it.each(['abort', 'close'])('does not notify failure for normal %s', async (kind) => {
     const onInvalidated = vi.fn(),

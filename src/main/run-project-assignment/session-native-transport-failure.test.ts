@@ -11,7 +11,7 @@ afterEach(() => {
   }
 })
 
-function fixture() {
+function fixture(bindLaunchToConnection = false) {
   const db = new OrchestrationDb(':memory:')
   cleanup.push(() => db.close())
   const proof = {
@@ -24,6 +24,8 @@ function fixture() {
     canonicalRoot: 'E:/isolated'
   }
   const document = {}
+  let currentDocument = document,
+    time = 1
   const recordEvidence = vi.fn()
   let authorized = true
   let transport!: ReturnType<typeof transportFixture>
@@ -32,14 +34,14 @@ function fixture() {
     confirmPrompt: async () => true,
     db,
     results: new SessionNativeAttemptResults(db),
-    now: () => 1,
+    now: () => time,
     source: { current: () => (authorized ? proof : null), subscribe: () => () => {} },
-    document: { current: () => document },
+    document: { current: () => currentDocument },
     enabled: () => true,
     recordEvidence,
     readLaunch: () => ({
       launch: { command: 'pinned', args: [], cwd: proof.canonicalRoot },
-      current: () => true,
+      current: () => !bindLaunchToConnection || !transport?.connection.closed,
       verifyEnvironment: async () => true,
       readChildEvidence: () => null,
       acceptsConnection: async () => true,
@@ -58,6 +60,15 @@ function fixture() {
     rows,
     recordEvidence,
     transport: () => transport,
+    changeGrant: () => {
+      authorized = false
+    },
+    changeDocument: () => {
+      currentDocument = {}
+    },
+    expire: () => {
+      time = 60_000
+    },
     revoke: () => {
       authorized = false
       c.revoke()
@@ -82,6 +93,61 @@ function fixture() {
     }
   }
 }
+
+it.each(['current', 'grant', 'document', 'expired', 'revoked'])(
+  'settles an already-exited real connection with %s authorization',
+  async (authority) => {
+    const f = fixture(true),
+      { pending } = await f.observing(),
+      t = f.transport()
+    if (authority === 'grant') {
+      f.changeGrant()
+    }
+    if (authority === 'document') {
+      f.changeDocument()
+    }
+    if (authority === 'expired') {
+      f.expire()
+    }
+    if (authority === 'revoked') {
+      f.revoke()
+    }
+    Object.defineProperty(t.connection, 'closed', { value: true })
+    t.openConnection.mock.calls[0][1]!.onExit?.(new Error('RAW_SECRET'))
+    const state =
+      authority === 'current' ? 'FAILED' : authority === 'expired' ? 'EXPIRED' : 'REVOKED'
+    expect(await settled(pending)).toMatchObject({
+      availability: 'NOT_PROVEN',
+      state,
+      reason:
+        authority === 'current'
+          ? 'STRUCTURED_PROVIDER_EXITED'
+          : authority === 'revoked'
+            ? 'REVOKED'
+            : 'AUTHORIZATION_CHANGED'
+    })
+    expect(t.close).toHaveBeenCalledOnce()
+    t.item()
+    t.complete()
+    expect(f.rows()).toBe(0)
+    expect(f.db.db.prepare('SELECT status FROM tasks').all()).toEqual([{ status: 'failed' }])
+    expect(JSON.stringify(f.recordEvidence.mock.calls)).not.toContain('RAW_SECRET')
+  }
+)
+
+it('preserves an immutable result when an already-proven owner later reports exit', async () => {
+  const f = fixture(true),
+    { pending } = await f.observing(),
+    t = f.transport()
+  t.item()
+  t.complete()
+  const proven = await pending
+  expect(proven.state).toBe('PROVEN')
+  Object.defineProperty(t.connection, 'closed', { value: true })
+  t.openConnection.mock.calls[0][1]!.onExit?.(new Error('late'))
+  expect(f.rows()).toBe(1)
+  expect(await f.c.submit(proven.operationRef!)).toMatchObject({ state: 'PROVEN' })
+})
 const providerError = (willRetry: unknown = false, extra: object = {}) => ({
   threadId: 'thread',
   turnId: 'turn',

@@ -236,7 +236,11 @@ export function createSessionNativeStructuredCurrent(
   now: () => number
 ) {
   let lastTime = -Infinity
-  return (op: SessionNativeStructuredOperationState, includeLedger = true): boolean => {
+  return (
+    op: SessionNativeStructuredOperationState,
+    includeLedger = true,
+    includeLaunch = true
+  ): boolean => {
     try {
       const time = now()
       if (!Number.isFinite(time) || time < lastTime) {
@@ -251,7 +255,7 @@ export function createSessionNativeStructuredCurrent(
         d.enabled() &&
         d.document.current() === op.document &&
         d.source.current(op.proof.workspaceId) === op.proof &&
-        op.launch.current() &&
+        (!includeLaunch || op.launch.current()) &&
         (!includeLedger || !op.ledger || op.ledger.current())
       )
     } catch {
