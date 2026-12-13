@@ -33,7 +33,8 @@ async function main() {
   } finally {
     await app.close()
   }
-  process.stdout.write('{"stopped":true}\n')
+  process.stdin.destroy()
+  await new Promise((resolve) => process.stdout.write('{"stopped":true}\n', resolve))
 }
 main().catch(() => {
   process.exitCode = 1

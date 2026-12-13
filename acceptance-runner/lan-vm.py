@@ -95,7 +95,16 @@ def main():
                 raise RuntimeError("node")
             require(json.loads(line) == {"ready": True})
         step("isolation")
-        suite["exercise"](*processes, step)
+        report["appsStopped"] = 0
+        report["guestsPoweredOff"] = 0
+
+        def shutdown(proc):
+            require(proc.stdout.readline(256).strip() == b"HALTED")
+            report["appsStopped"] += 1
+            require(proc.wait(timeout=40) == 0)
+            report["guestsPoweredOff"] += 1
+
+        suite["exercise"](*processes, step, guest_shutdown=shutdown)
         checks[stage] = "PASS"
     except BaseException as error:
         checks[stage] = "FAIL"

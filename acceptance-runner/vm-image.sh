@@ -83,8 +83,10 @@ export HOME=/tmp ORCA_BACKGROUND_LAUNCH=1
 echo "BOOT:$(cat /proc/sys/kernel/random/boot_id)"
 mkfifo /run/input
 cat <&3 >/run/input &
+forwarder=$!
 set -o pipefail
 /bin/drop-uid --reuid=1000 --regid=1000 --clear-groups --no-new-privs /bin/node /probe.cjs </run/input 3>&- | cat >&3 || die node
+kill "$forwarder" 2>/dev/null || true
 echo HALTED
 poweroff -f
 INIT

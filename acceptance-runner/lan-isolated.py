@@ -100,7 +100,7 @@ def tasks(state):
     return {task["taskId"]: task for task in state.get("snapshot", {}).get("tasks", [])}
 
 
-def exercise(host, client, step):
+def exercise(host, client, step, guest_shutdown=None, desktop_restart=None):
     local = address(host)
     require(local != address(client))
     step("hosting")
@@ -171,6 +171,10 @@ def exercise(host, client, step):
         return not s["reviews"] and tasks(s).get("one", {}).get("reviews", {}).get("completed") == 1
 
     before = agree(completed)["snapshot"]
+    if desktop_restart:
+        desktop_restart(host, client)
+        connected("reviewer")
+        require(agree(completed)["snapshot"] == before)
     step("reconnect")
     require(act(host, "stop")["mode"] == "disconnected")
     until(client, lambda s: s["mode"] == "reconnecting" and cleared(s))
@@ -191,8 +195,11 @@ def exercise(host, client, step):
     step("shutdown")
     for proc in (client, host):
         require(command(proc, "quit") == {"stopped": True})
-        proc.stdin.close()
-        require(proc.wait(timeout=4) == 0)
+        if guest_shutdown:
+            guest_shutdown(proc)
+        else:
+            proc.stdin.close()
+            require(proc.wait(timeout=4) == 0)
 
 
 def expired(*_):
