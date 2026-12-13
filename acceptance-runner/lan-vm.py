@@ -14,6 +14,23 @@ suite = runpy.run_path(str(Path(__file__).with_name("lan-isolated.py")))
 require = suite["require"]
 command = suite["command"]
 
+GUEST_ERRORS = set("""mounts node network account dbus desktop display keyring accessibility confirm probe
+  ENVIRONMENT INSTALLED_SOURCE PLAYWRIGHT LAUNCH WINDOW KEYRING PRELOAD ONBOARDING MAP LAN_TAB
+  IDLE TASK_VIEW RESTART RESTART_QUIT RESTART_STATE INPUT STATUS COMMAND DIALOG_SOCKET DIALOG
+  ACTION QUIT DIALOG_FAILED DIALOG_BAD_REQUEST DIALOG_PEER DIALOG_PROCESS DIALOG_PROFILE
+  DIALOG_ACTION DIALOG_AMBIGUOUS DIALOG_MISMATCH DIALOG_UNAVAILABLE DIALOG_TIMEOUT
+  DIALOG_REJECTED interface rootdisk address route""".split())
+
+
+def check_message(raw):
+    if raw.startswith(b"ERROR:"):
+        raise RuntimeError(raw.decode("ascii").strip()[6:])
+    message = json.loads(raw)
+    require(isinstance(message, dict))
+    if "blocked" in message:
+        raise RuntimeError(message["blocked"])
+    return message
+
 
 def digest(path):
     with path.open("rb") as f:
@@ -49,6 +66,8 @@ def boot_id(proc):
         require(line)
         if re.fullmatch(rb"BOOT:[0-9a-f-]{36}", line):
             return line
+        if line.startswith(b"ERROR:"):
+            check_message(line)
         if line in (b"FAIL:interface", b"FAIL:rootdisk", b"FAIL:address", b"FAIL:route", b"FAIL:node"):
             raise RuntimeError(line.decode("ascii").split(":")[1])
     raise RuntimeError("boot")
@@ -78,7 +97,10 @@ def main():
     signal.signal(signal.SIGTERM, suite["expired"])
     signal.alarm(720 if desktop else 300)
     try:
-        require(not desktop)
+        if desktop:
+            report["scope"]["component"] = "LINUX_DEB"
+            report["debSha256"] = digest(root / "desktop.deb")
+            report["checks"]["map"] = report["checks"]["restart"] = "NOT_RUN"
         report["kernelSha256"] = digest(root / "vmlinuz")
         report["ramfsSha256"] = digest(root / "ramfs.cpio")
         left, right = socket.socketpair()
@@ -93,7 +115,9 @@ def main():
             line = proc.stdout.readline(256).strip()
             if line.startswith(b"FAIL:node"):
                 raise RuntimeError("node")
-            require(json.loads(line) == {"ready": True})
+            require(check_message(line) == {"ready": True})
+        if desktop:
+            report["scope"].update(installedDesktop="PASS_ENTRY_ONLY", nativeKeyStore="AVAILABLE")
         step("isolation")
         report["appsStopped"] = 0
         report["guestsPoweredOff"] = 0
@@ -104,12 +128,23 @@ def main():
             require(proc.wait(timeout=40) == 0)
             report["guestsPoweredOff"] += 1
 
-        suite["exercise"](*processes, step, guest_shutdown=shutdown)
+        def restart(host, client):
+            for proc in (host, client):
+                require(command(proc, "map") == {"visible": True})
+            checks["map"] = "PASS"
+            checks["restart"] = "FAIL"
+            require(command(client, "restart") == {"restarted": True})
+            checks["restart"] = "PASS"
+
+        suite["exercise"](*processes, step, guest_shutdown=shutdown,
+                          desktop_restart=restart if desktop else None)
+        if desktop:
+            report["scope"].update(installedDesktop="PASS_VM_PAIR", nativeKeyStore="PASS")
         checks[stage] = "PASS"
     except BaseException as error:
         checks[stage] = "FAIL"
         reason = str(error)
-        report["errorCategory"] = reason if reason in ("interface", "rootdisk", "address", "route", "node") else stage
+        report["errorCategory"] = reason if reason in GUEST_ERRORS else stage
         report["errorClass"] = type(error).__name__ if type(error).__name__ in (
             "RuntimeError", "TimeoutError", "TimeoutExpired", "BrokenPipeError", "JSONDecodeError"
         ) else "OTHER"

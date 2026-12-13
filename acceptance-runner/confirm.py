@@ -1,0 +1,349 @@
+#!/usr/bin/python3
+"""Native LAN confirmations for the disposable two-guest desktop exercise only."""
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import select
+import signal
+import socket
+import stat
+import struct
+import sys
+import time
+
+import gi
+
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi, GLib
+
+SOCKET = Path("/tmp/devcrew-confirm.sock")
+PROBE = Path("/opt/probe")
+NODE = PROBE / "node"
+DRIVER = PROBE / "desktop-guest.mjs"
+EXE = Path("/opt/DevCrew/orca-ide")
+PROFILE = Path("/home/qa/devcrew-vm-profile")
+BOOT = Path("/proc/sys/kernel/random/boot_id")
+TEAM = "Isolated team"
+HOST = "192.168.93.1"
+UID = 1000
+UUID4 = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+ACTIONS = {
+    "1": ("host", "invite", "approve", "task.started", "role", "review.requested",
+          "stop", "resume", "task.completed", "remove"),
+    "2": ("discover", "join", "task.started", "review.requested", "review.completed", "blocked"),
+}
+REASONS = {"BAD_REQUEST", "PEER", "PROCESS", "PROFILE", "ACTION", "AMBIGUOUS",
+           "MISMATCH", "UNAVAILABLE", "TIMEOUT", "REJECTED", "CONFIRMED"}
+
+
+class Denied(Exception):
+    pass
+
+
+def check(condition, reason):
+    if not condition:
+        raise Denied(reason)
+
+
+def unique(pairs):
+    obj = dict(pairs)
+    check(len(obj) == len(pairs), "BAD_REQUEST")
+    return obj
+
+
+def read_json(path, uid, reason):
+    check(path.resolve(strict=True) == path, reason)
+    info = path.stat()
+    check(stat.S_ISREG(info.st_mode) and info.st_uid == uid and info.st_size < 16384, reason)
+    return json.loads(path.read_bytes(), object_pairs_hook=unique)
+
+
+def guard():
+    side = os.environ["VMNODE"]
+    check(sys.platform == "linux" and os.getuid() == os.geteuid() == UID and
+          pwd.getpwuid(UID).pw_name == "qa" and side in ACTIONS, "PROCESS")
+    expected = {"HOME": "/home/qa", "DISPLAY": ":99", "XDG_RUNTIME_DIR": "/run/user/1000",
+                "EXE": str(EXE), "VMIP": "192.168.93." + side, "ORCA_BACKGROUND_LAUNCH": "1",
+                "BOOT_ID": BOOT.read_text().strip()}
+    check(all(os.getenv(k) == value for k, value in expected.items()), "PROCESS")
+    check(Path(__file__).resolve() == PROBE / "confirm.py" and os.getenv("DBUS_SESSION_BUS_ADDRESS"),
+          "PROCESS")
+    for path in (EXE, DRIVER, NODE, Path(__file__)):
+        info = path.stat()
+        check(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not (info.st_mode & 0o022),
+              "PROCESS")
+    check(EXE.resolve(strict=True) == EXE and DRIVER.resolve(strict=True) == DRIVER, "PROCESS")
+    resources = EXE.parent / "resources"
+    identity = read_json(resources / "source-identity.json", 0, "PROCESS")
+    check(identity["dirty"] is False, "PROCESS")
+    for key, var in (("commit", "PRODUCT_SHA"), ("tree", "PRODUCT_TREE")):
+        check(re.fullmatch("[0-9a-f]{40}", identity[key]) and
+              (not os.getenv(var) or os.getenv(var) == identity[key]), "PROCESS")
+    with (resources / "app.asar").open("rb") as archive:
+        digest = hashlib.sha256()
+        for part in iter(lambda: archive.read(1024 * 1024), b""):
+            digest.update(part)
+    check(digest.hexdigest() == identity["appAsarSha256"], "PROCESS")
+    return side
+
+
+def process(pid, binary, reason):
+    proc = Path("/proc") / str(pid)
+    check(proc.stat().st_uid == UID and (proc / "exe").resolve(strict=True) == binary.resolve(strict=True),
+          reason)
+    fields = (proc / "stat").read_text().rsplit(")", 1)[1].split()
+    argv = (proc / "cmdline").read_bytes().decode().rstrip("\0").split("\0")
+    return int(fields[1]), int(fields[19]), argv
+
+
+def verify(pid, peer):
+    _, peer_start, argv = process(peer, NODE, "PEER")
+    check(len(argv) == 2 and Path(argv[0]).resolve(strict=True) == NODE.resolve(strict=True)
+          and argv[1] == str(DRIVER), "PEER")
+    parent, start, argv = process(pid, EXE, "PROCESS")
+    expected = ["--user-data-dir=" + str(PROFILE), "--lang=en-US", "--ozone-platform=x11",
+                "--password-store=gnome-libsecret", "--inspect=0", "--remote-debugging-port=0"]
+    check(parent == peer and argv[0] == str(EXE) and sorted(argv[1:]) == sorted(expected), "PROCESS")
+    for folder in (PROFILE, PROFILE / "profiles" / "local-default"):
+        check(folder.is_dir() and folder.resolve() == folder and folder.stat().st_uid == UID, "PROFILE")
+    index = read_json(PROFILE / "orca-profile-index.json", UID, "PROFILE")
+    check(index["schemaVersion"] == 1 and index["activeProfileId"] == "local-default" and
+          len(index["profiles"]) == 1, "PROFILE")
+    profile = index["profiles"][0]
+    check(profile["id"] == "local-default" and profile["name"] == "Personal" and
+          profile["kind"] == "local" and not profile.get("cloud"), "PROFILE")
+    return peer_start, start
+
+
+def join_prompt(action):
+    check(set(action) in ({"type", "deviceName", "invite"}, {"type", "deviceName", "invite", "found"})
+          and action["deviceName"] == "Test client", "ACTION")
+    code = action["invite"]
+    check(re.fullmatch(r"DCT1\.[A-Za-z0-9_-]{32,1024}", code), "ACTION")
+    data = json.loads(base64.urlsafe_b64decode(code[5:] + "==="), object_pairs_hook=unique)
+    check(set(data) == {"offer", "secret", "expiresAt"} and
+          re.fullmatch("[0-9a-f]{48}", data["secret"]) and type(data["expiresAt"]) is int
+          and data["expiresAt"] > time.time() * 1000, "ACTION")
+    offer = data["offer"]
+    check(set(offer) == {"name", "address", "port", "teamId", "hostKey"} and
+          offer == action.get("found", offer) and offer["name"] == TEAM and offer["address"] == HOST and
+          type(offer["port"]) is int and 1024 <= offer["port"] <= 65535 and
+          re.fullmatch(UUID4, offer["teamId"]) and
+          re.fullmatch(r"[A-Za-z0-9+/]{43}=", offer["hostKey"]), "ACTION")
+    return ("Join this LAN team?",
+            f"Team: {TEAM}\nHost: {HOST}:{offer['port']}\nHost key prefix: {offer['hostKey'][:12]}\n"
+            "Save this connection in this profile and reconnect on startup.")
+
+
+def prompt(side, action, member):
+    kind = action["type"]
+    key = kind
+    if kind == "publish":
+        key = action["action"]
+        if action.get("taskId") == "blocked" and key == "task.started":
+            key = "blocked"
+    check(key in ACTIONS[side], "ACTION")
+    if kind == "publish":
+        allowed = {("1", "task.started"): "one", ("1", "review.requested"): "one",
+                   ("1", "task.completed"): "two", ("2", "task.started"): "two",
+                   ("2", "review.requested"): "one", ("2", "review.completed"): "one",
+                   ("2", "blocked"): "blocked"}
+        check((side, key) in allowed and action["taskId"] == allowed[side, key] and
+              (key != "blocked" or action["action"] == "task.started"), "ACTION")
+        detail = f"Task: {action['taskId']}\nAction: {action['action']}"
+        if key == "review.completed":
+            check(set(action) == {"type", "action", "taskId", "reviewId"} and
+                  re.fullmatch(UUID4, action["reviewId"]), "ACTION")
+            detail += "\nReview: " + action["reviewId"]
+        else:
+            check(set(action) == {"type", "action", "taskId"}, "ACTION")
+        text = ("Share this manual task update?", detail + "\nNo files will be shared.")
+    elif kind == "host":
+        check(action == {"type": kind, "name": TEAM, "address": HOST}, "ACTION")
+        text = ("Host a LAN team?", f"Team: {TEAM}\nListen on {HOST}. "
+                "Save this team in this profile and resume it on startup.")
+    elif kind == "join":
+        text = join_prompt(action)
+    elif kind in ("approve", "role", "remove"):
+        device = action["id"]
+        check(re.fullmatch("[0-9a-f]{24}", device) and member in (None, device), "ACTION")
+        expected = {"type": kind, "id": device}
+        if kind == "approve":
+            expected["role"] = "member"
+            text = ("Approve this device?", f"Device: {device}\nRole: member")
+        elif kind == "role":
+            expected["role"] = "reviewer"
+            text = ("Change this team role?", f"Device: {device}\nNew role: reviewer")
+        else:
+            text = ("Remove this team member?", f"Device: {device}")
+        check(action == expected, "ACTION")
+    else:
+        check(action == {"type": kind}, "ACTION")
+        text = {
+            "discover": ("Find LAN teams?", "Send a discovery request on the local network."),
+            "invite": ("Create an invitation?",
+                       "Show a private invitation that allows another device to request access."),
+            "stop": ("Pause LAN networking?", "Keep the saved team connection in this profile."),
+            "resume": ("Resume LAN networking?", "Reconnect to the team saved in this profile."),
+        }[kind]
+    return key, text
+
+
+def children(node):
+    count = node.get_child_count()
+    check(0 <= count <= 64, "AMBIGUOUS")
+    for i in range(count):
+        child = node.get_child_at_index(i)
+        check(child is not None, "UNAVAILABLE")
+        yield child
+
+
+def showing(node):
+    states = node.get_state_set()
+    return states.contains(Atspi.StateType.SHOWING) and states.contains(Atspi.StateType.VISIBLE)
+
+
+def exact_button(pid, text):
+    context = GLib.MainContext.default()
+    for _ in range(64):
+        if not context.pending():
+            break
+        context.iteration(False)
+    dialogs = []
+    for app in children(Atspi.get_desktop(0)):
+        if app.get_process_id() != pid:
+            continue
+        for window in children(app):
+            if window.get_role_name() in ("alert", "dialog") and showing(window):
+                check(window.get_process_id() == pid, "PROCESS")
+                dialogs.append(window)
+    if not dialogs:
+        return None
+    check(len(dialogs) == 1, "AMBIGUOUS")
+    dialog = dialogs[0]
+    check(dialog.get_name() == "LAN team", "MISMATCH")
+    labels, buttons = [], {}
+    pending = [(dialog, 0)]
+    total = 0
+    while pending:
+        node, depth = pending.pop()
+        total += 1
+        check(total <= 80 and depth < 12, "AMBIGUOUS")
+        check(node.get_process_id() == pid, "PROCESS")
+        role = node.get_role_name()
+        if not showing(node):
+            continue
+        if role in ("label", "static"):
+            label = node.get_name()
+            if label:
+                labels.append(label)
+        elif role == "push button":
+            name = node.get_name()
+            check(name in ("Cancel", "Confirm") and name not in buttons, "AMBIGUOUS")
+            buttons[name] = node
+            continue
+        elif node != dialog:
+            check(role in ("filler", "panel", "image", "icon", "separator", "section",
+                           "grouping", "redundant object"), "MISMATCH")
+        pending.extend((child, depth + 1) for child in children(node))
+    check(sorted(labels) in (sorted(text), sorted((*text, "LAN team"))), "MISMATCH")
+    check(set(buttons) == {"Cancel", "Confirm"}, "MISMATCH")
+    button = buttons["Confirm"]
+    states = button.get_state_set()
+    check(states.contains(Atspi.StateType.ENABLED) and states.contains(Atspi.StateType.SENSITIVE)
+          and button.get_n_actions() == 1 and button.get_action_name(0) == "click", "MISMATCH")
+    return button
+
+
+def receive(conn):
+    data = bytearray()
+    while b"\n" not in data:
+        part = conn.recv(4096)
+        check(part and len(data) + len(part) <= 4096, "BAD_REQUEST")
+        data.extend(part)
+    check(data.index(b"\n") == len(data) - 1, "BAD_REQUEST")
+    msg = json.loads(data.decode("utf-8"), object_pairs_hook=unique)
+    check(isinstance(msg, dict) and set(msg) == {"pid", "exe", "action"} and
+          type(msg["pid"]) is int and msg["pid"] > 1 and msg["exe"] == str(EXE) and
+          isinstance(msg["action"], dict), "BAD_REQUEST")
+    return msg["pid"], msg["action"]
+
+
+def serve_request(conn, side, used, member):
+    peer, uid, _ = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+    check(uid == UID and peer > 1, "PEER")
+    conn.settimeout(3)
+    pid, action = receive(conn)
+    pins = verify(pid, peer)
+    key, text = prompt(side, action, member)
+    check(key not in used, "ACTION")
+    deadline = time.monotonic() + 14
+    while time.monotonic() < deadline:
+        check(verify(pid, peer) == pins, "PROCESS")
+        button = exact_button(pid, text)
+        if button is not None:
+            check(verify(pid, peer) == pins, "PROCESS")
+            check(not select.select([conn], [], [], 0)[0], "PEER")
+            check(time.monotonic() < deadline, "TIMEOUT")
+            used.add(key)
+            check(button.do_action(0), "REJECTED")
+            return action.get("id", member)
+        time.sleep(0.12)
+    raise Denied("TIMEOUT")
+
+
+def expired(*_):
+    raise Denied("TIMEOUT")
+
+
+def serve():
+    side = guard()
+    os.umask(0o177)
+    signal.signal(signal.SIGALRM, expired)
+    Atspi.init()
+    Atspi.set_timeout(1000, 2000)
+    used = set()
+    member = None
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+        server.bind(str(SOCKET))
+        info = SOCKET.lstat()
+        check(stat.S_ISSOCK(info.st_mode) and info.st_uid == UID and
+              stat.S_IMODE(info.st_mode) == 0o600, "PROCESS")
+        try:
+            server.listen(1)
+            server.settimeout(600)
+            for _ in range(32):
+                conn, _ = server.accept()
+                with conn:
+                    signal.alarm(19)
+                    try:
+                        member = serve_request(conn, side, used, member)
+                        result = "CONFIRMED"
+                    except Denied as error:
+                        result = error.args[0]
+                    except (KeyError, TypeError, ValueError, UnicodeError):
+                        result = "BAD_REQUEST"
+                    except Exception:
+                        result = "UNAVAILABLE"
+                    finally:
+                        signal.alarm(0)
+                    check(result in REASONS, "UNAVAILABLE")
+                    conn.settimeout(1)
+                    conn.sendall((json.dumps({"ok": result == "CONFIRMED", "reason": result}) +
+                                  "\n").encode("ascii"))
+                    if result != "CONFIRMED":
+                        return
+        finally:
+            if SOCKET.lstat().st_ino == info.st_ino:
+                SOCKET.unlink()
+
+
+if __name__ == "__main__":
+    try:
+        serve()
+    except Exception:
+        sys.exit(1)

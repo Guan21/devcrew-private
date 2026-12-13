@@ -8,20 +8,21 @@ on:
         type: choice
         default: lan-vm
         required: true
-        options: [lan-vm]
+        options: [lan-vm, lan-desktop-vm]
 
 permissions:
   contents: read
 
 jobs:
   vm:
-    if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && inputs.target == 'lan-vm'
+    if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && (inputs.target == 'lan-vm' || inputs.target == 'lan-desktop-vm')
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
     env:
       ORCA_BACKGROUND_LAUNCH: '1'
       PRODUCT_SHA: '5ce5c056adea21d4edf88eb2e3b65a07b2254fbc'
       PRODUCT_TREE: '98bc8490f1b17a5464213369fbc568bb9c4ddda8'
+      VM_MODE: ${{ inputs.target == 'lan-desktop-vm' && 'desktop' || 'controller' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -54,6 +55,55 @@ jobs:
           sudo apt-get -q update
           sudo apt-get -q install --no-install-recommends -y qemu-system-x86 busybox-static cpio kmod zstd
           bash v/acceptance-runner/vm-image.sh
+      - name: Prepare Linux desktop package inputs
+        if: env.VM_MODE == 'desktop'
+        shell: bash
+        working-directory: p
+        run: |
+          sudo apt-get -q install --no-install-recommends -y debootstrap ubuntu-keyring e2fsprogs libgtk-3-0t64 libasound2t64 libgbm1 libnss3
+          npm install --prefix "$RUNNER_TEMP/gyp" node-gyp@11.5.0 --no-audit --no-fund
+          export npm_config_node_gyp="$RUNNER_TEMP/gyp/node_modules/node-gyp/bin/node-gyp.js"
+          export PATH="$RUNNER_TEMP/pm/node_modules/pnpm:$PATH"
+          node config/scripts/ensure-native-runtime.mjs --runtime=electron
+          pnpm run build:cli
+          pnpm run build:relay
+          pnpm run build:electron-vite
+          pnpm run verify:built-skills-cli
+          pnpm run build:web-from-renderer
+          pnpm run build:native
+      - name: Build the pinned Personal DEB without publishing
+        if: env.VM_MODE == 'desktop'
+        working-directory: p
+        shell: bash
+        env:
+          ORCA_BUILD_COMMIT: ${{ env.PRODUCT_SHA }}
+          ORCA_REUSE_PREPARED_NATIVE_RUNTIME: '1'
+        run: |
+          export PATH="$RUNNER_TEMP/pm/node_modules/pnpm:$PATH"
+          pnpm exec electron-builder --config config/electron-builder.config.cjs --linux deb --x64 --publish never --config.deb.compression=gz
+          files=(dist/orca-ide_*_amd64.deb)
+          test "${#files[@]}" = 1
+          cp "${files[0]}" "$RUNNER_TEMP/desktop.deb"
+          sha256sum "$RUNNER_TEMP/desktop.deb" | cut -d' ' -f1
+          dpkg-deb -c "$RUNNER_TEMP/desktop.deb" | awk '$NF=="./opt/DevCrew/chrome-sandbox" {print "Sandbox mode: " $1}'
+          dest="$RUNNER_TEMP/probe"
+          mkdir -p "$dest/node_modules/@playwright"
+          cp "$(command -v node)" "$dest/node"
+          cp ../v/acceptance-runner/{confirm.py,desktop-guest.mjs} "$dest/"
+          for pkg in playwright playwright-core @playwright/test; do
+            directory="$(node -p "require('path').dirname(require.resolve('$pkg/package.json'))")"
+            cp -r "$directory" "$dest/node_modules/$pkg"
+          done
+      - name: Install into a disposable guest file system and verify source and sandbox
+        if: env.VM_MODE == 'desktop'
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/guest-build.log"
+          if ! sudo env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted GITHUB_REPOSITORY="$GITHUB_REPOSITORY" RUNNER_OS="$RUNNER_OS" ImageOS="$ImageOS" RUNNER_TEMP="$RUNNER_TEMP" PRODUCT_SHA="$PRODUCT_SHA" PRODUCT_TREE="$PRODUCT_TREE" /bin/bash v/acceptance-runner/desktop-root.sh >"$log" 2>&1; then
+            grep -E '^ERROR:build-(guard|inputs|bootstrap|dependencies|install|identity|sandbox|image)$' "$log" || true
+            grep -E '^E: (Unable to locate package [a-zA-Z0-9.+-]+|Package .[a-zA-Z0-9.+-]+. has no installation candidate)$' "$log" || true
+            exit 1
+          fi
       - name: Boot two independent guests and exercise the private Ethernet link
         shell: bash
         run: python3 v/acceptance-runner/lan-vm.py > "$RUNNER_TEMP/probe.log" 2>&1

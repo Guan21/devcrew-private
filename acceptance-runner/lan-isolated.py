@@ -65,6 +65,8 @@ def command(proc, kind, **fields):
     require(line.endswith(b"\n"))
     state = json.loads(line)
     require(isinstance(state, dict))
+    if "blocked" in state:
+        raise RuntimeError(state["blocked"])
     return state
 
 

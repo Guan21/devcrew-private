@@ -1,0 +1,408 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { once } from 'node:events'
+import { createReadStream, lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { createConnection } from 'node:net'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { setTimeout as delay } from 'node:timers/promises'
+import { isDeepStrictEqual } from 'node:util'
+
+const { env } = process
+const exe = '/opt/DevCrew/orca-ide'
+const profile = '/home/qa/devcrew-vm-profile'
+const socketPath = '/tmp/devcrew-confirm.sock'
+const hostAddress = '192.168.93.1'
+const clientAddress = '192.168.93.2'
+const confirmationErrors = new Set([
+  'BAD_REQUEST',
+  'PEER',
+  'PROCESS',
+  'PROFILE',
+  'ACTION',
+  'AMBIGUOUS',
+  'MISMATCH',
+  'UNAVAILABLE',
+  'TIMEOUT',
+  'REJECTED'
+])
+let app, child, page, expect, electron
+let stage = 'ENVIRONMENT'
+
+async function bounded(work, ms) {
+  let timer
+  try {
+    return await Promise.race([
+      work(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Deadline')), ms)
+      })
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function output(result) {
+  return new Promise((resolve) => process.stdout.write(`${JSON.stringify(result)}\n`, resolve))
+}
+
+function checkSocket() {
+  const info = lstatSync(socketPath)
+  assert(info.isSocket() && info.uid === process.getuid() && (info.mode & 0o077) === 0)
+}
+
+async function guard() {
+  assert(
+    process.platform === 'linux' &&
+      process.arch === 'x64' &&
+      process.getuid() === 1000 &&
+      process.geteuid() === 1000
+  )
+  assert(env.EXE === exe && realpathSync(exe) === exe && lstatSync(exe).isFile())
+  assert(
+    env.HOME === '/home/qa' &&
+      env.DISPLAY === ':99' &&
+      env.XDG_SESSION_TYPE === 'x11' &&
+      env.DBUS_SESSION_BUS_ADDRESS
+  )
+  assert(env.ORCA_BACKGROUND_LAUNCH === '1' && ['1', '2'].includes(env.VMNODE))
+  assert(env.VMIP === (env.VMNODE === '1' ? hostAddress : clientAddress))
+  assert(
+    realpathSync(process.argv[1]) === '/opt/probe/desktop-guest.mjs' &&
+      realpathSync(process.execPath) === '/opt/probe/node'
+  )
+  assert(!lstatSync(profile, { throwIfNoEntry: false }))
+  checkSocket()
+  stage = 'INSTALLED_SOURCE'
+  const resources = '/opt/DevCrew/resources'
+  const identity = JSON.parse(readFileSync(join(resources, 'source-identity.json'), 'utf8'))
+  assert.equal(readFileSync(join(resources, 'package-type'), 'utf8').trim(), 'deb')
+  assert.equal(identity.commit, env.PRODUCT_SHA ?? '5ce5c056adea21d4edf88eb2e3b65a07b2254fbc')
+  assert.equal(identity.tree, env.PRODUCT_TREE ?? '98bc8490f1b17a5464213369fbc568bb9c4ddda8')
+  assert.equal(identity.dirty, false)
+  const hash = createHash('sha256')
+  for await (const block of createReadStream(join(resources, 'app.asar'))) {
+    hash.update(block)
+  }
+  assert.equal(hash.digest('hex'), identity.appAsarSha256)
+  stage = 'PLAYWRIGHT'
+  const playwright = await import('@playwright/test')
+  expect = playwright.expect
+  electron = playwright._electron
+}
+
+async function hidden() {
+  const checked = await app.evaluate(({ app, BrowserWindow, safeStorage }) => {
+    const windows = BrowserWindow.getAllWindows()
+    return {
+      pid: process.pid,
+      exe: app.getPath('exe'),
+      profile: app.getPath('userData'),
+      hidden:
+        app.isPackaged &&
+        !app.commandLine.hasSwitch('no-sandbox') &&
+        !app.commandLine.hasSwitch('disable-setuid-sandbox') &&
+        windows.length > 0 &&
+        windows.every((win) => {
+          const prefs = win.webContents.getLastWebPreferences()
+          return (
+            !win.isVisible() &&
+            prefs.sandbox === true &&
+            prefs.contextIsolation === true &&
+            prefs.nodeIntegration === false
+          )
+        }),
+      keyring:
+        safeStorage.isEncryptionAvailable() &&
+        safeStorage.getSelectedStorageBackend() === 'gnome_libsecret'
+    }
+  })
+  assert(
+    checked.pid === child.pid &&
+      checked.exe === exe &&
+      checked.profile === profile &&
+      checked.hidden
+  )
+  if (!checked.keyring) {
+    stage = 'KEYRING'
+    throw new Error('Secure storage unavailable')
+  }
+}
+
+const role = (owner, kind, name) => owner.getByRole(kind, { name, exact: true })
+const panel = () => role(page, 'tabpanel', 'LAN Team')
+const invoke = (action) =>
+  page.evaluate((input) => window.api.projectSource.lanTeam.command(input), action)
+async function status() {
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const state = await invoke({ type: 'status' })
+    if (state.error !== 'busy') {
+      return state
+    }
+    await delay(100)
+  }
+  throw new Error('Busy')
+}
+
+async function launch(fresh) {
+  stage = 'LAUNCH'
+  const clean = { ...env, NODE_ENV: 'production', ORCA_BACKGROUND_LAUNCH: '1' }
+  for (const key of Object.keys(clean)) {
+    if (
+      /^(ORCA_E2E|ORCA_DEV_|ORCA_ISOLATED_NATIVE_BUILD|ELECTRON_RUN_AS_NODE|ELECTRON_DISABLE_SANDBOX|NODE_OPTIONS|GITHUB_|GH_TOKEN|ACTIONS_|DEBUG)/i.test(
+        key
+      )
+    ) {
+      delete clean[key]
+    }
+  }
+  app = await electron.launch({
+    executablePath: env.EXE,
+    chromiumSandbox: true,
+    args: [
+      `--user-data-dir=${profile}`,
+      '--lang=en-US',
+      '--ozone-platform=x11',
+      '--password-store=gnome-libsecret'
+    ],
+    env: clean,
+    timeout: 60000
+  })
+  child = app.process()
+  stage = 'WINDOW'
+  page = await app.firstWindow({ timeout: 45000 })
+  page.setDefaultTimeout(15000)
+  await page.waitForLoadState('domcontentloaded')
+  await hidden()
+  stage = 'PRELOAD'
+  assert(
+    await page.evaluate(
+      () =>
+        window === window.top &&
+        location.protocol === 'file:' &&
+        typeof window.api?.projectSource?.lanTeam?.command === 'function'
+    )
+  )
+  if (fresh) {
+    stage = 'ONBOARDING'
+    const overlay = page.locator('[data-onboarding-overlay]')
+    await expect(overlay).toBeVisible({ timeout: 45000 })
+    const danger = role(overlay, 'checkbox', 'Yolo / Dangerously skip permissions')
+    if (await danger.isVisible()) {
+      await danger.uncheck()
+    }
+    await role(overlay.locator('footer'), 'button', 'Skip to project setup').click()
+    const add = role(page, 'dialog', 'Add a project')
+    await expect(add).toBeVisible({ timeout: 20000 })
+    await page.keyboard.press('Escape')
+    await expect(add).toHaveCount(0)
+  }
+  stage = 'MAP'
+  const promotion = role(page, 'dialog', 'Let agents drive DevCrew with the DevCrew CLI')
+  await page.addLocatorHandler(promotion, async (dialog) => role(dialog, 'button', 'Close').click())
+  await page.addLocatorHandler(role(page, 'button', 'Dismiss tour'), async (button) =>
+    button.click()
+  )
+  const open = role(page, 'button', 'Project Map')
+  const tabs = role(page, 'tablist', 'Map source')
+  await expect(open.or(tabs).first()).toBeVisible({ timeout: 30000 })
+  if (!(await tabs.isVisible())) {
+    await open.click()
+  }
+  await expect(tabs).toBeVisible({ timeout: 15000 })
+  if (fresh) {
+    await expect(role(tabs, 'tab', 'Local')).toHaveAttribute('aria-selected', 'true')
+  }
+  stage = 'LAN_TAB'
+  await role(tabs, 'tab', 'LAN Team').click()
+  await expect(panel()).toBeVisible({ timeout: 10000 })
+  const cdp = await page.context().newCDPSession(page)
+  try {
+    const metrics = await cdp.send('Page.getLayoutMetrics')
+    assert(metrics.cssLayoutViewport.clientWidth > 0 && metrics.cssLayoutViewport.clientHeight > 0)
+  } finally {
+    await cdp.detach()
+  }
+  await hidden()
+  if (fresh) {
+    stage = 'IDLE'
+    await expect(role(panel(), 'heading', 'Create a team')).toBeVisible({ timeout: 15000 })
+    await expect(role(panel(), 'heading', 'Join a team')).toBeVisible()
+    const initial = await status()
+    assert(
+      initial.mode === 'idle' && !initial.error && isDeepStrictEqual(initial.addresses, [env.VMIP])
+    )
+    assert(
+      !lstatSync(join(profile, 'profiles', 'local-default', 'lan-team'), { throwIfNoEntry: false })
+    )
+  }
+}
+
+async function visibleTasks() {
+  stage = 'TASK_VIEW'
+  const tasks = panel().locator('[aria-label="Project tasks"]')
+  await expect(tasks.getByRole('button')).toHaveCount(2, { timeout: 12000 })
+  for (const id of ['one', 'two']) {
+    await expect(tasks.getByText(id, { exact: true })).toBeVisible()
+  }
+  await hidden()
+}
+
+async function closeApplication() {
+  assert(app && child && child.exitCode === null && child.signalCode === null)
+  const done = once(child, 'exit')
+  await Promise.all([app.close(), done])
+  assert(child.exitCode === 0 && child.signalCode === null)
+  app = child = page = undefined
+}
+
+async function restart() {
+  stage = 'RESTART'
+  assert.equal(env.VMNODE, '2')
+  const before = await status()
+  assert(
+    before.mode === 'connected' && before.role === 'reviewer' && before.snapshot?.tasks.length === 2
+  )
+  await visibleTasks()
+  stage = 'RESTART_QUIT'
+  await bounded(closeApplication, 30000)
+  await launch(false)
+  stage = 'RESTART_STATE'
+  await expect
+    .poll(
+      async () => {
+        const after = await status()
+        return (
+          after.mode === 'connected' &&
+          after.deviceId === before.deviceId &&
+          after.role === before.role &&
+          isDeepStrictEqual(after.snapshot, before.snapshot) &&
+          isDeepStrictEqual(after.reviews, before.reviews)
+        )
+      },
+      { timeout: 20000 }
+    )
+    .toBe(true)
+  await visibleTasks()
+  return { restarted: true }
+}
+
+function permitted(action) {
+  if (env.VMNODE === '1') {
+    if (action.type === 'host') {
+      return action.name === 'Isolated team' && action.address === hostAddress
+    }
+    if (['invite', 'stop', 'resume', 'remove'].includes(action.type)) {
+      return true
+    }
+    if (action.type === 'approve') {
+      return action.role === 'member'
+    }
+    if (action.type === 'role') {
+      return action.role === 'reviewer'
+    }
+  } else {
+    if (action.type === 'join') {
+      if (action.deviceName !== 'Test client' || !/^DCT1\.[\w-]{32,1024}$/.test(action.invite)) {
+        return false
+      }
+      const { offer } = JSON.parse(
+        Buffer.from(action.invite.slice(5), 'base64url').toString('utf8')
+      )
+      return offer.name === 'Isolated team' && offer.address === hostAddress
+    }
+    if (action.type === 'discover') {
+      return true
+    }
+  }
+  return (
+    action.type === 'publish' &&
+    ['one', 'two', 'blocked'].includes(action.taskId) &&
+    ['task.started', 'task.completed', 'review.requested', 'review.completed'].includes(
+      action.action
+    )
+  )
+}
+
+async function waitForConfirmation(socket, action) {
+  socket.write(`${JSON.stringify({ pid: child.pid, action, exe })}\n`)
+  let message = ''
+  for await (const bytes of socket) {
+    message += bytes.toString('utf8')
+    assert(message.length < 1024)
+    if (message.includes('\n')) {
+      const answer = JSON.parse(message)
+      if (answer.ok === true && answer.reason === 'CONFIRMED') {
+        return
+      }
+      stage = confirmationErrors.has(answer.reason) ? `DIALOG_${answer.reason}` : 'DIALOG_FAILED'
+      throw new Error('Confirmation failed')
+    }
+  }
+  throw new Error('Confirmation unavailable')
+}
+
+async function command(action) {
+  if (action.type === 'status') {
+    stage = 'STATUS'
+    return status()
+  }
+  if (action.type === 'map') {
+    await visibleTasks()
+    return { visible: true }
+  }
+  stage = 'COMMAND'
+  assert(permitted(action))
+  await hidden()
+  stage = 'DIALOG_SOCKET'
+  checkSocket()
+  const socket = createConnection(socketPath)
+  try {
+    await once(socket, 'connect')
+    socket.setTimeout(22000, () => socket.destroy())
+    stage = 'DIALOG'
+    const [, state] = await Promise.all([waitForConfirmation(socket, action), invoke(action)])
+    stage = 'ACTION'
+    await hidden()
+    return state
+  } finally {
+    socket.destroy()
+  }
+}
+
+async function run() {
+  await guard()
+  await bounded(() => launch(true), 150000)
+  await output({ ready: true })
+  const reader = createInterface({ input: process.stdin, crlfDelay: Infinity, terminal: false })
+  for await (const line of reader) {
+    stage = 'INPUT'
+    assert(line.length <= 8192)
+    const action = JSON.parse(line)
+    if (action.type === 'quit') {
+      stage = 'QUIT'
+      await bounded(closeApplication, 30000)
+      await output({ stopped: true })
+      return
+    }
+    const result =
+      action.type === 'restart'
+        ? await bounded(restart, 150000)
+        : await bounded(() => command(action), 25000)
+    await output(result)
+  }
+  throw new Error('Unexpected EOF')
+}
+
+try {
+  await run()
+  process.exit(0)
+} catch {
+  const blocked = stage
+  await output({ blocked })
+  if (app && child) {
+    await bounded(closeApplication, 7000).catch(() => {})
+  }
+  process.exit(1)
+}
