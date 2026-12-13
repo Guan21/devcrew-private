@@ -40,7 +40,7 @@ ACTIONS = {
 REASONS = {"BAD_REQUEST", "PEER", "PROCESS", "PROFILE", "ACTION", "AMBIGUOUS",
            "TREE_PENDING", "WINDOW_LIMIT", "DEPTH_LIMIT", "COUNT_LIMIT", "REGISTRY_LIMIT",
            "TREE_LIMIT", "WINDOW_COUNT", "DUPLICATE", "UNEXPECTED_CONTROL", "EMPTY_CONTROL",
-           "OTHER_ROLE", "BUTTON_ACTION",
+           "OTHER_ROLE", "BUTTON_ACTION", "NATIVE_UNREADABLE", "NATIVE_NOT_FOUND",
            "EXECUTABLE", "PARENT", "WINDOW_OWNER", "NODE_OWNER", "TITLE", "LABELS", "BUTTON",
            "MISMATCH", "UNAVAILABLE", "TIMEOUT", "REJECTED", "CONFIRMED"}
 INCOMPLETE = {layer + suffix for layer in ("REGISTRY", "WINDOW", "TREE")
@@ -282,19 +282,43 @@ def matches_title(pid, name):
     return name == "LAN team" or (name == "Question" and native_title(pid))
 
 
+def listen(events):
+    def heard(event, *_):
+        try:
+            node = event.source
+            for _ in range(12):
+                if not node:
+                    break
+                if node.get_role_name() in ("alert", "dialog"):
+                    if node not in events and len(events) <= 64:
+                        events.append(node)
+                    break
+                node = node.get_parent()
+        except GLib.Error:
+            pass
+
+    listener = Atspi.EventListener.new(heard, None)
+    for kind in ("window", "object:state-changed:showing", "object:state-changed:focused"):
+        check(listener.register(kind), "UNAVAILABLE")
+    return listener
+
+
 def exact_button(pid, text, events=()):
     drain_events()
+    check(len(events) <= 64, "WINDOW_LIMIT")
     dialogs = []
     for app in children(Atspi.get_desktop(0), "REGISTRY_LIMIT"):
         if app.get_process_id() != pid:
             continue
+        app.set_cache_mask(Atspi.Cache.NONE)
         for window in children(app, "WINDOW_LIMIT"):
             if window.get_role_name() in ("alert", "dialog") and showing(window):
                 check(window.get_process_id() == pid, "WINDOW_OWNER")
                 dialogs.append(window)
-    for window in events:
+    for window in tuple(events):
         if (window.get_process_id() == pid and window.get_role_name() in ("alert", "dialog")
                 and showing(window) and window not in dialogs):
+            check(native_title(pid), "TITLE")
             dialogs.append(window)
     if not dialogs:
         return None
@@ -356,19 +380,19 @@ def receive(conn):
     return msg["pid"], msg["action"]
 
 
-def serve_request(conn, side, used, member):
+def serve_request(conn, side, used, member, events):
     peer, uid, _ = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
     check(uid == UID and peer > 1, "PEER")
     conn.settimeout(3)
     pid, action = receive(conn)
     handle = os.pidfd_open(pid)
     try:
-        return confirm_owned(conn, side, used, member, pid, peer, action, handle)
+        return confirm_owned(conn, side, used, member, pid, peer, action, handle, events)
     finally:
         os.close(handle)
 
 
-def confirm_owned(conn, side, used, member, pid, peer, action, handle):
+def confirm_owned(conn, side, used, member, pid, peer, action, handle, events=()):
     pins = verify(pid, peer)
     key, text = prompt(side, action, member)
     check(key not in used, "ACTION")
@@ -376,10 +400,10 @@ def confirm_owned(conn, side, used, member, pid, peer, action, handle):
     while time.monotonic() < deadline:
         check(verify(pid, peer) == pins, "PROCESS")
         try:
-            button = exact_button(pid, text)
+            button = exact_button(pid, text, events)
             if button is not None:
                 check(verify(pid, peer) == pins, "PROCESS")
-                check(exact_button(pid, text) == button, "AMBIGUOUS")
+                check(exact_button(pid, text, events) == button, "AMBIGUOUS")
         except Denied as error:
             transient = error.args[0] in INCOMPLETE or error.args[0] in (
                 "EMPTY_CONTROL", "BUTTON", "LABELS", "BUTTON_ACTION")
@@ -396,7 +420,7 @@ def confirm_owned(conn, side, used, member, pid, peer, action, handle):
             check(button.do_action(0), "REJECTED")
             return action.get("id", member)
         time.sleep(0.12)
-    raise Denied("TIMEOUT")
+    raise Denied("NATIVE_UNREADABLE" if native_title(pid) else "NATIVE_NOT_FOUND", live_observation(pid))
 
 
 def expired(*_):
@@ -410,6 +434,8 @@ def serve():
     Atspi.init()
     Atspi.set_timeout(3500, 10000)
     Atspi.get_desktop(0)
+    events = []
+    listener = listen(events)
     used = set()
     member = None
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
@@ -434,7 +460,7 @@ def serve():
                     signal.alarm(28)
                     observation = None
                     try:
-                        member = serve_request(conn, side, used, member)
+                        member = serve_request(conn, side, used, member, events)
                         result = "CONFIRMED"
                     except Denied as error:
                         result = error.args[0]
@@ -446,6 +472,7 @@ def serve():
                         result = "UNAVAILABLE"
                     finally:
                         signal.alarm(0)
+                        events.clear()
                     check(result in REASONS, "UNAVAILABLE")
                     conn.settimeout(1)
                     conn.sendall((json.dumps({"ok": result == "CONFIRMED", "reason": result, "live": observation}) +

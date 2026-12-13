@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   gtk-read:
-    if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && inputs.target == 'gtk-read'
+    if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && inputs.target != 'lan-vm'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -25,9 +25,6 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: acceptance-runner
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
-        with:
-          node-version: 24
       - name: Compare indexed reads and a direct query on disposable displays
         shell: bash
         run: |
@@ -35,12 +32,13 @@ jobs:
           sudo apt-get -q install -y --no-install-recommends gir1.2-atspi-2.0 gir1.2-gtk-3.0 at-spi2-core python3-gi dbus-x11 xauth xvfb xdotool
           /usr/bin/python3 -B acceptance-runner/test_dialog.py
           export XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_TYPE=x11
-          npm install --prefix "$RUNNER_TEMP/fixture" --ignore-scripts --no-audit --no-fund electron@43.6.0
-          node "$RUNNER_TEMP/fixture/node_modules/electron/install.js"
+          echo 'Display and cookies before session bus'
           xvfb-run -a env ACCESSIBILITY_ENABLED=1 dbus-run-session -- /usr/bin/python3 -B acceptance-runner/dialog-inspect.py
-          xvfb-run -a env ACCESSIBILITY_ENABLED=1 dbus-run-session -- /usr/bin/python3 -B acceptance-runner/dialog-inspect.py electron
   vm:
-    if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && (inputs.target == 'lan-vm' || inputs.target == 'lan-desktop-vm')
+    needs: gtk-read
+    if: >-
+      !cancelled() && github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' &&
+      (inputs.target == 'lan-vm' || (inputs.target == 'lan-desktop-vm' && needs.gtk-read.result == 'success'))
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:

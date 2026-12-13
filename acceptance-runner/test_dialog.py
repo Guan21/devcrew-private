@@ -21,9 +21,22 @@ def guard():
 
 
 class DialogChecks(unittest.TestCase):
+    def test_timeout_observes_both_window_and_live_registry_without_acting(self):
+        for present in (False, True):
+            g = guard()
+            g["native_title"] = lambda _: present
+            g["time"].monotonic = Mock(side_effect=[0, 25])
+            used = set()
+            with self.assertRaises(g["Denied"]) as result:
+                g["confirm_owned"](None, "1", used, None, 1, 2, {}, None)
+            self.assertEqual(result.exception.args, ("NATIVE_UNREADABLE" if present else
+                                                     "NATIVE_NOT_FOUND", "MAIN_DIALOG"))
+            self.assertEqual(used, set())
+
     def test_window_event_must_be_owned_visible_and_unambiguous(self):
         g = guard()
         g["drain_events"] = lambda: None
+        g["native_title"] = lambda _: True
         g["Atspi"] = SimpleNamespace(get_desktop=lambda _: "desktop")
         g["children"] = lambda *_: []
         g["showing"] = lambda node: node.visible
@@ -37,6 +50,11 @@ class DialogChecks(unittest.TestCase):
             find(91, (), [owned, owned])
         with self.assertRaisesRegex(g["Denied"], "WINDOW_COUNT"):
             find(91, (), [owned, window(91, True)])
+        g["native_title"] = lambda _: False
+        with self.assertRaisesRegex(g["Denied"], "TITLE"):
+            find(91, (), [owned])
+        with self.assertRaisesRegex(g["Denied"], "WINDOW_LIMIT"):
+            find(91, (), [owned] * 65)
 
     def test_gtk_question_role_still_requires_exact_native_title(self):
         g = guard()

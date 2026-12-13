@@ -36,6 +36,8 @@ const confirmationErrors = new Set([
   'EMPTY_CONTROL',
   'OTHER_ROLE',
   'BUTTON_ACTION',
+  'NATIVE_UNREADABLE',
+  'NATIVE_NOT_FOUND',
   'EXECUTABLE',
   'PARENT',
   'WINDOW_OWNER',
@@ -411,7 +413,22 @@ async function command(action) {
     await once(socket, 'connect')
     socket.setTimeout(31000, () => socket.destroy())
     stage = 'DIALOG'
-    const [, state] = await Promise.all([waitForConfirmation(socket, action), invoke(action)])
+    let confirmed = false
+    const approval = waitForConfirmation(socket, action).then(() => {
+      confirmed = true
+    })
+    const request = invoke(action).then((result) => {
+      if (
+        !confirmed &&
+        result.mode === 'idle' &&
+        ['busy', 'invalid', 'denied', 'unavailable'].includes(result.error)
+      ) {
+        stage = `EARLY_${result.error.toUpperCase()}`
+        throw new Error('Command returned before native confirmation')
+      }
+      return result
+    })
+    const [, state] = await Promise.all([approval, request])
     stage = 'ACTION'
     await hidden()
     return state
