@@ -97,6 +97,7 @@ async function hidden() {
     const windows = BrowserWindow.getAllWindows()
     return {
       pid: process.pid,
+      renderer: windows.map((win) => win.webContents.getOSProcessId()),
       exe: app.getPath('exe'),
       profile: app.getPath('userData'),
       hidden:
@@ -124,6 +125,15 @@ async function hidden() {
       checked.profile === profile &&
       checked.hidden
   )
+  // Observe effective isolation independently of the optional SUID fallback.
+  stage = 'RENDERER_SANDBOX'
+  for (const pid of checked.renderer) {
+    assert(Number.isSafeInteger(pid) && pid > 1 && pid !== child.pid)
+    const status = readFileSync(`/proc/${pid}/status`, 'utf8')
+    assert.match(status, /^Seccomp:\s*2$/m)
+    assert.match(status, /^NoNewPrivs:\s*1$/m)
+    assert.match(status, /^NSpid:[ \t]+\d+[ \t]+\d+/m)
+  }
   if (!checked.keyring) {
     stage = 'KEYRING'
     throw new Error('Secure storage unavailable')

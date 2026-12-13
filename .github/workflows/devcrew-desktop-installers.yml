@@ -100,15 +100,20 @@ jobs:
         run: |
           log="$RUNNER_TEMP/guest-build.log"
           if ! sudo env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted GITHUB_REPOSITORY="$GITHUB_REPOSITORY" RUNNER_OS="$RUNNER_OS" ImageOS="$ImageOS" RUNNER_TEMP="$RUNNER_TEMP" PRODUCT_SHA="$PRODUCT_SHA" PRODUCT_TREE="$PRODUCT_TREE" /bin/bash v/acceptance-runner/desktop-root.sh >"$log" 2>&1; then
-            grep -E '^ERROR:build-(guard|inputs|bootstrap|dependencies|install|identity|sandbox|image)$' "$log" || true
+            grep -E '^ERROR:build-[a-z]+:[0-9]+$' "$log" || true
             grep -E '^E: (Unable to locate package [a-zA-Z0-9.+-]+|Package .[a-zA-Z0-9.+-]+. has no installation candidate)$' "$log" || true
+            for hint in 'No space left' 'Permission denied' 'Operation not permitted' 'No such file' 'Failed to fetch' 'dependency problems' 'Unable to correct' 'not a valid' 'post-installation script' 'No file name' 'No matching' 'Unknown capability' 'already exists' 'bad capability' 'dpkg: error'; do
+              if grep -qiF "$hint" "$log"; then echo "Guest diagnostic: $hint"; fi
+            done
+            grep -E '^(Setting up|Unpacking) [a-zA-Z0-9.+:-]+ ' "$log" | tail -n 2 | cut -d'(' -f1 | tr -cd '[:alnum:] .+:\n-' || true
             exit 1
           fi
       - name: Boot two independent guests and exercise the private Ethernet link
+        id: boot
         shell: bash
         run: python3 v/acceptance-runner/lan-vm.py > "$RUNNER_TEMP/probe.log" 2>&1
       - name: Preserve only the fixed VM verdict
-        if: always()
+        if: always() && (steps.boot.outcome == 'success' || steps.boot.outcome == 'failure')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: vm-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}

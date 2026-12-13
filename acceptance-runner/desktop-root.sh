@@ -2,7 +2,7 @@
 # Build only in a disposable GitHub-hosted runner. No loop devices or host filesystem bind mounts.
 set -euo pipefail
 stage=guard
-trap 'printf "ERROR:build-%s\n" "$stage" >&2' ERR
+trap 'printf "ERROR:build-%s:%d\n" "$stage" "$LINENO" >&2' ERR
 [[ $EUID == 0 && ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
 [[ ${GITHUB_REPOSITORY:-} == Guan21/devcrew-private && ${RUNNER_OS:-} == Linux && ${ImageOS:-} == ubuntu24 ]]
 [[ ${RUNNER_TEMP:-} == /home/runner/work/_temp && $(realpath -e "$RUNNER_TEMP") == "$RUNNER_TEMP" ]]
@@ -45,7 +45,7 @@ printf '#!/bin/sh\nexit 101\n' > "$root/usr/sbin/policy-rc.d"
 chmod 755 "$root/usr/sbin/policy-rc.d"
 install -m644 "$deb" "$root/tmp/desktop.deb"
 packages=(
-  /tmp/desktop.deb busybox-static coreutils util-linux locales iproute2 dbus-x11 dbus-daemon
+  busybox-static coreutils util-linux locales iproute2 dbus-x11 dbus-daemon
   xvfb openbox x11-utils xauth fonts-dejavu-core fonts-liberation
   gnome-keyring libsecret-1-0 libsecret-tools dconf-gsettings-backend gsettings-desktop-schemas
   at-spi2-core gir1.2-atspi-2.0 python3-gi python3-pyatspi libglib2.0-bin
@@ -53,7 +53,7 @@ packages=(
 )
 guest=(chroot "$root" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C DEBIAN_FRONTEND=noninteractive)
 "${guest[@]}" apt-get update -o APT::Update::Error-Mode=any
-"${guest[@]}" apt-get install --download-only --no-install-recommends -y "${packages[@]}"
+"${guest[@]}" apt-get install --download-only --no-install-recommends -y /tmp/desktop.deb "${packages[@]}"
 : > "$root/etc/resolv.conf"
 printf '127.0.0.1 localhost\n::1 localhost\n' > "$root/etc/hosts"
 printf 'devcrew-qa\n' > "$root/etc/hostname"
@@ -62,8 +62,14 @@ stage=install
 # No host /dev, /sys, network or runner environment in the package installation.
 offline=(unshare --net --pid --fork --mount --propagation private --mount-proc="$root/proc"
   "${guest[@]}" /usr/bin/setpriv --bounding-set=-sys_admin,-sys_module,-sys_ptrace,-net_admin,-sys_rawio,-sys_boot,-sys_time,-sys_chroot)
-"${offline[@]}" apt-get install --no-download --no-install-recommends -y "${packages[@]}"
+stage=unpack
+"${offline[@]}" dpkg --unpack /tmp/desktop.deb
+stage=configure
+"${offline[@]}" apt-get install --fix-broken --no-download --no-install-recommends -y "${packages[@]}"
+"${offline[@]}" dpkg --configure -a
+stage=locale
 "${offline[@]}" locale-gen en_US.UTF-8
+stage=account
 "${offline[@]}" useradd --create-home --uid 1000 --user-group --shell /bin/bash qa
 [[ $("${offline[@]}" id -g qa) == 1000 ]]
 [[ $("${offline[@]}" dpkg-query -W -f='${Status}' orca-ide) == 'install ok installed' ]]
@@ -108,7 +114,9 @@ cp "$root/etc/devcrew-package" "$RUNNER_TEMP/desktop-install.txt"
 
 stage=sandbox
 [[ ! -L "$root/opt/DevCrew/chrome-sandbox" ]]
-[[ $(stat -c '%u:%g:%a' "$root/opt/DevCrew/chrome-sandbox") == '0:0:4755' ]]
+helper=$(stat -c '%u:%g:%a' "$root/opt/DevCrew/chrome-sandbox")
+[[ $helper == '0:0:4755' || $helper == '0:0:755' ]]
+printf 'HELPER_MODE=%s\n' "${helper##*:}" >> "$RUNNER_TEMP/desktop-install.txt"
 rm -f "$root/tmp/desktop.deb" "$root/usr/sbin/policy-rc.d" "$root/etc/machine-id" "$root/var/lib/dbus/machine-id"
 "${offline[@]}" apt-get clean
 rm -rf "$root/var/lib/apt/lists" "$root/var/log/apt"
@@ -220,7 +228,9 @@ ip link set eth0 up
 
 stage=account
 . /etc/devcrew-package
-[[ $(id -u qa) == 1000 && $(stat -c '%u:%g:%a' /opt/DevCrew/chrome-sandbox) == '0:0:4755' ]]
+[[ $(id -u qa) == 1000 ]]
+helper=$(stat -c '%u:%g:%a' /opt/DevCrew/chrome-sandbox)
+[[ $helper == '0:0:4755' || $helper == '0:0:755' ]]
 mkfifo -m 600 /run/qa-in /run/qa-out
 chown qa:qa /run/qa-in /run/qa-out
 cat <&3 >/run/qa-in &

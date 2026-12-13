@@ -15,7 +15,7 @@ require = suite["require"]
 command = suite["command"]
 
 GUEST_ERRORS = set("""mounts node network account dbus desktop display keyring accessibility confirm probe
-  ENVIRONMENT INSTALLED_SOURCE PLAYWRIGHT LAUNCH WINDOW KEYRING PRELOAD ONBOARDING MAP LAN_TAB
+  ENVIRONMENT INSTALLED_SOURCE PLAYWRIGHT LAUNCH WINDOW KEYRING PRELOAD ONBOARDING MAP LAN_TAB RENDERER_SANDBOX
   IDLE TASK_VIEW RESTART RESTART_QUIT RESTART_STATE INPUT STATUS COMMAND DIALOG_SOCKET DIALOG
   ACTION QUIT DIALOG_FAILED DIALOG_BAD_REQUEST DIALOG_PEER DIALOG_PROCESS DIALOG_PROFILE
   DIALOG_ACTION DIALOG_AMBIGUOUS DIALOG_MISMATCH DIALOG_UNAVAILABLE DIALOG_TIMEOUT
@@ -100,6 +100,13 @@ def main():
         if desktop:
             report["scope"]["component"] = "LINUX_DEB"
             report["debSha256"] = digest(root / "desktop.deb")
+            install = dict(s.split("=", 1) for s in (root / "desktop-install.txt").read_text().splitlines())
+            require(install["DEB_SHA256"] == report["debSha256"] and
+                    install["PRODUCT_SHA"] == ids["PRODUCT_SHA"] and
+                    install["PRODUCT_TREE"] == ids["PRODUCT_TREE"])
+            require(install["HELPER_MODE"] in ("4755", "755"))
+            report["suidFallback"] = "PRESENT" if install["HELPER_MODE"] == "4755" else "UNAVAILABLE"
+            report["rendererIsolation"] = "NOT_RUN"
             report["checks"]["map"] = report["checks"]["restart"] = "NOT_RUN"
         report["kernelSha256"] = digest(root / "vmlinuz")
         report["ramfsSha256"] = digest(root / "ramfs.cpio")
@@ -118,6 +125,7 @@ def main():
             require(check_message(line) == {"ready": True})
         if desktop:
             report["scope"].update(installedDesktop="PASS_ENTRY_ONLY", nativeKeyStore="AVAILABLE")
+            report["rendererIsolation"] = "PASS"
         step("isolation")
         report["appsStopped"] = 0
         report["guestsPoweredOff"] = 0
@@ -169,7 +177,7 @@ def main():
         if not clean and report["errorCategory"] == "NONE":
             report["errorCategory"] = "cleanup"
         if report["errorCategory"] == "NONE":
-            report["status"] = "PASS" if checks["discovery"] == "PASS" else "PASS_WITH_GAPS"
+            report["status"] = "PASS" if checks["discovery"] == "PASS" and report.get("suidFallback") != "UNAVAILABLE" else "PASS_WITH_GAPS"
         with (root / "lan-vm.json").open("x", encoding="utf-8") as out:
             json.dump(report, out, indent=2)
     return int(report["status"] == "FAIL")
