@@ -534,7 +534,7 @@ module.exports = {
       NSBluetoothPeripheralUsageDescription: `${productName} allows terminal-launched developer tools to access Bluetooth devices when you request it.`,
       NSCameraUsageDescription: `${productName} requests access to the device's camera.`,
       NSLocationUsageDescription: `${productName} allows terminal-launched developer tools to access location when you request it.`,
-      NSLocalNetworkUsageDescription: `${productName} allows terminal-launched developer tools to discover and connect to local development servers when you request it.`,
+      NSLocalNetworkUsageDescription: `${productName} uses your local network for LAN teams you choose to host or join and for local development servers requested by terminal tools.`,
       NSMicrophoneUsageDescription: `${productName} requests access to the device's microphone.`,
       NSAudioCaptureUsageDescription: `${productName} allows terminal-launched developer tools to capture desktop audio when you request it.`,
       NSBonjourServices: ['_http._tcp', '_https._tcp'],

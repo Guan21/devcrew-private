@@ -1,0 +1,259 @@
+import { randomUUID } from 'node:crypto'
+import { mkdirSync } from 'node:fs'
+import { parseLanCommand, type LanState, type LanCommand } from '../../shared/lan-team'
+import { hasLanIdentity, loadLanIdentity, type LanIdentity } from './identity'
+import { listLanAddresses, discoverTeams, isOnLan } from './network'
+import { startLanHost } from './host'
+import { startLanClient } from './client'
+import { principal, readLanInvite, type Failure } from './protocol'
+
+type Host = Awaited<ReturnType<typeof startLanHost>>
+export function createLanController(
+  directory: string,
+  storage: Parameters<typeof loadLanIdentity>[1]
+) {
+  let identity: LanIdentity | undefined
+  let host: Host | undefined
+  let client: ReturnType<typeof startLanClient> | undefined
+  let operation = new AbortController()
+  let closed = false
+  let busy = false
+  let initialError: Failure | undefined
+  let starting: ReturnType<typeof startLanHost> | undefined
+  let draining = Promise.resolve()
+  const failure = (error: Failure): LanState => ({ mode: 'idle', addresses: [], error })
+  function getIdentity() {
+    if (!identity) {
+      mkdirSync(directory, { recursive: true, mode: 0o700 })
+      identity = loadLanIdentity(directory, storage)
+    }
+    return identity
+  }
+  function disconnect() {
+    operation.abort()
+    const activeHost = host,
+      pending = starting
+    host = undefined
+    client = undefined
+    starting = undefined
+    operation = new AbortController()
+    draining = Promise.all([
+      draining,
+      activeHost?.close(),
+      pending?.then(
+        (server) => server.close(),
+        () => {}
+      )
+    ]).then(() => {})
+    return draining
+  }
+  function state(): LanState {
+    if (closed) {
+      return failure('unavailable')
+    }
+    if (initialError) {
+      return failure(initialError)
+    }
+    if (host) {
+      return host.state()
+    }
+    if (client) {
+      const active = client.state()
+      if (active.mode === 'idle') {
+        client = undefined
+        return { ...active, addresses: listLanAddresses() }
+      }
+      return { ...active, deviceId: identity && principal(identity.publicKey).clientId }
+    }
+    const saved = identity?.saved()
+    const known = saved?.hosting ?? saved?.joined
+    return known
+      ? { mode: 'disconnected', name: known.name, addresses: [] }
+      : { mode: 'idle', addresses: listLanAddresses() }
+  }
+  async function launchHost(config: Parameters<typeof startLanHost>[2]) {
+    const signal = operation.signal
+    const launch = startLanHost(directory, getIdentity(), config, signal)
+    starting = launch
+    try {
+      const server = await launch
+      if (signal.aborted || closed) {
+        await server.close()
+        return
+      }
+      host = server
+    } finally {
+      if (starting === launch) {
+        starting = undefined
+      }
+    }
+  }
+  async function resume(explicit: boolean) {
+    const owner = getIdentity()
+    const saved = owner.saved()
+    if (!explicit && saved.paused) {
+      return
+    }
+    await disconnect()
+    if (closed) {
+      return
+    }
+    if (saved.hosting) {
+      await launchHost(saved.hosting)
+    } else if (saved.joined) {
+      if (saved.paused) {
+        owner.save({ joined: saved.joined })
+      }
+      client = startLanClient(owner, saved.joined, operation.signal)
+    }
+  }
+  async function execute(input: LanCommand): Promise<LanState> {
+    if (input.type === 'status') {
+      return state()
+    }
+    if (initialError) {
+      return failure(initialError)
+    }
+    if (input.type === 'leave' || input.type === 'stop') {
+      const owner = identity
+      await disconnect()
+      if (!closed && owner) {
+        owner.save(input.type === 'stop' ? { ...owner.saved(), paused: true } : {})
+      }
+      return state()
+    }
+    if (input.type === 'resume') {
+      if (state().mode !== 'disconnected') {
+        return failure('denied')
+      }
+      await resume(true)
+      return state()
+    }
+    if (input.type === 'discover') {
+      if (state().mode !== 'idle') {
+        return failure('denied')
+      }
+      return {
+        mode: 'idle',
+        addresses: listLanAddresses(),
+        discovered: await discoverTeams(operation.signal)
+      }
+    }
+    if (input.type === 'host' || input.type === 'join') {
+      if (state().mode !== 'idle') {
+        return failure('denied')
+      }
+      await disconnect()
+      if (closed) {
+        return failure('unavailable')
+      }
+      if (input.type === 'host') {
+        if (!listLanAddresses().includes(input.address)) {
+          return failure('network')
+        }
+        await launchHost({
+          address: input.address,
+          port: 0,
+          name: input.name,
+          teamId: randomUUID(),
+          members: []
+        })
+      } else {
+        const parsed = readLanInvite(input.invite)
+        if (!parsed) {
+          return failure('invalid')
+        }
+        const { offer, expiresAt, secret } = parsed
+        if (expiresAt <= Date.now()) {
+          return failure('expired')
+        }
+        if (!isOnLan(offer.address)) {
+          return failure('network')
+        }
+        const selected = input.found
+        if (
+          selected &&
+          (offer.name !== selected.name ||
+            offer.hostKey !== selected.hostKey ||
+            offer.address !== selected.address ||
+            offer.port !== selected.port ||
+            offer.teamId !== selected.teamId)
+        ) {
+          return failure('denied')
+        }
+        client = startLanClient(
+          getIdentity(),
+          { ...offer, deviceName: input.deviceName },
+          operation.signal,
+          secret
+        )
+      }
+      return state()
+    }
+    if (input.type === 'publish') {
+      const result = host?.publish(input) ?? (await client?.publish(input)) ?? 'denied'
+      return result === 'ok' ? state() : { ...state(), error: result }
+    }
+    if (!host || state().mode !== 'hosting') {
+      return failure('denied')
+    }
+    if (input.type === 'invite') {
+      return { ...state(), ...host.invite() }
+    }
+    if ('id' in input) {
+      return host.update(input.type, input.id, 'role' in input ? input.role : undefined)
+        ? state()
+        : { ...state(), error: 'denied' }
+    }
+    return failure('invalid')
+  }
+  return {
+    async restore() {
+      if (closed || busy || identity) {
+        return
+      }
+      busy = true
+      try {
+        if (hasLanIdentity(directory)) {
+          await resume(false)
+        }
+      } catch {
+        if (!identity) {
+          initialError = 'storage'
+        }
+        await disconnect()
+      } finally {
+        busy = false
+      }
+    },
+    async command(value: LanCommand): Promise<LanState> {
+      if (closed) {
+        return failure('unavailable')
+      }
+      if (busy) {
+        return failure('busy')
+      }
+      const input = parseLanCommand(value)
+      if (!input) {
+        return failure('invalid')
+      }
+      busy = true
+      try {
+        const result = await execute(input)
+        return closed ? failure('unavailable') : result
+      } catch {
+        await disconnect()
+        return { ...state(), error: input.type === 'host' && identity ? 'network' : 'storage' }
+      } finally {
+        busy = false
+      }
+    },
+    close() {
+      if (closed) {
+        return draining
+      }
+      closed = true
+      return disconnect()
+    }
+  }
+}

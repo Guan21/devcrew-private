@@ -1,4 +1,3 @@
-import type { OfflineContextHandoffApproval } from '../manual-context-handoff-ipc'
 import type { BrowserWindow, WebContents } from 'electron'
 import { MainCredentialEvidenceProvider } from './project-source-main-credential'
 import { MainProjectSourceIntegration } from './project-source-main-integration'
@@ -7,7 +6,6 @@ import type { MainProjectSelectionProducer } from './project-source-main-produce
 import { registerProjectSourceSelectionRetirement } from './project-source-selection-retirement'
 import { registerProjectSourceOperationOwner } from './project-source-operation-ipc'
 import { MainProjectSourceLifecycleBridge } from './project-source-production-lifecycle'
-import type { MainImpactReviewApproval } from './explicit-impact-review-window'
 import { attachOfflineProjectReviewWindow } from './offline-project-review-window'
 
 type AppProfile = 'personal' | 'corporate' | 'development'
@@ -17,9 +15,8 @@ type Options = Readonly<{
   expectedDocumentUrl: string
   currentAppProfile(): AppProfile
   currentProfileIdentity(): string | null
-  impactReview?: MainImpactReviewApproval
-  offlineContext?: OfflineContextHandoffApproval
-}>
+}> &
+  Readonly<Parameters<typeof attachOfflineProjectReviewWindow>[2]>
 const windowOwners = new WeakMap<BrowserWindow, MainProjectSourceBootstrap>()
 const contentsOwners = new WeakMap<WebContents, MainProjectSourceBootstrap>()
 

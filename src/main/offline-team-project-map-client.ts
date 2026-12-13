@@ -74,7 +74,16 @@ function replayFrame(
   if (!match) {
     throw new Error('Unexpected Team frame')
   }
-  const batch = JSON.parse(match[2]!) as {
+  return replayTeamBatch(JSON.parse(match[2]!), projectId, previous, match[1])
+}
+
+export function replayTeamBatch(
+  value: unknown,
+  projectId: string,
+  previous: Checkpoint & { graph: ReturnType<typeof createActivityGraph> },
+  frameId?: string
+) {
+  const batch = value as {
     type: string
     cursor: number
     hasMore: boolean
@@ -83,7 +92,7 @@ function replayFrame(
   if (
     batch.type !== 'events' ||
     !Number.isSafeInteger(batch.cursor) ||
-    String(batch.cursor) !== match[1] ||
+    (frameId !== undefined && String(batch.cursor) !== frameId) ||
     typeof batch.hasMore !== 'boolean' ||
     !Array.isArray(batch.entries) ||
     !batch.entries.length ||

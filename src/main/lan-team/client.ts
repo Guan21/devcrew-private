@@ -1,0 +1,304 @@
+import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
+import { setTimeout as delay } from 'node:timers/promises'
+import { WebSocket } from 'ws'
+import { z } from 'zod'
+import { publicKeyFromBase64, publicKeyToBase64 } from '../../shared/e2ee-crypto'
+import { lanLabel, lanOffer, parseLanCommand, type LanState } from '../../shared/lan-team'
+import type { LanIdentity, LanSaved } from './identity'
+import { isOnLan, listLanAddresses } from './network'
+import { createLanProjection } from './projection'
+import * as protocol from './protocol'
+import type { Failure, Publish, PublishResult } from './protocol'
+import { connectTeamChannel, TEAM_SOCKET_MAX_PAYLOAD, type TeamChannel } from './secure-socket'
+
+type Joined = NonNullable<LanSaved['joined']>
+const target = lanOffer.extend({ deviceName: lanLabel(48) })
+const denied = z.strictObject({ type: z.literal('denied') })
+const result = z.strictObject({
+  type: z.literal('result'),
+  result: z.enum(['ok', 'denied', 'invalid', 'conflict'])
+})
+
+class Rejected extends Error {
+  constructor(readonly reason: Failure) {
+    super('Team connection unavailable')
+  }
+}
+
+type Device = ReturnType<typeof protocol.principal>
+function challengeBytes(frame: unknown, projectId: string, device: Device) {
+  const { bytes } = protocol.challenge.parse(frame)
+  const raw = Buffer.from(bytes, 'base64')
+  const proof = protocol.proofBody.parse(JSON.parse(raw.toString('utf8')))
+  if (
+    raw.toString('base64') !== bytes ||
+    !raw.equals(Buffer.from(JSON.stringify(proof))) ||
+    proof.projectId !== projectId ||
+    proof.clientId !== device.clientId ||
+    proof.actorId !== device.actorId
+  ) {
+    throw new Rejected('invalid')
+  }
+  return raw
+}
+
+async function signWithin(identity: LanIdentity, channel: TeamChannel, bytes: Uint8Array) {
+  const stopped = Promise.withResolvers<never>()
+  const stop = () => stopped.reject(new Rejected('network'))
+  const timer = setTimeout(stop, 5000)
+  channel.signal.addEventListener('abort', stop, { once: true })
+  try {
+    const signed = await Promise.race([identity.sign(bytes), stopped.promise])
+    return Buffer.from(signed).toString('base64')
+  } finally {
+    clearTimeout(timer)
+    channel.signal.removeEventListener('abort', stop)
+  }
+}
+
+export function startLanClient(
+  identity: LanIdentity,
+  joined: Joined,
+  signal: AbortSignal,
+  secret?: string
+) {
+  const device = protocol.principal(identity.publicKey)
+  const destination = target.safeParse(joined)
+  let paired = secret === undefined
+  let state: LanState = { mode: paired ? 'reconnecting' : 'joining', addresses: [] }
+  let socket: WebSocket | undefined
+  let channel: TeamChannel | undefined
+  let pending: PromiseWithResolvers<PublishResult> | undefined
+  let replyTimer: ReturnType<typeof setTimeout> | undefined
+  let retries = 0
+  let localAddress: string | undefined
+  let switched = false
+
+  function route() {
+    if (signal.aborted || switched || !destination.success) {
+      return false
+    }
+    const matches = listLanAddresses().filter((ip) => isOnLan(destination.data.address, ip))
+    if (!matches.length) {
+      return false
+    }
+    localAddress ??= matches[0]
+    switched = matches.length !== 1 || matches[0] !== localAddress
+    return !switched
+  }
+
+  function clear() {
+    clearTimeout(replyTimer)
+    pending?.resolve('denied')
+    pending = undefined
+    const mode = !paired ? 'idle' : switched ? 'disconnected' : 'reconnecting'
+    state = { mode, addresses: [], error: 'network' }
+  }
+  function stop() {
+    secret = undefined
+    clear()
+    channel?.close()
+    socket?.terminate()
+  }
+  async function session(team: Joined) {
+    if (!route()) {
+      throw new Rejected('network')
+    }
+    const pin = publicKeyFromBase64(team.hostKey)
+    if (publicKeyToBase64(pin) !== team.hostKey) {
+      throw new Rejected('invalid')
+    }
+    const url = `ws://${team.address}:${team.port}/devcrew-team/v1`
+    const ws = new WebSocket(url, {
+      localAddress,
+      agent: false,
+      followRedirects: false,
+      handshakeTimeout: 6000,
+      maxPayload: TEAM_SOCKET_MAX_PAYLOAD,
+      perMessageDeflate: false
+    })
+    socket = ws
+    ws.on('error', () => ws.terminate())
+    await once(ws, 'open', { signal })
+    if (!route()) {
+      throw new Rejected('network')
+    }
+    const link = await connectTeamChannel(ws, pin)
+    channel = link
+    let watchdog: ReturnType<typeof setTimeout> | undefined
+    function check() {
+      if (signal.aborted || link.signal.aborted || ws.readyState !== WebSocket.OPEN || !route()) {
+        throw new Rejected('network')
+      }
+    }
+    function heartbeat() {
+      clearTimeout(watchdog)
+      if (!route()) {
+        link.close()
+        return
+      }
+      watchdog = setTimeout(() => link.close(), 30000)
+    }
+    async function read(timeout?: number) {
+      const frame = timeout ? await protocol.receiveWithin(link, timeout) : await link.receive()
+      if (denied.safeParse(frame).success) {
+        throw new Rejected('denied')
+      }
+      check()
+      return frame
+    }
+    link.signal.addEventListener('abort', clear, { once: true })
+    try {
+      check()
+      const enrollment =
+        secret === undefined
+          ? undefined
+          : await signWithin(
+              identity,
+              link,
+              protocol.enrollmentBytes(team, identity.publicKey, secret)
+            )
+      check()
+      link.send(
+        protocol.hello.parse({
+          type: 'hello',
+          teamId: team.teamId,
+          name: team.deviceName,
+          publicKey: identity.publicKey,
+          secret,
+          enrollment
+        })
+      )
+      secret = undefined
+      const { projectId } = protocol.teamScope(team)
+      ws.on('ping', heartbeat)
+      heartbeat()
+      const prompt = await read(paired ? 7000 : 120000)
+      const signature = await signWithin(identity, link, challengeBytes(prompt, projectId, device))
+      check()
+      link.send({ type: 'proof', signature })
+      const { role, head } = protocol.approved.parse(await read(7000))
+      check()
+      if (!paired) {
+        try {
+          identity.save({ joined: team })
+        } catch {
+          throw new Rejected('storage')
+        }
+        paired = true
+      }
+      const projection = createLanProjection(projectId)
+      function show() {
+        check()
+        retries = 0
+        state = {
+          mode: 'connected',
+          name: team.name,
+          address: team.address,
+          deviceId: device.clientId,
+          role,
+          addresses: [],
+          ...projection.view()
+        }
+      }
+      if (head === 0) {
+        show()
+      }
+      while (!signal.aborted) {
+        const frame = await read(projection.cursor() < head ? 15000 : undefined)
+        const reply = result.safeParse(frame)
+        if (reply.success) {
+          if (!pending) {
+            throw new Rejected('invalid')
+          }
+          clearTimeout(replyTimer)
+          pending.resolve(reply.data.result)
+          pending = undefined
+          continue
+        }
+        try {
+          projection.apply(frame)
+        } catch {
+          throw new Rejected('invalid')
+        }
+        if (projection.cursor() >= head) {
+          show()
+        }
+      }
+    } finally {
+      ws.off('ping', heartbeat)
+      clearTimeout(watchdog)
+      link.signal.removeEventListener('abort', clear)
+    }
+  }
+
+  async function run() {
+    while (!signal.aborted && !switched) {
+      let failure: Failure = 'network'
+      try {
+        if (!destination.success || (secret !== undefined && !/^[a-f0-9]{48}$/.test(secret))) {
+          throw new Rejected('invalid')
+        }
+        await session(destination.data)
+      } catch (error) {
+        if (error instanceof Rejected) {
+          failure = error.reason
+        } else if (error instanceof z.ZodError || error instanceof SyntaxError) {
+          failure = 'invalid'
+        }
+      } finally {
+        stop()
+        channel = undefined
+        socket = undefined
+      }
+      if (signal.aborted || !paired || switched || failure !== 'network') {
+        state = { mode: paired ? 'disconnected' : 'idle', addresses: [], error: failure }
+        return
+      }
+      await delay(Math.min(10000, 250 * 2 ** Math.min(6, retries++)), undefined, { signal }).catch(
+        () => {}
+      )
+    }
+  }
+
+  signal.addEventListener('abort', stop, { once: true })
+  void run()
+  return {
+    state(): LanState {
+      if (signal.aborted) {
+        return { mode: 'idle', addresses: [] }
+      }
+      if (state.mode !== 'idle' && state.mode !== 'disconnected' && !route()) {
+        stop()
+      }
+      return structuredClone(state)
+    },
+    async publish(input: Publish): Promise<PublishResult> {
+      if (signal.aborted || state.mode !== 'connected' || !channel || channel.signal.aborted) {
+        return 'denied'
+      }
+      if (!route()) {
+        stop()
+        return 'denied'
+      }
+      if (pending) {
+        return 'conflict'
+      }
+      const command = parseLanCommand(input)
+      if (command?.type !== 'publish') {
+        return 'invalid'
+      }
+      const request = Promise.withResolvers<PublishResult>()
+      pending = request
+      const link = channel
+      replyTimer = setTimeout(() => link.close(), 8000)
+      try {
+        link.send({ ...command, requestId: randomUUID(), requestedAt: new Date().toISOString() })
+      } catch {
+        link.close()
+      }
+      return request.promise
+    }
+  }
+}

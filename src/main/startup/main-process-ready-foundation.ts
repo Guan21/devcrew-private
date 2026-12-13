@@ -1,5 +1,6 @@
 import type { OfflineContextHandoffApproval } from '../manual-context-handoff-ipc'
-import { app, session, shell } from 'electron'
+import { app, safeStorage, session, shell } from 'electron'
+import { createLanController } from '../lan-team/controller'
 import { electronApp, is } from '@electron-toolkit/utils'
 import { applyBackgroundActivationPolicy } from '../window/foreground-activation-policy'
 import { applyElectronProxySettings } from '../network/proxy-settings'
@@ -183,7 +184,11 @@ export async function initializeReadyFoundation(
     ...sourceOptions,
     producer: state.projectSourceProducer,
     impactReview,
-    offlineContext
+    offlineContext,
+    lanTeam: {
+      enabled: () => !state.isServeMode,
+      create: () => createLanController(join(profile.profileDirectory, 'lan-team'), safeStorage)
+    }
   })
   // Why: create pending readiness before the guard can observe the default session.
   // Why parked on state instead of awaited here: Dock/Launchpad launches don't inherit shell

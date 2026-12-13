@@ -33,6 +33,12 @@ vi.mock('../components/project-pulse/ProjectPulsePage', () => ({
   }
 }))
 vi.mock('../components/project-map/SelectedPrSourcePanel', () => ({ default: () => null }))
+vi.mock('../components/project-map/LocalRunRecordsPanel', () => ({
+  LocalRunRecordsPanel: () => null
+}))
+vi.mock('../components/project-map/SessionNativeExecutionPanel', () => ({
+  SessionNativeExecutionPanel: () => null
+}))
 vi.mock('../components/project-map/ProjectMapPage', () => ({
   default: ({
     projectId,

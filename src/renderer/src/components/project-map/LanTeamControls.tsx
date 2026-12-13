@@ -1,0 +1,259 @@
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { Button } from '../ui/button'
+import { Input } from '../ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
+import type { LanCommand, LanMember, LanRole, LanState } from '../../../../shared/lan-team'
+
+export function useLanText() {
+  const { i18n } = useTranslation()
+  return (en: string, zh: string) => (i18n?.language === 'zh' ? zh : en)
+}
+
+export type Controls = {
+  state: LanState
+  send: (input: LanCommand) => void
+}
+
+function Choice({
+  title,
+  value,
+  change,
+  options
+}: {
+  title: string
+  value: string
+  change: (value: string) => void
+  options: Record<string, string>
+}) {
+  return (
+    <Select value={value} onValueChange={change}>
+      <SelectTrigger aria-label={title} size="sm">
+        <SelectValue placeholder={title} />
+      </SelectTrigger>
+      <SelectContent>
+        {Object.entries(options).map(([key, label]) => (
+          <SelectItem key={key} value={key}>
+            {label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
+export function LanTeamSetup({ state, send }: Controls) {
+  const text = useLanText()
+  const [team, setTeam] = useState('')
+  const [device, setDevice] = useState('')
+  const [invite, setInvite] = useState('')
+  const [selected, setSelected] = useState('')
+  const address = state.addresses.includes(selected) ? selected : state.addresses[0]
+  const [choice, setChoice] = useState('')
+  const found = state.discovered?.find((o) => JSON.stringify(o) === choice)
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-muted-foreground">
+        {text(
+          'Use a trusted local network. Share only manual task and review updates.',
+          '请使用可信的局域网。仅共享手动上报的任务与复核进度。'
+        )}
+      </p>
+      <div className="grid gap-4 md:grid-cols-2">
+        <section className="space-y-3 rounded-xl border bg-card p-4 text-card-foreground">
+          <h2 className="flex h-8 items-center font-medium">{text('Create a team', '创建团队')}</h2>
+          <label className="block space-y-1">
+            {text('Team name', '团队名称')}
+            <Input maxLength={48} value={team} onChange={(e) => setTeam(e.target.value)} />
+          </label>
+          {address ? (
+            <div className="space-y-1">
+              <p>{text('Host LAN address', '主机局域网地址')}</p>
+              <Choice
+                title={text('LAN address', '局域网地址')}
+                value={address}
+                change={setSelected}
+                options={Object.fromEntries(state.addresses.map((ip) => [ip, ip]))}
+              />
+            </div>
+          ) : (
+            <p role="status">{text('No LAN address available', '未找到局域网地址')}</p>
+          )}
+          <Button
+            size="sm"
+            disabled={!address || !team.trim()}
+            onClick={() => send({ type: 'host', name: team.trim(), address })}
+          >
+            {text('Create team', '创建团队')}
+          </Button>
+        </section>
+        <section className="space-y-3 rounded-xl border bg-card p-4 text-card-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-medium">{text('Join a team', '加入团队')}</h2>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setChoice('')
+                send({ type: 'discover' })
+              }}
+            >
+              {text('Scan LAN', '扫描局域网')}
+            </Button>
+          </div>
+          {state.discovered && (
+            <div className="space-y-2 text-xs">
+              {state.discovered.length
+                ? text(
+                    'Optional check only. An invite and host approval are still required.',
+                    '扫描仅供核对。加入仍需邀请码和主机批准。'
+                  )
+                : text(
+                    'No team found. You can still paste an invite.',
+                    '没有发现团队，也可直接粘贴邀请码。'
+                  )}
+              {state.discovered.map((offer) => {
+                const key = JSON.stringify(offer)
+                return (
+                  <Button
+                    className="h-auto w-full justify-start whitespace-normal break-all text-left"
+                    variant="outline"
+                    key={key}
+                    aria-pressed={choice === key}
+                    onClick={() => setChoice(choice === key ? '' : key)}
+                  >
+                    {choice === key ? '✓ ' : ''}
+                    {offer.name} · {offer.address}:{offer.port} · {offer.teamId}
+                  </Button>
+                )
+              })}
+            </div>
+          )}
+          <label className="block space-y-1">
+            {text('Device name', '设备名称')}
+            <Input maxLength={48} value={device} onChange={(e) => setDevice(e.target.value)} />
+          </label>
+          <label className="block space-y-1">
+            {text('One-time invite', '一次性邀请码')}
+            <Input
+              autoComplete="off"
+              spellCheck={false}
+              type="password"
+              value={invite}
+              onChange={(e) => setInvite(e.target.value)}
+            />
+          </label>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!device.trim() || !invite.trim()}
+            onClick={() => {
+              send({
+                type: 'join',
+                deviceName: device.trim(),
+                invite: invite.trim(),
+                ...(found ? { found } : {})
+              })
+              setInvite('')
+            }}
+          >
+            {text('Request to join', '申请加入')}
+          </Button>
+        </section>
+      </div>
+    </div>
+  )
+}
+
+export function useRoleNames() {
+  const text = useLanText()
+  return {
+    member: text('Member', '成员'),
+    reviewer: text('Reviewer', '复核人'),
+    'tech-lead': text('Tech lead', '技术负责人')
+  }
+}
+
+function Device({
+  device,
+  send
+}: {
+  device: Pick<LanMember, 'name' | 'id'> | LanMember
+  send: Controls['send']
+}) {
+  const text = useLanText()
+  const roles = useRoleNames()
+  const current = 'role' in device ? device.role : undefined
+  const [role, setRole] = useState<LanRole>(current ?? 'member')
+  const { id, name } = device
+  return (
+    <li className="flex flex-wrap items-center gap-2 border-t py-2">
+      <span className="min-w-0 flex-1 break-all">
+        {name}
+        {'online' in device && (
+          <>
+            {' '}
+            · {device.online ? text('Online', '在线') : text('Offline', '离线')} ·{' '}
+            {roles[device.role]}
+          </>
+        )}
+        <code className="block select-text text-xs text-muted-foreground">{id}</code>
+      </span>
+      <Choice
+        title={text('Role for ', '角色 ') + id}
+        value={role}
+        options={roles}
+        change={(value) => setRole(value as LanRole)}
+      />
+      <Button
+        size="sm"
+        disabled={current === role}
+        onClick={() => send({ type: current ? 'role' : 'approve', id, role })}
+      >
+        {current ? text('Change role', '更改角色') : text('Approve', '批准')}
+      </Button>
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() => send({ type: current ? 'remove' : 'reject', id })}
+      >
+        {current ? text('Remove', '移除') : text('Reject', '拒绝')}
+      </Button>
+    </li>
+  )
+}
+
+export function LanTeamDevices({ state, send }: Controls) {
+  const text = useLanText()
+  return (
+    <>
+      {!!state.pending?.length && (
+        <section>
+          <h3 className="mb-2 font-medium">
+            {text(
+              'Pending approval · Compare the device ID in person first',
+              '待批准 · 请先当面核对设备 ID'
+            )}
+          </h3>
+          <ul>
+            {state.pending.map((device) => (
+              <Device key={device.id} device={device} send={send} />
+            ))}
+          </ul>
+        </section>
+      )}
+      {!!state.members?.length && (
+        <details>
+          <summary className="cursor-pointer">
+            {text('Members', '成员')} ({state.members.length})
+          </summary>
+          <ul>
+            {state.members.map((device) => (
+              <Device key={device.id + device.role} device={device} send={send} />
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
+  )
+}

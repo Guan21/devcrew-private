@@ -1,0 +1,273 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { LanState, LanTeamApi } from '../../../../shared/lan-team'
+import ProjectMapDesktopPage from '../../app-shell/ProjectMapDesktopPage'
+import { LanTeamPage } from './LanTeamPage'
+
+const scope = vi.hoisted(() => ({
+  repo: { id: 'local-project' } as { id: string } | null,
+  scopeKey: 'scope',
+  hostId: 'local' as string | null
+}))
+vi.mock('../../app-shell/use-selected-impact-project', () => ({
+  useSelectedImpactProject: () => scope
+}))
+vi.mock('./OfflineProjectMapPage', () => ({ OfflineProjectMapPage: () => <span>Local data</span> }))
+vi.mock('./SelectedPrSourcePanel', () => ({ default: () => null }))
+vi.mock('./SessionNativeExecutionPanel', () => ({ SessionNativeExecutionPanel: () => null }))
+vi.mock('./LocalRunRecordsPanel', () => ({ LocalRunRecordsPanel: () => null }))
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ i18n: { language: 'en' } }) }))
+vi.mock('./ProjectMapPage', () => ({
+  default: ({ snapshot }: { snapshot: LanState['snapshot'] }) => <span>{snapshot?.projectId}</span>
+}))
+
+const idle: LanState = { mode: 'idle', addresses: ['192.168.1.8'] }
+const hosting: LanState = {
+  ...idle,
+  mode: 'hosting',
+  role: 'host',
+  snapshot: {
+    projectId: 'shared-map',
+    tasks: [],
+    summary: {
+      total: 0,
+      started: 0,
+      completed: 0,
+      unknown: 0,
+      withFailedTests: 0,
+      withFailedRuns: 0,
+      withRequestedReviews: 0
+    }
+  }
+}
+const command = vi.fn<LanTeamApi['command']>()
+const writeClipboardText = vi.fn()
+let element: HTMLDivElement, root: Root
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('api', { projectSource: { lanTeam: { command } }, ui: { writeClipboardText } })
+  element = document.createElement('div')
+  document.body.append(element)
+  root = createRoot(element)
+  command.mockReset().mockResolvedValue(idle)
+  writeClipboardText.mockReset()
+  scope.hostId = 'local'
+  scope.repo = { id: 'repo' }
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  element.remove()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
+
+const mount = () => act(async () => root.render(<LanTeamPage api={{ command }} />))
+const tick = (ms = 1000) =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(ms)
+  })
+const button = (name: string) =>
+  Array.from(element.querySelectorAll('button')).find((b) => b.textContent?.includes(name))
+const click = (name: string) => act(async () => button(name)!.click())
+const fill = (index: number, value: string) =>
+  act(async () => {
+    const input = element.querySelectorAll('input')[index]
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+
+it('isolates local content and polls only a selected LAN tab in a local scope', async () => {
+  const render = () => act(async () => root.render(<ProjectMapDesktopPage />))
+  command.mockResolvedValue(hosting)
+  await render()
+  expect(element.textContent).toContain('Local data')
+  expect(command).not.toHaveBeenCalled()
+  await act(async () => {
+    button('LAN Team')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+  })
+  expect(element.textContent).toContain('shared-map')
+  expect(element.textContent).not.toContain('Local data')
+  scope.hostId = 'ssh:remote'
+  await render()
+  expect(button('LAN Team')).toBeUndefined()
+  expect(element.textContent).not.toContain('shared-map')
+  await tick(2000)
+  expect(command).toHaveBeenCalledTimes(1)
+  scope.hostId = null
+  await render()
+  expect(button('LAN Team')).toBeUndefined()
+  scope.repo = null
+  await render()
+  expect(button('LAN Team')).toBeDefined()
+  vi.stubGlobal('api', { projectSource: {} })
+  await render()
+  expect(button('LAN Team')).toBeUndefined()
+})
+
+it('binds creation to a LAN address, copies only a current invite and retires it on expiry', async () => {
+  await mount()
+  await fill(0, 'Developer team')
+  command.mockResolvedValue(hosting)
+  await click('Create team')
+  expect(command).toHaveBeenLastCalledWith({
+    type: 'host',
+    name: 'Developer team',
+    address: idle.addresses[0]
+  })
+  command.mockResolvedValueOnce({
+    ...hosting,
+    invitation: 'private-value',
+    expiresAt: Date.now() + 1500
+  })
+  await click('Create invite')
+  await tick()
+  expect(element.textContent).not.toContain('private-value')
+  await click('Copy invite')
+  expect(writeClipboardText).toHaveBeenCalledWith('private-value')
+  await tick(500)
+  expect(button('Copy invite')).toBeUndefined()
+})
+
+it('passes a selected discovery result only with the complete invitation and shows the device ID', async () => {
+  const found = {
+    name: 'Studio',
+    address: '192.168.1.9',
+    port: 4400,
+    teamId: 'team',
+    hostKey: 'host'
+  }
+  await mount()
+  command.mockResolvedValueOnce({ ...idle, discovered: [found] })
+  await click('Scan LAN')
+  await click('Studio')
+  await tick()
+  expect(button('Request to join')?.disabled).toBe(true)
+  await fill(1, 'Desk')
+  await fill(2, 'DCT1.abc')
+  command.mockResolvedValueOnce({ ...idle, mode: 'joining', deviceId: 'my-device' })
+  await click('Request to join')
+  expect(command).toHaveBeenLastCalledWith({
+    type: 'join',
+    deviceName: 'Desk',
+    invite: 'DCT1.abc',
+    found
+  })
+  expect(element.textContent).toContain('my-device')
+  expect(button('Mark started')).toBeUndefined()
+  await click('Forget connection')
+  expect(command).toHaveBeenLastCalledWith({ type: 'leave' })
+})
+
+it('names each pending device and targets the selected member ID', async () => {
+  command.mockResolvedValue({
+    ...hosting,
+    pending: [{ name: 'Desk', id: 'pending-device' }],
+    members: [{ name: 'Desk', id: 'other-device', role: 'member', online: false }]
+  })
+  await mount()
+  expect(element.textContent).toContain('pending-device')
+  await click('Approve')
+  expect(command).toHaveBeenLastCalledWith({
+    type: 'approve',
+    id: 'pending-device',
+    role: 'member'
+  })
+  await click('Remove')
+  expect(command).toHaveBeenLastCalledWith({ type: 'remove', id: 'other-device' })
+})
+
+it('updates the exact existing member after keyboard role selection', async () => {
+  command.mockResolvedValue({
+    ...hosting,
+    members: [{ name: 'Laptop', id: 'desk-id', role: 'member', online: true }]
+  })
+  await mount()
+  expect(button('Change role')?.disabled).toBe(true)
+  await act(async () => {
+    element.querySelector('details')!.open = true
+    element
+      .querySelector('[aria-label="Role for desk-id"]')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }))
+  })
+  await click('Change role')
+  expect(command).toHaveBeenLastCalledWith({ type: 'role', id: 'desk-id', role: 'reviewer' })
+})
+
+it('drops a stalled status snapshot and rejects its late response', async () => {
+  command.mockResolvedValue(hosting)
+  await mount()
+  let release!: (result: LanState) => void
+  command.mockReturnValueOnce(
+    new Promise((resolve) => {
+      release = resolve
+    })
+  )
+  command.mockResolvedValue({ ...idle, mode: 'disconnected' })
+  await tick(6000)
+  expect(element.textContent).not.toContain('shared-map')
+  await act(async () => release(hosting))
+  expect(element.textContent).not.toContain('shared-map')
+  await tick()
+  expect(button('Reconnect')).toBeDefined()
+})
+
+it('discards a superseded read, clears the map on errors and never renders disconnected snapshots', async () => {
+  command.mockResolvedValue(hosting)
+  await mount()
+  let release!: (result: LanState) => void
+  command.mockReturnValueOnce(
+    new Promise((resolve) => {
+      release = resolve
+    })
+  )
+  await tick()
+  command.mockResolvedValueOnce({ ...hosting, mode: 'disconnected' })
+  await click('Pause network')
+  expect(command).toHaveBeenLastCalledWith({ type: 'stop' })
+  await act(async () => release(hosting))
+  expect(element.textContent).not.toContain('shared-map')
+  await click('Reconnect')
+  expect(command).toHaveBeenLastCalledWith({ type: 'resume' })
+  expect(element.textContent).toContain('shared-map')
+  command.mockResolvedValueOnce({ ...hosting, error: 'denied' })
+  await tick()
+  expect(element.textContent).not.toContain('shared-map')
+  expect(button('Mark started')).toBeUndefined()
+  command.mockRejectedValueOnce(new Error('sensitive'))
+  await tick()
+  expect(element.textContent).not.toContain('sensitive')
+  expect(element.textContent).not.toContain('shared-map')
+})
+
+it('limits manual progress and review actions to the current role and pending request', async () => {
+  const member: LanState = { ...hosting, mode: 'connected', role: 'member' }
+  command.mockResolvedValue(member)
+  await mount()
+  expect(button('Create invite')).toBeUndefined()
+  expect(button('Request review')).toBeUndefined()
+  await fill(0, 'A')
+  await click('Mark started')
+  expect(command).toHaveBeenLastCalledWith({ type: 'publish', action: 'task.started', taskId: 'A' })
+  command.mockResolvedValue({ ...member, role: 'tech-lead' })
+  await tick()
+  await click('Request review')
+  expect(command).toHaveBeenLastCalledWith({
+    type: 'publish',
+    action: 'review.requested',
+    taskId: 'A'
+  })
+  const review = { taskId: 'A', reviewId: 'review-a' }
+  command.mockResolvedValue({ ...member, role: 'reviewer', reviews: [review] })
+  await tick()
+  expect(button('Mark started')).toBeUndefined()
+  expect(button('Request review')).toBeUndefined()
+  await click('Complete review')
+  expect(command).toHaveBeenLastCalledWith({
+    type: 'publish',
+    action: 'review.completed',
+    ...review
+  })
+})

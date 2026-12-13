@@ -1,0 +1,104 @@
+import type { ProjectStateSnapshot } from './project-state/project-state'
+import { z } from 'zod'
+
+export const LAN_TEAM_CHANNEL = 'devCrew:lanTeam:command'
+export type LanRole = 'member' | 'reviewer' | 'tech-lead'
+export type LanOffer = {
+  address: string
+  port: number
+  name: string
+  teamId: string
+  hostKey: string
+}
+export type LanMember = { id: string; name: string; role: LanRole; online: boolean }
+export type LanCommand =
+  | { type: 'status' | 'discover' | 'invite' | 'stop' | 'resume' | 'leave' }
+  | { type: 'host'; name: string; address: string }
+  | { type: 'join'; invite: string; deviceName: string; found?: LanOffer }
+  | { type: 'approve' | 'role'; id: string; role: LanRole }
+  | { type: 'reject' | 'remove'; id: string }
+  | {
+      type: 'publish'
+      taskId: string
+      action: 'task.started' | 'task.completed' | 'review.requested' | 'review.completed'
+      reviewId?: string
+    }
+export type LanState = {
+  mode: 'idle' | 'hosting' | 'joining' | 'connected' | 'reconnecting' | 'disconnected'
+  addresses: string[]
+  name?: string
+  address?: string
+  deviceId?: string
+  role?: LanRole | 'host'
+  invitation?: string
+  expiresAt?: number
+  discovered?: LanOffer[]
+  pending?: { id: string; name: string }[]
+  members?: LanMember[]
+  snapshot?: ProjectStateSnapshot
+  reviews?: { taskId: string; reviewId: string }[]
+  error?:
+    | 'unavailable'
+    | 'denied'
+    | 'invalid'
+    | 'busy'
+    | 'network'
+    | 'expired'
+    | 'storage'
+    | 'conflict'
+}
+export type LanTeamApi = { command: (input: LanCommand) => Promise<LanState> }
+
+export const lanLabel = (max: number) =>
+  z
+    .string()
+    .min(1)
+    .max(max)
+    .refine((s) => s.trim() === s && s.isWellFormed() && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(s))
+export const lanRole = z.enum(['member', 'reviewer', 'tech-lead'])
+const address = z.ipv4()
+const name = lanLabel(48)
+const id = z.string().regex(/^[0-9a-f]{24}$/)
+export const lanOffer = z.strictObject({
+  name,
+  address,
+  port: z.number().int().min(1024).max(65535),
+  teamId: z.uuid(),
+  hostKey: z.string().regex(/^[a-zA-Z0-9+/]{43}=$/)
+})
+const commands = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.enum(['status', 'discover', 'invite', 'stop', 'resume', 'leave']) }),
+  z.strictObject({ type: z.literal('host'), name, address }),
+  z.strictObject({
+    type: z.literal('join'),
+    invite: z.string().regex(/^DCT1\.[\w-]{32,1024}$/),
+    deviceName: name,
+    found: lanOffer.optional()
+  }),
+  z.strictObject({ type: z.enum(['approve', 'role']), id, role: lanRole }),
+  z.strictObject({ type: z.enum(['reject', 'remove']), id }),
+  z.strictObject({
+    type: z.literal('publish'),
+    taskId: lanLabel(80),
+    action: z.enum(['task.started', 'task.completed', 'review.requested', 'review.completed']),
+    reviewId: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{1,96}$/)
+      .optional()
+  })
+])
+export function parseLanCommand(value: unknown): LanCommand | null {
+  const result = commands.safeParse(value)
+  if (!result.success) {
+    return null
+  }
+  const command = result.data
+  if (
+    command.type === 'publish' &&
+    ((command.action === 'review.completed' && !command.reviewId) ||
+      (command.action.startsWith('task.') && command.reviewId))
+  ) {
+    return null
+  }
+  return command
+}

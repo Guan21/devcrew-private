@@ -1,0 +1,309 @@
+import { EventEmitter } from 'node:events'
+import type { BrowserWindow, MessageBoxOptions } from 'electron'
+import { afterEach, expect, it, vi } from 'vitest'
+import { LAN_TEAM_CHANNEL, type LanCommand, type LanState } from '../../shared/lan-team'
+import { MainProjectSourceBootstrap } from '../github/project-source-main-bootstrap'
+
+const electron = vi.hoisted(() => ({
+  handlers: new Map<string, (event: unknown, ...args: unknown[]) => Promise<LanState>>(),
+  windows: new Map<unknown, unknown>(),
+  app: { isPackaged: true },
+  confirm: vi.fn<(_: unknown, options: MessageBoxOptions) => Promise<{ response: number }>>()
+}))
+vi.mock('electron', () => ({
+  app: electron.app,
+  BrowserWindow: { fromWebContents: (contents: unknown) => electron.windows.get(contents) },
+  dialog: { showMessageBox: electron.confirm },
+  ipcMain: {
+    handle: (
+      channel: string,
+      handler: (event: unknown, ...args: unknown[]) => Promise<LanState>
+    ) => {
+      if (electron.handlers.has(channel)) {
+        throw new Error('Duplicate IPC handler')
+      }
+      electron.handlers.set(channel, handler)
+    },
+    removeHandler: (channel: string) => electron.handlers.delete(channel)
+  }
+}))
+
+const url = 'file:///app/renderer/index.html'
+const id = 'ab'.repeat(12)
+const offer = {
+  address: '192.168.1.8',
+  port: 43001,
+  name: 'Alpha',
+  teamId: 'e2ca8334-865c-4f91-83ea-11dedb35712c',
+  hostKey: `${'K'.repeat(43)}=`
+}
+const secret = 'b'.repeat(48)
+const invite = `DCT1.${Buffer.from(
+  JSON.stringify({ offer, secret, expiresAt: Date.now() + 120000 })
+).toString('base64url')}`
+const join = { type: 'join', deviceName: 'Laptop', invite, found: offer } as const
+const publish = {
+  type: 'publish',
+  taskId: 'Task-17',
+  action: 'review.completed',
+  reviewId: 'Review-9'
+} as const
+const status = { type: 'status' } as const
+const state: LanState = { mode: 'idle', addresses: [] }
+const cleanups: (() => void)[] = []
+
+function controller() {
+  return {
+    command: vi.fn(async (_input: LanCommand): Promise<LanState> => state),
+    restore: vi.fn(async () => {}),
+    close: vi.fn(async () => {})
+  }
+}
+
+function fixture() {
+  const frame = { url, processId: 1, routingId: 2, isDestroyed: () => false }
+  const contents = Object.assign(new EventEmitter(), {
+    id: 3,
+    session: {},
+    mainFrame: frame,
+    isDestroyed: () => false,
+    isLoadingMainFrame: vi.fn(() => false)
+  })
+  const window = Object.assign(new EventEmitter(), {
+    id: 4,
+    webContents: contents,
+    isDestroyed: () => false
+  })
+  electron.windows.set(contents, window)
+  const first = controller(),
+    second = controller()
+  const profile = vi.fn<() => 'personal' | 'corporate' | 'development'>(() => 'personal')
+  const enabled = vi.fn(() => true)
+  const create = vi.fn(() => second).mockReturnValueOnce(first)
+  const identity = vi.fn(() => 'profile-a')
+  const bootstrap = new MainProjectSourceBootstrap({
+    currentAppProfile: profile,
+    expectedDocumentUrl: url,
+    currentProfileIdentity: identity,
+    catalog: { subscribe: () => () => {}, invalidate: vi.fn() } as never,
+    lanTeam: { enabled, create }
+  })
+  expect(bootstrap.attachMainWindow(window as unknown as BrowserWindow)).toBe(true)
+  const dispose = () => bootstrap.dispose()
+  cleanups.push(dispose)
+  const handle = electron.handlers.get(LAN_TEAM_CHANNEL)!
+  const invoke = (...args: unknown[]) =>
+    handle({ sender: contents, senderFrame: contents.mainFrame }, ...args)
+  const finish = async () => {
+    contents.emit('did-finish-load')
+    await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+  const navigate = () => contents.emit('did-start-navigation', {}, url, false, true)
+  return {
+    contents,
+    window,
+    frame,
+    first,
+    second,
+    profile,
+    identity,
+    enabled,
+    create,
+    dispose,
+    handle,
+    invoke,
+    finish,
+    navigate
+  }
+}
+
+afterEach(() => {
+  for (const dispose of cleanups.splice(0)) {
+    dispose()
+  }
+  electron.windows.clear()
+  electron.app.isPackaged = true
+  electron.confirm.mockReset()
+  expect(electron.handlers.size).toBe(0)
+})
+
+it('restores once after the pinned document has fully loaded and polls without prompting', async () => {
+  const f = fixture()
+  expect((await f.invoke(status)).error).toBe('denied')
+  f.contents.isLoadingMainFrame.mockReturnValue(true)
+  await f.finish()
+  expect(f.create).not.toHaveBeenCalled()
+  f.contents.isLoadingMainFrame.mockReturnValue(false)
+  f.contents.emit('did-stop-loading')
+  await f.finish()
+  expect(await f.invoke(status)).toEqual(state)
+  expect(f.first.restore).toHaveBeenCalledOnce()
+  expect(f.create).toHaveBeenCalledOnce()
+  expect(electron.confirm).not.toHaveBeenCalled()
+})
+
+it('refuses commands during restore and rechecks the profile before reload', async () => {
+  const f = fixture()
+  const pending = Promise.withResolvers<void>()
+  f.first.restore.mockReturnValue(pending.promise)
+  await f.finish()
+  expect((await f.invoke(publish)).error).toBe('busy')
+  expect(electron.confirm).not.toHaveBeenCalled()
+  f.identity.mockReturnValue('profile-b')
+  pending.resolve()
+  await vi.waitFor(() => expect(f.first.close).toHaveBeenCalledOnce())
+  f.navigate()
+  await f.finish()
+  expect(f.create).toHaveBeenCalledOnce()
+  expect(f.first.command).not.toHaveBeenCalled()
+})
+
+it.each(['development', 'corporate', 'unpackaged', 'serve', 'wrong-url', 'other-session'])(
+  'keeps %s inactive',
+  async (kind) => {
+    const f = fixture()
+    if (kind === 'development' || kind === 'corporate') {
+      f.profile.mockReturnValue(kind)
+    }
+    if (kind === 'unpackaged') {
+      electron.app.isPackaged = false
+    }
+    if (kind === 'serve') {
+      f.enabled.mockReturnValue(false)
+    }
+    if (kind === 'wrong-url') {
+      f.frame.url = 'file:///other.html'
+    }
+    if (kind === 'other-session') {
+      f.contents.session = {}
+    }
+    await f.finish()
+    expect((await f.invoke(status)).error).toBe('denied')
+    expect(f.create).not.toHaveBeenCalled()
+  }
+)
+
+it('rejects subframes, unrelated windows, extra fields and malformed invitations before consent', async () => {
+  const f = fixture()
+  await f.finish()
+  expect((await f.handle({ sender: f.contents, senderFrame: { ...f.frame } }, publish)).error).toBe(
+    'denied'
+  )
+  expect((await f.handle({ sender: {}, senderFrame: f.frame }, publish)).error).toBe('denied')
+  for (const args of [
+    [],
+    [publish, 1],
+    [{ ...publish, file: 'a.txt' }],
+    [{ ...join, found: { ...offer, port: 45000 } }],
+    [{ ...join, invite: `DCT1.${'a'.repeat(40)}` }]
+  ]) {
+    expect((await f.invoke(...args)).error).toBe('invalid')
+  }
+  expect(electron.confirm).not.toHaveBeenCalled()
+  expect(f.first.command).not.toHaveBeenCalled()
+})
+
+it('requires a new native confirmation for each mutation and discovery and hides invitation secrets', async () => {
+  const f = fixture()
+  await f.finish()
+  electron.confirm.mockResolvedValue({ response: 0 })
+  const actions: LanCommand[] = [
+    { type: 'host', name: offer.name, address: offer.address },
+    join,
+    { type: 'discover' },
+    { type: 'invite' },
+    { type: 'approve', id, role: 'member' },
+    { type: 'reject', id },
+    { type: 'role', id, role: 'tech-lead' },
+    { type: 'remove', id },
+    { type: 'stop' },
+    { type: 'resume' },
+    { type: 'leave' },
+    publish
+  ]
+  for (const action of actions) {
+    expect((await f.invoke(action)).error).toBe('denied')
+    const [parent, options] = electron.confirm.mock.calls.at(-1)!
+    expect(parent).toBe(f.window)
+    expect(options).toMatchObject({ cancelId: 0, defaultId: 0 })
+    if (action.type === 'join') {
+      expect(options.detail).toContain(offer.address)
+      expect(options.detail).toContain(offer.hostKey.slice(0, 12))
+      for (const word of [secret, invite, offer.hostKey]) {
+        expect(options.detail).not.toContain(word)
+      }
+    }
+    if (action.type === 'publish') {
+      for (const word of [publish.taskId, publish.action, publish.reviewId, 'No files']) {
+        expect(options.detail).toContain(word)
+      }
+    }
+  }
+  expect(electron.confirm).toHaveBeenCalledTimes(actions.length)
+  expect(f.first.command).not.toHaveBeenCalled()
+  electron.confirm.mockResolvedValue({ response: 1 })
+  expect(await f.invoke(publish)).toEqual(state)
+  expect(f.first.command).toHaveBeenCalledExactlyOnceWith(publish)
+})
+
+it('aborts a pending prompt, drains the old controller and rejects stale frames on reload', async () => {
+  const f = fixture()
+  const prompt = Promise.withResolvers<{ response: number }>()
+  const closed = Promise.withResolvers<void>()
+  f.first.close.mockReturnValue(closed.promise)
+  electron.confirm.mockReturnValue(prompt.promise)
+  await f.finish()
+  const pending = f.invoke(publish)
+  await vi.waitFor(() => expect(electron.confirm).toHaveBeenCalled())
+  expect((await f.invoke(publish)).error).toBe('busy')
+  f.navigate()
+  expect(electron.confirm.mock.calls[0]![1].signal?.aborted).toBe(true)
+  f.contents.mainFrame = { ...f.frame, routingId: 3 }
+  await f.finish()
+  prompt.resolve({ response: 1 })
+  expect((await pending).error).toBe('denied')
+  expect(f.first.command).not.toHaveBeenCalled()
+  expect(f.second.restore).not.toHaveBeenCalled()
+  closed.resolve()
+  await vi.waitFor(() => expect(f.second.restore).toHaveBeenCalledOnce())
+  expect(await f.invoke(status)).toEqual(state)
+  expect(f.second.restore).toHaveBeenCalledOnce()
+  expect((await f.handle({ sender: f.contents, senderFrame: f.frame }, status)).error).toBe(
+    'denied'
+  )
+})
+
+it('keeps hash navigation but retires an unexpected same-document URL', async () => {
+  const f = fixture()
+  await f.finish()
+  f.frame.url = `${url}#map`
+  f.contents.emit('did-navigate-in-page')
+  expect(await f.invoke(status)).toEqual(state)
+  f.frame.url = 'file:///other.html'
+  f.contents.emit('did-navigate-in-page')
+  expect(f.first.close).toHaveBeenCalledOnce()
+})
+it.each(['profile', 'destroyed', 'closed', 'render-process-gone', 'dispose'])(
+  'withholds a pending response after %s retirement',
+  async (kind) => {
+    const f = fixture()
+    const pending = Promise.withResolvers<LanState>()
+    f.first.command.mockReturnValue(pending.promise)
+    await f.finish()
+    const reply = f.invoke(status)
+    await vi.waitFor(() => expect(f.first.command).toHaveBeenCalled())
+    if (kind === 'profile') {
+      f.identity.mockReturnValue('profile-b')
+    } else if (kind === 'closed') {
+      f.window.emit('closed')
+    } else if (kind === 'dispose') {
+      f.dispose()
+    } else {
+      f.contents.emit(kind)
+    }
+    pending.resolve({ ...state, invitation: 'secret' })
+    expect(await reply).toEqual({ ...state, error: 'denied' })
+    expect(f.first.close).toHaveBeenCalledOnce()
+    expect(f.second.restore).not.toHaveBeenCalled()
+  }
+)

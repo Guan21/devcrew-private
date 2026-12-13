@@ -1,4 +1,5 @@
 import { dialog, ipcMain, type BrowserWindow } from 'electron'
+import { attachLanTeam, type LanTeamApproval } from '../lan-team/ipc'
 import {
   registerOfflineContextHandoffIpc,
   type OfflineContextHandoffApproval
@@ -14,6 +15,7 @@ export function attachOfflineProjectReviewWindow(
   options: {
     impactReview?: MainImpactReviewApproval
     offlineContext?: OfflineContextHandoffApproval
+    lanTeam?: LanTeamApproval
   }
 ): (() => void) | undefined {
   let retireImpact: ReturnType<typeof attachMainImpactReviewWindow> | undefined
@@ -58,12 +60,24 @@ export function attachOfflineProjectReviewWindow(
       // A rejected binding leaves the Impact owner available.
     }
   }
-  if (retireImpact || retireContext) {
+  let retireTeam: (() => void) | undefined
+  if (options.lanTeam?.enabled()) {
+    try {
+      retireTeam = attachLanTeam(window, origin, options.lanTeam)
+    } catch {
+      // LAN registration is independent of offline review.
+    }
+  }
+  if (retireImpact || retireContext || retireTeam) {
     return () => {
       try {
-        retireImpact?.()
+        retireTeam?.()
       } finally {
-        retireContext?.()
+        try {
+          retireImpact?.()
+        } finally {
+          retireContext?.()
+        }
       }
     }
   }

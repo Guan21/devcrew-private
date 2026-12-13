@@ -36,3 +36,36 @@ describe('G2-B5a project source preload intent', () => {
     expect(mocks.invoke).not.toHaveBeenCalled()
   })
 })
+
+describe('LAN team preload', () => {
+  async function readBridge(protocol = 'file:', child = false) {
+    vi.resetModules()
+    const frame = { location: { protocol } }
+    vi.stubGlobal('window', Object.assign(frame, { top: child ? {} : frame }))
+    try {
+      return (await import('./project-source-bridge')).projectSourceApi.lanTeam
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  }
+  it('omits the bridge on Corporate, development pages and subframes', async () => {
+    expect(await readBridge('http:')).toBeUndefined()
+    expect(await readBridge('file:', true)).toBeUndefined()
+    mocks.buildProfile.mockReturnValue('corporate')
+    expect(await readBridge()).toBeUndefined()
+    expect(mocks.invoke).not.toHaveBeenCalled()
+  })
+
+  it('provides just one command and suppresses raw handler errors', async () => {
+    const api = await readBridge()
+    expect(Object.keys(api!)).toEqual(['command'])
+    mocks.invoke.mockRejectedValueOnce(new Error('private detail'))
+    const command = { type: 'status' } as const
+    const unavailable = { mode: 'idle', addresses: [], error: 'unavailable' }
+    expect(await api!.command(command)).toEqual(unavailable)
+    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith('devCrew:lanTeam:command', command)
+    mocks.buildProfile.mockReturnValue('corporate')
+    expect(await api!.command(command)).toEqual(unavailable)
+    expect(mocks.invoke).toHaveBeenCalledOnce()
+  })
+})
