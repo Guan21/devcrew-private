@@ -53,6 +53,7 @@ const confirmationErrors = new Set([
 ])
 let app, child, page, expect, electron
 let stage = 'ENVIRONMENT'
+let observation
 
 async function bounded(work, ms) {
   let timer
@@ -384,6 +385,7 @@ async function waitForConfirmation(socket, action) {
         return
       }
       stage = confirmationErrors.has(answer.reason) ? `DIALOG_${answer.reason}` : 'DIALOG_FAILED'
+      observation = answer.live
       throw new Error('Confirmation failed')
     }
   }
@@ -447,7 +449,7 @@ try {
   process.exit(0)
 } catch {
   const blocked = stage
-  await output({ blocked })
+  await output({ blocked, observation })
   if (app && child) {
     await bounded(closeApplication, 7000).catch(() => {})
   }

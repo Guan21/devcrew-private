@@ -140,7 +140,6 @@ umask 077
 phase=31
 trap 'exit "$phase"' ERR
 cd "$HOME"
-export XAUTHORITY="$XDG_RUNTIME_DIR/Xauthority"
 touch "$XAUTHORITY"
 xauth add "$DISPLAY" . "$(mcookie)"
 Xvfb "$DISPLAY" -screen 0 1440x1000x24 -nolisten tcp -auth "$XAUTHORITY" </dev/null &
@@ -163,7 +162,6 @@ timeout 30 gdbus call --session --dest org.freedesktop.secrets \
   --method org.freedesktop.DBus.Properties.Get org.freedesktop.Secret.Collection Locked | grep -Fq 'false'
 
 phase=33
-export ACCESSIBILITY_ENABLED=1
 gsettings set org.gnome.desktop.interface toolkit-accessibility true
 timeout 30 gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus \
   --method org.a11y.Bus.GetAddress >/dev/null
@@ -244,6 +242,7 @@ mkfifo -m 600 /run/qa-in /run/qa-out
 chown qa:qa /run/qa-in /run/qa-out
 cat <&3 >/run/qa-in &
 cat </run/qa-out >&3 &
+output_forwarder=$!
 install -d -o qa -g qa -m700 /run/user/1000
 state=/var/lib/devcrew-qa
 umask 077
@@ -274,10 +273,11 @@ runuser -u qa -- env -i HOME=/home/qa USER=qa LOGNAME=qa PATH="$PATH" \
   VMNODE="$VMNODE" VMIP="$VMIP" BOOT_ID="$BOOT_ID" DEV_CREW_VM_BOOT_COUNT="$count" \
   EXE="$EXE" PRODUCT_SHA="$PRODUCT_SHA" PRODUCT_TREE="$PRODUCT_TREE" \
   LANG=en_US.UTF-8 LANGUAGE=en_US:en XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=GNOME \
+  XAUTHORITY=/run/user/1000/Xauthority ACCESSIBILITY_ENABLED=1 \
   XDG_CONFIG_HOME=/home/qa/.config XDG_RUNTIME_DIR=/run/user/1000 DISPLAY=:99 ORCA_BACKGROUND_LAUNCH=1 \
   dbus-run-session -- /usr/local/bin/desktop-session < "$state/login" 3>&- || rc=$?
 case "$rc" in
-  0) powerdown ;;
+  0) wait "$output_forwarder"; powerdown ;;
   31) stage=display ;;
   32) stage=keyring ;;
   33) stage=accessibility ;;

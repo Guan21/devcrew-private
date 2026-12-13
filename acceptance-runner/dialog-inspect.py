@@ -7,7 +7,7 @@ import time
 
 import gi
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gio, GLib, Gtk
+from gi.repository import GLib, Gtk
 import confirm
 
 
@@ -21,29 +21,6 @@ def display():
     GLib.timeout_add_seconds(20, lambda: dialog.response(Gtk.ResponseType.CANCEL))
     dialog.run()
     dialog.destroy()
-
-
-def live(pid):
-    args = (Gio.DBusCallFlags.NONE, 1500, None)
-    session = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-    address, = session.call_sync("org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", "GetAddress",
-                                 None, GLib.VariantType.new("(s)"), *args).unpack()
-    flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
-    bus = Gio.DBusConnection.new_for_address_sync(address, flags, None, None)
-    try:
-        def children(name, path):
-            return bus.call_sync(name, path, "org.a11y.atspi.Accessible", "GetChildren",
-                                 None, GLib.VariantType.new("(a(so))"), *args).unpack()[0]
-        apps = children("org.a11y.atspi.Registry", "/org/a11y/atspi/accessible/root")
-        for name, path in apps:
-            owner, = bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-                                   "GetConnectionUnixProcessID", GLib.Variant("(s)", (name,)),
-                                   GLib.VariantType.new("(u)"), *args).unpack()
-            if owner == pid:
-                return "WINDOWS" if children(name, path) else "EMPTY_APP"
-        return "NO_TARGET"
-    finally:
-        bus.close_sync(None)
 
 
 def inspect():
@@ -67,7 +44,7 @@ def inspect():
                     outcomes.add("GLIB_ERROR")
                 time.sleep(0.2)
             try:
-                direct = live(proc.pid)
+                direct = confirm.live_observation(proc.pid)
             except GLib.Error:
                 direct = "DBUS_ERROR"
             native = confirm.native_title(proc.pid)

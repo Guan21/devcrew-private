@@ -13,7 +13,7 @@ def guard():
         isinstance(node, ast.FunctionDef) and node.name in
         {"check", "children", "confirm_owned", "showing", "exact_button", "drain_events",
          "matches_title"})]
-    env = {"time": SimpleNamespace(monotonic=lambda: 1, sleep=lambda _: None),
+    env = {"live_observation": lambda pid: "MAIN_DIALOG", "time": SimpleNamespace(monotonic=lambda: 1, sleep=lambda _: None),
            "select": SimpleNamespace(select=lambda *_: ([], [], [])),
            "verify": lambda *_: (1, 2), "prompt": lambda *_: ("host", ("message", "detail"))}
     exec(compile(code, "confirm.py", "exec"), env)
@@ -66,6 +66,17 @@ class DialogChecks(unittest.TestCase):
         g = guard()
         with self.assertRaisesRegex(g["Denied"], "^TREE_LIMIT$"):
             list(g["children"](SimpleNamespace(get_child_count=lambda: 65)))
+
+    def test_null_slot_invalidates_the_snapshot_before_a_complete_new_read(self):
+        g = guard()
+        valid = object()
+        node = Mock()
+        node.get_child_count.return_value = 1
+        node.get_child_at_index.side_effect = [None, valid]
+        with self.assertRaisesRegex(g["Denied"], "WINDOW_NULL_CHILD"):
+            list(g["children"](node, "WINDOW_LIMIT"))
+        node.clear_cache_single.assert_called_once_with()
+        self.assertEqual(list(g["children"](node, "WINDOW_LIMIT")), [valid])
 
 
 if __name__ == "__main__":

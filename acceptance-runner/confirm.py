@@ -19,7 +19,7 @@ import time
 import gi
 
 gi.require_version("Atspi", "2.0")
-from gi.repository import Atspi, GLib
+from gi.repository import Atspi, GLib, Gio
 
 SOCKET = Path("/tmp/devcrew-confirm.sock")
 PROBE = Path("/opt/probe")
@@ -46,6 +46,41 @@ REASONS = {"BAD_REQUEST", "PEER", "PROCESS", "PROFILE", "ACTION", "AMBIGUOUS",
 INCOMPLETE = {layer + suffix for layer in ("REGISTRY", "WINDOW", "TREE")
               for suffix in ("_COUNT_FAILED", "_NULL_CHILD")}
 REASONS.update(INCOMPLETE)
+OBSERVATIONS = {"NO_BUS", "NO_REGISTRY", "NO_MAIN", "MAIN_EMPTY", "MAIN_WINDOWS", "MAIN_DIALOG"}
+
+
+def live_observation(pid):
+    """Compare the cached enumeration to one live, read-only bus query."""
+    options = (Gio.DBusCallFlags.NONE, 750, None)
+    observation = "NO_BUS"
+    try:
+        session = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        address, = session.call_sync("org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", "GetAddress",
+                                     None, GLib.VariantType.new("(s)"), *options).unpack()
+        flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
+        bus = Gio.DBusConnection.new_for_address_sync(address, flags, None, None)
+        observation = "NO_REGISTRY"
+
+        def query(name, path, method, signature):
+            return bus.call_sync(name, path, "org.a11y.atspi.Accessible", method,
+                                 None, GLib.VariantType.new(signature), *options).unpack()[0]
+
+        apps = query("org.a11y.atspi.Registry", "/org/a11y/atspi/accessible/root",
+                     "GetChildren", "(a(so))")
+        observation = "NO_MAIN"
+        for name, path in apps[:64]:
+            owner, = bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                   "GetConnectionUnixProcessID", GLib.Variant("(s)", (name,)),
+                                   GLib.VariantType.new("(u)"), *options).unpack()
+            if owner == pid:
+                windows = query(name, path, "GetChildren", "(a(so))")
+                observation = "MAIN_WINDOWS" if windows else "MAIN_EMPTY"
+                for peer, window in windows[:64]:
+                    if peer == name and query(name, window, "GetRoleName", "(s)") in ("alert", "dialog"):
+                        return "MAIN_DIALOG"
+    except GLib.Error:
+        pass
+    return observation
 
 
 class Denied(Exception):
@@ -202,10 +237,14 @@ def prompt(side, action, member):
 def children(node, limit="TREE_LIMIT"):
     layer = limit.removesuffix("_LIMIT")
     count = node.get_child_count()
+    if count < 0 and hasattr(node, "clear_cache_single"):
+        node.clear_cache_single()
     check(count >= 0, layer + "_COUNT_FAILED")
     check(count <= 64, limit)
     for i in range(count):
         child = node.get_child_at_index(i)
+        if child is None and hasattr(node, "clear_cache_single"):
+            node.clear_cache_single()
         check(child is not None, layer + "_NULL_CHILD")
         yield child
 
@@ -341,7 +380,7 @@ def confirm_owned(conn, side, used, member, pid, peer, action, handle):
             transient = error.args[0] in INCOMPLETE or error.args[0] in (
                 "EMPTY_CONTROL", "BUTTON", "LABELS", "BUTTON_ACTION")
             if not transient or time.monotonic() + 0.4 >= deadline:
-                raise
+                raise Denied(error.args[0], live_observation(pid)) from error
             time.sleep(0.2)
             continue
         if button is not None:
@@ -389,11 +428,14 @@ def serve():
                         check(time.monotonic() < deadline, "TIMEOUT")
                 with conn:
                     signal.alarm(28)
+                    observation = None
                     try:
                         member = serve_request(conn, side, used, member)
                         result = "CONFIRMED"
                     except Denied as error:
                         result = error.args[0]
+                        if len(error.args) == 2 and error.args[1] in OBSERVATIONS:
+                            observation = error.args[1]
                     except (KeyError, TypeError, ValueError, UnicodeError):
                         result = "BAD_REQUEST"
                     except Exception:
@@ -402,7 +444,7 @@ def serve():
                         signal.alarm(0)
                     check(result in REASONS, "UNAVAILABLE")
                     conn.settimeout(1)
-                    conn.sendall((json.dumps({"ok": result == "CONFIRMED", "reason": result}) +
+                    conn.sendall((json.dumps({"ok": result == "CONFIRMED", "reason": result, "live": observation}) +
                                   "\n").encode("ascii"))
                     if result != "CONFIRMED":
                         return
