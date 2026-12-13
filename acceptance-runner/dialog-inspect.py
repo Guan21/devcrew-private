@@ -5,6 +5,7 @@ import subprocess
 import sys
 import time
 
+print("Fixture stage: imports", flush=True)
 import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk
@@ -24,11 +25,13 @@ def display():
 
 
 def inspect():
+    print("Fixture stage: accessibility", flush=True)
     confirm.Atspi.init()
     confirm.Atspi.set_timeout(3500, 10000)
     confirm.Atspi.get_desktop(0)
     events = []
     listener = confirm.listen(events)
+    print("Fixture stage: listener", flush=True)
     with subprocess.Popen([sys.executable, __file__, "fixture"], stdout=subprocess.DEVNULL,
                           stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL) as proc:
         try:
@@ -45,6 +48,7 @@ def inspect():
                 except GLib.Error:
                     outcomes.add("GLIB_ERROR")
                 time.sleep(0.2)
+            print("Fixture stage: observation", flush=True)
             try:
                 direct = confirm.live_observation(proc.pid)
             except GLib.Error:

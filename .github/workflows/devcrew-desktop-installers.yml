@@ -33,7 +33,7 @@ jobs:
           /usr/bin/python3 -B acceptance-runner/test_dialog.py
           export XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_TYPE=x11
           echo 'Display and cookies before session bus'
-          xvfb-run -a env ACCESSIBILITY_ENABLED=1 dbus-run-session -- /usr/bin/python3 -B acceptance-runner/dialog-inspect.py
+          timeout -k 5s 40s xvfb-run -a env ACCESSIBILITY_ENABLED=1 dbus-run-session -- /usr/bin/python3 -B acceptance-runner/dialog-inspect.py
   vm:
     needs: gtk-read
     if: >-

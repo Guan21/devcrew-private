@@ -412,6 +412,8 @@ async function command(action) {
   try {
     await once(socket, 'connect')
     socket.setTimeout(31000, () => socket.destroy())
+    const [ready] = await once(socket, 'data')
+    assert.equal(ready.toString('ascii'), 'READY\n')
     stage = 'DIALOG'
     let confirmed = false
     const approval = waitForConfirmation(socket, action).then(() => {

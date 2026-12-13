@@ -284,23 +284,24 @@ def matches_title(pid, name):
 
 def listen(events):
     def heard(event, *_):
-        try:
-            node = event.source
-            for _ in range(12):
-                if not node:
-                    break
-                if node.get_role_name() in ("alert", "dialog"):
-                    if node not in events and len(events) <= 64:
-                        events.append(node)
-                    break
-                node = node.get_parent()
-        except GLib.Error:
-            pass
+        if len(events) <= 64 and event.source not in events:
+            events.append(event.source)
 
     listener = Atspi.EventListener.new(heard, None)
     for kind in ("window", "object:state-changed:showing", "object:state-changed:focused"):
         check(listener.register(kind), "UNAVAILABLE")
     return listener
+
+
+def dialog_sources(events):
+    for node in tuple(events):
+        for _ in range(12):
+            if not node:
+                break
+            if node.get_role_name() in ("alert", "dialog"):
+                yield node
+                break
+            node = node.get_parent()
 
 
 def exact_button(pid, text, events=()):
@@ -310,12 +311,11 @@ def exact_button(pid, text, events=()):
     for app in children(Atspi.get_desktop(0), "REGISTRY_LIMIT"):
         if app.get_process_id() != pid:
             continue
-        app.set_cache_mask(Atspi.Cache.NONE)
         for window in children(app, "WINDOW_LIMIT"):
             if window.get_role_name() in ("alert", "dialog") and showing(window):
                 check(window.get_process_id() == pid, "WINDOW_OWNER")
                 dialogs.append(window)
-    for window in tuple(events):
+    for window in dialog_sources(events):
         if (window.get_process_id() == pid and window.get_role_name() in ("alert", "dialog")
                 and showing(window) and window not in dialogs):
             check(native_title(pid), "TITLE")
@@ -460,6 +460,8 @@ def serve():
                     signal.alarm(28)
                     observation = None
                     try:
+                        events.clear()
+                        conn.sendall(b"READY\n")
                         member = serve_request(conn, side, used, member, events)
                         result = "CONFIRMED"
                     except Denied as error:

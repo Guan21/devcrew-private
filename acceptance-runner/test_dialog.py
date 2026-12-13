@@ -12,7 +12,7 @@ def guard():
         isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "INCOMPLETE") or (
         isinstance(node, ast.FunctionDef) and node.name in
         {"check", "children", "confirm_owned", "showing", "exact_button", "drain_events",
-         "matches_title"})]
+         "matches_title", "dialog_sources", "listen"})]
     env = {"live_observation": lambda pid: "MAIN_DIALOG", "time": SimpleNamespace(monotonic=lambda: 1, sleep=lambda _: None),
            "select": SimpleNamespace(select=lambda *_: ([], [], [])),
            "verify": lambda *_: (1, 2), "prompt": lambda *_: ("host", ("message", "detail"))}
@@ -21,6 +21,22 @@ def guard():
 
 
 class DialogChecks(unittest.TestCase):
+    def test_listener_does_not_reenter_bus_during_event_delivery(self):
+        g = guard()
+        listener = Mock()
+        g["Atspi"] = SimpleNamespace(EventListener=listener)
+        events = []
+        g["listen"](events)
+        callback = listener.new.call_args.args[0]
+        source = Mock()
+        callback(SimpleNamespace(source=source))
+        self.assertEqual(source.mock_calls, [])
+        self.assertEqual(events, [source])
+        source.get_role_name.return_value = "push button"
+        dialog = source.get_parent.return_value
+        dialog.get_role_name.return_value = "alert"
+        self.assertEqual(list(g["dialog_sources"](events)), [dialog])
+
     def test_timeout_observes_both_window_and_live_registry_without_acting(self):
         for present in (False, True):
             g = guard()
