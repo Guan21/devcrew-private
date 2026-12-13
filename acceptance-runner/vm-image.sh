@@ -72,7 +72,11 @@ hostname "team-$n"
 ip link set lo up || die loopback
 ip link set eth0 up || die interface
 ip addr add "192.168.93.$n/24" dev eth0 || die address
-test -z "$(ip route show default)" || die route
+# BusyBox's "ip route show default" can also list connected routes.
+awk 'NR>1 {
+  if ($1!="eth0" || toupper($2)!="005DA8C0" || $3!="00000000" || toupper($8)!="00FFFFFF") bad=1
+  found=1
+} END {exit (bad || !found)}' /proc/net/route || die route
 chmod 1777 /tmp
 export HOME=/tmp ORCA_BACKGROUND_LAUNCH=1
 echo "BOOT:$(cat /proc/sys/kernel/random/boot_id)"
