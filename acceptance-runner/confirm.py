@@ -37,6 +37,8 @@ ACTIONS = {
     "2": ("discover", "join", "task.started", "review.requested", "review.completed", "blocked"),
 }
 REASONS = {"BAD_REQUEST", "PEER", "PROCESS", "PROFILE", "ACTION", "AMBIGUOUS",
+           "TREE_LIMIT", "WINDOW_COUNT", "DUPLICATE", "UNEXPECTED_CONTROL", "EMPTY_CONTROL",
+           "OTHER_ROLE", "BUTTON_ACTION",
            "EXECUTABLE", "PARENT", "WINDOW_OWNER", "NODE_OWNER", "TITLE", "LABELS", "BUTTON",
            "MISMATCH", "UNAVAILABLE", "TIMEOUT", "REJECTED", "CONFIRMED"}
 
@@ -194,7 +196,7 @@ def prompt(side, action, member):
 
 def children(node):
     count = node.get_child_count()
-    check(0 <= count <= 64, "AMBIGUOUS")
+    check(0 <= count <= 64, "TREE_LIMIT")
     for i in range(count):
         child = node.get_child_at_index(i)
         check(child is not None, "UNAVAILABLE")
@@ -222,7 +224,7 @@ def exact_button(pid, text):
                 dialogs.append(window)
     if not dialogs:
         return None
-    check(len(dialogs) == 1, "AMBIGUOUS")
+    check(len(dialogs) == 1, "WINDOW_COUNT")
     dialog = dialogs[0]
     check(dialog.get_name() == "LAN team", "TITLE")
     labels, buttons = [], {}
@@ -231,7 +233,7 @@ def exact_button(pid, text):
     while pending:
         node, depth = pending.pop()
         total += 1
-        check(total <= 80 and depth < 12, "AMBIGUOUS")
+        check(total <= 80 and depth < 12, "TREE_LIMIT")
         check(node.get_process_id() == pid, "NODE_OWNER")
         role = node.get_role_name()
         if not showing(node):
@@ -242,19 +244,22 @@ def exact_button(pid, text):
                 labels.append(label)
         elif role == "push button":
             name = node.get_name()
-            check(name in ("Cancel", "Confirm") and name not in buttons, "AMBIGUOUS")
+            # GTK may expose the window decoration alongside the two action buttons.
+            check(name, "EMPTY_CONTROL")
+            check(name in ("Cancel", "Confirm", "Close"), "UNEXPECTED_CONTROL")
+            check(name not in buttons, "DUPLICATE")
             buttons[name] = node
             continue
         elif node != dialog:
             check(role in ("filler", "panel", "image", "icon", "separator", "section",
-                           "grouping", "redundant object"), "MISMATCH")
+                           "grouping", "redundant object", "title bar"), "OTHER_ROLE")
         pending.extend((child, depth + 1) for child in children(node))
     check(sorted(labels) in (sorted(text), sorted((*text, "LAN team"))), "LABELS")
-    check(set(buttons) == {"Cancel", "Confirm"}, "BUTTON")
+    check(set(buttons) - {"Close"} == {"Cancel", "Confirm"}, "BUTTON")
     button = buttons["Confirm"]
     states = button.get_state_set()
     check(states.contains(Atspi.StateType.ENABLED) and states.contains(Atspi.StateType.SENSITIVE)
-          and button.get_n_actions() == 1 and button.get_action_name(0) == "click", "MISMATCH")
+          and button.get_n_actions() == 1 and button.get_action_name(0) == "click", "BUTTON_ACTION")
     return button
 
 
@@ -295,9 +300,16 @@ def confirm_owned(conn, side, used, member, pid, peer, action, handle):
     deadline = time.monotonic() + 14
     while time.monotonic() < deadline:
         check(verify(pid, peer) == pins, "PROCESS")
-        button = exact_button(pid, text)
+        try:
+            button = exact_button(pid, text)
+        except Denied as error:
+            if error.args[0] not in ("EMPTY_CONTROL", "BUTTON", "LABELS", "BUTTON_ACTION") or time.monotonic() + 0.4 >= deadline:
+                raise
+            time.sleep(0.2)
+            continue
         if button is not None:
             check(verify(pid, peer) == pins, "PROCESS")
+            check(exact_button(pid, text) == button, "AMBIGUOUS")
             check(not select.select([handle], [], [], 0)[0], "PROCESS")
             check(not select.select([conn], [], [], 0)[0], "PEER")
             check(time.monotonic() < deadline, "TIMEOUT")
