@@ -1,9 +1,10 @@
 import { _electron, expect } from '@playwright/test'
 import { mkdir, writeFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
-import { pathToFileURL, fileURLToPath } from 'node:url'
+import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { observeGracefulQuit, withinDeadline } from './acceptance-runner/bounded-operations.mjs'
+import { watchAdmission, uiOutcome, uiSucceeded, recordUiStage } from './acceptance-runner/installed-scenarios.mjs'
 
 // Runs inside the renderer; return counts/statuses only, never catalog records or error payloads.
 export async function readExecutionPanelDiagnostics({ requestedPath, timeoutMs = 1000 }) {
@@ -86,7 +87,7 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
   executablePath = await realpath(executablePath)
   repoPath = await realpath(repoPath)
   const report = { sourceSha, executablePath, repoPath, userDataDir, providerKind, startedAt: new Date().toISOString(), stages: [], status: 'RUNNING', installedUiEvidenceOnly: true, sourceShaVerification: 'external-artifact-provenance-required', modelExecutionClaimed: false, providerExecutionEvidence: 'independent-runner-provider-receipts-required' }
-  if (!sourceSha || !uiFactory) throw new Error('sourceSha and uiFactory are required')
+  if (!sourceSha || !uiFactory) { throw new Error('sourceSha and uiFactory are required') }
   report.additionalScenarios = {
     runningCancellation: { status: 'NOT_RUN', reason: 'Not enabled by runner' },
     providerFailureCleanup: { status: 'NOT_RUN', reason: 'No real provider stop callback supplied' },
@@ -104,14 +105,16 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
         const html = await withinDeadline(() => page.content(), 3000, 'Renderer HTML')
         await writeFile(path.join(outDir, `${stem}.html`), html)
       } catch (error) { errors.push({ operation: 'html', error: String(error) }) }
-      if (errors.length) await writeFile(path.join(outDir, `${stem}-capture-errors.json`), JSON.stringify(errors, null, 2))
+      if (errors.length) { await writeFile(path.join(outDir, `${stem}-capture-errors.json`), JSON.stringify(errors, null, 2)) }
     }
   }
-  const stage = async (name, work) => {
+  const stage = async (name, work, scenario) => {
     const entry = { name, startedAt: new Date().toISOString(), status: 'RUNNING' }
     report.stages.push(entry)
     await writeFile(path.join(outDir, 'ui-report.json'), JSON.stringify(report, null, 2))
-    try { await work(); entry.status = 'PASS' } catch (error) { entry.status = 'FAIL'; entry.error = String(error?.stack ?? error); throw error } finally {
+    try {
+      await recordUiStage(entry, report.additionalScenarios, scenario, work)
+    } finally {
       entry.endedAt = new Date().toISOString()
       await writeFile(path.join(outDir, 'ui-report.json'), JSON.stringify(report, null, 2))
       try { await save(name) } catch (error) { entry.captureError = String(error) }
@@ -139,7 +142,7 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
     pid = main.processId
     report.pid = pid
     report.main = main
-    if (process.platform !== 'win32' && main.processId !== child.pid) throw new Error('Installed Main PID differs from the retained owned ChildProcess')
+    if (process.platform !== 'win32' && main.processId !== child.pid) { throw new Error('Installed Main PID differs from the retained owned ChildProcess') }
     const normalizePath = (value) => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value)
     if (!main.packaged || normalizePath(main.userData) !== normalizePath(userDataDir)) {
       throw new Error('Installed app did not select the requested fresh ordinary user-data directory')
@@ -148,7 +151,7 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
     ui = uiFactory(child, path.join(outDir, `native-${pid}`), { mainPid: pid, executablePath })
     page = await app.firstWindow({ timeout: 90000 })
     page.setDefaultTimeout(30000)
-    page.on('console', (message) => { if (message.type() === 'error') report.rendererErrors = [...(report.rendererErrors ?? []), message.text()] })
+    page.on('console', (message) => { if (message.type() === 'error') { report.rendererErrors = [...(report.rendererErrors ?? []), message.text()] } })
     await page.waitForLoadState('domcontentloaded')
     report.mainAfterRendererReady = await app.evaluate(({ BrowserWindow }) => ({
       processId: process.pid,
@@ -160,7 +163,7 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
   const dismissTour = async () => {
     for (let i = 0; i < 3; i++) {
       const dismiss = page.getByRole('button', { name: 'Dismiss tour', exact: true })
-      if (!(await dismiss.isVisible().catch(() => false))) break
+      if (!(await dismiss.isVisible().catch(() => false))) { break }
       await dismiss.click()
     }
   }
@@ -172,11 +175,12 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
     await clicking
   }
   const projectPanel = () => page.getByRole('region', { name: 'Session native execution', exact: true })
+  const admissions = path.join(userDataDir, 'profiles', 'local-default', 'session-native-admission-evidence')
   const bind = async () => {
     await nativeAction(projectPanel().locator('[data-native-authorize]'), 'Authorize local Project scope for 60 seconds', 'Authorize once')
   }
   const closeInstalled = async (label) => {
-    if (!app) return
+    if (!app) { return }
     const observation = { label, startedAt: new Date().toISOString(), method: 'standard Electron quit with normal renderer confirmation', forced: false }
     report.closeObservations = [...(report.closeObservations ?? []), observation]
     const exit = () => ui?.readExit ? ui.readExit(pid) : {
@@ -184,7 +188,7 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
       exitCode: child.exitCode, signalCode: child.signalCode
     }
     if (exit().exited) { observation.mainExit = exit(); app = undefined; return observation.mainExit }
-    if (ui?.cancelOwnedDialogs) observation.cancelledDialogs = ui.cancelOwnedDialogs(pid)
+    if (ui?.cancelOwnedDialogs) { observation.cancelledDialogs = ui.cancelOwnedDialogs(pid) }
     await observeGracefulQuit({
       observation, readExit: exit,
       requestQuit: () => app.evaluate(({ app }) => { setTimeout(() => app.quit(), 0) }),
@@ -199,8 +203,8 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
     observation.endedAt = new Date().toISOString()
     if (!observation.mainExit.exited) {
       observation.forced = true
-      if (ui?.stopOwnedMain) observation.forcedCleanup = ui.stopOwnedMain(pid, observation.gracefulElapsedMs)
-      else if (process.platform !== 'win32' && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+      if (ui?.stopOwnedMain) { observation.forcedCleanup = ui.stopOwnedMain(pid, observation.gracefulElapsedMs) }
+      else if (process.platform !== 'win32' && child.exitCode === null && child.signalCode === null) { child.kill('SIGKILL') }
       await Promise.race([app.close().catch(() => {}), delay(5000)])
       throw new Error('Normal installed quit did not complete within the bounded deadline')
     }
@@ -214,7 +218,7 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
       const overlay = page.locator('[data-onboarding-overlay]')
       await expect(overlay).toBeVisible({ timeout: 60000 })
       const danger = overlay.getByRole('checkbox', { name: 'Yolo / Dangerously skip permissions', exact: true })
-      if (await danger.isVisible().catch(() => false)) await danger.uncheck()
+      if (await danger.isVisible().catch(() => false)) { await danger.uncheck() }
       await overlay.locator('footer').getByRole('button', { name: 'Skip to project setup', exact: true }).click()
       await expect(page.getByRole('dialog', { name: 'Add a project', exact: true })).toBeVisible()
       await page.keyboard.press('Escape')
@@ -243,7 +247,7 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
       const cards = page.locator('[data-worktree-card-surface="true"]')
       await expect(cards.first()).toBeVisible({ timeout: 60000 })
       report.workspaceCards = await cards.count()
-      if (report.workspaceCards !== 1) throw new Error(`Expected exactly one local worktree card, observed ${report.workspaceCards}; refusing ambiguous activation`)
+      if (report.workspaceCards !== 1) { throw new Error(`Expected exactly one local worktree card, observed ${report.workspaceCards}; refusing ambiguous activation`) }
       await cards.first().click()
       await expect(page.locator('[data-worktree-card-active]').first()).toBeVisible({ timeout: 60000 })
       await dismissTour()
@@ -255,7 +259,7 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
       await workspace.click()
       const choices = page.getByRole('option')
       await expect(choices.first()).toBeVisible()
-      if (await choices.count() !== 1) throw new Error('Unexpected multiple workspace choices in single-repository acceptance profile')
+      if (await choices.count() !== 1) { throw new Error('Unexpected multiple workspace choices in single-repository acceptance profile') }
       report.workspaceLabel = await choices.first().innerText()
       const normalizeRoot = (value) => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value)
       expect(normalizeRoot(report.workspaceLabel)).toBe(normalizeRoot(repoPath))
@@ -292,7 +296,7 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
     })
     await stage('close-and-reopen-installed-app', async () => {
       report.reopenMainExit = await closeInstalled('reopen')
-      if (!report.reopenMainExit.exited) throw new Error('Actual installed Main exit was not observed before reopening')
+      if (!report.reopenMainExit.exited) { throw new Error('Actual installed Main exit was not observed before reopening') }
       app = undefined
       await launch()
       await dismissTour()
@@ -318,45 +322,36 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
       await stage('cancel-observed-running-task', async () => {
         await projectPanel().locator('[data-native-prompt]').fill('Write 500 numbered short facts about arithmetic. Do not use tools.')
         await bind()
+        const watch = await watchAdmission(admissions)
         await nativeAction(projectPanel().locator('[data-native-prepare]'), 'Run this read-only task with your configured Codex provider?', 'Confirm task')
         await projectPanel().locator('[data-native-submit]').click()
-        let observed = false
-        try {
-          await page.waitForFunction(() => document.querySelector('[data-native-operation]')?.textContent?.includes('OBSERVING'), undefined, { polling: 50, timeout: 15000 })
-          observed = true
-        } catch {
-          // Completion before observation does not prove a cancellation during execution.
-        }
+        // Submit resolves after settlement. Only Main records the in-flight turn.
+        const observed = await watch.beforeRevoke()
         await projectPanel().locator('[data-native-revoke]').click()
         await expect(projectPanel().locator('[data-native-submit]')).toBeDisabled()
+        await expect(projectPanel().locator('[data-native-read]')).toBeEnabled()
         await expect(page.getByRole('region', { name: 'Task attempt result', exact: true })).not.toContainText('Saved structured execution')
-        report.additionalScenarios.runningCancellation = observed
-          ? { status: 'PASS', evidence: 'Normal Cancel / revoke after rendered OBSERVING; no result retained in current UI', limitation: 'Exact provider terminal timing and descendant exit require independent evidence; late result isolation is NOT_RUN' }
-          : { status: 'NOT_RUN', reason: 'Task did not remain observably running before cancellation' }
-      })
+        return watch.afterRevoke(observed)
+      }, 'runningCancellation')
     }
     if (stopProvider) {
       await stage('real-provider-outage-cleanup', async () => {
         await projectPanel().locator('[data-native-prompt]').fill('Reply briefly with the word failure-probe.')
         await bind()
+        const watch = await watchAdmission(admissions)
         await nativeAction(projectPanel().locator('[data-native-prepare]'), 'Run this read-only task with your configured Codex provider?', 'Confirm task')
         // This stops an actual runner-owned provider process, never substitutes a reply.
         await stopProvider()
         await projectPanel().locator('[data-native-submit]').click()
         await expect(projectPanel().locator('[data-native-read]')).toBeEnabled({ timeout: 55000 })
-        const state = await projectPanel().locator('[data-native-operation]').innerText().catch(() => '')
-        if (!/FAILED|QUARANTINED|EXPIRED|REVOKED/.test(state)) {
-          // A trusted provider failed terminal may also be saved as a PROVEN failed result.
-          await projectPanel().locator('[data-native-history]').click()
-          await projectPanel().locator('[data-native-read-result]').click()
-          await expect(page.getByRole('region', { name: 'Task attempt result', exact: true })).toContainText('State: failed')
-        }
+        const state = await projectPanel().locator('[data-native-operation] p').first().innerText({ timeout: 3000 }).catch(() => '')
+        const outcome = await watch.afterOutage(state)
         await projectPanel().locator('[data-native-revoke]').click()
         await expect(projectPanel().locator('[data-native-submit]')).toBeDisabled()
-        report.additionalScenarios.providerFailureCleanup = { status: /QUARANTINED|EXPIRED/.test(state) ? 'BLOCKED' : 'PASS', operationState: state, limitation: 'UI cleanup only; quarantine/expiry is not proven failure cleanup; OS descendant exit requires independent runner evidence' }
-      })
+        return outcome
+      }, 'providerFailureCleanup')
     }
-    report.status = 'PASS' 
+    report.status = uiOutcome(report.additionalScenarios, { exerciseRunningCancellation, stopProvider })
   } catch (error) {
     report.status = /^Error: Native (AX|dialog)/.test(String(error)) ? 'BLOCKED' : 'FAIL'
     report.error = String(error?.stack ?? error)
@@ -370,9 +365,9 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
         report.executionPanelDiagnostics = { status: 'UNVERIFIABLE', reason: 'DIAGNOSTIC_READ_FAILED_OR_TIMED_OUT' }
       }
     }
-    if (ui && child?.exitCode === null) report.nativeWindowsOnFailure = await Promise.resolve().then(() => ui.list(pid)).catch((failure) => ({ error: String(failure) }))
+    if (ui && child?.exitCode === null) { report.nativeWindowsOnFailure = await Promise.resolve().then(() => ui.list(pid)).catch((failure) => ({ error: String(failure) })) }
   } finally {
-    if (app) await closeInstalled('final').catch((error) => { report.closeError = String(error); report.status = 'BLOCKED' })
+    if (app) { await closeInstalled('final').catch((error) => { report.closeError = String(error); report.status = 'BLOCKED' }) }
     if (ui?.readExit) {
       try { report.finalMainExit = ui.readExit(pid) } catch (error) { report.finalMainExit = { status: 'UNVERIFIABLE', error: String(error) } }
     }
@@ -382,11 +377,11 @@ export async function runAcceptance({ executablePath, repoPath, userDataDir, out
   return report
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename)) {
   const helperPath = process.env.ACCEPTANCE_NATIVE_HELPER_MODULE
-  if (!helperPath) throw new Error('ACCEPTANCE_NATIVE_HELPER_MODULE is required')
+  if (!helperPath) { throw new Error('ACCEPTANCE_NATIVE_HELPER_MODULE is required') }
   const helper = await import(pathToFileURL(path.resolve(helperPath)).href)
   const report = await runAcceptance({ executablePath: process.env.ACCEPTANCE_EXE, repoPath: process.env.ACCEPTANCE_REPO, userDataDir: process.env.ACCEPTANCE_USER_DATA, outDir: process.env.ACCEPTANCE_OUTPUT, uiFactory: helper.createNativeDialogs ?? helper.default, sourceSha: process.env.ACCEPTANCE_SOURCE_SHA, exerciseRunningCancellation: process.env.ACCEPTANCE_RUNNING_CANCEL === '1', providerKind: process.env.ACCEPTANCE_PROVIDER_KIND ?? 'UNSPECIFIED' })
   console.log(JSON.stringify({ status: report.status, stages: report.stages.map(({ name, status }) => ({ name, status })) }))
-  process.exitCode = report.status === 'PASS' ? 0 : 1
+  process.exitCode = uiSucceeded(report.status) ? 0 : 1
 }

@@ -27,7 +27,7 @@ pinned Codex/Ollama/model bytes are provisioned by the separate provider script,
 with real model warmup. Normal product UI receives a normal scratch repository,
 an empty user-data directory, and the runner's fresh system-default Codex home.
 Account rows, settings, grants and results are not seeded. The renderer harness
-uses actual native dialogs and the installed executable. It exercises running
+uses actual native dialogs and the installed executable. It attempts running
 cancellation and receives a provider outage callback which verifies the exact
 retained Ollama PID/start time/image before stopping only that process.
 
@@ -38,6 +38,36 @@ report. Diagnostic artifacts upload with `always()`, omitting the multi-gigabyte
 download/model payloads while retaining command logs, identity receipts, native
 trees/screenshots, renderer screenshots/HTML, and test results. Source scripts
 remain tied to the immutable harness commit.
+
+## Scenario evidence and exit status
+
+The renderer awaits Submit until settlement. The cancellation probe snapshots
+the isolated profile's admission directory before Prepare and waits up to 15
+seconds for a fresh Main `OBSERVING` receipt. Only the normal Cancel / revoke
+button changes product state. The probe then checks the cleared UI and waits
+up to five seconds for explicit revocation and owned child exit for the same
+operation, authorization, attempt, provider turn and child. This is local
+diagnostic evidence in a disposable profile. It cannot prove all descendants
+exited or that a late completed result was rejected.
+
+The outage probe checks the rendered state line for the provider recovery
+timeout. Revocation, unrelated saved history, expiry and quarantine cannot
+substitute for that outcome. It waits up to five seconds for the matching
+Main failure reason and owned child exit before revoking the UI grant.
+Remaining descendants still need independent evidence.
+
+Stage and scenario statuses agree. A missed requested cancellation stays
+`NOT_RUN` and blocks the overall check. A blocked probe or failure exits
+nonzero. `PASS_WITH_GAPS` exits zero only for the exercised scope and
+preserves unrequested or uninstrumented checks such as late result isolation.
+It cannot establish release acceptance.
+
+On 2026-12-13 an offline inspection of Windows runs 48701155171, 48702828565,
+48717813994, 48721055699 and 48725101028 found the same discrepancy. The old
+stage said PASS while the scenario said NOT_RUN. Each archive contained
+the matching Main transitions. Historical results remain unchanged. No new
+installed run was performed. The last archive pairs product `70e98bb82` with
+harness `c572f7a26`.
 
 Windows run `48429591035` saved its final FAIL report and exact Main exit at
 23:25 UTC, but lingering automation resources kept its driver alive until the

@@ -7,6 +7,7 @@ import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { pathToFileURL } from 'node:url'
 import { finishAcceptanceDriver } from './bounded-operations.mjs'
+import { uiSucceeded } from './installed-scenarios.mjs'
 
 const windows = process.platform === 'win32'
 if (process.env.GITHUB_ACTIONS !== 'true' || process.env.RUNNER_ENVIRONMENT !== 'github-hosted' ||
@@ -18,12 +19,12 @@ const platform = windows ? 'windows-x64' : `macos-${process.arch}`
 const python = windows ? 'python' : 'python3'
 const checkout = resolve(import.meta.dirname, '..')
 const temp = process.env.RUNNER_TEMP
-if (!temp || !isAbsolute(temp)) throw new Error('RUNNER_TEMP is required')
+if (!temp || !isAbsolute(temp)) { throw new Error('RUNNER_TEMP is required') }
 const root = join(temp, `devcrew-installed-ui-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`)
 mkdirSync(root)
 const output = join(root, 'evidence')
 mkdirSync(output)
-if (process.env.GITHUB_ENV) writeFileSync(process.env.GITHUB_ENV, `ACCEPTANCE_EVIDENCE_ROOT=${root}\n`, { flag: 'a' })
+if (process.env.GITHUB_ENV) { writeFileSync(process.env.GITHUB_ENV, `ACCEPTANCE_EVIDENCE_ROOT=${root}\n`, { flag: 'a' }) }
 const productSha = process.env.INPUT_PRODUCT_SHA
 const productRun = process.env.INPUT_PRODUCT_RUN
 const artifactId = process.env.INPUT_ARTIFACT_ID
@@ -49,12 +50,12 @@ async function api(path) {
   const response = await fetch(`https://api.github.com/repos/Guan21/devcrew-private/${path}`, {
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' }
   })
-  if (!response.ok) throw new Error(`GitHub metadata request failed: ${response.status}`)
+  if (!response.ok) { throw new Error(`GitHub metadata request failed: ${response.status}`) }
   return response.json()
 }
 async function hash(file) {
   const digest = createHash('sha256')
-  for await (const chunk of createReadStream(file)) digest.update(chunk)
+  for await (const chunk of createReadStream(file)) { digest.update(chunk) }
   return digest.digest('hex')
 }
 let stage = 'artifact'
@@ -78,12 +79,12 @@ try {
   const redirect = await fetch(`https://api.github.com/repos/Guan21/devcrew-private/actions/artifacts/${artifactId}/zip`, {
     redirect: 'manual', headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' }
   })
-  if (redirect.status !== 302) throw new Error(`Artifact redirect failed: ${redirect.status}`)
+  if (redirect.status !== 302) { throw new Error(`Artifact redirect failed: ${redirect.status}`) }
   const location = new URL(redirect.headers.get('location'))
-  if (location.protocol !== 'https:') throw new Error('Artifact download requires HTTPS')
+  if (location.protocol !== 'https:') { throw new Error('Artifact download requires HTTPS') }
   // Deliberately omit the repository token on the signed artifact storage redirect.
   const download = await fetch(location, { redirect: 'follow' })
-  if (!download.ok || !download.body) throw new Error('Artifact content download failed')
+  if (!download.ok || !download.body) { throw new Error('Artifact content download failed') }
   const archive = join(root, 'installer-artifact.zip')
   let received = 0
   await pipeline(Readable.fromWeb(download.body), new Transform({ transform(chunk, encoding, callback) {
@@ -120,7 +121,7 @@ try {
     run(python, [join(checkout, 'acceptance-provider/provision-macos.py'), '--root', providerRoot, '--source-sha', productSha])
   }
   const provider = JSON.parse(readFileSync(join(providerRoot, 'provider-ready.json'), 'utf8').replace(/^\uFEFF/, ''))
-  if (provider.providerProvisioning !== 'PASS' || provider.modelWarmup !== 'PASS') throw new Error('Real provider not warm')
+  if (provider.providerProvisioning !== 'PASS' || provider.modelWarmup !== 'PASS') { throw new Error('Real provider not warm') }
   report.provider = 'PASS_REAL_LOCAL_MODEL'
   report.providerReceipt = provider
   save()
@@ -137,7 +138,7 @@ try {
   const component = JSON.parse(readFileSync(join(installedEvidence, 'installed-component-results.json'), 'utf8'))
   const destination = join(temp, 'devcrew-installed-candidate')
   const applications = windows ? [] : readdirSync(destination).filter((file) => file.endsWith('.app'))
-  if (!windows && applications.length !== 1) throw new Error('Installed application is ambiguous')
+  if (!windows && applications.length !== 1) { throw new Error('Installed application is ambiguous') }
   const resources = windows ? join(destination, 'resources') : join(destination, applications[0], 'Contents', 'Resources')
   const installed = JSON.parse(readFileSync(join(resources, 'source-identity.json'), 'utf8'))
   if (component.installerEntry !== 'PASS' || installed.commit !== productSha || installed.tree !== tree ||
@@ -161,7 +162,7 @@ try {
   const executables = windows
     ? readdirSync(destination).filter((file) => /\.exe$/i.test(file) && !/^uninstall/i.test(file))
     : [join(applications[0], 'Contents', 'MacOS', applications[0].slice(0, -4))]
-  if (executables.length !== 1) throw new Error('Installed executable is ambiguous')
+  if (executables.length !== 1) { throw new Error('Installed executable is ambiguous') }
   const repoPath = join(root, 'normal-local-project')
   mkdirSync(repoPath)
   run('git', ['init', repoPath])
@@ -182,8 +183,8 @@ try {
       : run(python, [join(checkout, 'acceptance-provider/provision-macos.py'), '--stop', providerRoot]) })
   report.normalUiAcceptance = ui.status
   report.ui = ui
-  if (ui.status !== 'PASS') throw new Error('Normal installed UI acceptance did not pass')
-  report.status = 'PASS'
+  if (!uiSucceeded(ui.status)) { throw new Error('Normal installed UI acceptance did not pass') }
+  report.status = ui.status
 } catch (error) {
   report[stage] = stage === 'normalUiAcceptance' && report.ui?.status === 'FAIL' ? 'FAIL' : 'BLOCKED'
   report.status = report[stage]
@@ -205,5 +206,6 @@ try {
   save()
   finishAcceptanceDriver({ root, productSha, harnessSha: report.harnessSha, status: report.status,
     artifact: report.artifact, installation: report.installation, normalUiAcceptance: report.normalUiAcceptance,
-    descendantExitClaimed: false }, report.status === 'PASS' ? 0 : 1)
+    additionalScenarios: report.ui?.additionalScenarios,
+    descendantExitClaimed: false }, uiSucceeded(report.status) ? 0 : 1)
 }
