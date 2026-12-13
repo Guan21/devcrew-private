@@ -21,8 +21,8 @@ jobs:
     env:
       ORCA_BACKGROUND_LAUNCH: '1'
       ORCA_POWERSHELL_BIN: pwsh
-      PRODUCT_SHA: '90181fd2fb282899a262117896511f298e6ccca3'
-      PRODUCT_TREE: '740567680eded68d16a2a49f747af9ced8e9f7e7'
+      PRODUCT_SHA: '343d255b18645d165ff9294bade3b94a0a820cc1'
+      PRODUCT_TREE: '8f9bb6620a73897d98e54ad440e5e8c01c9a1524'
     steps:
       - name: Check out the exact product
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
