@@ -16,6 +16,7 @@ command = suite["command"]
 
 GUEST_ERRORS = set("""mounts node network account machineid dbus systembus desktop display keyring accessibility confirm probe
   ENVIRONMENT INSTALLED_SOURCE PLAYWRIGHT LAUNCH WINDOW KEYRING PRELOAD ONBOARDING MAP LAN_TAB RENDERER_SANDBOX
+  DOM_READY OBSERVE_WINDOW WINDOW_IDENTITY WINDOW_SECURITY
   IDLE TASK_VIEW RESTART RESTART_QUIT RESTART_STATE INPUT STATUS COMMAND DIALOG_SOCKET DIALOG
   ACTION QUIT DIALOG_FAILED DIALOG_BAD_REQUEST DIALOG_PEER DIALOG_PROCESS DIALOG_PROFILE
   DIALOG_ACTION DIALOG_AMBIGUOUS DIALOG_MISMATCH DIALOG_UNAVAILABLE DIALOG_TIMEOUT
@@ -75,6 +76,7 @@ def boot_id(proc):
 
 def main():
     _, ids = suite["guard"]()
+    require(os.geteuid() != 0)
     root = Path(os.environ["RUNNER_TEMP"])
     desktop = os.getenv("VM_MODE") == "desktop"
     accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"

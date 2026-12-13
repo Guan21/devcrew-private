@@ -111,7 +111,15 @@ jobs:
       - name: Boot two independent guests and exercise the private Ethernet link
         id: boot
         shell: bash
-        run: python3 v/acceptance-runner/lan-vm.py > "$RUNNER_TEMP/probe.log" 2>&1
+        run: |
+          test "$(id -u)" != 0
+          # Use the runner's existing virtualization group only for the lifetime of the QA process.
+          if [[ "$VM_MODE" = desktop && -c /dev/kvm && "$(stat -c %G /dev/kvm)" = kvm ]] &&
+             sudo -n -u "$(id -un)" -g kvm test -w /dev/kvm; then
+            sudo -n -u "$(id -un)" -g kvm env -i PATH=/usr/bin:/bin +              GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" +              RUNNER_OS="$RUNNER_OS" PRODUCT_SHA="$PRODUCT_SHA" PRODUCT_TREE="$PRODUCT_TREE" +              RUNNER_TEMP="$RUNNER_TEMP" GITHUB_SHA="$GITHUB_SHA" GITHUB_RUN_ID="$GITHUB_RUN_ID" VM_MODE="$VM_MODE" +              /usr/bin/python3 v/acceptance-runner/lan-vm.py > "$RUNNER_TEMP/probe.log" 2>&1
+          else
+            python3 v/acceptance-runner/lan-vm.py > "$RUNNER_TEMP/probe.log" 2>&1
+          fi
       - name: Preserve only the fixed VM verdict
         if: always() && (steps.boot.outcome == 'success' || steps.boot.outcome == 'failure')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

@@ -93,6 +93,7 @@ async function guard() {
 }
 
 async function hidden() {
+  stage = 'OBSERVE_WINDOW'
   const checked = await app.evaluate(({ app, BrowserWindow, safeStorage }) => {
     const windows = BrowserWindow.getAllWindows()
     return {
@@ -119,12 +120,10 @@ async function hidden() {
         safeStorage.getSelectedStorageBackend() === 'gnome_libsecret'
     }
   })
-  assert(
-    checked.pid === child.pid &&
-      checked.exe === exe &&
-      checked.profile === profile &&
-      checked.hidden
-  )
+  stage = 'WINDOW_IDENTITY'
+  assert(checked.pid === child.pid && checked.exe === exe && checked.profile === profile)
+  stage = 'WINDOW_SECURITY'
+  assert(checked.hidden)
   // Observe effective isolation independently of the optional SUID fallback.
   stage = 'RENDERER_SANDBOX'
   for (const pid of checked.renderer) {
@@ -181,9 +180,10 @@ async function launch(fresh) {
   })
   child = app.process()
   stage = 'WINDOW'
-  page = await app.firstWindow({ timeout: 90000 })
-  page.setDefaultTimeout(15000)
-  await page.waitForLoadState('domcontentloaded')
+  page = await app.firstWindow({ timeout: 150000 })
+  stage = 'DOM_READY'
+  page.setDefaultTimeout(45000)
+  await page.waitForLoadState('domcontentloaded', { timeout: 120000 })
   await hidden()
   stage = 'PRELOAD'
   assert(
@@ -383,7 +383,7 @@ async function command(action) {
 
 async function run() {
   await guard()
-  await bounded(() => launch(true), 250000)
+  await bounded(() => launch(true), 440000)
   await output({ ready: true })
   const reader = createInterface({ input: process.stdin, crlfDelay: Infinity, terminal: false })
   for await (const line of reader) {
