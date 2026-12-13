@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+set -euo pipefail
+test "$GITHUB_ACTIONS" = true
+test "$GITHUB_REPOSITORY" = Guan21/devcrew-private
+test "$RUNNER_ENVIRONMENT" = github-hosted
+test "$RUNNER_OS" = Linux
+work="$RUNNER_TEMP"
+mkdir "$work/kernel" "$work/ramfs"
+cd "$work/kernel"
+# Extract a stock Ubuntu kernel and its matching modules. Never install a guest kernel on the runner.
+package=$(apt-cache depends linux-image-virtual | awk '/Depends: linux-image-[0-9].*-generic$/ {print $2;exit}')
+[[ $package =~ ^linux-image-[0-9.]+-[0-9]+-generic$ ]]
+version=${package#linux-image-}
+apt-get download "$package" "linux-modules-$version"
+for deb in ./*.deb; do dpkg-deb -x "$deb" extracted; done
+base="$PWD/extracted"
+cp "$base/boot/vmlinuz-$version" "$work/vmlinuz"
+test -e "$base/lib/modules/$version" || ln -s usr/lib "$base/lib"
+depmod -b "$base" "$version"
+root="$work/ramfs"
+mkdir -p "$root"/{bin,dev,sys,proc,run,tmp,etc,modules}
+cp "$(command -v busybox)" "$root/bin/busybox"
+ln -s busybox "$root/bin/sh"
+cp "$(command -v node)" "$root/bin/node"
+cp "$(command -v setpriv)" "$root/bin/setpriv"
+for bin in node setpriv; do
+  (cd "$root"; ldd "./bin/$bin" | awk '{for(i=1;i<=NF;i++) if($i ~ /^\//)print $i}' |
+     while read -r lib; do cp -L --parents "$lib" .; done)
+done
+printf '%s\n' 'qa:x:1000:1000:QA:/tmp:/bin/sh' > "$root/etc/passwd"
+printf '%s\n' 'qa:x:1000:' > "$root/etc/group"
+touch "$root/modules/load"
+for module in virtio_pci virtio_net virtio_rng virtio_blk ext4; do
+  modprobe -d "$base" -S "$version" --show-depends "$module" > "$work/modlist"
+  while read -r kind file rest; do
+    if [[ $kind != insmod ]]; then continue; fi
+    out="$root/modules/$(basename "${file%.zst}")"
+    if [[ -e $out ]]; then continue; fi
+    case "$file" in
+      *.zst) zstd -dc "$file" > "$out";;
+      *.xz) xz -dc "$file" > "$out";;
+      *.ko) cp "$file" "$out";;
+      *) exit 1;;
+    esac
+    printf 'insmod /modules/%s\n' "$(basename "$out")" >> "$root/modules/load"
+  done < "$work/modlist"
+done
+cp "$work/probe.cjs" "$root/probe.cjs"
+cat > "$root/init" <<'INIT'
+#!/bin/sh
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+exec </dev/ttyS0 >/dev/ttyS0 2>/dev/null
+stty raw -echo 115200
+die() { echo "FAIL:$1"; poweroff -f; exit 1; }
+. /modules/load
+case " $(cat /proc/cmdline) " in
+  *" vmnode=1 "*) n=1;;
+  *" vmnode=2 "*) n=2;;
+  *) die argument;;
+esac
+if grep -qw desktop=1 /proc/cmdline; then
+  mkdir -p /newroot
+  mount /dev/vda /newroot || die rootdisk
+  for m in dev proc sys; do mount --move "/$m" "/newroot/$m" || die move; done
+  exec switch_root /newroot /init
+fi
+hostname "team-$n"
+ip link set lo up || die loopback
+ip link set eth0 up || die interface
+ip addr add "192.168.93.$n/24" dev eth0 || die address
+test -z "$(ip route show default)" || die route
+chmod 1777 /tmp
+export HOME=/tmp ORCA_BACKGROUND_LAUNCH=1
+echo "BOOT:$(cat /proc/sys/kernel/random/boot_id)"
+setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs /bin/node /probe.cjs || die node
+echo HALTED
+poweroff -f
+INIT
+chmod +x "$root/init"
+cd "$root"
+find . -print0 | cpio --null -o -H newc --owner=0:0 > "$work/ramfs.cpio"

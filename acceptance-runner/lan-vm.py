@@ -1,0 +1,127 @@
+"""Run the existing LAN assertions on two distinct Linux kernels and an isolated virtual Ethernet link."""
+import hashlib
+import json
+import os
+import re
+import runpy
+import signal
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+suite = runpy.run_path(str(Path(__file__).with_name("lan-isolated.py")))
+require = suite["require"]
+command = suite["command"]
+
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def start(root, endpoint, n, accel, desktop):
+    vm = [
+        "/usr/bin/qemu-system-x86_64", "-no-user-config", "-nodefaults",
+        "-machine", "q35", "-accel", accel, "-cpu", "host" if accel == "kvm" else "max",
+        "-smp", "2", "-m", "3584" if desktop else "1152", "-no-reboot",
+        "-display", "none", "-monitor", "none", "-serial", "stdio",
+        "-kernel", str(root / "vmlinuz"), "-initrd", str(root / "ramfs.cpio"),
+        "-append", f"console=ttyS0,115200 quiet loglevel=0 panic=1 net.ifnames=0 vmnode={n} desktop={int(desktop)}",
+        "-netdev", f"socket,id=link,fd={endpoint.fileno()}",
+        "-device", f"virtio-net-pci,netdev=link,mac=52:54:00:12:34:0{n}",
+        "-object", "rng-random,filename=/dev/urandom,id=rng",
+        "-device", "virtio-rng-pci,rng=rng",
+    ]
+    if desktop:
+        vm.extend(["-drive", f"file={root}/guest.raw,format=raw,if=virtio,snapshot=on"])
+    with (root / f"qemu-{n}.log").open("xb") as err:
+        return subprocess.Popen(vm, pass_fds=(endpoint.fileno(),), cwd=root,
+                                env={"PATH": os.defpath, "TMPDIR": str(root)},
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err)
+
+
+def boot_id(proc):
+    for _ in range(128):
+        line = proc.stdout.readline(4096).strip()
+        require(line)
+        if re.fullmatch(rb"BOOT:[0-9a-f-]{36}", line):
+            return line
+        if line in (b"FAIL:interface", b"FAIL:rootdisk", b"FAIL:address", b"FAIL:route"):
+            raise RuntimeError(line.decode("ascii").split(":")[1])
+    raise RuntimeError("boot")
+
+
+def main():
+    _, ids = suite["guard"]()
+    root = Path(os.environ["RUNNER_TEMP"])
+    desktop = os.getenv("VM_MODE") == "desktop"
+    accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
+    checks = dict.fromkeys(("boot", *suite["STEPS"]), "NOT_RUN")
+    report = {**ids, "status": "FAIL", "checks": checks, "errorCategory": "NONE",
+              "accelerator": accel, "distinctGuestKernels": False,
+              "scope": {"network": "QEMU_SOCKETPAIR", "component": "LAN_CONTROLLER",
+                        "physicalLAN": "NOT_RUN", "windows": "NOT_RUN",
+                        "installedDesktop": "NOT_RUN", "nativeKeyStore": "NOT_RUN"}}
+    stage = "boot"
+    processes = []
+
+    def step(next_stage, result="PASS"):
+        nonlocal stage
+        require(next_stage in checks and result in ("PASS", "NOT_RUN"))
+        checks[stage] = result
+        stage = next_stage
+
+    signal.signal(signal.SIGALRM, suite["expired"])
+    signal.signal(signal.SIGTERM, suite["expired"])
+    signal.alarm(720 if desktop else 300)
+    try:
+        require(not desktop)
+        report["kernelSha256"] = digest(root / "vmlinuz")
+        report["ramfsSha256"] = digest(root / "ramfs.cpio")
+        left, right = socket.socketpair()
+        with left, right:
+            for i, endpoint in enumerate((left, right), 1):
+                processes.append(start(root, endpoint, i, accel, desktop))
+        boot = [boot_id(proc) for proc in processes]
+        require(boot[0] != boot[1])
+        report["distinctGuestKernels"] = True
+        step("isolation")
+        suite["exercise"](*processes, step)
+        checks[stage] = "PASS"
+    except BaseException as error:
+        checks[stage] = "FAIL"
+        reason = str(error)
+        report["errorCategory"] = reason if reason in ("interface", "rootdisk", "address", "route") else stage
+        report["errorClass"] = type(error).__name__ if type(error).__name__ in (
+            "RuntimeError", "TimeoutError", "TimeoutExpired", "BrokenPipeError", "JSONDecodeError"
+        ) else "OTHER"
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        clean = True
+        for proc in processes:
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=5)
+                proc.stdin.close()
+                proc.stdout.close()
+            except Exception:
+                clean = False
+        checks["cleanup"] = "PASS" if clean else "FAIL"
+        if not clean and report["errorCategory"] == "NONE":
+            report["errorCategory"] = "cleanup"
+        if report["errorCategory"] == "NONE":
+            report["status"] = "PASS" if checks["discovery"] == "PASS" else "PASS_WITH_GAPS"
+        with (root / "lan-vm.json").open("x", encoding="utf-8") as out:
+            json.dump(report, out, indent=2)
+    return int(report["status"] == "FAIL")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

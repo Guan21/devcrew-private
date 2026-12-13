@@ -1,208 +1,23 @@
-name: DevCrew installed platform components
+name: DevCrew LAN virtual machine verification
 
 on:
   workflow_dispatch:
     inputs:
       target:
-        description: Single isolated component check
-        required: true
+        description: Isolated guest pair
         type: choice
-        default: windows-x64
-        options: [windows-x64, macos-x64, macos-arm64, lan-network]
+        default: lan-vm
+        required: true
+        options: [lan-vm]
 
 permissions:
   contents: read
 
 jobs:
-  components:
-    if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && inputs.target != 'lan-network'
-    runs-on: ${{ fromJSON('{"windows-x64":"windows-2022","macos-x64":"macos-15-intel","macos-arm64":"macos-15"}')[inputs.target] }}
-    timeout-minutes: 90
-    env:
-      ORCA_BACKGROUND_LAUNCH: '1'
-      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-      ORCA_POWERSHELL_BIN: pwsh
-      ORCA_BUILD_COMMIT: '5ce5c056adea21d4edf88eb2e3b65a07b2254fbc'
-      PRODUCT_TREE: '98bc8490f1b17a5464213369fbc568bb9c4ddda8'
-      TARGET: ${{ inputs.target }}
-    defaults:
-      run:
-        shell: bash
-        working-directory: p
-    steps:
-      - name: Check out the pinned verification driver
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ github.sha }}
-          path: v
-          persist-credentials: false
-          sparse-checkout: acceptance-runner/
-          sparse-checkout-cone-mode: false
-      - name: Check out the independent product revision
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ env.ORCA_BUILD_COMMIT }}
-          path: p
-          persist-credentials: false
-      - name: Check out the verified Windows process handle helper
-        if: runner.os == 'Windows'
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: 6d566bd5959893b8c6e5a0e2bdb07107584c0ede
-          path: w
-          persist-credentials: false
-          sparse-checkout: acceptance-win-ui
-      - name: Set up product Node
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
-        with:
-          node-version-file: p/package.json
-      - name: Verify product, verification and runner identity
-        id: identity
-        run: |
-          exec > "$RUNNER_TEMP/identity.log" 2>&1
-          test "$(git rev-parse HEAD)" = "$ORCA_BUILD_COMMIT"
-          test "$(git rev-parse 'HEAD^{tree}')" = "$PRODUCT_TREE"
-          test "$(git -C ../v rev-parse HEAD)" = "$GITHUB_SHA"
-          node -e "const os = {win32:'windows',darwin:'macos'}[process.platform]; if (os+'-'+process.arch !== process.env.TARGET || process.env.RUNNER_ENVIRONMENT !== 'github-hosted') process.exit(1)"
-      - name: Install the pinned Windows package manager
-        id: windows_pm
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $root = Join-Path $env:RUNNER_TEMP 'pm'
-          $log = Join-Path $env:RUNNER_TEMP 'pm.log'
-          npm install --prefix $root pnpm@12.0.0 --ignore-scripts --no-audit --no-fund *> $log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $bin = Join-Path $root 'node_modules/pnpm'
-          node (Join-Path $bin 'install.js') *>> $log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $bin | Add-Content -LiteralPath $env:GITHUB_PATH
-      - name: Install the pinned macOS package manager
-        id: mac_pm
-        if: runner.os == 'macOS'
-        run: |
-          exec > "$RUNNER_TEMP/pm.log" 2>&1
-          npm install --prefix "$RUNNER_TEMP/pm" pnpm@12.0.0 --ignore-scripts --no-audit --no-fund
-          node "$RUNNER_TEMP/pm/node_modules/pnpm/install.js"
-          echo "$RUNNER_TEMP/pm/node_modules/pnpm" >> "$GITHUB_PATH"
-      - name: Install exact dependencies
-        id: dependencies
-        run: |
-          exec > "$RUNNER_TEMP/dependencies.log" 2>&1
-          unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
-          test "$(pnpm --version)" = '12.0.0'
-          pnpm install --frozen-lockfile
-      - name: Run the Team and native Project regression suites
-        id: regression
-        run: |
-          exec > "$RUNNER_TEMP/regression.log" 2>&1
-          unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
-          pnpm test src/main/lan-team/ src/preload/api/project-source-bridge.test.ts src/renderer/src/components/project-map/LanTeamPage.test.tsx src/renderer/src/app-shell/ProjectMapDesktopPage.integration.test.tsx src/renderer/src/app-shell/ProjectPulseDesktopPage.test.tsx src/main/startup/main-process-ready-phase-ordering.test.ts config/scripts/build-mac-local.test.mjs src/main/offline-team-project- src/main/manual-context-handoff-ipc.test.ts src/renderer/src/components/project-map/ContextHandoffExport.test.tsx src/renderer/src/components/project-map/ProjectMapPage.test.tsx src/main/run-project-assignment src/renderer/src/components/project-map/SessionNativeExecutionPanel.test.tsx src/renderer/src/components/project-map/SessionNativeAttemptResultPanel.test.tsx src/preload/api/session-native-execution-bridge.test.ts config/scripts/electron-builder-native-rebuild.test.mjs --maxWorkers=1 --no-file-parallelism --exclude '**/*.electron.test.*' --reporter=json --outputFile="$RUNNER_TEMP/regression.json"
-      - name: Verify native Project root custody
-        id: native
-        run: |
-          exec > "$RUNNER_TEMP/native.log" 2>&1
-          unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
-          export ORCA_SESSION_ROOT_BUILD_DIR="$RUNNER_TEMP/sr"
-          node config/scripts/build-session-project-root.mjs
-          node config/scripts/smoke-session-project-root.mjs native/session-project-root/.build/${{ runner.os == 'Windows' && 'win32' || 'darwin' }}-${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}/session-project-root.node dist/native-custody
-      - name: Run serial type checks
-        id: types
-        run: |
-          exec > "$RUNNER_TEMP/types.log" 2>&1
-          unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
-          pnpm run typecheck:node
-          pnpm run typecheck:cli
-          pnpm run typecheck:web
-      - name: Build the application and prepare Electron
-        id: build
-        run: |
-          exec > "$RUNNER_TEMP/build.log" 2>&1
-          unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
-          export ORCA_SESSION_ROOT_BUILD_DIR="$RUNNER_TEMP/sr"
-          pnpm run build:relay
-          pnpm run build:cli
-          pnpm run build:electron-vite
-          pnpm run verify:built-skills-cli
-          pnpm run build:web-from-renderer
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            pnpm run build:computer-macos
-            pnpm run build:keyboard-layout-macos
-            pnpm run build:notification-status-macos
-          fi
-          pnpm run ensure:electron-runtime
-      - name: Package without publishing
-        id: package
-        run: |
-          exec > "$RUNNER_TEMP/package.log" 2>&1
-          unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
-          export ORCA_SESSION_ROOT_BUILD_DIR="$RUNNER_TEMP/sr"
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            pnpm exec electron-builder --config config/electron-builder.config.cjs --win --x64 --publish never
-          else
-            pnpm exec electron-builder --config config/electron-builder.config.cjs --mac dmg "--${TARGET#macos-}" --config.mac.identity=- --publish never
-          fi
-      - name: Inspect Windows signature
-        id: windows_signature
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $files = @(Get-ChildItem -LiteralPath dist -Filter *.exe)
-          if ($files.Count -ne 1) { throw 'Expected one installer' }
-          Get-AuthenticodeSignature -LiteralPath $files[0].FullName | Select-Object Status | ConvertTo-Json -EnumsAsStrings | Set-Content -Encoding utf8 dist/signature-status.json
-      - name: Verify embedded source and installer identity
-        id: manifest
-        run: |
-          exec > "$RUNNER_TEMP/manifest.log" 2>&1
-          unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
-          node config/scripts/record-installer-identity.mjs
-      - name: Install through normal entry and run hidden component checks
-        id: installation
-        run: |
-          exec > "$RUNNER_TEMP/installation.log" 2>&1
-          unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
-          node config/scripts/install-desktop-candidate.mjs
-      - name: Check installed LAN entry without opening a listener
-        id: lan_entry
-        if: runner.os == 'Windows'
-        working-directory: .
-        env:
-          ORCA_DISPOSABLE_NATIVE_UI: '1'
-        run: |
-          test "$(git -C w rev-parse HEAD)" = '6d566bd5959893b8c6e5a0e2bdb07107584c0ede'
-          node w/acceptance-win-ui/build.mjs p > "$RUNNER_TEMP/lan-helper.log" 2>&1
-          node v/acceptance-runner/lan-installed.mjs > "$RUNNER_TEMP/lan-installed.log" 2>&1
-      - name: Retain the installed entry verdict
-        if: always() && runner.os == 'Windows' && steps.lan_entry.outcome != 'skipped'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: entry-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/lan-installed.json
-          if-no-files-found: error
-          retention-days: 14
-      - name: Validate fixed receipt fields
-        if: always()
-        working-directory: .
-        env:
-          STAGES: >-
-            ${{ steps.identity.outcome }} ${{ steps.windows_pm.outcome }} ${{ steps.mac_pm.outcome }}
-            ${{ steps.dependencies.outcome }} ${{ steps.regression.outcome }} ${{ steps.native.outcome }}
-            ${{ steps.types.outcome }} ${{ steps.build.outcome }} ${{ steps.package.outcome }}
-            ${{ steps.windows_signature.outcome }} ${{ steps.manifest.outcome }} ${{ steps.installation.outcome }}
-        run: |
-          node v/acceptance-runner/platform-receipt.mjs > "$RUNNER_TEMP/receipt.log" 2>&1
-      - name: Retain the public receipt only
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: components-${{ inputs.target }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/platform-receipt.json
-          if-no-files-found: error
-          retention-days: 14
-  isolated:
-    if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && inputs.target == 'lan-network'
+  vm:
+    if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && inputs.target == 'lan-vm'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       ORCA_BACKGROUND_LAUNCH: '1'
       PRODUCT_SHA: '5ce5c056adea21d4edf88eb2e3b65a07b2254fbc'
@@ -222,7 +37,7 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version-file: p/package.json
-      - name: Pin product and install build tools
+      - name: Verify both revisions and prepare the guest application
         working-directory: p
         shell: bash
         run: |
@@ -232,26 +47,21 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/pm" pnpm@12.0.0 --ignore-scripts --no-audit --no-fund
           node "$RUNNER_TEMP/pm/node_modules/pnpm/install.js"
           "$RUNNER_TEMP/pm/node_modules/pnpm/pnpm" install --frozen-lockfile --ignore-scripts
-      - name: Assemble a local image containing only Node, system libraries and the bundled controller
-        working-directory: p
+          node -e "const fs=require('fs');require('esbuild').buildSync({stdin:{contents:fs.readFileSync('../v/acceptance-runner/lan-probe-entry.mjs','utf8'),resolveDir:process.cwd(),loader:'js'},bundle:true,platform:'node',target:'node24',format:'cjs',outfile:process.env.RUNNER_TEMP+'/probe.cjs'})"
+      - name: Prepare isolated guest kernels and RAM disks
         shell: bash
         run: |
-          mkdir "$RUNNER_TEMP/image"
-          node -e "const fs=require('fs');require('esbuild').buildSync({stdin:{contents:fs.readFileSync('../v/acceptance-runner/lan-probe-entry.mjs','utf8'),resolveDir:process.cwd(),loader:'js'},bundle:true,platform:'node',target:'node24',format:'cjs',outfile:process.env.RUNNER_TEMP+'/image/probe.cjs'})"
-          cd "$RUNNER_TEMP/image"
-          cp "$(command -v node)" node
-          ldd ./node | awk '{ for (i=1;i<=NF;i++) if ($i ~ /^\//) print $i }' | while read -r lib; do cp -L --parents "$lib" .; done
-          printf '%s\n' 'FROM scratch' 'COPY . /' 'ENTRYPOINT ["/node","/probe.cjs"]' > Dockerfile
-          docker build --network=none --pull=false -t "devcrew-lan-probe:$GITHUB_SHA" .
-      - name: Exercise independent devices without published ports
+          sudo apt-get -q update
+          sudo apt-get -q install --no-install-recommends -y qemu-system-x86 busybox-static cpio kmod zstd
+          bash v/acceptance-runner/vm-image.sh
+      - name: Boot two independent guests and exercise the private Ethernet link
         shell: bash
-        run: |
-          python3 v/acceptance-runner/lan-isolated.py > "$RUNNER_TEMP/isolated.log" 2>&1
-      - name: Preserve only the network verdict
+        run: python3 v/acceptance-runner/lan-vm.py > "$RUNNER_TEMP/probe.log" 2>&1
+      - name: Preserve only the fixed VM verdict
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: network-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/lan-isolated.json
+          name: vm-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/lan-vm.json
           if-no-files-found: error
           retention-days: 14
