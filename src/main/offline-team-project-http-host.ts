@@ -7,7 +7,7 @@ import {
 import type { OfflineTeamProjectClient } from './offline-team-project-journal'
 
 const loopback = '127.0.0.1'
-const projectRoute = /^\/projects\/([^/?#]+)\/(events|map|publish)$/
+const projectRoute = /^\/projects\/([^/?#]+)\/(events|map|publish|audit)$/
 
 /** Return a bound client, null for denied membership, or undefined for unknown identity. */
 export async function startOfflineTeamProjectHttpHost(
@@ -55,6 +55,29 @@ export async function startOfflineTeamProjectHttpHost(
       return
     }
     switch (match[2]) {
+      case 'audit': {
+        if (request.method !== 'GET') {
+          response.writeHead(405, { Allow: 'GET' }).end()
+          return
+        }
+        const after = request.headers['last-event-id'] ?? '0'
+        if (
+          typeof after !== 'string' ||
+          !/^\d+$/.test(after) ||
+          !Number.isSafeInteger(Number(after))
+        ) {
+          response.writeHead(400).end()
+          return
+        }
+        const rows = client.readAudit(projectId, Number(after))
+        response
+          .writeHead(rows ? 200 : 403, {
+            'Cache-Control': 'no-store',
+            'Content-Type': 'application/json; charset=utf-8'
+          })
+          .end(rows ? JSON.stringify(rows) : undefined)
+        return
+      }
       case 'events':
         return serveOfflineTeamProjectEvents(request, response, client, projectId)
       case 'map':

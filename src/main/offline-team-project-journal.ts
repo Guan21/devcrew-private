@@ -1,21 +1,18 @@
-import { randomUUID } from 'node:crypto'
+import { createTeamDeviceRegistry } from './offline-team-project-device'
 import { isAbsolute } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as wait } from 'node:timers/promises'
 import { createActivityGraph } from '../shared/activity-graph/activity-graph-reducer'
+import { prepareTeamAccessAudit } from './offline-team-project-access-audit'
+import type { ProjectPrincipal, TeamRole } from './offline-team-project-membership'
 import { applyTeamEvent, readRow, type JournalRow } from './offline-team-project-projection'
-import { parseDevelopmentEvent, type DevelopmentEvent } from '../shared/development-event-schema'
+import { prepareTeamActions } from './offline-team-project-actions'
 import { projectActivityGraphState } from '../shared/project-state/project-state'
 
 import {
   prepareOfflineTeamMembership,
   type ReadMembership
 } from './offline-team-project-membership'
-
-type StoredRequest = JournalRow & { request_json: string }
-type PublishResult =
-  | { status: 'accepted' | 'duplicate'; sequence: number; event: DevelopmentEvent }
-  | { status: 'denied' | 'invalid' | 'request_conflict' }
 
 const batchSize = 100
 
@@ -45,20 +42,14 @@ export function openOfflineTeamProjectJournal(filePath: string) {
     `)
     const lifetime = new AbortController()
     const memberships = prepareOfflineTeamMembership(database, lifetime.signal)
-    const findRequest = database.prepare(`
-      SELECT sequence, event_json, request_json FROM team_project_events
-      WHERE project_id = ? AND actor_id = ? AND client_id = ? AND request_id = ?
-    `)
+    const devices = createTeamDeviceRegistry(database)
+    const access = prepareTeamAccessAudit(database, memberships)
     const nextSequence = database.prepare(`
       SELECT COALESCE(MAX(sequence), 0) + 1 AS sequence FROM team_project_events WHERE project_id = ?
     `)
     // A cursor from a longer journal would silently skip new events after a restore.
     const head = (projectId: string) => Number(nextSequence.get(projectId)?.sequence) - 1
-    const insert = database.prepare(`
-      INSERT INTO team_project_events
-      (project_id, sequence, actor_id, client_id, request_id, request_json, event_json)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `)
+    const actions = prepareTeamActions(database, head)
     const readBatch = database.prepare(`
       SELECT sequence, event_json FROM team_project_events
       WHERE project_id = ? AND sequence > ? ORDER BY sequence LIMIT ?
@@ -115,6 +106,9 @@ export function openOfflineTeamProjectJournal(filePath: string) {
     const clientMethods = {
       connect(readMembership: ReadMembership) {
         const authorize: ReadMembership = (projectId) => {
+          if (lifetime.signal.aborted) {
+            return undefined
+          }
           const membership = readMembership(projectId)
           return membership?.projectId === projectId && membership.actorId && membership.clientId
             ? membership
@@ -138,77 +132,13 @@ export function openOfflineTeamProjectJournal(filePath: string) {
 
         return {
           canRead: (projectId: string) => !lifetime.signal.aborted && !!authorize(projectId),
-          publish(projectId: string, request: unknown): PublishResult {
-            const member = authorize(projectId)
-            if (!member?.canPublish) {
-              return { status: 'denied' }
-            }
-            const parsed = parseDevelopmentEvent(request)
-            if (!parsed.ok) {
-              return { status: 'invalid' }
-            }
-            const event = parsed.value
-            // Pilot permits direct human task observations. Free-form payloads and run data stay local.
-            if (
-              event.projectId !== projectId ||
-              event.actor.type !== 'human' ||
-              event.actor.id !== member.actorId ||
-              !event.actor.id.isWellFormed() ||
-              !event.taskId?.isWellFormed() ||
-              !event.projectId.isWellFormed() ||
-              (event.eventType !== 'task.started' && event.eventType !== 'task.completed') ||
-              Object.keys(event.payload).length !== 0
-            ) {
-              return { status: 'invalid' }
-            }
-            const observed: DevelopmentEvent = {
-              version: event.version,
-              eventId: event.eventId,
-              eventType: event.eventType,
-              occurredAt: event.occurredAt,
-              projectId,
-              taskId: event.taskId,
-              actor: { type: 'human', id: member.actorId },
-              source: 'offline-team-journal',
-              payload: {}
-            }
-            const requestJson = JSON.stringify(observed)
-            database.exec('BEGIN IMMEDIATE')
-            try {
-              const current = authorize(projectId)
-              if (
-                !current?.canPublish ||
-                current.actorId !== member.actorId ||
-                current.clientId !== member.clientId
-              ) {
-                database.exec('ROLLBACK')
-                return { status: 'denied' }
-              }
-              const requestKey = [member.actorId, member.clientId, event.eventId] as const
-              const old = findRequest.get(projectId, ...requestKey) as StoredRequest | undefined
-              let result: PublishResult
-              if (old) {
-                result =
-                  old.request_json === requestJson
-                    ? { status: 'duplicate', ...readRow(old) }
-                    : { status: 'request_conflict' }
-              } else {
-                const sequence = head(projectId) + 1
-                if (!Number.isSafeInteger(sequence)) {
-                  throw new Error('Project event sequence exhausted')
-                }
-                const record = { ...observed, eventId: randomUUID() }
-                insert.run(projectId, sequence, ...requestKey, requestJson, JSON.stringify(record))
-                result = { status: 'accepted', sequence, event: record }
-              }
-              database.exec('COMMIT')
-              return result
-            } catch (error) {
-              database.exec('ROLLBACK')
-              throw error
-            }
-          },
-
+          readAudit: (projectId: string, after = 0) => actions.audit(authorize(projectId), after),
+          readAccessAudit: (projectId: string, after = 0) =>
+            access.read(authorize(projectId), after),
+          setRole: (projectId: string, subject: ProjectPrincipal, role: TeamRole | null) =>
+            access.setRole(authorize, projectId, subject, role),
+          publish: (projectId: string, request: unknown) =>
+            actions.publish(authorize, projectId, request),
           pull(projectId: string, afterSequence: number) {
             return authorize(projectId) &&
               isCursor(afterSequence) &&
@@ -290,14 +220,54 @@ export function openOfflineTeamProjectJournal(filePath: string) {
     }
 
     return {
-      ...clientMethods,
+      connect(read: ReadMembership) {
+        return clientMethods.connect((id) => {
+          if (!id.isWellFormed() || memberships.isScoped(id)) {
+            return undefined
+          }
+          const member = read(id)
+          return member && !member.role ? member : undefined
+        })
+      },
       setMembership: memberships.set,
-      connectMember(...args: Parameters<typeof memberships.bind>) {
-        const bound = memberships.bind(...args)
+      setTeamMember: access.setTeamMember,
+      setProjectRole: access.setProjectRole,
+      describeMembership: memberships.describe,
+      registerDevice: devices.register,
+      async authenticateMember(
+        projectId: string,
+        { actorId, clientId }: Parameters<typeof memberships.bind>[1],
+        sign: Parameters<typeof devices.authenticate>[2],
+        sessionCurrent: () => boolean
+      ) {
+        const principal = { actorId, clientId }
+        const expected = memberships.describe(projectId, principal)
+        if (!expected?.active) {
+          return null
+        }
+        const device = await devices.authenticate(projectId, principal, sign)
+        if (!device || device.aborted || lifetime.signal.aborted) {
+          return null
+        }
+        const bound = memberships.bind(
+          projectId,
+          principal,
+          () => devices.isCurrent(device) && sessionCurrent(),
+          expected
+        )
+        return bound && { device, client: clientMethods.connect(bound) }
+      },
+      connectMember(
+        projectId: string,
+        principal: Parameters<typeof memberships.bind>[1],
+        isCurrent?: () => boolean
+      ) {
+        const bound = memberships.bind(projectId, principal, isCurrent, null)
         return bound && clientMethods.connect(bound)
       },
       close: () => {
         lifetime.abort()
+        devices.close()
         database.close()
       }
     }

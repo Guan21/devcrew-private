@@ -1,4 +1,6 @@
+import type { ProjectPrincipal } from './offline-team-project-membership'
 import { randomBytes } from 'node:crypto'
+import { clearTimeout, setTimeout } from 'node:timers'
 import type { OfflineContextHandoffApproval } from './manual-context-handoff-ipc'
 import { createOfflineTeamMapWatch } from './offline-team-project-map-client'
 import { startOfflineTeamProjectHttpHost } from './offline-team-project-http-host'
@@ -47,58 +49,104 @@ export async function startOfflineTeamProjectSessionHost(
     return session.projectId === projectId ? session.client : null
   })
 
+  function issue(
+    projectId: string,
+    token: string,
+    client: OfflineTeamProjectClient | null,
+    device?: AbortSignal
+  ): { token: string; revoke: () => void; mapApproval: OfflineContextHandoffApproval } | null {
+    if (closed || device?.aborted) {
+      return null
+    }
+    const now = performance.now()
+    for (const [token, session] of sessions) {
+      if (session.expiresAt <= now) {
+        retire(token)
+      }
+    }
+    const expiresAt = now + sessionLifetimeMs
+    if (!client) {
+      return null
+    }
+    const lifetime = new AbortController()
+    sessions.set(token, { projectId, expiresAt, client, lifetime })
+    const cancel = () => retire(token)
+    device?.addEventListener('abort', cancel, { once: true })
+    const deadline = setTimeout(cancel, sessionLifetimeMs)
+    deadline.unref()
+    lifetime.signal.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(deadline)
+        device?.removeEventListener('abort', cancel)
+      },
+      { once: true }
+    )
+    const current = () => client.canRead(projectId)
+    const watchTeamMap = createOfflineTeamMapWatch({
+      origin: host.origin,
+      projectId,
+      token,
+      current,
+      lifetime: lifetime.signal
+    })
+    return {
+      token,
+      revoke: () => retire(token),
+      mapApproval: {
+        readExportSelection: () => null,
+        readImportSelection: () => null,
+        watchTeamMap,
+        subscribeInvalidation(listener) {
+          if (!current()) {
+            listener()
+          } else {
+            lifetime.signal.addEventListener('abort', listener, { once: true })
+          }
+          return () => lifetime.signal.removeEventListener('abort', listener)
+        }
+      }
+    }
+  }
+
   return {
     origin: host.origin,
-    issue(
-      projectId: string,
-      principal: Parameters<typeof journal.connectMember>[1]
-    ): { token: string; revoke: () => void; mapApproval: OfflineContextHandoffApproval } | null {
+    registerDevice: (
+      principal: ProjectPrincipal,
+      key: Parameters<typeof journal.registerDevice>[1]
+    ) => {
+      if (closed) {
+        throw new Error('Session host closed')
+      }
+      return journal.registerDevice(principal, key)
+    },
+    issue(projectId: string, principal: ProjectPrincipal) {
       if (closed) {
         return null
       }
-      const now = performance.now()
-      for (const [token, session] of sessions) {
-        if (session.expiresAt <= now) {
-          retire(token)
-        }
-      }
       const token = randomBytes(32).toString('base64url')
-      const expiresAt = now + sessionLifetimeMs
-      const client = journal.connectMember(
+      return issue(
         projectId,
-        principal,
-        () => activeSession(token) !== undefined
+        token,
+        journal.connectMember(projectId, principal, () => !!activeSession(token))
       )
-      if (!client) {
+    },
+    async authenticate(
+      projectId: string,
+      { actorId, clientId }: ProjectPrincipal,
+      sign: Parameters<typeof journal.authenticateMember>[2]
+    ) {
+      if (closed) {
         return null
       }
-      const lifetime = new AbortController()
-      sessions.set(token, { projectId, expiresAt, client, lifetime })
-      const current = () => client.canRead(projectId)
-      const watchTeamMap = createOfflineTeamMapWatch({
-        origin: host.origin,
+      const token = randomBytes(32).toString('base64url')
+      const verified = await journal.authenticateMember(
         projectId,
-        token,
-        current,
-        lifetime: lifetime.signal
-      })
-      return {
-        token,
-        revoke: () => retire(token),
-        mapApproval: {
-          readExportSelection: () => null,
-          readImportSelection: () => null,
-          watchTeamMap,
-          subscribeInvalidation(listener) {
-            if (!current()) {
-              listener()
-            } else {
-              lifetime.signal.addEventListener('abort', listener, { once: true })
-            }
-            return () => lifetime.signal.removeEventListener('abort', listener)
-          }
-        }
-      }
+        { actorId, clientId },
+        sign,
+        () => !!activeSession(token)
+      )
+      return verified && issue(projectId, token, verified.client, verified.device)
     },
     close(): Promise<void> {
       closed = true

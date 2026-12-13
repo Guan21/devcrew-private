@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { testApp, testProfile, startupState } = vi.hoisted(() => ({
-  testApp: { isPackaged: true },
+  testApp: { isPackaged: true, once: vi.fn() },
   testProfile: vi.fn<() => 'default' | 'corporate'>(() => 'default'),
   startupState: { isServeMode: false, mainProcessI18nReady: Promise.resolve() }
 }))
@@ -149,6 +149,58 @@ describe('explicit offline Project Context startup', () => {
       await rm(directory, { recursive: true, force: true })
     }
   }
+
+  it('binds only an explicitly approved personal Team device and retires the map with its owner', async () => {
+    const { initializeReadyFoundation } = await import('./main-process-ready-foundation')
+    const { initializeMainProcessI18nAndMenu } = await import('./main-process-i18n-menu')
+    const { openOfflineTeamProjectJournal } = await import('../offline-team-project-journal')
+    const dir = await mkdtemp(join(tmpdir(), 'team-startup-'))
+    const journal = openOfflineTeamProjectJournal(join(dir, 'data.db'))
+    const principal = { actorId: 'actor', clientId: 'device' }
+    const scope = { organizationId: 'org', teamId: 'team', projectId: 'a' }
+    const key = generateKeyPairSync('ed25519')
+    const owner = new AbortController()
+    const signChallenge = vi.fn(async (message: Uint8Array) => sign(null, message, key.privateKey))
+    const approvedTeam = {
+      journal,
+      principal,
+      projectIds: ['a'],
+      sign: signChallenge,
+      signal: owner.signal
+    }
+    try {
+      journal.setTeamMember(scope, principal, true)
+      journal.setProjectRole(scope, principal, 'member')
+      journal.registerDevice(principal, key.publicKey)
+      testProfile.mockReturnValueOnce('corporate')
+      vi.mocked(initializeMainProcessI18nAndMenu).mockResolvedValueOnce(undefined)
+      await initializeMainProcessReady(options, undefined, { approvedTeam })
+      expect(initializeReadyFoundation).toHaveBeenLastCalledWith(undefined, undefined)
+      vi.mocked(initializeMainProcessI18nAndMenu).mockResolvedValueOnce(undefined)
+      await initializeMainProcessReady(options, undefined, { approvedTeam })
+      const approval = vi.mocked(initializeReadyFoundation).mock.lastCall?.[1]
+      if (!approval?.watchTeamMap) {
+        throw new Error('Expected a scoped Team subscription')
+      }
+      const signal = new AbortController().signal
+      expect(approval.watchTeamMap('other', signal)).toBeNull()
+      expect(signChallenge).not.toHaveBeenCalled()
+      const stream = approval.watchTeamMap('a', signal)![Symbol.asyncIterator]()
+      expect((await stream.next()).value).toMatchObject({
+        type: 'map',
+        snapshot: { projectId: 'a', tasks: [] }
+      })
+      expect(signChallenge).toHaveBeenCalledOnce()
+      const pending = stream.next()
+      owner.abort()
+      expect((await pending).done).toBe(true)
+      expect(approval.watchTeamMap('a', signal)).toBeNull()
+    } finally {
+      owner.abort()
+      journal.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 
   it('passes the pinned file projection into the normal foundation and retires it on abort', async () => {
     const { initializeReadyFoundation } = await import('./main-process-ready-foundation')

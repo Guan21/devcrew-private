@@ -54,7 +54,14 @@ export async function serveOfflineTeamProjectPublish(
     return
   }
   const result = client.publish(projectId, payload)
-  const status = { accepted: 201, duplicate: 200, denied: 403, invalid: 400, request_conflict: 409 }
+  const status = {
+    accepted: 201,
+    duplicate: 200,
+    denied: 403,
+    invalid: 400,
+    request_conflict: 409,
+    review_conflict: 409
+  }
   response
     .writeHead(status[result.status], {
       'Content-Type': 'application/json; charset=utf-8',

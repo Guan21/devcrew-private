@@ -2,6 +2,7 @@ import { app } from 'electron'
 import { getOrcaBuildProfile } from '../../shared/corporate-build-profile'
 import type { loadApprovedOfflineProjectEvents } from '../offline-project-event-approval'
 import type { OfflineContextHandoffApproval } from '../manual-context-handoff-ipc'
+import type { TeamDesktopAccess } from '../offline-team-project-desktop'
 import { initializeMainProcessI18nAndMenu } from './main-process-i18n-menu'
 import type { MainImpactReviewApproval } from '../github/explicit-impact-review-window'
 import { mainProcessState as state } from './main-process-state'
@@ -17,7 +18,10 @@ type EventReplay = {
   project: Parameters<typeof loadApprovedOfflineProjectEvents>[1]
   signal: AbortSignal
 }
-type OfflineContextStartup = OfflineContextHandoffApproval | { approvedEventReplay: EventReplay }
+type OfflineContextStartup =
+  | OfflineContextHandoffApproval
+  | { approvedEventReplay: EventReplay }
+  | { approvedTeam: TeamDesktopAccess }
 
 /** Runs the ready-phase composition in the same dependency order as the legacy entry point. */
 export async function initializeMainProcessReady(
@@ -27,7 +31,19 @@ export async function initializeMainProcessReady(
 ): Promise<void> {
   let approval: OfflineContextHandoffApproval | undefined
   let revoke: (() => void) | undefined
-  if (offlineContext && 'approvedEventReplay' in offlineContext) {
+  if (offlineContext && 'approvedTeam' in offlineContext) {
+    if (app.isPackaged && !state.isServeMode && getOrcaBuildProfile() !== 'corporate') {
+      try {
+        const { openTeamDesktopAccess } = await import('../offline-team-project-desktop')
+        const owner = await openTeamDesktopAccess(offlineContext.approvedTeam)
+        approval = owner.approval
+        revoke = owner.revoke
+        app.once('will-quit', owner.revoke)
+      } catch {
+        console.warn('Approved Team Map is unavailable')
+      }
+    }
+  } else if (offlineContext && 'approvedEventReplay' in offlineContext) {
     if (app.isPackaged && !state.isServeMode && getOrcaBuildProfile() !== 'corporate') {
       try {
         const { pin, project, signal } = offlineContext.approvedEventReplay

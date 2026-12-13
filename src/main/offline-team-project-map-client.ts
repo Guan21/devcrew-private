@@ -5,6 +5,7 @@ import { assertDevelopmentEvent } from '../shared/development-event-schema'
 import { projectActivityGraphState } from '../shared/project-state/project-state'
 import type { OfflineContextHandoffApproval } from './manual-context-handoff-ipc'
 import { applyTeamEvent } from './offline-team-project-projection'
+import { isTeamObservation } from './offline-team-project-actions'
 
 type Checkpoint = { cursor: number; eventId?: string }
 type Session = {
@@ -97,11 +98,7 @@ function replayFrame(
       row.sequence !== cursor + 1 ||
       event.projectId !== projectId ||
       event.source !== 'offline-team-journal' ||
-      event.actor.type !== 'human' ||
-      !event.taskId ||
-      event.sessionId ||
-      !['task.started', 'task.completed'].includes(event.eventType) ||
-      Object.keys(event.payload).length ||
+      !isTeamObservation(event) ||
       !/^[a-f0-9-]{36}$/.test(event.eventId)
     ) {
       throw new Error('Invalid Team event sequence or scope')
