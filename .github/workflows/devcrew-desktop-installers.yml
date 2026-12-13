@@ -44,6 +44,14 @@ jobs:
           ref: ${{ env.ORCA_BUILD_COMMIT }}
           path: p
           persist-credentials: false
+      - name: Check out the verified Windows process handle helper
+        if: runner.os == 'Windows'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 6d566bd5959893b8c6e5a0e2bdb07107584c0ede
+          path: w
+          persist-credentials: false
+          sparse-checkout: acceptance-win-ui
       - name: Set up product Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
@@ -158,7 +166,11 @@ jobs:
         id: lan_entry
         if: runner.os == 'Windows'
         working-directory: .
+        env:
+          ORCA_DISPOSABLE_NATIVE_UI: '1'
         run: |
+          test "$(git -C w rev-parse HEAD)" = '6d566bd5959893b8c6e5a0e2bdb07107584c0ede'
+          node w/acceptance-win-ui/build.mjs p > "$RUNNER_TEMP/lan-helper.log" 2>&1
           node v/acceptance-runner/lan-installed.mjs > "$RUNNER_TEMP/lan-installed.log" 2>&1
       - name: Retain the installed entry verdict
         if: always() && runner.os == 'Windows' && steps.lan_entry.outcome != 'skipped'

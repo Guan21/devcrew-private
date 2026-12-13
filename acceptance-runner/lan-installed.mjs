@@ -24,6 +24,7 @@ if (
   env.RUNNER_OS !== 'Windows' ||
   env.RUNNER_ARCH !== 'X64' ||
   env.ORCA_BACKGROUND_LAUNCH !== '1' ||
+  env.ORCA_DISPOSABLE_NATIVE_UI !== '1' ||
   !env.RUNNER_TEMP ||
   !isAbsolute(env.RUNNER_TEMP) ||
   !env.GITHUB_WORKSPACE ||
@@ -56,6 +57,8 @@ const report = {
   screenshotCaptured: false,
   screenshotStatus: 'NOT_RUN',
   rootExit: 'UNVERIFIABLE',
+  mainExit: 'UNVERIFIABLE',
+  processBinding: 'NOT_RUN',
   networkAcceptance: 'NOT_RUN',
   pairingAcceptance: 'NOT_RUN',
   descendantExitClaimed: false
@@ -64,7 +67,7 @@ const temp = realpathSync.native(env.RUNNER_TEMP)
 const output = join(temp, 'lan-installed.json')
 const installation = join(temp, 'devcrew-installed-candidate')
 const workspace = resolve('p')
-let app, child, page, profile, expect
+let app, child, page, profile, expect, native, target
 
 async function limit(work, milliseconds) {
   let timer
@@ -113,7 +116,13 @@ async function checkHidden() {
     }
   })
   assert(current.packaged && current.safe)
-  assert.equal(current.pid, child.pid)
+  // Playwright can retain a Windows command wrapper while CDP observes its Electron child.
+  target ??= native.bind(child.pid, current.pid, realpathSync.native(executable))
+  const observed = native.identity(target)
+  assert.equal(observed.rootPid, child.pid)
+  assert.equal(observed.pid, current.pid)
+  assert.equal(observed.driverPid, process.pid)
+  report.processBinding = observed.rootPid === observed.pid ? 'DIRECT' : 'OWNED_WRAPPER'
   assert.equal(realpathSync.native(current.exe), realpathSync.native(executable))
   assert.equal(realpathSync.native(current.data), realpathSync.native(profile))
 }
@@ -192,6 +201,7 @@ async function run() {
   let electron
   await stage('identity', async () => {
     const product = createRequire(join(workspace, 'package.json'))
+    native = product(resolve('w/acceptance-win-ui/build/Release/native_dialogs.node'))
     const playwright = product('@playwright/test')
     expect = playwright.expect
     electron = playwright._electron
@@ -345,6 +355,10 @@ async function shutdown() {
   assert.equal(child.exitCode, 0)
   assert.equal(child.signalCode, null)
   report.rootExit = 'PASS_ROOT_EXIT'
+  const exit = native.readExit(target)
+  assert(exit.exited && exit.retainedIdentityMatches && exit.exitCodeAvailable)
+  assert.equal(exit.exitCode, 0)
+  report.mainExit = 'PASS_MAIN_EXIT'
 }
 
 try {
