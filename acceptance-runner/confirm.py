@@ -42,6 +42,9 @@ REASONS = {"BAD_REQUEST", "PEER", "PROCESS", "PROFILE", "ACTION", "AMBIGUOUS",
            "OTHER_ROLE", "BUTTON_ACTION",
            "EXECUTABLE", "PARENT", "WINDOW_OWNER", "NODE_OWNER", "TITLE", "LABELS", "BUTTON",
            "MISMATCH", "UNAVAILABLE", "TIMEOUT", "REJECTED", "CONFIRMED"}
+INCOMPLETE = {layer + suffix for layer in ("REGISTRY", "WINDOW", "TREE")
+              for suffix in ("_COUNT_FAILED", "_NULL_CHILD")}
+REASONS.update(INCOMPLETE)
 
 
 class Denied(Exception):
@@ -196,12 +199,13 @@ def prompt(side, action, member):
 
 
 def children(node, limit="TREE_LIMIT"):
+    layer = limit.removesuffix("_LIMIT")
     count = node.get_child_count()
-    check(count >= 0, "TREE_PENDING")
+    check(count >= 0, layer + "_COUNT_FAILED")
     check(count <= 64, limit)
     for i in range(count):
         child = node.get_child_at_index(i)
-        check(child is not None, "TREE_PENDING")
+        check(child is not None, layer + "_NULL_CHILD")
         yield child
 
 
@@ -309,14 +313,18 @@ def confirm_owned(conn, side, used, member, pid, peer, action, handle):
         check(verify(pid, peer) == pins, "PROCESS")
         try:
             button = exact_button(pid, text)
+            if button is not None:
+                check(verify(pid, peer) == pins, "PROCESS")
+                check(exact_button(pid, text) == button, "AMBIGUOUS")
         except Denied as error:
-            if error.args[0] not in ("TREE_PENDING", "EMPTY_CONTROL", "BUTTON", "LABELS", "BUTTON_ACTION") or time.monotonic() + 0.4 >= deadline:
+            transient = error.args[0] in INCOMPLETE or error.args[0] in (
+                "EMPTY_CONTROL", "BUTTON", "LABELS", "BUTTON_ACTION")
+            if not transient or time.monotonic() + 0.4 >= deadline:
                 raise
             time.sleep(0.2)
             continue
         if button is not None:
             check(verify(pid, peer) == pins, "PROCESS")
-            check(exact_button(pid, text) == button, "AMBIGUOUS")
             check(not select.select([handle], [], [], 0)[0], "PROCESS")
             check(not select.select([conn], [], [], 0)[0], "PEER")
             check(time.monotonic() < deadline, "TIMEOUT")

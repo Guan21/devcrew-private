@@ -8,12 +8,34 @@ on:
         type: choice
         default: lan-vm
         required: true
-        options: [lan-vm, lan-desktop-vm]
+        options: [lan-vm, lan-desktop-vm, gtk-read]
 
 permissions:
   contents: read
 
 jobs:
+  gtk-read:
+    if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && inputs.target == 'gtk-read'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: acceptance-runner
+      - name: Compare indexed reads and a direct query on disposable displays
+        shell: bash
+        run: |
+          sudo apt-get -q update
+          sudo apt-get -q install -y --no-install-recommends gir1.2-atspi-2.0 gir1.2-gtk-3.0 at-spi2-core python3-gi dbus-x11 xauth xvfb
+          /usr/bin/python3 -B acceptance-runner/test_dialog.py
+          export XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_TYPE=x11
+          echo 'Session bus before display'
+          dbus-run-session -- xvfb-run -a env ACCESSIBILITY_ENABLED=1 /usr/bin/python3 -B acceptance-runner/dialog-inspect.py
+          echo 'Display and cookies before session bus'
+          xvfb-run -a env ACCESSIBILITY_ENABLED=1 dbus-run-session -- /usr/bin/python3 -B acceptance-runner/dialog-inspect.py
   vm:
     if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && (inputs.target == 'lan-vm' || inputs.target == 'lan-desktop-vm')
     runs-on: ubuntu-24.04
@@ -116,7 +138,11 @@ jobs:
           # Use the runner's existing virtualization group only for the lifetime of the QA process.
           if [[ "$VM_MODE" = desktop && -c /dev/kvm && "$(stat -c %G /dev/kvm)" = kvm ]] &&
              sudo -n -u "$(id -un)" -g kvm test -w /dev/kvm; then
-            sudo -n -u "$(id -un)" -g kvm env -i PATH=/usr/bin:/bin +              GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" +              RUNNER_OS="$RUNNER_OS" PRODUCT_SHA="$PRODUCT_SHA" PRODUCT_TREE="$PRODUCT_TREE" +              RUNNER_TEMP="$RUNNER_TEMP" GITHUB_SHA="$GITHUB_SHA" GITHUB_RUN_ID="$GITHUB_RUN_ID" VM_MODE="$VM_MODE" +              /usr/bin/python3 v/acceptance-runner/lan-vm.py > "$RUNNER_TEMP/probe.log" 2>&1
+            sudo -n -u "$(id -un)" -g kvm env -i PATH=/usr/bin:/bin \
+              GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+              RUNNER_OS="$RUNNER_OS" PRODUCT_SHA="$PRODUCT_SHA" PRODUCT_TREE="$PRODUCT_TREE" \
+              RUNNER_TEMP="$RUNNER_TEMP" GITHUB_SHA="$GITHUB_SHA" GITHUB_RUN_ID="$GITHUB_RUN_ID" VM_MODE="$VM_MODE" \
+              /usr/bin/python3 v/acceptance-runner/lan-vm.py > "$RUNNER_TEMP/probe.log" 2>&1
           else
             python3 v/acceptance-runner/lan-vm.py > "$RUNNER_TEMP/probe.log" 2>&1
           fi

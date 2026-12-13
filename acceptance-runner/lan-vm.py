@@ -21,6 +21,8 @@ GUEST_ERRORS = set("""mounts node network account machineid dbus systembus deskt
   DIALOG_TITLE DIALOG_LABELS DIALOG_BUTTON
   DIALOG_TREE_LIMIT DIALOG_WINDOW_COUNT DIALOG_DUPLICATE DIALOG_UNEXPECTED_CONTROL
   DIALOG_TREE_PENDING DIALOG_WINDOW_LIMIT DIALOG_DEPTH_LIMIT DIALOG_COUNT_LIMIT DIALOG_REGISTRY_LIMIT
+  DIALOG_REGISTRY_COUNT_FAILED DIALOG_WINDOW_COUNT_FAILED DIALOG_TREE_COUNT_FAILED
+  DIALOG_REGISTRY_NULL_CHILD DIALOG_WINDOW_NULL_CHILD DIALOG_TREE_NULL_CHILD
   DIALOG_EMPTY_CONTROL DIALOG_OTHER_ROLE DIALOG_BUTTON_ACTION
   IDLE TASK_VIEW RESTART RESTART_QUIT RESTART_STATE INPUT STATUS COMMAND DIALOG_SOCKET DIALOG
   ACTION QUIT DIALOG_FAILED DIALOG_BAD_REQUEST DIALOG_PEER DIALOG_PROCESS DIALOG_PROFILE
@@ -144,12 +146,11 @@ def main():
             report["guestsPoweredOff"] += 1
 
         def restart(host, client):
+            step("map")
             for proc in (host, client):
                 require(command(proc, "map") == {"visible": True})
-            checks["map"] = "PASS"
-            checks["restart"] = "FAIL"
+            step("restart")
             require(command(client, "restart") == {"restarted": True})
-            checks["restart"] = "PASS"
 
         suite["exercise"](*processes, step, guest_shutdown=shutdown,
                           desktop_restart=restart if desktop else None)

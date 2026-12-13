@@ -1,0 +1,62 @@
+"""Local transport-free tests. A missing child must never authorize a click."""
+import ast
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+
+def guard():
+    code = ast.parse(Path(__file__).with_name("confirm.py").read_text(encoding="utf8"))
+    code.body = [node for node in code.body if isinstance(node, ast.ClassDef) or (
+        isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "INCOMPLETE") or (
+        isinstance(node, ast.FunctionDef) and node.name in
+        {"check", "children", "confirm_owned", "showing", "exact_button", "drain_events"})]
+    env = {"time": SimpleNamespace(monotonic=lambda: 1, sleep=lambda _: None),
+           "select": SimpleNamespace(select=lambda *_: ([], [], [])),
+           "verify": lambda *_: (1, 2), "prompt": lambda *_: ("host", ("message", "detail"))}
+    exec(compile(code, "confirm.py", "exec"), env)
+    return env
+
+
+class DialogChecks(unittest.TestCase):
+    def test_read_failures_have_layer_and_cause(self):
+        g = guard()
+        for layer in ("REGISTRY", "WINDOW", "TREE"):
+            with self.subTest(layer=layer):
+                node = SimpleNamespace(get_child_count=lambda: -1)
+                with self.assertRaisesRegex(g["Denied"], "^" + layer + "_COUNT_FAILED$"):
+                    list(g["children"](node, layer + "_LIMIT"))
+                node.get_child_count = lambda: 1
+                node.get_child_at_index = lambda _: None
+                with self.assertRaisesRegex(g["Denied"], "^" + layer + "_NULL_CHILD$"):
+                    list(g["children"](node, layer + "_LIMIT"))
+
+    def test_partial_recheck_restarts_both_reads(self):
+        g = guard()
+        first, second = Mock(), Mock()
+        g["exact_button"] = Mock(side_effect=[first, g["Denied"]("WINDOW_NULL_CHILD"), second, second])
+        used = set()
+        g["confirm_owned"](None, "1", used, None, 1, 2, {}, None)
+        self.assertEqual(g["exact_button"].call_count, 4)
+        first.do_action.assert_not_called()
+        second.do_action.assert_called_once_with(0)
+        self.assertEqual(used, {"host"})
+
+    def test_replacement_is_never_clicked(self):
+        g = guard()
+        first, second = Mock(), Mock()
+        g["exact_button"] = Mock(side_effect=[first, second])
+        with self.assertRaisesRegex(g["Denied"], "AMBIGUOUS"):
+            g["confirm_owned"](None, "1", set(), None, 1, 2, {}, None)
+        first.do_action.assert_not_called()
+        second.do_action.assert_not_called()
+
+    def test_oversized_tree_stays_denied(self):
+        g = guard()
+        with self.assertRaisesRegex(g["Denied"], "^TREE_LIMIT$"):
+            list(g["children"](SimpleNamespace(get_child_count=lambda: 65)))
+
+
+if __name__ == "__main__":
+    unittest.main()
