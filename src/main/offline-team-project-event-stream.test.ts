@@ -1,8 +1,14 @@
 import { mkdtempSync, rmSync } from 'node:fs'
+import { IncomingMessage, ServerResponse } from 'node:http'
+import { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { DEVELOPMENT_EVENT_VERSION } from '../shared/development-event-schema'
+import {
+  serveOfflineTeamProjectEvents,
+  serveOfflineTeamProjectMap
+} from './offline-team-project-event-stream'
 import { startOfflineTeamProjectSessionHost } from './offline-team-project-session-host'
 import { openOfflineTeamProjectJournal } from './offline-team-project-journal'
 
@@ -27,6 +33,60 @@ function readFrames(response: Response) {
     cancel: () => reader.cancel()
   }
 }
+
+it.each([
+  ['events', 'session'],
+  ['events', 'membership'],
+  ['map', 'session'],
+  ['map', 'membership']
+])('retires queued %s before writing after %s revocation', async (endpoint, reason) => {
+  const directory = mkdtempSync(join(tmpdir(), 'offline-team-retire-'))
+  const file = join(directory, 'events.db')
+  const producer = openOfflineTeamProjectJournal(file)
+  const consumer = openOfflineTeamProjectJournal(file)
+  const socket = new Socket()
+  try {
+    const project = 'project-a'
+    const principal = { actorId: 'alice', clientId: 'client' }
+    producer.setMembership(project, principal, 'publish')
+    const writer = producer.connectMember(project, principal)!
+    const published = writer.publish(project, {
+      version: DEVELOPMENT_EVENT_VERSION,
+      eventId: 'request',
+      eventType: 'task.started',
+      occurredAt: '2026-11-21T00:00:00Z',
+      projectId: project,
+      taskId: 'task-a',
+      actor: { type: 'human', id: principal.actorId },
+      source: 'test-client',
+      payload: {}
+    })
+    expect(published.status).toBe('accepted')
+    let current = true
+    const client = consumer.connectMember(project, principal, () => current)!
+    const request = new IncomingMessage(socket)
+    request.method = 'GET'
+    const response = new ServerResponse(request)
+    const write = vi.spyOn(response, 'write').mockReturnValue(true)
+    const serve = endpoint === 'map' ? serveOfflineTeamProjectMap : serveOfflineTeamProjectEvents
+    const pending = serve(request, response, client, project)
+    // Revoke between the generator's first yield and the HTTP writer's continuation.
+    if (reason === 'session') {
+      current = false
+    } else {
+      producer.setMembership(project, principal, 'revoked')
+      producer.setMembership(project, principal, 'publish')
+    }
+    await pending
+    expect(write.mock.calls).toEqual([['event: retired\ndata: {}\n\n']])
+    expect(response.writableEnded).toBe(true)
+  } finally {
+    socket.destroy()
+    consumer.close()
+    producer.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
 
 it('streams committed events to a second client, resumes over HTTP and retires revoked readers', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'offline-team-sse-'))

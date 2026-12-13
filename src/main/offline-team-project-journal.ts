@@ -152,7 +152,7 @@ export function openOfflineTeamProjectJournal(filePath: string) {
           return {
             signal,
             isCurrent: () => {
-              const current = authorize(projectId)
+              const current = signal.aborted ? undefined : authorize(projectId)
               return current?.actorId === member.actorId && current.clientId === member.clientId
             }
           }
@@ -243,7 +243,7 @@ export function openOfflineTeamProjectJournal(filePath: string) {
             if (binding && cursorAhead(projectId, afterSequence)) {
               return 'cursor_ahead' as const
             }
-            return binding && stream(projectId, afterSequence, binding)
+            return binding && Object.assign(stream(projectId, afterSequence, binding), binding)
           },
 
           subscribeMap(projectId: string, disconnected: AbortSignal) {
@@ -251,7 +251,7 @@ export function openOfflineTeamProjectJournal(filePath: string) {
             if (!binding) {
               return null
             }
-            return (async function* () {
+            const updates = (async function* () {
               if (binding.signal.aborted) {
                 return
               }
@@ -281,6 +281,7 @@ export function openOfflineTeamProjectJournal(filePath: string) {
                 yield snapshot()
               }
             })()
+            return Object.assign(updates, binding)
           },
 
           readMap(projectId: string) {

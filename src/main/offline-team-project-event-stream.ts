@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { OfflineTeamProjectClient } from './offline-team-project-journal'
 
 type StreamEntry = { type: 'events' | 'map'; cursor: number } | { type: 'retired' }
+type BoundStream = AsyncIterable<StreamEntry> & { isCurrent: () => boolean }
 
 const maxEventBodyBytes = 8 * 1024
 
@@ -95,7 +96,7 @@ export async function serveOfflineTeamProjectMap(
 async function serveStream(
   method: string | undefined,
   response: ServerResponse,
-  subscribe: (signal: AbortSignal) => AsyncIterable<StreamEntry> | 'cursor_ahead' | null
+  subscribe: (signal: AbortSignal) => BoundStream | 'cursor_ahead' | null
 ): Promise<void> {
   if (method !== 'GET') {
     response.writeHead(405, { Allow: 'GET' }).end()
@@ -126,8 +127,13 @@ async function serveStream(
       const eventName = entry.type === 'map' ? 'project-map' : 'project-events'
       const frame =
         entry.type === 'retired'
-          ? 'event: retired\ndata: {}\n\n'
+          ? null
           : `id: ${entry.cursor}\nevent: ${eventName}\ndata: ${JSON.stringify(entry)}\n\n`
+      // A session or membership may retire while the async iterator hands off a frame.
+      if (frame === null || !events.isCurrent()) {
+        response.write('event: retired\ndata: {}\n\n')
+        break
+      }
       if (!response.write(frame)) {
         await once(response, 'drain', { signal: connection.signal })
       }
