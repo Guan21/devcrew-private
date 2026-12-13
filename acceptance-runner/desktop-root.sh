@@ -43,17 +43,21 @@ deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.
 APT
 printf '#!/bin/sh\nexit 101\n' > "$root/usr/sbin/policy-rc.d"
 chmod 755 "$root/usr/sbin/policy-rc.d"
-install -m644 "$deb" "$root/tmp/desktop.deb"
 packages=(
   busybox-static coreutils util-linux locales iproute2 dbus-x11 dbus-daemon
   xvfb openbox x11-utils xauth fonts-dejavu-core fonts-liberation
   gnome-keyring libsecret-1-0 libsecret-tools dconf-gsettings-backend gsettings-desktop-schemas
   at-spi2-core gir1.2-atspi-2.0 python3-gi python3-pyatspi libglib2.0-bin
   libasound2t64 libgbm1 libgtk-3-0t64 libnss3 libxss1 libgl1 libgl1-mesa-dri libegl1
+  libnotify4 libxtst6 xdg-utils libatspi2.0-0t64 libuuid1 xdotool xclip
 )
 guest=(chroot "$root" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C DEBIAN_FRONTEND=noninteractive)
 "${guest[@]}" apt-get update -o APT::Update::Error-Mode=any
-"${guest[@]}" apt-get install --download-only --no-install-recommends -y /tmp/desktop.deb "${packages[@]}"
+stage=packages
+# Install only signed distribution packages before introducing the app to this root.
+"${guest[@]}" apt-get install --no-install-recommends -y "${packages[@]}"
+"${guest[@]}" apt-get check
+"${guest[@]}" apt-get clean
 : > "$root/etc/resolv.conf"
 printf '127.0.0.1 localhost\n::1 localhost\n' > "$root/etc/hosts"
 printf 'devcrew-qa\n' > "$root/etc/hostname"
@@ -63,10 +67,11 @@ stage=install
 offline=(unshare --net --pid --fork --mount --propagation private --mount-proc="$root/proc"
   "${guest[@]}" /usr/bin/setpriv --bounding-set=-sys_admin,-sys_module,-sys_ptrace,-net_admin,-sys_rawio,-sys_boot,-sys_time,-sys_chroot)
 stage=unpack
+install -m644 "$deb" "$root/tmp/desktop.deb"
 "${offline[@]}" dpkg --unpack /tmp/desktop.deb
 stage=configure
-"${offline[@]}" apt-get install --fix-broken --no-download --no-install-recommends -y "${packages[@]}"
-"${offline[@]}" dpkg --configure -a
+"${offline[@]}" dpkg --configure orca-ide
+[[ -z $("${offline[@]}" dpkg --audit) ]]
 stage=locale
 "${offline[@]}" locale-gen en_US.UTF-8
 stage=account
@@ -118,7 +123,6 @@ helper=$(stat -c '%u:%g:%a' "$root/opt/DevCrew/chrome-sandbox")
 [[ $helper == '0:0:4755' || $helper == '0:0:755' ]]
 printf 'HELPER_MODE=%s\n' "${helper##*:}" >> "$RUNNER_TEMP/desktop-install.txt"
 rm -f "$root/tmp/desktop.deb" "$root/usr/sbin/policy-rc.d" "$root/etc/machine-id" "$root/var/lib/dbus/machine-id"
-"${offline[@]}" apt-get clean
 rm -rf "$root/var/lib/apt/lists" "$root/var/log/apt"
 install -d "$root/dev" "$root/proc" "$root/sys" "$root/run" "$root/tmp" "$root/var/lib/dbus"
 ln -s /etc/machine-id "$root/var/lib/dbus/machine-id"
