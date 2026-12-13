@@ -1,0 +1,270 @@
+"""Two-controller test on a disposable internal Docker bridge. No secrets in reports."""
+import base64
+import hashlib
+import ipaddress
+import json
+import os
+import platform
+import re
+import secrets
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+STEPS = ("isolation", "hosting", "discovery", "approval", "liveTasks", "roleDenial",
+         "review", "reconnect", "revocation", "shutdown", "cleanup")
+DOCKER = ("/usr/bin/docker", "--host=unix:///var/run/docker.sock")
+PRIVATE = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
+TEAM = "Isolated team"
+DEVICE = "Test client"
+
+
+def require(ok):
+    if not ok:
+        raise RuntimeError()
+
+
+def guard():
+    required = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted",
+                "GITHUB_REPOSITORY": "Guan21/devcrew-private", "RUNNER_OS": "Linux"}
+    require(all(os.getenv(k) == v for k, v in required.items()))
+    require(sys.platform == "linux" and platform.freedesktop_os_release().get("ID") == "ubuntu")
+    ids = {k: os.environ[k] for k in ("PRODUCT_SHA", "PRODUCT_TREE", "GITHUB_SHA", "GITHUB_RUN_ID")}
+    for key, value in ids.items():
+        require(re.fullmatch(r"[1-9][0-9]{0,19}" if key == "GITHUB_RUN_ID" else r"[0-9a-f]{40}", value))
+    temp = Path(os.environ["RUNNER_TEMP"])
+    require(temp.is_absolute() and temp.is_dir())
+    return temp / "lan-isolated.json", ids
+
+
+def docker(*args):
+    command = subprocess.run([*DOCKER, *args], shell=False, env={"PATH": os.defpath},
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, timeout=5, check=True)
+    return command.stdout.strip()
+
+
+def launch(name, network, sha):
+    return subprocess.Popen(
+        [*DOCKER, "run", "--interactive", "--name", name, "--network", network,
+         "--pull=never", "--cap-drop=ALL", "--security-opt=no-new-privileges",
+         "--user", "1000:1000", "--read-only", "--tmpfs",
+         "/tmp:rw,noexec,nosuid,nodev,mode=1777", "--env", "HOME=/tmp",
+         "--log-driver=none", "--pids-limit=64", "--memory=512m", "--cpus=1",
+         "devcrew-lan-probe:" + sha],
+        shell=False, env={"PATH": os.defpath}, stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+
+def command(proc, kind, **fields):
+    proc.stdin.write(json.dumps(dict(type=kind, **fields)).encode() + b"\n")
+    proc.stdin.flush()
+    line = proc.stdout.readline(256 * 1024)
+    require(line.endswith(b"\n"))
+    state = json.loads(line)
+    require(isinstance(state, dict))
+    return state
+
+
+def act(proc, kind, **fields):
+    state = command(proc, kind, **fields)
+    require("error" not in state)
+    return state
+
+
+def until(proc, predicate):
+    deadline = time.monotonic() + 12
+    while time.monotonic() < deadline:
+        state = command(proc, "status")
+        if predicate(state):
+            return state
+        time.sleep(0.1)
+    raise TimeoutError()
+
+
+def address(proc):
+    state = act(proc, "status")
+    require(state["mode"] == "idle" and len(state["addresses"]) == 1)
+    value = state["addresses"][0]
+    require(isinstance(value, str) and any(ipaddress.IPv4Address(value) in net for net in PRIVATE))
+    return value
+
+
+def cleared(state):
+    return not any(k in state for k in ("snapshot", "role", "reviews", "members", "pending"))
+
+
+def tasks(state):
+    return {task["taskId"]: task for task in state.get("snapshot", {}).get("tasks", [])}
+
+
+def exercise(host, client, step):
+    local = address(host)
+    require(local != address(client))
+    step("hosting")
+    initial = act(host, "host", name=TEAM, address=local)
+    require(initial["mode"] == "hosting" and initial["role"] == "host")
+    require(re.fullmatch("[0-9a-f]{24}", initial["deviceId"]))
+    code = act(host, "invite")["invitation"]
+    require(re.fullmatch(r"DCT1\.[A-Za-z0-9_-]{32,1024}", code))
+    offer = json.loads(base64.urlsafe_b64decode(code[5:] + "==="))["offer"]
+    require(set(offer) == {"address", "teamId", "name", "hostKey", "port"})
+    require(offer["address"] == local and offer["name"] == TEAM)
+    fingerprint = hashlib.sha256(offer["hostKey"].encode()).hexdigest()[:24]
+    project = f"lan-{fingerprint}-{offer['teamId']}"
+    require(initial["snapshot"]["projectId"] == project and initial["snapshot"]["tasks"] == [])
+
+    step("discovery")
+    discovery = command(client, "discover")
+    found = discovery.get("discovered", [])
+    require(discovery["mode"] == "idle" and cleared(discovery) and "invitation" not in discovery)
+    require(found == [] or found == [offer])
+    require(discovery.get("error") in (None, "network", "unavailable"))
+    step("approval", "PASS" if found else "NOT_RUN")
+    joining = act(client, "join", deviceName=DEVICE, invite=code,
+                  **({"found": found[0]} if found else {}))
+    require(joining["mode"] == "joining" and cleared(joining))
+    device = joining["deviceId"]
+    require(re.fullmatch("[0-9a-f]{24}", device) and device != initial["deviceId"])
+    pending = until(host, lambda s: bool(s.get("pending")))
+    require(pending["pending"] == [{"id": device, "name": DEVICE}] and pending["members"] == [])
+    require(cleared(act(client, "status")))
+    act(host, "approve", id=device, role="member")
+
+    def connected(role):
+        current = until(client, lambda s: s["mode"] == "connected" and s.get("role") == role)
+        require(current["deviceId"] == device and current["snapshot"]["projectId"] == project)
+        require("error" not in current)
+        until(host, lambda s: s.get("members") == [
+            {"id": device, "name": DEVICE, "role": role, "online": True}])
+
+    def agree(check):
+        left = until(host, lambda s: s["mode"] == "hosting" and check(s))
+        require(left["snapshot"]["projectId"] == project)
+        right = until(client, lambda s: s["mode"] == "connected"
+                      and s.get("snapshot") == left["snapshot"])
+        require(right["deviceId"] == device and right["reviews"] == left["reviews"])
+        return right
+
+    connected("member")
+    step("liveTasks")
+    act(host, "publish", action="task.started", taskId="one")
+    agree(lambda s: tasks(s).get("one", {}).get("lifecycle") == "started")
+    act(client, "publish", action="task.started", taskId="two")
+    agree(lambda s: set(tasks(s)) == {"one", "two"}
+          and tasks(s)["two"]["lifecycle"] == "started")
+    step("roleDenial")
+    denied = command(client, "publish", action="review.requested", taskId="one")
+    require(denied.get("error") == "denied" and denied["mode"] == "connected")
+    require(act(host, "status")["reviews"] == [])
+    step("review")
+    act(host, "role", id=device, role="reviewer")
+    connected("reviewer")
+    act(host, "publish", action="review.requested", taskId="one")
+    review = agree(lambda s: len(s["reviews"]) == 1)["reviews"][0]
+    require(review["taskId"] == "one")
+    act(client, "publish", action="review.completed", **review)
+
+    def completed(s):
+        return not s["reviews"] and tasks(s).get("one", {}).get("reviews", {}).get("completed") == 1
+
+    before = agree(completed)["snapshot"]
+    step("reconnect")
+    require(act(host, "stop")["mode"] == "disconnected")
+    until(client, lambda s: s["mode"] == "reconnecting" and cleared(s))
+    resumed = act(host, "resume")
+    require(resumed["mode"] == "hosting" and resumed["deviceId"] == initial["deviceId"])
+    connected("reviewer")
+    require(agree(completed)["snapshot"] == before)
+    act(host, "publish", action="task.completed", taskId="two")
+    final = agree(lambda s: tasks(s).get("two", {}).get("lifecycle") == "completed")
+    step("revocation")
+    removed = act(host, "remove", id=device)
+    require(removed["members"] == [] and removed["pending"] == [])
+    until(client, lambda s: s["mode"] == "disconnected" and s.get("error") == "denied" and cleared(s))
+    rejected = command(client, "publish", action="task.started", taskId="blocked")
+    require(rejected.get("error") == "denied" and cleared(rejected))
+    current = act(host, "status")
+    require(current["snapshot"] == final["snapshot"] and current["members"] == [])
+    step("shutdown")
+    for proc in (client, host):
+        require(command(proc, "quit") == {"stopped": True})
+        proc.stdin.close()
+        require(proc.wait(timeout=4) == 0)
+
+
+def expired(*_):
+    raise TimeoutError()
+
+
+def main():
+    path, ids = guard()
+    checks = dict.fromkeys(STEPS, "NOT_RUN")
+    report = {**ids, "status": "FAIL", "errorCategory": "NONE", "checks": checks,
+              "scope": {"network": "INTERNAL_DOCKER_TWO_CONTAINERS",
+                        "component": "LAN_CONTROLLER", "physicalLAN": "NOT_RUN",
+                        "installedDesktop": "NOT_RUN", "nativeKeyStore": "NOT_RUN",
+                        "providerExecution": "NOT_RUN"}}
+    stage = "isolation"
+
+    def step(next_stage, result="PASS"):
+        nonlocal stage
+        require(next_stage in checks and result in ("NOT_RUN", "PASS"))
+        checks[stage] = result
+        stage = next_stage
+
+    network = "devcrew-probe-" + secrets.token_hex(16)
+    processes = {}
+    signal.signal(signal.SIGTERM, expired)
+    signal.signal(signal.SIGALRM, expired)
+    signal.alarm(88)
+    try:
+        docker("network", "create", "--internal", "--driver", "bridge", network)
+        require(docker("network", "inspect", "--format", "{{.Internal}}", network) == b"true")
+        for side in ("host", "client"):
+            name = network + "-" + side
+            processes[name] = launch(name, network, ids["GITHUB_SHA"])
+        exercise(*processes.values(), step)
+        checks[stage] = "PASS"
+    except BaseException:
+        checks[stage] = "FAIL"
+        report["errorCategory"] = stage
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        clean = True
+        for name, proc in processes.items():
+            try:
+                docker("rm", "--force", name)
+            except Exception:
+                clean = False
+            try:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=1)
+                proc.stdin.close()
+                proc.stdout.close()
+            except Exception:
+                clean = False
+        try:
+            docker("network", "rm", network)
+        except Exception:
+            clean = False
+        checks["cleanup"] = "PASS" if clean else "FAIL"
+        if not clean and report["errorCategory"] == "NONE":
+            report["errorCategory"] = "cleanup"
+        if report["errorCategory"] == "NONE":
+            report["status"] = "PASS" if checks["discovery"] == "PASS" else "PASS_WITH_GAPS"
+        with path.open("x", encoding="utf-8") as out:
+            json.dump(report, out, indent=2)
+    return int(report["status"] == "FAIL")
+
+
+if __name__ == "__main__":
+    try:
+        result = main()
+    except BaseException:
+        result = 1
+    sys.exit(result)
