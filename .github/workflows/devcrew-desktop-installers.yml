@@ -1,147 +1,67 @@
-name: DevCrew desktop installers
+name: DevCrew offline Team source verification
 
 on:
   workflow_dispatch:
     inputs:
       target:
-        description: Platforms to build
+        description: Check the pinned Team candidate without packaging
         type: choice
         required: true
-        default: all
-        options:
-          - all
-          - macos-arm64
-          - windows-x64
+        default: windows-x64
+        options: [windows-x64]
 
 permissions:
   contents: read
 
 jobs:
-  package:
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(inputs.target == 'windows-x64' && '{"include":[{"os":"windows-2022","platform":"windows-x64"}]}' || inputs.target == 'macos-arm64' && '{"include":[{"os":"macos-15","platform":"macos-arm64"}]}' || '{"include":[{"os":"windows-2022","platform":"windows-x64"},{"os":"macos-15-intel","platform":"macos-x64"},{"os":"macos-15","platform":"macos-arm64"}]}') }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+  source:
+    if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && inputs.target == 'windows-x64'
+    runs-on: windows-2022
+    timeout-minutes: 35
     env:
-      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      ORCA_BACKGROUND_LAUNCH: '1'
       ORCA_POWERSHELL_BIN: pwsh
-      ORCA_BUILD_COMMIT: ${{ github.sha }}
+      PRODUCT_SHA: '90181fd2fb282899a262117896511f298e6ccca3'
+      PRODUCT_TREE: '740567680eded68d16a2a49f747af9ced8e9f7e7'
     steps:
-      - name: Check out the selected workflow commit
+      - name: Check out the exact product
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ env.PRODUCT_SHA }}
           persist-credentials: false
-      - name: Set up Node
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+      - name: Verify product and record both identities
+        run: |
+          if ((git rev-parse HEAD) -ne $env:PRODUCT_SHA -or (git rev-parse 'HEAD^{tree}') -ne $env:PRODUCT_TREE) {
+            throw 'Product identity mismatch'
+          }
+          Write-Output "Product $env:PRODUCT_SHA tree $env:PRODUCT_TREE verification $env:GITHUB_SHA"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version-file: package.json
-      - name: Install pnpm
+      - name: Install pinned dependencies without lifecycle scripts
         run: |
-          npm install --global corepack
-          corepack enable
-          corepack prepare pnpm@12.0.0 --activate
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Run Project execution regressions
-        env:
-          ORCA_BACKGROUND_LAUNCH: '1'
-        run: pnpm test src/main/run-project-assignment src/renderer/src/components/project-map/SessionNativeExecutionPanel.test.tsx src/renderer/src/components/project-map/SessionNativeAttemptResultPanel.test.tsx src/preload/api/session-native-execution-bridge.test.ts config/scripts/electron-builder-native-rebuild.test.mjs --maxWorkers=1 --no-file-parallelism --exclude '**/*.electron.test.*'
-      - name: Build and exercise the real Project root producer
-        shell: bash
+          $root = Join-Path $env:RUNNER_TEMP 'devcrew-pnpm'
+          npm install --prefix $root pnpm@12.0.0 --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bin = Join-Path $root 'node_modules/pnpm'
+          node (Join-Path $bin 'install.js')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $bin 'pnpm.exe') install --frozen-lockfile --ignore-scripts
+      - name: Check Node, CLI and Web types serially
         run: |
-          node config/scripts/build-session-project-root.mjs
-          node config/scripts/smoke-session-project-root.mjs native/session-project-root/.build/${{ runner.os == 'Windows' && 'win32' || 'darwin' }}-${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}/session-project-root.node dist/native-custody
-      - name: Build desktop application with serial typechecks on macOS
-        if: runner.os != 'Windows'
-        run: |
-          pnpm run typecheck:node
-          pnpm run typecheck:cli
-          pnpm run typecheck:web
-          pnpm run build:relay
-          pnpm run build:cli
-          pnpm run build:electron-vite
-          pnpm run verify:built-skills-cli
-          pnpm run build:web-from-renderer
-      - name: Build desktop application with serial typechecks
-        if: runner.os == 'Windows'
-        run: |
-          pnpm run typecheck:node
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm run typecheck:cli
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm run typecheck:web
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm run build:relay
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm run build:cli
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm run build:electron-vite
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm run verify:built-skills-cli
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm run build:web-from-renderer
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Build macOS native helpers
-        if: runner.os == 'macOS'
-        run: |
-          pnpm run build:computer-macos
-          pnpm run build:keyboard-layout-macos
-          pnpm run build:notification-status-macos
-      - name: Prepare Electron native runtime
-        run: pnpm run ensure:electron-runtime
-      - name: Package Windows installer
-        if: runner.os == 'Windows'
-        run: pnpm exec electron-builder --config config/electron-builder.config.cjs --win --x64 --publish never
-      - name: Package macOS installer
-        if: runner.os == 'macOS'
-        run: pnpm exec electron-builder --config config/electron-builder.config.cjs --mac dmg ${{ matrix.platform == 'macos-arm64' && '--arm64' || '--x64' }} --config.mac.identity=- --publish never
-      - name: Inspect Windows installer signature
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $files = @(Get-ChildItem -LiteralPath dist -Filter *.exe)
-          if ($files.Count -ne 1) { throw 'Expected one installer' }
-          Get-AuthenticodeSignature -LiteralPath $files[0].FullName | Select-Object Status, StatusMessage, @{n='Signer';e={$_.SignerCertificate.Subject}} | ConvertTo-Json -EnumsAsStrings | Set-Content -Encoding utf8 dist/signature-status.json
-      - name: Record source identity and checksums
-        id: identity
-        run: node config/scripts/record-installer-identity.mjs
-      - name: Install through the ordinary installer entry and check installed components
-        id: installation
-        continue-on-error: true
-        run: node config/scripts/install-desktop-candidate.mjs
-      - name: Upload installer and identity
-        if: ${{ always() && steps.identity.outcome == 'success' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: devcrew-${{ matrix.platform }}-${{ github.sha }}
-          path: |
-            dist/*.exe
-            dist/*.dmg
-            dist/installer-identity.json
-            dist/signature-status.json
-            dist/native-custody/native-custody-results.json
-            dist/installed-component-results.json
-            dist/installed-native-custody/native-custody-results.json
-            dist/installed-electron/
-          if-no-files-found: error
-          retention-days: 7
-      - name: Preserve diagnostics on failure
-        if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: diagnostics-${{ matrix.platform }}-${{ github.sha }}-${{ github.run_attempt }}
-          path: |
-            dist/native-custody/native-custody-results.json
-            dist/signature-status.json
-            dist/installer-identity.json
-            dist/installed-component-results.json
-            dist/installed-native-custody/native-custody-results.json
-            dist/installed-electron/
-          if-no-files-found: warn
-          retention-days: 7
-      - name: Require installation component acceptance
-        if: steps.installation.outcome == 'failure'
-        shell: bash
-        run: exit 1
+          foreach ($project in 'node', 'tc.cli', 'tc.web') {
+            Write-Output "Checking $project"
+            & ./node_modules/.bin/tsc.cmd --noEmit -p "config/tsconfig.$project.json"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Verify project membership, journal recovery, Map and Impact
+        run: >-
+          node node_modules/vitest/vitest.mjs run --config config/vitest.config.ts
+          --maxWorkers=1 --no-file-parallelism
+          src/main/offline-team-project-
+          src/main/manual-context-handoff-ipc.test.ts
+          src/renderer/src/components/project-map/ContextHandoffExport.test.tsx
+          src/renderer/src/components/project-map/ProjectMapPage.test.tsx
+          src/shared/development-event-schema.test.ts
+          src/shared/development-event-bus.test.ts
+          src/shared/activity-graph src/shared/project-state src/shared/change-impact
