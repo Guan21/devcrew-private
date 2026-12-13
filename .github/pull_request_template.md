@@ -28,6 +28,7 @@ Fixes #
 
 - [ ] I manually tested these changes locally
 - [ ] Automated tests added/updated, or explained why not below
+- [ ] For release-impacting changes, link the [release quality gates](../docs/reference/release-quality-gates.md) to the candidate SHA, sanitized evidence and outstanding platform checks. Keep private captures out of this PR.
 
 ## AI Disclosure
 

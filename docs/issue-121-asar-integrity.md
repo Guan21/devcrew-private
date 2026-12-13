@@ -1,5 +1,9 @@
 # Corporate Windows ASAR corruption (#121)
 
+[Incident #121](https://github.com/Guan21/cc-orca/issues/121) was closed for
+the packaging and startup defect. The [five release gates](./reference/release-quality-gates.md)
+still require separate native and security evidence.
+
 ## Confirmed producer failure
 
 Source: `8d5fce5c9910dc6e2046b35cb0ffb6513c5d7c70`.
@@ -41,10 +45,8 @@ package.json transformation do not reproduce it. No post-pack hook writes
 packed bytes; installed and build-host archive hashes match, excluding NSIS
 extraction as the source of this observed insertion.
 
-The exact concurrent command that appended the two lines is not established.
-The archive establishes the size/hash-versus-stream mismatch, not the writer's
-identity or exact timing. Additional startup defects cannot be excluded until
-a newly built application starts in the Windows VM.
+The archive establishes the size and hash mismatch between metadata capture
+and streaming. The historical writer, exact command and timing remain unknown.
 
 ## Minimal correction and release gate
 
@@ -76,6 +78,38 @@ invalid root JSON/main entries, ASAR block conventions, and the real producer's
 stale-stat race. The Corporate hook test rejects a malformed archive before
 unpacked metadata preparation. Tests were observed failing before implementation.
 
-New installer and VM startup evidence are required before #121 or parent #119
-can be marked passed. Project Map acceptance remains blocked until that startup
-check succeeds.
+## Timeline and lessons
+
+| Date          | Observation                                                                                                                                                                                                                                                              | Decision                                                                                                              |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| 2026-10-11    | [Windows VM report](https://github.com/Guan21/cc-orca/issues/119#issuecomment-6104674461) recorded a successful NSIS installation followed by startup failure. The same payload failed again after reinstall.                                                            | Block the candidate. Matching host and guest hashes narrowed the failure to the payload produced before installation. |
+| 2026-10-12    | [PR #122](https://github.com/Guan21/cc-orca/pull/122) merged at `e6748f19060d326c12d13042ed864b41a904e165`. A [corrected test installer](https://github.com/Guan21/cc-orca/issues/121#issuecomment-6125432126) passed installation, archive and ordinary startup checks. | Close the ASAR incident. Keep the unsigned test installer separate from the post-merge candidate.                     |
+| 2026-10-12–13 | The [post-merge #119 run](https://github.com/Guan21/cc-orca/issues/119#issuecomment-6128074762) verified 2,277 packed files and exercised upgrade, renderer hydration, Map, Back, uninstall and reinstall. WIN-08 remained unexercised.                                  | The existing-profile test did not establish clean-install or signing approval. WIN-09 and WIN-10 failed.              |
+| 2026-10-17    | A [different candidate on a 3 GiB guest](https://github.com/Guan21/cc-orca/issues/119#issuecomment-6226955810) passed the tested no-source and diagnostic continuity scenarios.                                                                                          | Require ordinary, diagnostic-free recovery on the reviewed RC.                                                        |
+
+**Prevention.** Release engineering must keep mutable diagnostics outside
+packaging inputs. A green compile, a file-presence check and a successful
+installer exit all missed the shifted payload. The original producer consumed
+the file at two different times. Even with exclusions, other inputs could
+change during a build.
+
+**Detection.** Packaging maintainers own the two
+[archive checks](../config/electron-builder.config.cjs) and the
+[Windows package job](../.github/workflows/pr.yml). Preserve the
+[real producer race](../config/scripts/verify-packaged-asar-producer.test.mjs)
+and [raw-byte fault tests](../config/scripts/verify-packaged-asar-integrity.test.mjs).
+Fail before distribution, retain the damaged sample privately and rebuild
+from a clean input set. Independently verify unpacked resources and installed
+bytes. Offset correction is for forensic analysis only.
+
+**Remaining risks.** Desktop QA owns [#124](https://github.com/Guan21/cc-orca/issues/124)
+for unlabelled demo evidence and [#125](https://github.com/Guan21/cc-orca/issues/125)
+for lost terminal continuity after daemon timeout on a constrained guest.
+Memory pressure was observed, but causality remains unresolved. Security QA
+must distinguish the two observed Settings request attempts from proved data
+transfer. The [#126 fix](https://github.com/Guan21/cc-orca/issues/119#issuecomment-6146366755)
+passed a scoped retest. The [harness reconciliation](./acceptance/issue-126/harness-reconciliation.md)
+documents retrospective hashes and changes that never ran in that VM.
+Freeze future harness manifests at launch and keep ordinary and diagnostic
+results separate. [#119](https://github.com/Guan21/cc-orca/issues/119) remains
+the Windows acceptance record.

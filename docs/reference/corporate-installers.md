@@ -1,36 +1,38 @@
-# Secure Orca Lite Corporate Installers
+# DevCrew Corporate installers
 
-Issue #24 corporate packages are built from the same source tree as default Orca, but with
-`ORCA_BUILD_PROFILE=corporate` pinned for the full desktop build and electron-builder package
-step.
+Use the [release quality gates](./release-quality-gates.md) for every candidate.
+Record the build profile and artifact hashes separately. The default and
+Corporate builds share output filenames, so keep their artifacts isolated.
+
+The Corporate build uses the same source tree as default DevCrew and pins
+`ORCA_BUILD_PROFILE=corporate` throughout the desktop build and packaging steps.
 
 ## Local/Test Builds
 
-Windows:
+For Windows, run the Corporate build on a Windows x64 host.
 
 ```powershell
 pnpm run build:win:corporate
 ```
 
-Expected local artifact:
+Check the generated NSIS installer.
 
 ```text
-dist/secure-orca-lite-windows-setup.exe
+dist/devcrew-windows-setup.exe
 ```
 
-macOS:
+For macOS, use the local Corporate build.
 
 ```bash
 pnpm run build:mac:corporate
 ```
 
-Expected local artifacts:
+Check the DMG for each built architecture. The full macOS target list also
+includes ZIPs. Record their actual names and hashes if used.
 
 ```text
-dist/secure-orca-lite-macos-arm64.dmg
-dist/secure-orca-lite-macos-arm64.zip
-dist/secure-orca-lite-macos-x64.dmg
-dist/secure-orca-lite-macos-x64.zip
+dist/devcrew-macos-arm64.dmg
+dist/devcrew-macos-x64.dmg
 ```
 
 The macOS command uses the existing local macOS build path, including local build-version
@@ -39,26 +41,26 @@ x64 still requires an Intel Mac or a valid x64 execution environment.
 
 ## Product Identity
 
-Default packaging remains unchanged:
+The default profile uses these [packaging settings](../../config/electron-builder.config.cjs).
 
 ```text
-Product: Orca
+Product: DevCrew
 App ID: com.stablyai.orca
-Windows installer: orca-windows-setup.exe
-macOS DMG: orca-macos-${arch}.dmg
+Windows installer: devcrew-windows-setup.exe
+macOS DMG: devcrew-macos-${arch}.dmg
 ```
 
-Corporate packaging defaults to a generic public-safe identity so it can coexist with upstream
-Orca:
+Corporate packaging uses a separate application ID.
 
 ```text
-Product: Secure Orca Lite
+Product: DevCrew
 App ID: dev.orca.secure-lite
-Windows installer: secure-orca-lite-windows-setup.exe
-macOS DMG: secure-orca-lite-macos-${arch}.dmg
+Windows installer: devcrew-windows-setup.exe
+macOS DMG: devcrew-macos-${arch}.dmg
 ```
 
-Corporate packagers can override the public-safe defaults without changing source:
+Corporate packagers can override the display name and application ID in the
+build environment. The configured installer filenames remain the same.
 
 ```bash
 ORCA_CORPORATE_PRODUCT_NAME="Secure Orca Lite Preview" \
@@ -66,7 +68,7 @@ ORCA_CORPORATE_APP_ID="dev.example.secure-orca-lite-preview" \
 pnpm run build:mac:corporate
 ```
 
-PowerShell:
+The equivalent Windows build uses PowerShell.
 
 ```powershell
 $env:ORCA_CORPORATE_PRODUCT_NAME = 'Secure Orca Lite Preview'
