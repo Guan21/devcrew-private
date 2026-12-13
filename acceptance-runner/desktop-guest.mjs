@@ -177,11 +177,11 @@ async function launch(fresh) {
       '--password-store=gnome-libsecret'
     ],
     env: clean,
-    timeout: 60000
+    timeout: 120000
   })
   child = app.process()
   stage = 'WINDOW'
-  page = await app.firstWindow({ timeout: 45000 })
+  page = await app.firstWindow({ timeout: 90000 })
   page.setDefaultTimeout(15000)
   await page.waitForLoadState('domcontentloaded')
   await hidden()
@@ -383,7 +383,7 @@ async function command(action) {
 
 async function run() {
   await guard()
-  await bounded(() => launch(true), 150000)
+  await bounded(() => launch(true), 250000)
   await output({ ready: true })
   const reader = createInterface({ input: process.stdin, crlfDelay: Infinity, terminal: false })
   for await (const line of reader) {

@@ -44,7 +44,8 @@ APT
 printf '#!/bin/sh\nexit 101\n' > "$root/usr/sbin/policy-rc.d"
 chmod 755 "$root/usr/sbin/policy-rc.d"
 packages=(
-  busybox-static coreutils util-linux locales iproute2 dbus-x11 dbus-daemon
+  busybox-static coreutils util-linux locales iproute2 dbus dbus-bin dbus-daemon dbus-x11
+  dbus-system-bus-common dbus-session-bus-common
   xvfb openbox x11-utils xauth fonts-dejavu-core fonts-liberation
   gnome-keyring libsecret-1-0 libsecret-tools dconf-gsettings-backend gsettings-desktop-schemas
   at-spi2-core gir1.2-atspi-2.0 python3-gi python3-pyatspi libglib2.0-bin
@@ -57,6 +58,10 @@ stage=packages
 # Install only signed distribution packages before introducing the app to this root.
 "${guest[@]}" apt-get install --no-install-recommends -y "${packages[@]}"
 "${guest[@]}" apt-get check
+"${guest[@]}" id messagebus
+for required in usr/share/dbus-1/system.conf usr/share/dbus-1/session.conf usr/bin/dbus-uuidgen usr/bin/dbus-run-session usr/bin/dbus-daemon; do
+  [[ -s "$root/$required" ]]
+done
 "${guest[@]}" apt-get clean
 : > "$root/etc/resolv.conf"
 printf '127.0.0.1 localhost\n::1 localhost\n' > "$root/etc/hosts"
@@ -249,10 +254,20 @@ if [[ -f $state/boot-count ]]; then read -r count < "$state/boot-count"; fi
 echo "$((++count))" > "$state/boot-count"
 umask 022
 
-stage=dbus
+stage=machineid
 mkdir -p /run/dbus
-dbus-uuidgen --ensure=/etc/machine-id
-dbus-daemon --system --fork --nopidfile 3>&-
+dbus-uuidgen > /etc/machine-id
+stage=dbus
+dbus-daemon --system --nofork --nopidfile 3>&- &
+bus=$!
+for attempt in {1..100}; do
+  kill -0 "$bus"
+  [[ ! -S /run/dbus/system_bus_socket ]] || break
+  sleep 0.1
+done
+[[ -S /run/dbus/system_bus_socket ]]
+stage=systembus
+timeout 15 dbus-send --system --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.ListNames >/dev/null
 stage=desktop
 rc=0
 runuser -u qa -- env -i HOME=/home/qa USER=qa LOGNAME=qa PATH="$PATH" \

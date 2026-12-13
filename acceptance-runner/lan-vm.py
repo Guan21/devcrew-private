@@ -14,7 +14,7 @@ suite = runpy.run_path(str(Path(__file__).with_name("lan-isolated.py")))
 require = suite["require"]
 command = suite["command"]
 
-GUEST_ERRORS = set("""mounts node network account dbus desktop display keyring accessibility confirm probe
+GUEST_ERRORS = set("""mounts node network account machineid dbus systembus desktop display keyring accessibility confirm probe
   ENVIRONMENT INSTALLED_SOURCE PLAYWRIGHT LAUNCH WINDOW KEYRING PRELOAD ONBOARDING MAP LAN_TAB RENDERER_SANDBOX
   IDLE TASK_VIEW RESTART RESTART_QUIT RESTART_STATE INPUT STATUS COMMAND DIALOG_SOCKET DIALOG
   ACTION QUIT DIALOG_FAILED DIALOG_BAD_REQUEST DIALOG_PEER DIALOG_PROCESS DIALOG_PROFILE
