@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { createLocalBuildVersion } from './build-mac-local.mjs'
+import { createLocalBuildVersion, getLocalBuildIdentity } from './build-mac-local.mjs'
+
+it('pins the full product commit while displaying only the short version suffix', () => {
+  const { commit, version } = getLocalBuildIdentity()
+  expect(commit).toMatch(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)
+  expect(version.split('.').at(-1)).toBe(commit.slice(0, 12))
+})
 
 describe('createLocalBuildVersion', () => {
   it('creates unique valid prerelease versions without changing the release base', () => {
