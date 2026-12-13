@@ -2,17 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as wait } from 'node:timers/promises'
-import {
-  applyActivityGraphUpdate,
-  createActivityGraph
-} from '../shared/activity-graph/activity-graph-reducer'
-import type { ActivityGraph } from '../shared/activity-graph/activity-graph'
-import { projectDevelopmentEventToGraphUpdates } from '../shared/activity-graph/development-event-to-activity-graph'
-import {
-  assertDevelopmentEvent,
-  parseDevelopmentEvent,
-  type DevelopmentEvent
-} from '../shared/development-event-schema'
+import { createActivityGraph } from '../shared/activity-graph/activity-graph-reducer'
+import { applyTeamEvent, readRow, type JournalRow } from './offline-team-project-projection'
+import { parseDevelopmentEvent, type DevelopmentEvent } from '../shared/development-event-schema'
 import { projectActivityGraphState } from '../shared/project-state/project-state'
 
 import {
@@ -20,7 +12,6 @@ import {
   type ReadMembership
 } from './offline-team-project-membership'
 
-type JournalRow = { sequence: number; event_json: string }
 type StoredRequest = JournalRow & { request_json: string }
 type PublishResult =
   | { status: 'accepted' | 'duplicate'; sequence: number; event: DevelopmentEvent }
@@ -29,18 +20,6 @@ type PublishResult =
 const batchSize = 100
 
 const isCursor = (value: number) => Number.isSafeInteger(value) && value >= 0
-
-function readRow(row: JournalRow) {
-  return { sequence: row.sequence, event: assertDevelopmentEvent(JSON.parse(row.event_json)) }
-}
-
-function applyEvent(graph: ActivityGraph, event: DevelopmentEvent, projectId: string) {
-  const update = projectDevelopmentEventToGraphUpdates(event)
-  if (!update || update.projectId !== projectId) {
-    throw new Error('Project event journal contains an invalid entry')
-  }
-  return applyActivityGraphUpdate(graph, update)
-}
 
 /** A private, explicitly opened journal for offline coordination. The host owns membership checks. */
 export function openOfflineTeamProjectJournal(filePath: string) {
@@ -74,8 +53,7 @@ export function openOfflineTeamProjectJournal(filePath: string) {
       SELECT COALESCE(MAX(sequence), 0) + 1 AS sequence FROM team_project_events WHERE project_id = ?
     `)
     // A cursor from a longer journal would silently skip new events after a restore.
-    const cursorAhead = (projectId: string, cursor: number) =>
-      cursor > 0 && cursor >= Number(nextSequence.get(projectId)?.sequence)
+    const head = (projectId: string) => Number(nextSequence.get(projectId)?.sequence) - 1
     const insert = database.prepare(`
       INSERT INTO team_project_events
       (project_id, sequence, actor_id, client_id, request_id, request_json, event_json)
@@ -102,7 +80,7 @@ export function openOfflineTeamProjectJournal(filePath: string) {
     function readGraph(projectId: string) {
       const rows = readAll.all(projectId) as JournalRow[]
       const graph = rows.reduce(
-        (current, row) => applyEvent(current, readRow(row).event, projectId),
+        (current, row) => applyTeamEvent(current, readRow(row).event, projectId),
         createActivityGraph()
       )
       return { graph, cursor: rows.at(-1)?.sequence ?? 0 }
@@ -159,6 +137,7 @@ export function openOfflineTeamProjectJournal(filePath: string) {
         }
 
         return {
+          canRead: (projectId: string) => !lifetime.signal.aborted && !!authorize(projectId),
           publish(projectId: string, request: unknown): PublishResult {
             const member = authorize(projectId)
             if (!member?.canPublish) {
@@ -214,7 +193,7 @@ export function openOfflineTeamProjectJournal(filePath: string) {
                     ? { status: 'duplicate', ...readRow(old) }
                     : { status: 'request_conflict' }
               } else {
-                const sequence = Number(nextSequence.get(projectId)?.sequence)
+                const sequence = head(projectId) + 1
                 if (!Number.isSafeInteger(sequence)) {
                   throw new Error('Project event sequence exhausted')
                 }
@@ -233,17 +212,32 @@ export function openOfflineTeamProjectJournal(filePath: string) {
           pull(projectId: string, afterSequence: number) {
             return authorize(projectId) &&
               isCursor(afterSequence) &&
-              !cursorAhead(projectId, afterSequence)
+              afterSequence <= head(projectId)
               ? page(projectId, afterSequence)
               : null
           },
 
-          subscribe(projectId: string, afterSequence: number, disconnected: AbortSignal) {
+          subscribe(
+            projectId: string,
+            afterSequence: number,
+            disconnected: AbortSignal,
+            resumeEvent?: string
+          ) {
             const binding = isCursor(afterSequence) ? bind(projectId, disconnected) : null
-            if (binding && cursorAhead(projectId, afterSequence)) {
+            if (!binding) {
+              return null
+            }
+            const cursor = head(projectId)
+            if (afterSequence > cursor) {
               return 'cursor_ahead' as const
             }
-            return binding && Object.assign(stream(projectId, afterSequence, binding), binding)
+            if (resumeEvent !== undefined) {
+              const row = readBatch.get(projectId, afterSequence - 1, 1) as JournalRow | undefined
+              if (row?.sequence !== afterSequence || readRow(row).event.eventId !== resumeEvent) {
+                return 'cursor_mismatch' as const
+              }
+            }
+            return Object.assign(stream(projectId, afterSequence, binding), binding, { cursor })
           },
 
           subscribeMap(projectId: string, disconnected: AbortSignal) {
@@ -275,7 +269,7 @@ export function openOfflineTeamProjectJournal(filePath: string) {
                   return
                 }
                 for (const { event } of batch.entries) {
-                  graph = applyEvent(graph, event, projectId)
+                  graph = applyTeamEvent(graph, event, projectId)
                 }
                 cursor = batch.cursor
                 yield snapshot()

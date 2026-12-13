@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { OfflineTeamProjectClient } from './offline-team-project-journal'
 
 type StreamEntry = { type: 'events' | 'map'; cursor: number } | { type: 'retired' }
-type BoundStream = AsyncIterable<StreamEntry> & { isCurrent: () => boolean }
+type BoundStream = AsyncIterable<StreamEntry> & { isCurrent: () => boolean; cursor?: number }
 
 const maxEventBodyBytes = 8 * 1024
 
@@ -71,6 +71,11 @@ export async function serveOfflineTeamProjectEvents(
   projectId: string
 ): Promise<void> {
   const cursor = request.headers['last-event-id'] ?? '0'
+  const resumeEvent = request.headers['x-devcrew-resume-event']
+  if (resumeEvent !== undefined && typeof resumeEvent !== 'string') {
+    response.writeHead(400).end()
+    return
+  }
   if (
     request.method === 'GET' &&
     (typeof cursor !== 'string' || !/^\d+$/.test(cursor) || !Number.isSafeInteger(Number(cursor)))
@@ -79,7 +84,7 @@ export async function serveOfflineTeamProjectEvents(
     return
   }
   await serveStream(request.method, response, (signal) =>
-    client.subscribe(projectId, Number(cursor), signal)
+    client.subscribe(projectId, Number(cursor), signal, resumeEvent)
   )
 }
 
@@ -96,7 +101,7 @@ export async function serveOfflineTeamProjectMap(
 async function serveStream(
   method: string | undefined,
   response: ServerResponse,
-  subscribe: (signal: AbortSignal) => BoundStream | 'cursor_ahead' | null
+  subscribe: (signal: AbortSignal) => BoundStream | 'cursor_ahead' | 'cursor_mismatch' | null
 ): Promise<void> {
   if (method !== 'GET') {
     response.writeHead(405, { Allow: 'GET' }).end()
@@ -107,13 +112,16 @@ async function serveStream(
   response.once('close', disconnect)
   try {
     const events = subscribe(connection.signal)
-    if (events === 'cursor_ahead') {
+    if (events === 'cursor_ahead' || events === 'cursor_mismatch') {
       response.writeHead(409, { 'Cache-Control': 'no-store' })
       return
     }
     if (!events) {
       response.writeHead(403)
       return
+    }
+    if (events.cursor !== undefined) {
+      response.setHeader('X-DevCrew-Event-Cursor', String(events.cursor))
     }
     response.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',

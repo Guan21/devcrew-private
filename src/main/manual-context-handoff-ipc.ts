@@ -24,7 +24,9 @@ export type OfflineContextHandoffApproval = Readonly<{
     projectId: string,
     signal: AbortSignal
   ) => AsyncIterable<
-    { type: 'map'; snapshot: OfflineProjectMapSnapshot } | { type: 'retired' }
+    | { type: 'map'; snapshot: OfflineProjectMapSnapshot; isCurrent?: () => boolean }
+    | { type: 'retired' }
+    | { type: 'reset' }
   > | null
   subscribeInvalidation?: (retire: () => void) => () => void
 }>
@@ -148,11 +150,14 @@ export function registerOfflineContextHandoffIpc(
         void (async () => {
           try {
             for await (const update of stream) {
-              if (
-                !current() ||
-                update.type === 'retired' ||
-                !mapMatches(update.snapshot, projectId)
-              ) {
+              if (!current() || update.type === 'retired') {
+                break
+              }
+              if (update.type === 'reset') {
+                contents.send(OFFLINE_TEAM_MAP_CHANNEL, id, null)
+                continue
+              }
+              if (!mapMatches(update.snapshot, projectId) || update.isCurrent?.() === false) {
                 break
               }
               contents.send(OFFLINE_TEAM_MAP_CHANNEL, id, update.snapshot)

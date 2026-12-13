@@ -155,6 +155,7 @@ it('streams committed events to a second client, resumes over HTTP and retires r
     expect((await read(url, { method: 'POST' })).status).toBe(405)
     const connected = await read(url)
     expect(connected.headers.get('content-type')).toBe('text/event-stream; charset=utf-8')
+    expect(connected.headers.get('x-devcrew-event-cursor')).toBe('0')
     const first = readFrames(connected)
     const accepted = await post(JSON.stringify(start))
     expect(accepted.status).toBe(201)
@@ -176,7 +177,14 @@ it('streams committed events to a second client, resumes over HTTP and retires r
     await map.cancel()
 
     expect((await read(url, { headers: { 'Last-Event-ID': '2' } })).status).toBe(409)
-    const caughtUp = readFrames(await read(url, { headers: { 'Last-Event-ID': '1' } }))
+    const resumeHeaders = { 'Last-Event-ID': '1', 'X-DevCrew-Resume-Event': recorded.event.eventId }
+    const stale = await read(url, {
+      headers: { ...resumeHeaders, 'X-DevCrew-Resume-Event': 'other-event' }
+    })
+    expect(stale.status).toBe(409)
+    const current = await read(url, { headers: resumeHeaders })
+    expect(current.headers.get('x-devcrew-event-cursor')).toBe('1')
+    const caughtUp = readFrames(current)
     const completed = await post(JSON.stringify(event(2, 'task.completed')))
     expect(completed.status).toBe(201)
     expect(await completed.json()).toMatchObject({ status: 'accepted', sequence: 2 })

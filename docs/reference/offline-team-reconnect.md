@@ -11,8 +11,29 @@ Direct journal pulls reject the cursor with `null`. Malformed HTTP cursors
 still receive 400. Membership rejection takes precedence over checking the
 project's latest sequence.
 
-The local regression uses two database connections and a loopback HTTP host.
-It covers an empty journal, a cursor ahead of a populated journal, live
-delivery from the current end, replay, revocation and restart. It does not
-detect replacement by a different history of equal or greater length.
-Production multi-device synchronization remains unverified.
+## Read-only Map subscription
+
+A trusted local operator can supply an issued session's `mapApproval` to the
+existing Main offline context entry. The approval is scoped to one project
+and grants neither handoff import nor export. Keep the token and session in
+Main. Startup does not automatically issue a session or open a journal.
+
+The paired loopback client requests `/events` and reads the authorized
+`X-DevCrew-Event-Cursor` response header. This distinguishes a caught-up or
+empty journal from a pending replay. A resume also sends the last committed
+event ID in `X-DevCrew-Resume-Event`. A different event at the same sequence
+returns 409 even when the replacement journal has the same length. Clients
+that send only a sequence retain their previous behavior. The event ID is a
+continuity check, not a digest of the entire journal.
+
+On transport loss Main clears the visible Map and retries up to three times
+with backoff. A 409 resets the private graph and restarts at zero. The client
+publishes only a complete, project-scoped projection. Authorization failure,
+retirement, invalid frames or a missing cursor header end the subscription.
+Reauthorization requires a fresh session. Older loopback hosts without this
+header cannot provide the new subscription. No paired remote RPC changed.
+
+Regression coverage includes SQLite, real loopback streams, interrupted
+connections, replacement histories, multi-page replay and the existing
+preload and React path with simulated Electron IPC. Installed desktop and
+production multi-device synchronization remain unverified.

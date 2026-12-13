@@ -12,6 +12,7 @@ import {
 } from '../../../../main/manual-context-handoff-file'
 import { registerOfflineContextHandoffIpc } from '../../../../main/manual-context-handoff-ipc'
 import { openOfflineTeamProjectJournal } from '../../../../main/offline-team-project-journal'
+import { startOfflineTeamProjectSessionHost } from '../../../../main/offline-team-project-session-host'
 import { createOfflineContextHandoffApi } from '../../../../preload/manual-context-handoff-api'
 import { DEVELOPMENT_EVENT_VERSION } from '../../../../shared/development-event-schema'
 import { buildManualContextExportPreview } from '../../../../shared/shared-project-context/manual-export-preview'
@@ -293,91 +294,98 @@ describe('Project Map handoff export', () => {
   })
 })
 
-it('renders the authorized Team journal in the desktop Map and clears it when membership retires', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'offline-team-map-window-'))
-  const journal = openOfflineTeamProjectJournal(join(directory, 'events.db'))
-  const projectId = 'team-project'
-  const url = 'file:///devcrew/index.html'
-  const renderer = new EventEmitter()
-  const contents = Object.assign(new EventEmitter(), {
-    id: 1,
-    session: {},
-    isDestroyed: () => false,
-    isLoadingMainFrame: () => false,
-    mainFrame: { url, processId: 1, routingId: 1, isDestroyed: () => false },
-    send: (name: string, ...args: unknown[]) => renderer.emit(name, {}, ...args)
-  })
-  const window = Object.assign(new EventEmitter(), {
-    id: 1,
-    isDestroyed: () => false,
-    webContents: contents
-  }) as unknown as BrowserWindow
-  Object.assign(contents, { owner: window })
-  const ipc = {
-    handle: vi.fn<IpcMain['handle']>(),
-    removeHandler: vi.fn<IpcMain['removeHandler']>()
-  }
-  let readerActive = true
-  const writer = journal.connect((id) =>
-    id === projectId ? { projectId, actorId: 'alice', clientId: 'a', canPublish: true } : undefined
-  )
-  const reader = journal.connect((id) =>
-    readerActive && id === projectId
-      ? { projectId, actorId: 'bob', clientId: 'b', canPublish: false }
-      : undefined
-  )
-  const dispose = registerOfflineContextHandoffIpc(ipc, {
-    window,
-    dialog: { showSaveDialog: vi.fn(), showOpenDialog: vi.fn() },
-    approval: {
-      expectedDocumentUrl: url,
-      currentAppProfile: () => 'personal',
-      readExportSelection: () => null,
-      readImportSelection: () => null,
-      subscribeInvalidation: () => () => {},
-      watchTeamMap: reader.subscribeMap
+it.each(['journal', 'loopback'])(
+  'renders the authorized Team %s in the desktop Map and clears it when membership retires',
+  async (transport) => {
+    const directory = await mkdtemp(join(tmpdir(), 'offline-team-map-window-'))
+    const journal = openOfflineTeamProjectJournal(join(directory, 'events.db'))
+    const projectId = 'team-project'
+    const url = 'file:///devcrew/index.html'
+    const renderer = new EventEmitter()
+    const contents = Object.assign(new EventEmitter(), {
+      id: 1,
+      session: {},
+      isDestroyed: () => false,
+      isLoadingMainFrame: () => false,
+      mainFrame: { url, processId: 1, routingId: 1, isDestroyed: () => false },
+      send: (name: string, ...args: unknown[]) => renderer.emit(name, {}, ...args)
+    })
+    const window = Object.assign(new EventEmitter(), {
+      id: 1,
+      isDestroyed: () => false,
+      webContents: contents
+    }) as unknown as BrowserWindow
+    Object.assign(contents, { owner: window })
+    const ipc = {
+      handle: vi.fn<IpcMain['handle']>(),
+      removeHandler: vi.fn<IpcMain['removeHandler']>()
     }
-  })
-  try {
-    const [channel, handle] = ipc.handle.mock.calls[0]!
-    const mainEvent = {
-      sender: contents,
-      senderFrame: contents.mainFrame
-    } as unknown as IpcMainInvokeEvent
-    const api = createOfflineContextHandoffApi({
-      invoke: async (name, ...args) => {
-        expect(name).toBe(channel)
-        return handle(mainEvent, ...args)
-      },
-      on: renderer.on.bind(renderer) as IpcRenderer['on'],
-      removeListener: renderer.removeListener.bind(renderer) as IpcRenderer['removeListener']
+    const author = { actorId: 'alice', clientId: 'a' }
+    const viewer = { actorId: 'bob', clientId: 'b' }
+    journal.setMembership(projectId, author, 'publish')
+    journal.setMembership(projectId, viewer, 'read')
+    const writer = journal.connectMember(projectId, author)!
+    const reader = journal.connectMember(projectId, viewer)!
+    const host = transport === 'loopback' ? await startOfflineTeamProjectSessionHost(journal) : null
+    const approval = host
+      ? host.issue(projectId, viewer)!.mapApproval
+      : {
+          readExportSelection: () => null,
+          readImportSelection: () => null,
+          subscribeInvalidation: () => () => {},
+          watchTeamMap: reader.subscribeMap
+        }
+    const dispose = registerOfflineContextHandoffIpc(ipc, {
+      window,
+      dialog: { showSaveDialog: vi.fn(), showOpenDialog: vi.fn() },
+      approval: {
+        expectedDocumentUrl: url,
+        currentAppProfile: () => 'personal',
+        ...approval
+      }
     })
-    render(<OfflineProjectMapPage projectId={projectId} api={api} />)
-    expect(await screen.findByText(/No task observations/)).toBeTruthy()
-    expect(
-      writer.publish(projectId, {
-        version: DEVELOPMENT_EVENT_VERSION,
-        eventId: 'start',
-        eventType: 'task.started',
-        occurredAt: '2026-11-21T00:00:00Z',
-        projectId,
-        taskId: 'team-task',
-        actor: { type: 'human', id: 'alice' },
-        source: 'test-client',
-        payload: {}
+    try {
+      const [channel, handle] = ipc.handle.mock.calls[0]!
+      const mainEvent = {
+        sender: contents,
+        senderFrame: contents.mainFrame
+      } as unknown as IpcMainInvokeEvent
+      const api = createOfflineContextHandoffApi({
+        invoke: async (name, ...args) => {
+          expect(name).toBe(channel)
+          return handle(mainEvent, ...args)
+        },
+        on: renderer.on.bind(renderer) as IpcRenderer['on'],
+        removeListener: renderer.removeListener.bind(renderer) as IpcRenderer['removeListener']
       })
-    ).toMatchObject({ status: 'accepted' })
-    expect(await screen.findByRole('button', { name: /^team-task/ })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Prepare task handoff' })).toBeNull()
-    await act(async () => {
-      readerActive = false
-    })
-    await screen.findByText(/No authorized project-state source/)
-    expect(screen.queryByRole('button', { name: /^team-task/ })).toBeNull()
-  } finally {
-    cleanup()
-    dispose?.()
-    journal.close()
-    await rm(directory, { recursive: true, force: true })
+      render(<OfflineProjectMapPage projectId={projectId} api={api} />)
+      expect(await screen.findByText(/No task observations/)).toBeTruthy()
+      expect(
+        writer.publish(projectId, {
+          version: DEVELOPMENT_EVENT_VERSION,
+          eventId: 'start',
+          eventType: 'task.started',
+          occurredAt: '2026-11-21T00:00:00Z',
+          projectId,
+          taskId: 'team-task',
+          actor: { type: 'human', id: 'alice' },
+          source: 'test-client',
+          payload: {}
+        })
+      ).toMatchObject({ status: 'accepted' })
+      expect(await screen.findByRole('button', { name: /^team-task/ })).toBeTruthy()
+      expect(screen.queryByRole('button', { name: 'Prepare task handoff' })).toBeNull()
+      await act(async () => {
+        journal.setMembership(projectId, viewer, 'revoked')
+      })
+      await screen.findByText(/No authorized project-state source/)
+      expect(screen.queryByRole('button', { name: /^team-task/ })).toBeNull()
+    } finally {
+      cleanup()
+      dispose?.()
+      await host?.close()
+      journal.close()
+      await rm(directory, { recursive: true, force: true })
+    }
   }
-})
+)
