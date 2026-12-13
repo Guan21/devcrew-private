@@ -22,15 +22,15 @@ mkdir -p "$root"/{bin,dev,sys,proc,run,tmp,etc,modules}
 cp "$(command -v busybox)" "$root/bin/busybox"
 ln -s busybox "$root/bin/sh"
 cp "$(command -v node)" "$root/bin/node"
-cp "$(command -v setpriv)" "$root/bin/setpriv"
-for bin in node setpriv; do
+cp "$(command -v setpriv)" "$root/bin/drop-uid"
+for bin in node drop-uid; do
   (cd "$root"; ldd "./bin/$bin" | awk '{for(i=1;i<=NF;i++) if($i ~ /^\//)print $i}' |
      while read -r lib; do cp -L --parents "$lib" .; done)
 done
 printf '%s\n' 'qa:x:1000:1000:QA:/tmp:/bin/sh' > "$root/etc/passwd"
 printf '%s\n' 'qa:x:1000:' > "$root/etc/group"
 touch "$root/modules/load"
-for module in virtio_pci virtio_net virtio_rng virtio_blk ext4; do
+for module in virtio_pci virtio_net virtio_rng virtio_blk virtio_console ext4; do
   modprobe -d "$base" -S "$version" --show-depends "$module" > "$work/modlist"
   while read -r kind file rest; do
     if [[ $kind != insmod ]]; then continue; fi
@@ -53,10 +53,11 @@ export PATH=/bin
 mount -t devtmpfs devtmpfs /dev
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
-exec </dev/ttyS0 >/dev/ttyS0 2>/dev/null
-stty raw -echo 115200
-die() { echo "FAIL:$1"; poweroff -f; exit 1; }
 . /modules/load
+for i in $(seq 1 100); do test -e /dev/vport0p1 && break; sleep 0.1; done
+exec 3<>/dev/vport0p1
+exec <&3 >&3 2>/dev/null
+die() { echo "FAIL:$1"; poweroff -f; exit 1; }
 case " $(cat /proc/cmdline) " in
   *" vmnode=1 "*) n=1;;
   *" vmnode=2 "*) n=2;;
@@ -80,7 +81,10 @@ awk 'NR>1 {
 chmod 1777 /tmp
 export HOME=/tmp ORCA_BACKGROUND_LAUNCH=1
 echo "BOOT:$(cat /proc/sys/kernel/random/boot_id)"
-setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs /bin/node /probe.cjs || die node
+mkfifo /run/input
+cat <&3 >/run/input &
+set -o pipefail
+/bin/drop-uid --reuid=1000 --regid=1000 --clear-groups --no-new-privs /bin/node /probe.cjs </run/input 3>&- | cat >&3 || die node
 echo HALTED
 poweroff -f
 INIT

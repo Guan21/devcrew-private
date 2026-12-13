@@ -19,7 +19,8 @@ const storage = {
 async function main() {
   const app = createLanController('/tmp/team', storage)
   await app.restore()
-  const reader = createInterface({ input: process.stdin, crlfDelay: Infinity })
+  const reader = createInterface({ input: process.stdin, crlfDelay: Infinity, terminal: false })
+  process.stdout.write('{"ready":true}\n')
   try {
     for await (const line of reader) {
       const command = JSON.parse(line)

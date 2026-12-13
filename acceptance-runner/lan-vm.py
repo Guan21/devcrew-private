@@ -25,7 +25,9 @@ def start(root, endpoint, n, accel, desktop):
         "/usr/bin/qemu-system-x86_64", "-no-user-config", "-nodefaults",
         "-machine", "q35", "-accel", accel, "-cpu", "host" if accel == "kvm" else "max",
         "-smp", "2", "-m", "3584" if desktop else "1152", "-no-reboot",
-        "-display", "none", "-monitor", "none", "-serial", "stdio",
+        "-display", "none", "-monitor", "none", "-serial", "null",
+        "-device", "virtio-serial-pci", "-chardev", "stdio,id=ctl,signal=off",
+        "-device", "virtserialport,chardev=ctl,name=team.probe,nr=1",
         "-kernel", str(root / "vmlinuz"), "-initrd", str(root / "ramfs.cpio"),
         "-append", f"console=ttyS0,115200 quiet loglevel=0 panic=1 net.ifnames=0 vmnode={n} desktop={int(desktop)}",
         "-netdev", f"socket,id=link,fd={endpoint.fileno()}",
@@ -47,7 +49,7 @@ def boot_id(proc):
         require(line)
         if re.fullmatch(rb"BOOT:[0-9a-f-]{36}", line):
             return line
-        if line in (b"FAIL:interface", b"FAIL:rootdisk", b"FAIL:address", b"FAIL:route"):
+        if line in (b"FAIL:interface", b"FAIL:rootdisk", b"FAIL:address", b"FAIL:route", b"FAIL:node"):
             raise RuntimeError(line.decode("ascii").split(":")[1])
     raise RuntimeError("boot")
 
@@ -57,7 +59,7 @@ def main():
     root = Path(os.environ["RUNNER_TEMP"])
     desktop = os.getenv("VM_MODE") == "desktop"
     accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
-    checks = dict.fromkeys(("boot", *suite["STEPS"]), "NOT_RUN")
+    checks = dict.fromkeys(("boot", "ready", *suite["STEPS"]), "NOT_RUN")
     report = {**ids, "status": "FAIL", "checks": checks, "errorCategory": "NONE",
               "accelerator": accel, "distinctGuestKernels": False,
               "scope": {"network": "QEMU_SOCKETPAIR", "component": "LAN_CONTROLLER",
@@ -86,13 +88,19 @@ def main():
         boot = [boot_id(proc) for proc in processes]
         require(boot[0] != boot[1])
         report["distinctGuestKernels"] = True
+        step("ready")
+        for proc in processes:
+            line = proc.stdout.readline(256).strip()
+            if line.startswith(b"FAIL:node"):
+                raise RuntimeError("node")
+            require(json.loads(line) == {"ready": True})
         step("isolation")
         suite["exercise"](*processes, step)
         checks[stage] = "PASS"
     except BaseException as error:
         checks[stage] = "FAIL"
         reason = str(error)
-        report["errorCategory"] = reason if reason in ("interface", "rootdisk", "address", "route") else stage
+        report["errorCategory"] = reason if reason in ("interface", "rootdisk", "address", "route", "node") else stage
         report["errorClass"] = type(error).__name__ if type(error).__name__ in (
             "RuntimeError", "TimeoutError", "TimeoutExpired", "BrokenPipeError", "JSONDecodeError"
         ) else "OTHER"
