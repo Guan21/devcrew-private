@@ -282,7 +282,7 @@ def matches_title(pid, name):
     return name == "LAN team" or (name == "Question" and native_title(pid))
 
 
-def exact_button(pid, text):
+def exact_button(pid, text, events=()):
     drain_events()
     dialogs = []
     for app in children(Atspi.get_desktop(0), "REGISTRY_LIMIT"):
@@ -292,6 +292,10 @@ def exact_button(pid, text):
             if window.get_role_name() in ("alert", "dialog") and showing(window):
                 check(window.get_process_id() == pid, "WINDOW_OWNER")
                 dialogs.append(window)
+    for window in events:
+        if (window.get_process_id() == pid and window.get_role_name() in ("alert", "dialog")
+                and showing(window) and window not in dialogs):
+            dialogs.append(window)
     if not dialogs:
         return None
     check(len(dialogs) == 1, "WINDOW_COUNT")

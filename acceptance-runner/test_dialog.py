@@ -21,6 +21,23 @@ def guard():
 
 
 class DialogChecks(unittest.TestCase):
+    def test_window_event_must_be_owned_visible_and_unambiguous(self):
+        g = guard()
+        g["drain_events"] = lambda: None
+        g["Atspi"] = SimpleNamespace(get_desktop=lambda _: "desktop")
+        g["children"] = lambda *_: []
+        g["showing"] = lambda node: node.visible
+        def window(pid, visible):
+            return SimpleNamespace(get_process_id=lambda: pid, visible=visible,
+                                   get_role_name=lambda: "dialog", get_name=lambda: "unknown")
+        owned = window(91, True)
+        find = g["exact_button"]
+        self.assertIsNone(find(91, (), [window(92, True), window(91, False)]))
+        with self.assertRaisesRegex(g["Denied"], "TITLE"):
+            find(91, (), [owned, owned])
+        with self.assertRaisesRegex(g["Denied"], "WINDOW_COUNT"):
+            find(91, (), [owned, window(91, True)])
+
     def test_gtk_question_role_still_requires_exact_native_title(self):
         g = guard()
         g["native_title"] = Mock(return_value=False)
