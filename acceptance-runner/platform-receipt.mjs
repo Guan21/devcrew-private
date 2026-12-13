@@ -105,15 +105,18 @@ export function projectReceipt(env, data, os, arch) {
     manifest.architecture === env.RUNNER_ARCH &&
     matches(manifest.product)
   const signature = manifest?.signature
-  const signatureStatus = [
-    'Valid',
-    'NotSigned',
-    'AdHoc',
-    'DeveloperID',
-    'UnsignedOrUnverified'
-  ].includes(signature?.status)
-    ? signature.status
-    : 'UNVERIFIED'
+  // Windows preserves the PowerShell property name. The macOS producer emits lowercase JSON.
+  const reportedStatus = windows ? signature?.Status : signature?.status
+  const conflicting =
+    signature?.Status !== undefined &&
+    signature?.status !== undefined &&
+    signature.Status !== signature.status
+  const signatureStatus =
+    ['Valid', 'NotSigned', 'AdHoc', 'DeveloperID', 'UnsignedOrUnverified'].includes(
+      reportedStatus
+    ) && !conflicting
+      ? reportedStatus
+      : 'UNVERIFIED'
   const native = custody(data.native, os, arch)
   const installedNative = custody(data.installedNative, os, arch)
   const regression = {
@@ -158,7 +161,9 @@ export function projectReceipt(env, data, os, arch) {
   } else if (
     windows
       ? !['Valid', 'NotSigned'].includes(signatureStatus)
-      : signature?.verification?.exit !== 0 || installed?.frameworkWithinInstalledBundle !== 'PASS'
+      : !['AdHoc', 'DeveloperID'].includes(signatureStatus) ||
+        signature?.verification?.exit !== 0 ||
+        installed?.frameworkWithinInstalledBundle !== 'PASS'
   ) {
     errorCategory = 'platform_integrity'
   } else if (
