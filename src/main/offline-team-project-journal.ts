@@ -73,6 +73,9 @@ export function openOfflineTeamProjectJournal(filePath: string) {
     const nextSequence = database.prepare(`
       SELECT COALESCE(MAX(sequence), 0) + 1 AS sequence FROM team_project_events WHERE project_id = ?
     `)
+    // A cursor from a longer journal would silently skip new events after a restore.
+    const cursorAhead = (projectId: string, cursor: number) =>
+      cursor > 0 && cursor >= Number(nextSequence.get(projectId)?.sequence)
     const insert = database.prepare(`
       INSERT INTO team_project_events
       (project_id, sequence, actor_id, client_id, request_id, request_json, event_json)
@@ -202,12 +205,8 @@ export function openOfflineTeamProjectJournal(filePath: string) {
                 database.exec('ROLLBACK')
                 return { status: 'denied' }
               }
-              const old = findRequest.get(
-                projectId,
-                member.actorId,
-                member.clientId,
-                event.eventId
-              ) as StoredRequest | undefined
+              const requestKey = [member.actorId, member.clientId, event.eventId] as const
+              const old = findRequest.get(projectId, ...requestKey) as StoredRequest | undefined
               let result: PublishResult
               if (old) {
                 result =
@@ -220,15 +219,7 @@ export function openOfflineTeamProjectJournal(filePath: string) {
                   throw new Error('Project event sequence exhausted')
                 }
                 const record = { ...observed, eventId: randomUUID() }
-                insert.run(
-                  projectId,
-                  sequence,
-                  member.actorId,
-                  member.clientId,
-                  event.eventId,
-                  requestJson,
-                  JSON.stringify(record)
-                )
+                insert.run(projectId, sequence, ...requestKey, requestJson, JSON.stringify(record))
                 result = { status: 'accepted', sequence, event: record }
               }
               database.exec('COMMIT')
@@ -240,13 +231,18 @@ export function openOfflineTeamProjectJournal(filePath: string) {
           },
 
           pull(projectId: string, afterSequence: number) {
-            return authorize(projectId) && isCursor(afterSequence)
+            return authorize(projectId) &&
+              isCursor(afterSequence) &&
+              !cursorAhead(projectId, afterSequence)
               ? page(projectId, afterSequence)
               : null
           },
 
           subscribe(projectId: string, afterSequence: number, disconnected: AbortSignal) {
             const binding = isCursor(afterSequence) ? bind(projectId, disconnected) : null
+            if (binding && cursorAhead(projectId, afterSequence)) {
+              return 'cursor_ahead' as const
+            }
             return binding && stream(projectId, afterSequence, binding)
           },
 

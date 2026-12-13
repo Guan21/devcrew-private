@@ -32,6 +32,7 @@ it('persists a scoped stream across clients and reconnect without duplicating lo
     const publish = first.connect(() => writer).publish
     const receive = second.connect(readReviewer)
     expect(receive.readMap(projectId)?.cursor).toBe(0)
+    expect(receive.pull(projectId, 1)).toBeNull()
     expect(receive.publish(projectId, event)).toEqual({ status: 'denied' })
     expect(publish('project-b', event)).toEqual({ status: 'denied' })
     expect(publish(projectId, { ...event, actor: { type: 'human', id: 'bob' } })).toEqual({
@@ -73,6 +74,8 @@ it('persists a scoped stream across clients and reconnect without duplicating lo
     const reopened = openOfflineTeamProjectJournal(filename)
     try {
       const resume = reopened.connect(readReviewer)
+      expect(resume.pull(projectId, 3)).toBeNull()
+      expect(resume.pull(projectId, 2)).toEqual({ entries: [], cursor: 2, hasMore: false })
       expect(resume.pull(projectId, 1)).toMatchObject({
         entries: [{ sequence: 2, event: { eventType: 'task.completed' } }],
         cursor: 2,

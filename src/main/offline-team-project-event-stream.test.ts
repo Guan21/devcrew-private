@@ -91,6 +91,7 @@ it('streams committed events to a second client, resumes over HTTP and retires r
     expect(await map.next()).toMatch(/^id: 0\nevent: project-map\ndata: .*"tasks":\[\]/)
     expect((await read(`${root}/project-b/events`)).status).toBe(403)
     expect((await read(url, { headers: { 'Last-Event-ID': '1.5' } })).status).toBe(400)
+    expect((await read(url, { headers: { 'Last-Event-ID': '1' } })).status).toBe(409)
     expect((await read(url, { method: 'POST' })).status).toBe(405)
     const connected = await read(url)
     expect(connected.headers.get('content-type')).toBe('text/event-stream; charset=utf-8')
@@ -114,9 +115,13 @@ it('streams committed events to a second client, resumes over HTTP and retires r
     await first.cancel()
     await map.cancel()
 
+    expect((await read(url, { headers: { 'Last-Event-ID': '2' } })).status).toBe(409)
+    const caughtUp = readFrames(await read(url, { headers: { 'Last-Event-ID': '1' } }))
     const completed = await post(JSON.stringify(event(2, 'task.completed')))
     expect(completed.status).toBe(201)
     expect(await completed.json()).toMatchObject({ status: 'accepted', sequence: 2 })
+    expect(await caughtUp.next()).toMatch(/^id: 2\nevent: project-events/)
+    await caughtUp.cancel()
     const resumed = readFrames(await read(url, { headers: { 'Last-Event-ID': '1' } }))
     expect(await resumed.next()).toMatch(
       /^id: 2\nevent: project-events\ndata: .*"eventType":"task.completed"/
@@ -133,6 +138,7 @@ it('streams committed events to a second client, resumes over HTTP and retires r
     expect(consumer.connectMember(projectId, reader)?.pull(projectId, 0)?.cursor).toBe(2)
 
     producer.setMembership(projectId, reader, 'revoked')
+    expect((await read(url, { headers: { 'Last-Event-ID': '3' } })).status).toBe(403)
     expect((await read(mapUrl)).status).toBe(403)
     expect((await read(url, { headers: { 'Last-Event-ID': '2' } })).status).toBe(403)
     producer.setMembership(projectId, reader, 'read')

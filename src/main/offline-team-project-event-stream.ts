@@ -95,7 +95,7 @@ export async function serveOfflineTeamProjectMap(
 async function serveStream(
   method: string | undefined,
   response: ServerResponse,
-  subscribe: (signal: AbortSignal) => AsyncIterable<StreamEntry> | null
+  subscribe: (signal: AbortSignal) => AsyncIterable<StreamEntry> | 'cursor_ahead' | null
 ): Promise<void> {
   if (method !== 'GET') {
     response.writeHead(405, { Allow: 'GET' }).end()
@@ -106,6 +106,10 @@ async function serveStream(
   response.once('close', disconnect)
   try {
     const events = subscribe(connection.signal)
+    if (events === 'cursor_ahead') {
+      response.writeHead(409, { 'Cache-Control': 'no-store' })
+      return
+    }
     if (!events) {
       response.writeHead(403)
       return
