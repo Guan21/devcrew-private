@@ -37,6 +37,7 @@ ACTIONS = {
     "2": ("discover", "join", "task.started", "review.requested", "review.completed", "blocked"),
 }
 REASONS = {"BAD_REQUEST", "PEER", "PROCESS", "PROFILE", "ACTION", "AMBIGUOUS",
+           "TREE_PENDING", "WINDOW_LIMIT", "DEPTH_LIMIT", "COUNT_LIMIT", "REGISTRY_LIMIT",
            "TREE_LIMIT", "WINDOW_COUNT", "DUPLICATE", "UNEXPECTED_CONTROL", "EMPTY_CONTROL",
            "OTHER_ROLE", "BUTTON_ACTION",
            "EXECUTABLE", "PARENT", "WINDOW_OWNER", "NODE_OWNER", "TITLE", "LABELS", "BUTTON",
@@ -194,12 +195,13 @@ def prompt(side, action, member):
     return key, text
 
 
-def children(node):
+def children(node, limit="TREE_LIMIT"):
     count = node.get_child_count()
-    check(0 <= count <= 64, "TREE_LIMIT")
+    check(count >= 0, "TREE_PENDING")
+    check(count <= 64, limit)
     for i in range(count):
         child = node.get_child_at_index(i)
-        check(child is not None, "UNAVAILABLE")
+        check(child is not None, "TREE_PENDING")
         yield child
 
 
@@ -208,17 +210,21 @@ def showing(node):
     return states.contains(Atspi.StateType.SHOWING) and states.contains(Atspi.StateType.VISIBLE)
 
 
-def exact_button(pid, text):
+def drain_events():
     context = GLib.MainContext.default()
     for _ in range(64):
         if not context.pending():
             break
         context.iteration(False)
+
+
+def exact_button(pid, text):
+    drain_events()
     dialogs = []
-    for app in children(Atspi.get_desktop(0)):
+    for app in children(Atspi.get_desktop(0), "REGISTRY_LIMIT"):
         if app.get_process_id() != pid:
             continue
-        for window in children(app):
+        for window in children(app, "WINDOW_LIMIT"):
             if window.get_role_name() in ("alert", "dialog") and showing(window):
                 check(window.get_process_id() == pid, "WINDOW_OWNER")
                 dialogs.append(window)
@@ -233,7 +239,8 @@ def exact_button(pid, text):
     while pending:
         node, depth = pending.pop()
         total += 1
-        check(total <= 80 and depth < 12, "TREE_LIMIT")
+        check(total <= 80, "COUNT_LIMIT")
+        check(depth < 12, "DEPTH_LIMIT")
         check(node.get_process_id() == pid, "NODE_OWNER")
         role = node.get_role_name()
         if not showing(node):
@@ -297,13 +304,13 @@ def confirm_owned(conn, side, used, member, pid, peer, action, handle):
     pins = verify(pid, peer)
     key, text = prompt(side, action, member)
     check(key not in used, "ACTION")
-    deadline = time.monotonic() + 14
+    deadline = time.monotonic() + 24
     while time.monotonic() < deadline:
         check(verify(pid, peer) == pins, "PROCESS")
         try:
             button = exact_button(pid, text)
         except Denied as error:
-            if error.args[0] not in ("EMPTY_CONTROL", "BUTTON", "LABELS", "BUTTON_ACTION") or time.monotonic() + 0.4 >= deadline:
+            if error.args[0] not in ("TREE_PENDING", "EMPTY_CONTROL", "BUTTON", "LABELS", "BUTTON_ACTION") or time.monotonic() + 0.4 >= deadline:
                 raise
             time.sleep(0.2)
             continue
@@ -329,7 +336,8 @@ def serve():
     os.umask(0o177)
     signal.signal(signal.SIGALRM, expired)
     Atspi.init()
-    Atspi.set_timeout(1000, 2000)
+    Atspi.set_timeout(3500, 10000)
+    Atspi.get_desktop(0)
     used = set()
     member = None
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
@@ -339,11 +347,19 @@ def serve():
               stat.S_IMODE(info.st_mode) == 0o600, "PROCESS")
         try:
             server.listen(1)
-            server.settimeout(600)
+            # Process GTK registration changes while the desktop launches.
+            server.settimeout(0.25)
             for _ in range(32):
-                conn, _ = server.accept()
+                deadline = time.monotonic() + 600
+                while True:
+                    drain_events()
+                    try:
+                        conn, _ = server.accept()
+                        break
+                    except socket.timeout:
+                        check(time.monotonic() < deadline, "TIMEOUT")
                 with conn:
-                    signal.alarm(19)
+                    signal.alarm(28)
                     try:
                         member = serve_request(conn, side, used, member)
                         result = "CONFIRMED"

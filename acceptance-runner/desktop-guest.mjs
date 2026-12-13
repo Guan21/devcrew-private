@@ -19,6 +19,11 @@ const confirmationErrors = new Set([
   'PEER',
   'PROCESS',
   'TREE_LIMIT',
+  'TREE_PENDING',
+  'WINDOW_LIMIT',
+  'DEPTH_LIMIT',
+  'COUNT_LIMIT',
+  'REGISTRY_LIMIT',
   'WINDOW_COUNT',
   'DUPLICATE',
   'UNEXPECTED_CONTROL',
@@ -396,7 +401,7 @@ async function command(action) {
   const socket = createConnection(socketPath)
   try {
     await once(socket, 'connect')
-    socket.setTimeout(22000, () => socket.destroy())
+    socket.setTimeout(31000, () => socket.destroy())
     stage = 'DIALOG'
     const [, state] = await Promise.all([waitForConfirmation(socket, action), invoke(action)])
     stage = 'ACTION'
@@ -425,7 +430,7 @@ async function run() {
     const result =
       action.type === 'restart'
         ? await bounded(restart, 150000)
-        : await bounded(() => command(action), 25000)
+        : await bounded(() => command(action), 35000)
     await output(result)
   }
   throw new Error('Unexpected EOF')
