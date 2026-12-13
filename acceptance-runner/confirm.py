@@ -12,6 +12,7 @@ import signal
 import socket
 import stat
 import struct
+import subprocess
 import sys
 import time
 
@@ -222,6 +223,26 @@ def drain_events():
         context.iteration(False)
 
 
+def native_title(pid):
+    def query(*args):
+        return subprocess.check_output(
+            ["/usr/bin/xdotool", *args], stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            text=True, timeout=2).splitlines()
+
+    try:
+        windows = query("search", "--onlyvisible", "--all", "--pid", str(pid), "--name", "^LAN team$")
+        return (len(windows) == 1 and windows[0].isdigit() and
+                query("getwindowpid", windows[0]) == [str(pid)] and
+                query("getwindowname", windows[0]) == ["LAN team"])
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def matches_title(pid, name):
+    # GTK 3 can expose the message type instead of the X11 window title.
+    return name == "LAN team" or (name == "Question" and native_title(pid))
+
+
 def exact_button(pid, text):
     drain_events()
     dialogs = []
@@ -236,7 +257,7 @@ def exact_button(pid, text):
         return None
     check(len(dialogs) == 1, "WINDOW_COUNT")
     dialog = dialogs[0]
-    check(dialog.get_name() == "LAN team", "TITLE")
+    check(matches_title(pid, dialog.get_name()), "TITLE")
     labels, buttons = [], {}
     pending = [(dialog, 0)]
     total = 0

@@ -29,7 +29,7 @@ jobs:
         shell: bash
         run: |
           sudo apt-get -q update
-          sudo apt-get -q install -y --no-install-recommends gir1.2-atspi-2.0 gir1.2-gtk-3.0 at-spi2-core python3-gi dbus-x11 xauth xvfb
+          sudo apt-get -q install -y --no-install-recommends gir1.2-atspi-2.0 gir1.2-gtk-3.0 at-spi2-core python3-gi dbus-x11 xauth xvfb xdotool
           /usr/bin/python3 -B acceptance-runner/test_dialog.py
           export XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_TYPE=x11
           echo 'Session bus before display'

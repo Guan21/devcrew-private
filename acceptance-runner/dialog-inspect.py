@@ -1,7 +1,6 @@
 """Read-only comparison of two AT-SPI enumeration paths in a disposable GTK fixture."""
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import time
@@ -71,7 +70,15 @@ def inspect():
                 direct = live(proc.pid)
             except GLib.Error:
                 direct = "DBUS_ERROR"
-            print(json.dumps({"fixture": "GTK3_ONLY", "indexed": sorted(outcomes), "direct": direct}))
+            native = confirm.native_title(proc.pid)
+            names = []
+            for app in confirm.children(confirm.Atspi.get_desktop(0)):
+                if app.get_process_id() == proc.pid:
+                    for window in confirm.children(app):
+                        value = window.get_name()
+                        names.append(value if value in ("LAN team", "Question") else "OTHER")
+            print(json.dumps({"fixture": "GTK3_ONLY", "indexed": sorted(outcomes),
+                              "native": native, "names": names[:2], "direct": direct}))
         finally:
             if proc.poll() is None:
                 proc.terminate()

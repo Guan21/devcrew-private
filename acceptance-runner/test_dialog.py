@@ -11,7 +11,8 @@ def guard():
     code.body = [node for node in code.body if isinstance(node, ast.ClassDef) or (
         isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "INCOMPLETE") or (
         isinstance(node, ast.FunctionDef) and node.name in
-        {"check", "children", "confirm_owned", "showing", "exact_button", "drain_events"})]
+        {"check", "children", "confirm_owned", "showing", "exact_button", "drain_events",
+         "matches_title"})]
     env = {"time": SimpleNamespace(monotonic=lambda: 1, sleep=lambda _: None),
            "select": SimpleNamespace(select=lambda *_: ([], [], [])),
            "verify": lambda *_: (1, 2), "prompt": lambda *_: ("host", ("message", "detail"))}
@@ -20,6 +21,15 @@ def guard():
 
 
 class DialogChecks(unittest.TestCase):
+    def test_gtk_question_role_still_requires_exact_native_title(self):
+        g = guard()
+        g["native_title"] = Mock(return_value=False)
+        match = g["matches_title"]
+        self.assertFalse(match(92, "Question"))
+        g["native_title"].return_value = True
+        self.assertTrue(match(92, "Question"))
+        self.assertFalse(match(92, "unexpected"))
+
     def test_read_failures_have_layer_and_cause(self):
         g = guard()
         for layer in ("REGISTRY", "WINDOW", "TREE"):
