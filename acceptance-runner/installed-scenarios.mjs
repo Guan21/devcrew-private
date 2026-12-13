@@ -133,6 +133,7 @@ function operationState(records, before, outage) {
   return {
     status: 'PASS',
     operationHash: first.operationHash,
+    ownedChildExited: true,
     evidence: outage
       ? 'Provider recovery timeout and matching owned child exited'
       : 'Main OBSERVING before UI revoke, matching REVOKED and owned child exited',

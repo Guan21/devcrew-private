@@ -62,14 +62,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/native-ui-preflight"
           swiftc acceptance-runner/macos-accessibility.swift -o "$RUNNER_TEMP/native-ui-preflight/probe"
           "$RUNNER_TEMP/native-ui-preflight/probe" > "$RUNNER_TEMP/native-ui-preflight/result.json"
-          cat "$RUNNER_TEMP/native-ui-preflight/result.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
-        with:
-          name: macos-native-ui-preflight-${{ matrix.os }}-${{ github.sha }}
-          path: ${{ runner.temp }}/native-ui-preflight/result.json
-          if-no-files-found: warn
-          retention-days: 14
+          python3 - "$RUNNER_TEMP/native-ui-preflight/result.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1], encoding='utf8') as stream:
+              trusted = json.load(stream).get('accessibilityTrusted')
+          print('Native preflight: NOT_RUN' if trusted is True else 'Native preflight: BLOCKED')
+          PY
   windows-installed-ui:
     if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch'
     strategy:
@@ -118,23 +116,17 @@ jobs:
         run: |
           pnpm --version
           pnpm install --frozen-lockfile --ignore-scripts
-          node -e "console.log(require.resolve('@playwright/test')); console.log(require.resolve('@electron/rebuild'))"
+          node -e "require.resolve('@playwright/test'); require.resolve('@electron/rebuild')"
       - name: Verify artifact and ordinarily install then exercise native product UI
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node acceptance-runner/runner-driver.mjs
-      - name: Preserve acceptance evidence including failures and dependent NOT_RUN stages
+        shell: bash
+        run: node acceptance-runner/runner-driver.mjs > "$RUNNER_TEMP/devcrew-driver.log" 2>&1
+      - name: Preserve only the public acceptance summary
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: installed-ui-${{ matrix.platform }}-${{ inputs.product_sha }}-harness-${{ github.sha }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/devcrew-installed-ui-${{ github.run_id }}-${{ github.run_attempt }}/evidence/**
-            ${{ runner.temp }}/devcrew-installed-ui-${{ github.run_id }}-${{ github.run_attempt }}/artifact/installed-component-results.json
-            ${{ runner.temp }}/devcrew-installed-ui-${{ github.run_id }}-${{ github.run_attempt }}/artifact/installer-identity.json
-            ${{ runner.temp }}/devcrew-installed-ui-${{ github.run_id }}-${{ github.run_attempt }}/artifact/installed-native-custody/**
-            ${{ runner.temp }}/devcrew-installed-ui-${{ github.run_id }}-${{ github.run_attempt }}/artifact/installed-electron/**
-            ${{ runner.temp }}/devcrew-installed-ui-${{ github.run_id }}-${{ github.run_attempt }}/provider/*.json
-            ${{ runner.temp }}/devcrew-installed-ui-${{ github.run_id }}-${{ github.run_attempt }}/provider/*.log
-          if-no-files-found: warn
+          name: installed-ui-${{ matrix.platform }}-harness-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/devcrew-installed-ui-${{ github.run_id }}-${{ github.run_attempt }}/public-summary.json
+          if-no-files-found: error
           retention-days: 14

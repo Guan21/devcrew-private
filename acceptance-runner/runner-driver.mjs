@@ -7,6 +7,7 @@ import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { pathToFileURL } from 'node:url'
 import { finishAcceptanceDriver } from './bounded-operations.mjs'
+import { publicSummary } from './public-summary.mjs'
 import { uiSucceeded } from './installed-scenarios.mjs'
 
 const windows = process.platform === 'win32'
@@ -24,13 +25,13 @@ const root = join(temp, `devcrew-installed-ui-${process.env.GITHUB_RUN_ID}-${pro
 mkdirSync(root)
 const output = join(root, 'evidence')
 mkdirSync(output)
-if (process.env.GITHUB_ENV) { writeFileSync(process.env.GITHUB_ENV, `ACCEPTANCE_EVIDENCE_ROOT=${root}\n`, { flag: 'a' }) }
 const productSha = process.env.INPUT_PRODUCT_SHA
 const productRun = process.env.INPUT_PRODUCT_RUN
 const artifactId = process.env.INPUT_ARTIFACT_ID
 const expectedDigest = (process.env.INPUT_ARTIFACT_DIGEST ?? '').replace(/^sha256:/, '').toLowerCase()
 const git = (...args) => execFileSync('git', args, { cwd: checkout, encoding: 'utf8', windowsHide: true }).trim()
-const report = { productSha, productRun, artifactId, expectedDigest, harnessSha: git('rev-parse', 'HEAD'),
+const report = { platform, runId: process.env.GITHUB_RUN_ID, runAttempt: process.env.GITHUB_RUN_ATTEMPT,
+  productSha, productRun, artifactId, expectedDigest, harnessSha: git('rev-parse', 'HEAD'),
   startedAt: new Date().toISOString(), artifact: 'NOT_RUN', installation: 'NOT_RUN',
   installedSource: 'NOT_RUN', installedNativeComponent: 'NOT_RUN', provider: 'NOT_RUN',
   nativeUiHelper: 'NOT_RUN', normalUiAcceptance: 'NOT_RUN', status: 'RUNNING', failures: [] }
@@ -109,8 +110,11 @@ try {
   report.installer = manifest
   report.artifact = 'PASS'
   save()
-  // Installer, product and real provider never receive the artifact-read credential.
-  for (const key of ['GITHUB_TOKEN', 'GH_TOKEN', 'ACTIONS_RUNTIME_TOKEN', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN']) {
+  // Keep runner command files and artifact credentials out of product and provider processes.
+  for (const key of [
+    'GITHUB_TOKEN', 'GH_TOKEN', 'ACTIONS_RUNTIME_TOKEN', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN',
+    'GITHUB_STEP_SUMMARY', 'GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_STATE', 'GITHUB_PATH'
+  ]) {
     delete process.env[key]
   }
   stage = 'provider'
@@ -204,8 +208,7 @@ try {
   report.endedAt = new Date().toISOString()
   report.driverFinalization = { explicitOwnProcessExit: true, descendantExitClaimed: false }
   save()
-  finishAcceptanceDriver({ root, productSha, harnessSha: report.harnessSha, status: report.status,
-    artifact: report.artifact, installation: report.installation, normalUiAcceptance: report.normalUiAcceptance,
-    additionalScenarios: report.ui?.additionalScenarios,
-    descendantExitClaimed: false }, uiSucceeded(report.status) ? 0 : 1)
+  const summary = publicSummary(report)
+  writeFileSync(join(root, 'public-summary.json'), JSON.stringify(summary, null, 2), { flag: 'wx' })
+  finishAcceptanceDriver(summary, uiSucceeded(summary.status) ? 0 : 1)
 }

@@ -34,10 +34,13 @@ retained Ollama PID/start time/image before stopping only that process.
 Every run writes separate artifact/install/provider/native/UI statuses initialized
 to NOT_RUN. Failure preserves remaining dependent NOT_RUN stages; normal UI test
 failures remain FAIL. Late-result acceptance stays explicit in the renderer
-report. Diagnostic artifacts upload with `always()`, omitting the multi-gigabyte
-download/model payloads while retaining command logs, identity receipts, native
-trees/screenshots, renderer screenshots/HTML, and test results. Source scripts
-remain tied to the immutable harness commit.
+report. Only `public-summary.json` is eligible for artifact upload, including
+on failure. It contains validated identities, digests, fixed stage names and
+status codes. Command logs, screenshots, HTML, provider configuration and
+raw admission evidence stay in the disposable runner's temporary directory.
+The summary cannot reconstruct the raw event timeline. A missing summary
+fails the upload. A successful exit requires consistent package and stage
+evidence, including distinct operations with owned child exits.
 
 ## Scenario evidence and exit status
 
