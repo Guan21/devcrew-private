@@ -18,6 +18,13 @@ const confirmationErrors = new Set([
   'BAD_REQUEST',
   'PEER',
   'PROCESS',
+  'EXECUTABLE',
+  'PARENT',
+  'WINDOW_OWNER',
+  'NODE_OWNER',
+  'TITLE',
+  'LABELS',
+  'BUTTON',
   'PROFILE',
   'ACTION',
   'AMBIGUOUS',
@@ -179,6 +186,17 @@ async function launch(fresh) {
     timeout: 120000
   })
   child = app.process()
+  stage = 'LAUNCH_BINDING'
+  assert.equal(child.spawnfile, exe)
+  assert.deepEqual(child.spawnargs, [
+    exe,
+    '--inspect=0',
+    '--remote-debugging-port=0',
+    `--user-data-dir=${profile}`,
+    '--lang=en-US',
+    '--ozone-platform=x11',
+    '--password-store=gnome-libsecret'
+  ])
   stage = 'WINDOW'
   page = await app.firstWindow({ timeout: 150000 })
   stage = 'DOM_READY'
@@ -336,7 +354,8 @@ function permitted(action) {
 }
 
 async function waitForConfirmation(socket, action) {
-  socket.write(`${JSON.stringify({ pid: child.pid, action, exe })}\n`)
+  assert(child.exitCode === null && child.signalCode === null)
+  socket.write(`${JSON.stringify({ pid: child.pid, action, exe, launch: child.spawnargs })}\n`)
   let message = ''
   for await (const bytes of socket) {
     message += bytes.toString('utf8')

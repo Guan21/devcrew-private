@@ -37,6 +37,7 @@ ACTIONS = {
     "2": ("discover", "join", "task.started", "review.requested", "review.completed", "blocked"),
 }
 REASONS = {"BAD_REQUEST", "PEER", "PROCESS", "PROFILE", "ACTION", "AMBIGUOUS",
+           "EXECUTABLE", "PARENT", "WINDOW_OWNER", "NODE_OWNER", "TITLE", "LABELS", "BUTTON",
            "MISMATCH", "UNAVAILABLE", "TIMEOUT", "REJECTED", "CONFIRMED"}
 
 
@@ -104,10 +105,8 @@ def verify(pid, peer):
     _, peer_start, argv = process(peer, NODE, "PEER")
     check(len(argv) == 2 and Path(argv[0]).resolve(strict=True) == NODE.resolve(strict=True)
           and argv[1] == str(DRIVER), "PEER")
-    parent, start, argv = process(pid, EXE, "PROCESS")
-    expected = ["--user-data-dir=" + str(PROFILE), "--lang=en-US", "--ozone-platform=x11",
-                "--password-store=gnome-libsecret", "--inspect=0", "--remote-debugging-port=0"]
-    check(parent == peer and argv[0] == str(EXE) and sorted(argv[1:]) == sorted(expected), "PROCESS")
+    parent, start, _ = process(pid, EXE, "EXECUTABLE")
+    check(parent == peer and start >= peer_start and os.getpgid(pid) == pid, "PARENT")
     for folder in (PROFILE, PROFILE / "profiles" / "local-default"):
         check(folder.is_dir() and folder.resolve() == folder and folder.stat().st_uid == UID, "PROFILE")
     index = read_json(PROFILE / "orca-profile-index.json", UID, "PROFILE")
@@ -219,13 +218,13 @@ def exact_button(pid, text):
             continue
         for window in children(app):
             if window.get_role_name() in ("alert", "dialog") and showing(window):
-                check(window.get_process_id() == pid, "PROCESS")
+                check(window.get_process_id() == pid, "WINDOW_OWNER")
                 dialogs.append(window)
     if not dialogs:
         return None
     check(len(dialogs) == 1, "AMBIGUOUS")
     dialog = dialogs[0]
-    check(dialog.get_name() == "LAN team", "MISMATCH")
+    check(dialog.get_name() == "LAN team", "TITLE")
     labels, buttons = [], {}
     pending = [(dialog, 0)]
     total = 0
@@ -233,7 +232,7 @@ def exact_button(pid, text):
         node, depth = pending.pop()
         total += 1
         check(total <= 80 and depth < 12, "AMBIGUOUS")
-        check(node.get_process_id() == pid, "PROCESS")
+        check(node.get_process_id() == pid, "NODE_OWNER")
         role = node.get_role_name()
         if not showing(node):
             continue
@@ -250,8 +249,8 @@ def exact_button(pid, text):
             check(role in ("filler", "panel", "image", "icon", "separator", "section",
                            "grouping", "redundant object"), "MISMATCH")
         pending.extend((child, depth + 1) for child in children(node))
-    check(sorted(labels) in (sorted(text), sorted((*text, "LAN team"))), "MISMATCH")
-    check(set(buttons) == {"Cancel", "Confirm"}, "MISMATCH")
+    check(sorted(labels) in (sorted(text), sorted((*text, "LAN team"))), "LABELS")
+    check(set(buttons) == {"Cancel", "Confirm"}, "BUTTON")
     button = buttons["Confirm"]
     states = button.get_state_set()
     check(states.contains(Atspi.StateType.ENABLED) and states.contains(Atspi.StateType.SENSITIVE)
@@ -267,9 +266,13 @@ def receive(conn):
         data.extend(part)
     check(data.index(b"\n") == len(data) - 1, "BAD_REQUEST")
     msg = json.loads(data.decode("utf-8"), object_pairs_hook=unique)
-    check(isinstance(msg, dict) and set(msg) == {"pid", "exe", "action"} and
+    check(isinstance(msg, dict) and set(msg) == {"pid", "exe", "action", "launch"} and
           type(msg["pid"]) is int and msg["pid"] > 1 and msg["exe"] == str(EXE) and
           isinstance(msg["action"], dict), "BAD_REQUEST")
+    # The pinned parent retains the original arguments even if Chromium changes its process title.
+    check(msg["launch"] == [str(EXE), "--inspect=0", "--remote-debugging-port=0",
+                            "--user-data-dir=" + str(PROFILE), "--lang=en-US",
+                            "--ozone-platform=x11", "--password-store=gnome-libsecret"], "PROCESS")
     return msg["pid"], msg["action"]
 
 
@@ -278,6 +281,14 @@ def serve_request(conn, side, used, member):
     check(uid == UID and peer > 1, "PEER")
     conn.settimeout(3)
     pid, action = receive(conn)
+    handle = os.pidfd_open(pid)
+    try:
+        return confirm_owned(conn, side, used, member, pid, peer, action, handle)
+    finally:
+        os.close(handle)
+
+
+def confirm_owned(conn, side, used, member, pid, peer, action, handle):
     pins = verify(pid, peer)
     key, text = prompt(side, action, member)
     check(key not in used, "ACTION")
@@ -287,6 +298,7 @@ def serve_request(conn, side, used, member):
         button = exact_button(pid, text)
         if button is not None:
             check(verify(pid, peer) == pins, "PROCESS")
+            check(not select.select([handle], [], [], 0)[0], "PROCESS")
             check(not select.select([conn], [], [], 0)[0], "PEER")
             check(time.monotonic() < deadline, "TIMEOUT")
             used.add(key)
