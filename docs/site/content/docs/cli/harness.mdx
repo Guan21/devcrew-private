@@ -1,11 +1,12 @@
 ---
 title: Harness
-description: Draft a development workflow, check its dependencies and stage tasks in a dedicated local Run.
+description: Draft and preview a workflow, then stage tasks or supervise workers in a dedicated local Run.
 ---
 
 A Harness v1 document describes tasks for one supervised development workflow.
 You can prepare and inspect a plan without a running desktop or a provider account.
-Only the final staging step writes to the local runtime.
+Choose `apply` to stage tasks for manual dispatch or `supervise` to stage
+and launch workers. **Do not run both on the same Run.**
 
 ## Create a draft
 
@@ -69,30 +70,77 @@ tasks:
   anchors and aliases are rejected. Keep credentials and sensitive data out
   of prompts, files and terminal output.
 
-## Stage a reviewed plan
+## Prepare a dedicated local Run
 
-Use an authorized local coordinator with orchestration enabled. Check
-`orca orchestration run-current --json` in a dedicated terminal. Creating
-a Run changes the terminal's current binding. Never replace another active
-coordinator's binding to run a plan.
+Review every imported task spec, agent and dependency before proceeding.
+Use an authorized local coordinator terminal with orchestration enabled
+and its own active `ORCA_TERMINAL_HANDLE`. Remote selectors are unsupported.
+Check `orca orchestration run-current --json` first. Creating a Run changes
+the terminal's binding. Never replace another active coordinator's binding.
 
 ```bash
 orca orchestration run-create --objective "Duration QA" --json
+```
+
+Use the returned Run ID in place of `<run-id>`. Both paths require that
+this terminal is bound to the named, empty, non-legacy local Run.
+
+## Stage for manual dispatch
+
+Use `result.digest` from the reviewed plan as `<plan-digest>`.
+
+```bash
 orca harness apply --file duration.json --run <run-id> --approve <plan-digest> --json
 orca orchestration task-list --run <run-id> --json
 ```
 
-Replace the placeholders with the new Run ID and the SHA-256 digest from
-the reviewed preview. The digest binds the parsed manifest. It cannot
-prove human approval or grant execution access. Harness commands reject
-remote selectors. Staging requires a matching, empty, non-legacy local Run.
-
-The receipt maps document IDs to runtime task IDs. No worker starts during
-staging. Use the [supervised orchestration workflow](/docs/cli/orchestration)
+The receipt maps document IDs to runtime task IDs. `apply` starts no workers.
+Use the [supervised orchestration workflow](/docs/cli/orchestration)
 to start each ready task on an explicitly verified workspace. Review the
-workspace, allowed operations and agent choice before each dispatch. A role
-description cannot enforce read-only access or spending limits. Check the
-worker outcome, candidate revision and independent tests before accepting work.
+workspace, allowed operations and agent choice before each dispatch.
+
+## Supervise local workers
+
+**Skip `apply` for this path.** Inspect a dedicated, existing local Git
+worktree with `orca worktree show --worktree "path:<path>" --json`.
+Use a secondary checkout with an explicit identity. Main checkouts, bare
+repositories, folders and remote hosts are unsupported. Verify the path and copy
+`result.worktree.identity.key` exactly into `<local-worktree-key>`.
+
+```bash
+orca harness plan --file duration.json --run <run-id> --worktree "identity:<local-worktree-key>" --max-parallel 2 --json
+```
+
+Review the preview. Its `result.executionDigest` binds the manifest digest,
+Run ID, worktree identity selector and concurrency. Use this value for
+`<execution-digest>` below. Preview again if any of those inputs change.
+
+```bash
+orca harness supervise --file duration.json --run <run-id> --worktree "identity:<local-worktree-key>" --max-parallel 2 --approve <execution-digest> --json
+```
+
+`supervise` stages the tasks and launches ready workers in the same existing
+checkout without running setup. `--max-parallel` accepts 1 to 4 and defaults
+to 1 when omitted from both commands. Keep it at 1 for overlapping edits.
+The example's dependency chain still runs one task at a time.
+
+The supervisor polls without consuming inbox messages. Any decision gate
+record in the dedicated Run, a request for input, an unknown state, a
+failure or expiry of the 15-minute scheduling budget stops new launches.
+The budget does not cancel in-flight RPCs or running workers. Inspect the
+Run and workers before intervening. No automatic retries or forced cleanup
+occur. The supervisor does not restart an interrupted Run.
+
+On success check `result.status` for `workers_succeeded` and inspect the
+task and dispatch IDs. The result explicitly leaves acceptance as
+`not_evaluated`. On a pause inspect `error.data.reason` and the recorded
+IDs before any follow-up action. A dispatch in the starting or running
+state may have advanced since the last observation.
+
+Digests bind reviewed inputs. They cannot grant execution rights or prove
+human consent. Role instructions provide no OS isolation or token cap.
+Check the exact candidate, worker outcomes and independent test evidence
+before accepting work. Completion never implies automatic acceptance.
 
 ## Interrupted staging
 

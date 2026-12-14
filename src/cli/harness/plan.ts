@@ -1,3 +1,6 @@
+import type { HandlerContext } from '../dispatch'
+import { getRequiredStringFlag } from '../flags'
+import { RuntimeClientError } from '../runtime/types'
 import { createHash } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs'
 import { extname, resolve } from 'node:path'
@@ -79,3 +82,26 @@ export function readHarnessPlan(cwd: string, file: string) {
   }
 }
 export type HarnessPlan = ReturnType<typeof readHarnessPlan>
+
+const budgetMs = 15 * 60 * 1000
+export function executionTarget(flags: HandlerContext['flags'], plan: HarnessPlan) {
+  const run = getRequiredStringFlag(flags, 'run')
+  const worktree = getRequiredStringFlag(flags, 'worktree')
+  const parallel = flags.has('max-parallel') ? getRequiredStringFlag(flags, 'max-parallel') : '1'
+  if (
+    !/^run_[A-Za-z0-9_-]{1,120}$/.test(run) ||
+    !/^identity:wt2:local:[A-Za-z0-9_-]{1,128}$/.test(worktree) ||
+    !/^[1-4]$/.test(parallel)
+  ) {
+    throw new RuntimeClientError(
+      'invalid_argument',
+      'Expected an explicit Run ID, identity:wt2:local:<instance> and parallelism 1–4.'
+    )
+  }
+  const target = { run, worktree, maxParallel: Number(parallel), budgetMs }
+  const executionDigest = createHash('sha256')
+    .update(JSON.stringify(['supervise-v1', plan.digest, target]))
+    .digest('hex')
+  return { ...target, executionDigest }
+}
+export type ExecutionTarget = ReturnType<typeof executionTarget>

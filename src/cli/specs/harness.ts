@@ -12,9 +12,21 @@ export const HARNESS_COMMAND_SPECS: CommandSpec[] = [
   {
     path: ['harness', 'plan'],
     summary: 'Validate a local JSON, YAML or fenced Markdown workflow and preview its task order',
-    usage: 'orca harness plan --file <path> [--json]',
-    allowedFlags: ['file'],
+    usage:
+      'orca harness plan --file <path> [--run <run-id> --worktree identity:<key> [--max-parallel <1-4>]] [--json]',
+    allowedFlags: ['file', 'run', 'worktree', 'max-parallel'],
     notes: ['Review every instruction before staging tasks. Planning has no runtime effects.']
+  },
+  {
+    path: ['harness', 'supervise'],
+    destructive: true,
+    summary: 'Stage and launch workers on one explicitly approved local worktree',
+    usage:
+      'orca harness supervise --file <path> --run <run-id> --worktree identity:<key> [--max-parallel <1-4>] --approve <execution-digest> [--json]',
+    allowedFlags: ['file', 'run', 'worktree', 'max-parallel', 'approve'],
+    notes: [
+      'Use the executionDigest from a targeted plan and a dedicated empty Run. Workers may modify files and use provider credits. Supervision pauses on uncertainty without killing running workers.'
+    ]
   },
   {
     path: ['harness', 'apply'],

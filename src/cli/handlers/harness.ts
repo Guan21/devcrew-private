@@ -4,7 +4,13 @@ import { join } from 'node:path'
 import type { CommandHandler, HandlerContext } from '../dispatch'
 import { getRequiredStringFlag, getOptionalStringFlag } from '../flags'
 import { buildHarness } from '../harness/builder'
-import { readHarnessPlan, type HarnessPlan } from '../harness/plan'
+import {
+  readHarnessPlan,
+  executionTarget,
+  type ExecutionTarget,
+  type HarnessPlan
+} from '../harness/plan'
+import { supervise, type StagingGuard } from '../harness/supervise'
 import { RuntimeClientError } from '../runtime/types'
 import { isOrchestrationRetryRequestId } from '../../shared/orchestration-retry-request-id'
 import { callOrchestrationMutation } from './orchestration/mutation-request'
@@ -41,10 +47,10 @@ function output(value: unknown, json: boolean) {
 }
 
 type Row = { id: string; run_id: string; status: string }
-async function stageTasks(context: HandlerContext, plan: HarnessPlan) {
+async function stageTasks(context: HandlerContext, plan: HarnessPlan, target?: ExecutionTarget) {
   const { flags } = context
   const run = getRequiredStringFlag(flags, 'run')
-  if (getRequiredStringFlag(flags, 'approve') !== plan.digest) {
+  if (getRequiredStringFlag(flags, 'approve') !== (target?.executionDigest ?? plan.digest)) {
     invalid('Review the current plan and supply its exact digest.')
   }
   if (!/^run_[a-zA-Z0-9_-]{1,120}$/.test(run)) {
@@ -62,7 +68,8 @@ async function stageTasks(context: HandlerContext, plan: HarnessPlan) {
     invalid('Cannot claim this Run. Check for an active or interrupted harness apply.')
   }
   try {
-    return await writeTasks(context, plan, run, from)
+    const stage = (guard?: StagingGuard) => writeTasks(context, plan, run, from, guard)
+    return target ? await supervise(context, plan, target, from, stage) : await stage()
   } finally {
     rmdirSync(lock)
   }
@@ -72,12 +79,14 @@ async function writeTasks(
   { client, flags }: HandlerContext,
   plan: HarnessPlan,
   run: string,
-  from: string
+  from: string,
+  guard?: StagingGuard
 ) {
   const current = await client.call<{ run: { id: string; legacy: number } | null }>(
     'orchestration.runCurrent',
     { from }
   )
+  guard?.validate(current)
   if (current.result.run?.id !== run || current.result.run.legacy !== 0) {
     invalid('Bind a dedicated non-legacy Run first.')
   }
@@ -87,6 +96,7 @@ async function writeTasks(
     tasks: Row[]
     count: number
   }>('orchestration.taskList', { run })
+  guard?.validate(list)
   if (
     list.result.runId !== run ||
     list.result.legacyReadOnly !== false ||
@@ -101,7 +111,8 @@ async function writeTasks(
     const task = steps.find((t) => t.id === id)!
     const deps = task.dependsOn.map((dep) => staged.get(dep)!)
     try {
-      const { result } = await callOrchestrationMutation<{ task: Row }>(
+      await guard?.check()
+      const response = await callOrchestrationMutation<{ task: Row }>(
         client,
         flags,
         'orchestration.taskCreate',
@@ -113,7 +124,8 @@ async function writeTasks(
           ...(deps.length ? { deps: JSON.stringify(deps) } : {})
         }
       )
-      const row = result.task
+      guard?.validate(response)
+      const row = response.result.task
       if (
         row.run_id !== run ||
         !/^task_[a-zA-Z0-9_-]+$/.test(row.id) ||
@@ -176,7 +188,15 @@ export const HARNESS_HANDLERS: Record<string, CommandHandler> = {
     }
     output(result, json)
   },
-  'harness plan': async (context) => output(preview(context), context.json),
+  'harness plan': async (context) => {
+    const plan = preview(context)
+    const targeted = ['run', 'worktree', 'max-parallel'].some((key) => context.flags.has(key))
+    output(targeted ? { ...plan, ...executionTarget(context.flags, plan) } : plan, context.json)
+  },
+  'harness supervise': async (context) => {
+    const plan = preview(context)
+    output(await stageTasks(context, plan, executionTarget(context.flags, plan)), context.json)
+  },
   'harness apply': async (context) =>
     output(await stageTasks(context, preview(context)), context.json)
 }
