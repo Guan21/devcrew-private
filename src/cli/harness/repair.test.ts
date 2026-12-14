@@ -1,0 +1,288 @@
+import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { dispatch, type HandlerContext } from '../dispatch'
+
+const dir = mkdtempSync(join(tmpdir(), 'devcrew-repair-'))
+const file = join(dir, 'repair.json')
+const run = 'run_repair'
+const key = 'wt2:local:qa'
+const worktree = `identity:${key}`
+const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+beforeEach(() => {
+  vi.stubEnv('ORCA_TERMINAL_HANDLE', 'term_coord')
+  vi.stubEnv('ORCA_CLI_CWD', '')
+})
+afterEach(() => {
+  vi.unstubAllEnvs()
+  log.mockClear()
+})
+afterAll(() => {
+  log.mockRestore()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+const repair = { spec: 'Fix only the implementation', retest: 'Rerun the same tests', maxRounds: 1 }
+const manifest = {
+  version: 1,
+  name: 'Repair',
+  goal: 'Example',
+  repair,
+  tasks: [
+    { id: 'review', agent: 'claude', role: 'review', spec: 'Inspect again', dependsOn: ['test'] },
+    { id: 'build', agent: 'codex', role: 'implement', spec: 'Build', dependsOn: [] },
+    { id: 'test', agent: 'codex', role: 'test', spec: 'Test', dependsOn: ['build'] }
+  ]
+}
+type Row = {
+  id: string
+  run_id: string
+  spec: string
+  task_title: string
+  status: string
+  deps: string
+  result?: string
+}
+const evidence = 'private-marker never dispatch this as a task'
+function fixture(verdicts: string[], fault = '') {
+  const rows: Row[] = []
+  const launches: string[] = []
+  const messages: Record<string, unknown>[] = []
+  const call = vi.fn(async (method: string, p: Record<string, string>) => {
+    let result
+    switch (method) {
+      case 'worktree.show':
+        result = {
+          worktree: {
+            id: 'tree',
+            identity: { executionHostId: 'local', instanceId: 'qa', key },
+            hostId: 'local',
+            isBare: false,
+            isMainWorktree: false
+          }
+        }
+        break
+      case 'orchestration.runCurrent':
+        result = { run: { id: run, legacy: 0, consumer_generation: 1 } }
+        break
+      case 'orchestration.gateList':
+        result = { runId: run, count: 0, gates: [] }
+        break
+      case 'orchestration.taskList':
+        result = {
+          runId: run,
+          legacyReadOnly: false,
+          count: rows.length,
+          tasks: structuredClone(rows)
+        }
+        break
+      case 'orchestration.taskCreate': {
+        if (fault === 'partial' && rows.length === 4) {
+          throw new Error(evidence)
+        }
+        const ready = !p.deps || rows.at(-1)?.status === 'completed'
+        const row = {
+          id: `task_${rows.length}`,
+          run_id: run,
+          spec: p.spec,
+          task_title: p.taskTitle,
+          status: ready ? 'ready' : 'pending',
+          deps: p.deps ?? '[]'
+        }
+        rows.push(row)
+        result = { task: row }
+        break
+      }
+      case 'orchestration.workerStart': {
+        const row = rows.find((r) => r.id === p.task)!
+        expect(row.status).toBe('ready')
+        launches.push(p.agent)
+        row.status = fault === 'failed' ? 'failed' : 'completed'
+        const dispatchId = `ctx_${row.id}`
+        if (p.agent === 'claude') {
+          const messageId = `msg_${row.id}`
+          const subject = verdicts[messages.length]
+          const report = {
+            provenance: 'worker_report',
+            subject,
+            outcome: 'succeeded',
+            messageId,
+            reportedBy: 'reviewer',
+            completedBy: 'reviewer',
+            filesModified: fault === 'edits' ? ['changed'] : [],
+            body: fault === 'empty' ? ' ' : evidence
+          }
+          row.result = fault === 'missing' ? undefined : JSON.stringify(report)
+          const payload = {
+            dispatchId: fault === 'dispatch' ? 'ctx_wrong' : dispatchId,
+            taskId: fault === 'task' ? 'task_wrong' : p.task,
+            outcome: fault === 'outcome' ? 'failed' : 'succeeded',
+            ...(fault === 'rejected' ? { _orcaLifecycleRejection: {} } : {})
+          }
+          messages.push({
+            id: messageId,
+            subject: fault === 'subject' ? 'DEVCREW_PASS' : subject,
+            type: 'worker_done',
+            from_handle: 'reviewer',
+            to_handle: `run:${run}`,
+            run_id: fault === 'run' ? 'run_wrong' : run,
+            delivery_contract: 'current_delivery',
+            body: evidence,
+            payload: JSON.stringify(payload)
+          })
+        }
+        const child = rows.find((r) => r.deps === JSON.stringify([p.task]))
+        if (child) {
+          child.status = 'ready'
+        }
+        result = { dispatchId, taskId: p.task, runId: run, state: 'ready' }
+        break
+      }
+      case 'orchestration.workerShow': {
+        const taskId = p.dispatch.slice(4)
+        const agent = launches[Number(taskId.slice(5))]
+        result = {
+          dispatch: {
+            id: p.dispatch,
+            taskId,
+            runId: run,
+            status: 'completed',
+            assigneeHandle: fault === 'sender' ? 'other' : 'reviewer'
+          },
+          worker: {
+            dispatchId: p.dispatch,
+            worktreeId: 'tree',
+            state: 'succeeded',
+            stage: 'settled',
+            startOptions: { agent, worktree }
+          },
+          projection: {
+            runId: run,
+            taskId,
+            dispatchId: p.dispatch,
+            host: { kind: 'local' },
+            workspace: { id: 'tree' },
+            outcome: 'succeeded',
+            attention: { categories: [], requiresAction: false }
+          }
+        }
+        break
+      }
+      case 'orchestration.inbox': {
+        expect(p.terminal).toBe(`run:${run}`)
+        const entries = fault === 'duplicate' ? [...messages, ...messages] : messages
+        result = { messages: entries, count: entries.length }
+        break
+      }
+      default:
+        throw new Error('Unexpected RPC')
+    }
+    return { id: '1', ok: true, _meta: { runtimeId: 'rt' }, result }
+  })
+  async function command(verb: string, approve?: string) {
+    const flags = new Map(
+      Object.entries({
+        file,
+        run,
+        ...(verb === 'apply' ? {} : { worktree }),
+        ...(approve ? { approve } : {})
+      })
+    )
+    await dispatch(['harness', verb], {
+      flags,
+      cwd: dir,
+      json: true,
+      client: { call } as unknown as HandlerContext['client']
+    })
+    return JSON.parse(String(log.mock.calls.at(-1)?.[0])).result
+  }
+  async function execute(maxRounds = 1) {
+    writeFileSync(file, JSON.stringify({ ...manifest, repair: { ...repair, maxRounds } }))
+    const plan = await command('plan')
+    return command('supervise', plan.executionDigest)
+  }
+  return { execute, rows, launches, call, command }
+}
+
+it('previews the worst-case launch count and binds the fix, retest and limit', async () => {
+  const f = fixture([])
+  writeFileSync(file, JSON.stringify(manifest))
+  const plan = await f.command('plan')
+  expect(plan.maxWorkerStarts).toBe(6)
+  for (const patch of [{ maxRounds: 2 }, { spec: 'Other' }, { retest: 'Other' }]) {
+    writeFileSync(file, JSON.stringify({ ...manifest, repair: { ...repair, ...patch } }))
+    await expect(f.command('supervise', plan.executionDigest)).rejects.toMatchObject({
+      code: 'invalid_argument'
+    })
+  }
+  expect(f.call).not.toHaveBeenCalled()
+})
+it('never silently drops the repair policy in manual apply', async () => {
+  const f = fixture([])
+  writeFileSync(file, JSON.stringify(manifest))
+  const plan = await f.command('plan')
+  await expect(f.command('apply', plan.digest)).rejects.toMatchObject({ code: 'invalid_argument' })
+  expect(f.call).not.toHaveBeenCalled()
+})
+it('finishes immediately on verified first pass', async () => {
+  const f = fixture(['DEVCREW_PASS'])
+  const r = await f.execute()
+  expect(r.reviews.map((v: { verdict: string }) => v.verdict)).toEqual(['pass'])
+  expect(f.launches).toHaveLength(3)
+  expect(r.acceptance).toBe('not_evaluated')
+})
+it.each([1, 2])(
+  'appends %i new triples in strict order without forwarding worker text',
+  async (n) => {
+    const f = fixture([...Array(n).fill('DEVCREW_REPAIR'), 'DEVCREW_PASS'])
+    const r = await f.execute(n)
+    expect(r.tasks).toHaveLength(3 + 3 * n)
+    expect(r.status).toBe('workers_succeeded')
+    expect(r.acceptance).toBe('not_evaluated')
+    expect(f.launches).toEqual(
+      Array.from({ length: n + 1 }, () => ['codex', 'codex', 'claude']).flat()
+    )
+    expect(f.rows.slice(3).map((row) => row.spec)).toEqual(
+      Array.from({ length: n }, () => [repair.spec, repair.retest, 'Inspect again']).flat()
+    )
+    f.rows.forEach((row, i) => expect(JSON.parse(row.deps)).toEqual(i ? [`task_${i - 1}`] : []))
+    expect(JSON.stringify(r)).not.toContain(evidence)
+  }
+)
+it('stops on a repeated defect at the approved cap', async () => {
+  const f = fixture(['DEVCREW_REPAIR', 'DEVCREW_REPAIR'])
+  await expect(f.execute()).rejects.toMatchObject({ data: { reason: 'repair_limit' } })
+  expect(f.launches).toHaveLength(6)
+})
+it.each([
+  'dispatch',
+  'task',
+  'run',
+  'sender',
+  'subject',
+  'edits',
+  'outcome',
+  'missing',
+  'empty',
+  'rejected',
+  'duplicate',
+  'invalid',
+  'failed'
+])('cannot repair with %s', async (fault) => {
+  const f = fixture([fault === 'invalid' ? 'DEVCREW_REPAIR extra' : 'DEVCREW_REPAIR'], fault)
+  const error = await f.execute().catch((e) => e)
+  expect(error.code).toBe('harness_supervision_paused')
+  expect(JSON.stringify(error.data)).not.toContain(evidence)
+  expect(f.rows).toHaveLength(3)
+  expect(f.launches).toHaveLength(fault === 'failed' ? 1 : 3)
+})
+it('retains partial repair task IDs without retry or launching an incomplete round', async () => {
+  const f = fixture(['DEVCREW_REPAIR'], 'partial')
+  const error = await f.execute().catch((e) => e)
+  expect(error.code).toBe('harness_staging_incomplete')
+  expect(Object.values(error.data.created)).toContain('task_3')
+  expect(f.launches).toHaveLength(3)
+  expect(f.rows).toHaveLength(4)
+  expect(JSON.stringify(error.data)).not.toContain(evidence)
+})

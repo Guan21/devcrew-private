@@ -5,7 +5,7 @@ export type Attempt = {
   state: 'queued' | 'starting' | 'running' | 'succeeded'
 }
 export type Observation = {
-  dispatch: { id: string; runId: string; taskId: string; status: string }
+  dispatch: { id: string; runId: string; taskId: string; status: string; assigneeHandle?: string }
   worker: {
     dispatchId: string
     state: string

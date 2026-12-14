@@ -6,7 +6,8 @@ description: Draft and preview a workflow, then stage tasks or supervise workers
 A Harness v1 document describes tasks for one supervised development workflow.
 You can prepare and inspect a plan without a running desktop or a provider account.
 Choose `apply` to stage tasks for manual dispatch or `supervise` to stage
-and launch workers. **Do not run both on the same Run.**
+and launch workers. Plans with `repair` require supervision. **Do not run
+both commands on the same Run.**
 
 ## Create a draft
 
@@ -141,6 +142,38 @@ Digests bind reviewed inputs. They cannot grant execution rights or prove
 human consent. Role instructions provide no OS isolation or token cap.
 Check the exact candidate, worker outcomes and independent test evidence
 before accepting work. Completion never implies automatic acceptance.
+
+## Optional repair rounds
+
+Repair is off by default. To opt in, use exactly three sequential tasks
+with roles `implement` → `test` → `review`. Add a top-level `repair` block
+beside `tasks` and preapprove both instructions. This example allows one
+repair round for the duration formatter.
+
+```yaml
+repair:
+  maxRounds: 1
+  spec: Fix only duration formatting or input validation defects. Preserve the tests.
+  retest: Rerun the duration tests and report boundary cases and the candidate digest.
+```
+
+Use the targeted `plan` and `supervise` commands above. `apply` rejects
+`repair`. Set `maxRounds` to 1 or 2. Each repair stages three new tasks
+using the original agents, the approved fix and retest instructions and the
+original review spec. Worker feedback never becomes a new task spec.
+The ceiling is `3 + 3 × maxRounds` tasks, six or nine in total.
+
+In the review spec, require a successful independent reviewer to send
+`worker_done` with a nonempty evidence body. Use the exact subject for
+the review outcome.
+
+- `DEVCREW_PASS` ends the loop and leaves acceptance to the human.
+- `DEVCREW_REPAIR` requests the next approved round if one remains.
+
+A completed test investigation can report a reproducible defect. Report
+an execution failure as failed. A worker failure, uncertain status, need
+for human input, invalid verdict or exhausted repair allowance stops new
+launches. Inspect the evidence before deciding what to do next.
 
 ## Interrupted staging
 

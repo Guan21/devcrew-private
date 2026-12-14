@@ -25,7 +25,14 @@ const schema = z.strictObject({
   version: z.literal(1),
   name: prose(80).refine((name) => !/[\r\n\t]/.test(name)),
   goal: prose(2000),
-  tasks: z.array(task).min(1).max(MAX_TASKS)
+  tasks: z.array(task).min(1).max(MAX_TASKS),
+  repair: z
+    .strictObject({
+      maxRounds: z.literal([1, 2]),
+      spec: prose(4000),
+      retest: prose(4000)
+    })
+    .optional()
 })
 export type HarnessManifest = z.infer<typeof schema>
 
@@ -147,6 +154,27 @@ function checkGraph(tasks: HarnessManifest['tasks']) {
   }
 }
 
+function checkRepairChain(tasks: HarnessManifest['tasks']) {
+  if (tasks.some(({ id }) => id.startsWith('repair_'))) {
+    throw new Error('Task identifiers beginning with repair_ are reserved for generated repairs.')
+  }
+  const implementation = tasks.find((item) => item.role === 'implement')
+  const test = tasks.find((item) => item.role === 'test')
+  const review = tasks.find((item) => item.role === 'review')
+  if (
+    tasks.length !== 3 ||
+    implementation?.dependsOn.length !== 0 ||
+    test?.dependsOn.length !== 1 ||
+    test.dependsOn[0] !== implementation.id ||
+    review?.dependsOn.length !== 1 ||
+    review.dependsOn[0] !== test.id
+  ) {
+    throw new Error(
+      'Repair requires exactly three tasks in a single implement → test → review chain.'
+    )
+  }
+}
+
 export function parseHarness(text: string, format?: 'json' | 'yaml' | 'markdown'): HarnessManifest {
   if (
     typeof text !== 'string' ||
@@ -168,5 +196,8 @@ export function parseHarness(text: string, format?: 'json' | 'yaml' | 'markdown'
     )
   }
   checkGraph(result.data.tasks)
+  if (result.data.repair) {
+    checkRepairChain(result.data.tasks)
+  }
   return result.data
 }

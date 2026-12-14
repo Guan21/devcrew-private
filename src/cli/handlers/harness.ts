@@ -11,6 +11,7 @@ import {
   type HarnessPlan
 } from '../harness/plan'
 import { supervise, type StagingGuard } from '../harness/supervise'
+import type { RepairBatch } from '../harness/repair'
 import { RuntimeClientError } from '../runtime/types'
 import { isOrchestrationRetryRequestId } from '../../shared/orchestration-retry-request-id'
 import { callOrchestrationMutation } from './orchestration/mutation-request'
@@ -49,6 +50,9 @@ function output(value: unknown, json: boolean) {
 type Row = { id: string; run_id: string; status: string }
 async function stageTasks(context: HandlerContext, plan: HarnessPlan, target?: ExecutionTarget) {
   const { flags } = context
+  if (plan.manifest.repair && !target) {
+    invalid('Repair plans require a targeted preview and harness supervise.')
+  }
   const run = getRequiredStringFlag(flags, 'run')
   if (getRequiredStringFlag(flags, 'approve') !== (target?.executionDigest ?? plan.digest)) {
     invalid('Review the current plan and supply its exact digest.')
@@ -68,7 +72,8 @@ async function stageTasks(context: HandlerContext, plan: HarnessPlan, target?: E
     invalid('Cannot claim this Run. Check for an active or interrupted harness apply.')
   }
   try {
-    const stage = (guard?: StagingGuard) => writeTasks(context, plan, run, from, guard)
+    const stage = (guard?: StagingGuard, batch?: RepairBatch) =>
+      writeTasks(context, plan, run, from, guard, batch)
     return target ? await supervise(context, plan, target, from, stage) : await stage()
   } finally {
     rmdirSync(lock)
@@ -80,7 +85,8 @@ async function writeTasks(
   plan: HarnessPlan,
   run: string,
   from: string,
-  guard?: StagingGuard
+  guard?: StagingGuard,
+  batch?: RepairBatch
 ) {
   const current = await client.call<{ run: { id: string; legacy: number } | null }>(
     'orchestration.runCurrent',
@@ -100,14 +106,16 @@ async function writeTasks(
   if (
     list.result.runId !== run ||
     list.result.legacyReadOnly !== false ||
-    list.result.count !== 0 ||
-    list.result.tasks.length !== 0
+    list.result.count !== (batch?.previous.size ?? 0) ||
+    list.result.tasks.length !== list.result.count ||
+    (batch && !batch.unchanged(list.result.tasks))
   ) {
     invalid('Use a dedicated empty Run. Inspect any existing tasks before recovery.')
   }
-  const staged = new Map<string, string>()
-  const steps = plan.manifest.tasks
-  for (const id of plan.order) {
+  const staged = new Map<string, string>(batch?.previous)
+  const steps = batch?.steps ?? plan.manifest.tasks
+  const order = batch ? steps.map((step) => step.id) : plan.order
+  for (const id of order) {
     const task = steps.find((t) => t.id === id)!
     const deps = task.dependsOn.map((dep) => staged.get(dep)!)
     try {
@@ -130,7 +138,8 @@ async function writeTasks(
         row.run_id !== run ||
         !/^task_[a-zA-Z0-9_-]+$/.test(row.id) ||
         [...staged.values()].includes(row.id) ||
-        row.status !== (deps.length ? 'pending' : 'ready')
+        row.status !==
+          (task.dependsOn.some((dep) => !batch?.previous.has(dep)) ? 'pending' : 'ready')
       ) {
         throw new Error('Unexpected task receipt')
       }
@@ -144,7 +153,7 @@ async function writeTasks(
           : undefined
       throw new RuntimeClientError(
         'harness_staging_incomplete',
-        `Stopped at ${id}. Inspect task-list for ${run} and any request receipt before recovery. No workers were started.`,
+        `Stopped at ${id}. Inspect task-list for ${run} and any request receipt before recovery. No workers were started in this batch.`,
         {
           run,
           digest: plan.digest,
@@ -160,7 +169,7 @@ async function writeTasks(
     run,
     digest: plan.digest,
     workersStarted: 0,
-    tasks: plan.order.map((id) => ({
+    tasks: order.map((id) => ({
       id,
       taskId: staged.get(id),
       agent: steps.find((t) => t.id === id)!.agent

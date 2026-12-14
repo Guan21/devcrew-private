@@ -77,6 +77,9 @@ export function readHarnessPlan(cwd: string, file: string) {
     manifest,
     digest: createHash('sha256').update(JSON.stringify(manifest)).digest('hex'),
     order: [...seen],
+    ...(manifest.repair
+      ? { maxWorkerStarts: manifest.tasks.length + 3 * manifest.repair.maxRounds }
+      : {}),
     workersStarted: 0,
     effect: 'preview' as const
   }

@@ -23,6 +23,61 @@ const json = JSON.stringify(sample)
 const yaml = stringify(sample)
 const fence = ['```devcrew-harness', yaml, '```'].join('\n')
 
+describe('opt-in repair rounds', () => {
+  const repair = { maxRounds: 1, spec: 'Fix the failed case', retest: 'Recheck the same case' }
+
+  it.each([1, 2])('accepts %i bounded rounds with the chain in any file order', (maxRounds) => {
+    const manifest = { ...sample, repair: { ...repair, maxRounds, spec: 'x'.repeat(4000) } }
+    expect(parseHarness(JSON.stringify(manifest))).toEqual(manifest)
+    expect(parseHarness(stringify(manifest))).toEqual(manifest)
+  })
+
+  it.each([
+    ['null', null],
+    ['unknown field', { ...repair, shell: 'untrusted' }],
+    ['missing retest', { maxRounds: 1, spec: 'Fix' }],
+    ['missing spec', { maxRounds: 1, retest: 'Verify' }],
+    ['missing round limit', { spec: 'Fix', retest: 'Verify' }],
+    ['zero', { ...repair, maxRounds: 0 }],
+    ['too many rounds', { ...repair, maxRounds: 3 }],
+    ['fractional limit', { ...repair, maxRounds: 1.5 }],
+    ['string limit', { ...repair, maxRounds: '2' }],
+    ['blank spec', { ...repair, spec: '  ' }],
+    ['control code', { ...repair, retest: 'check\u001b' }],
+    ['long spec', { ...repair, spec: 'x'.repeat(4001) }],
+    ['long retest', { ...repair, retest: 'x'.repeat(4001) }]
+  ])('rejects invalid repair settings: %s', (_, invalid) => {
+    expect(() => parseHarness(JSON.stringify({ ...sample, repair: invalid }))).toThrow(/repair/)
+  })
+
+  it.each([
+    ['no test', [build, { ...review, dependsOn: ['build'] }]],
+    [
+      'extra test',
+      [build, test, { ...test, id: 'again' }, { ...review, dependsOn: ['test', 'again'] }]
+    ],
+    ['two implementations', [build, { ...test, role: 'implement' }, review]],
+    [
+      'parallel branches',
+      [build, { ...test, dependsOn: [] }, { ...review, dependsOn: ['test', 'build'] }]
+    ],
+    ['extra review edge', [build, test, { ...review, dependsOn: ['build', 'test'] }]],
+    [
+      'test before implementation',
+      [
+        { ...test, dependsOn: [] },
+        { ...build, dependsOn: ['test'] },
+        { ...review, dependsOn: ['build'] }
+      ]
+    ],
+    ['reserved task id', [build, test, { ...review, id: 'repair_1' }]]
+  ])('restricts %s only when repair was requested', (_, tasks) => {
+    const base = { ...sample, tasks }
+    expect(parseHarness(JSON.stringify(base))).toEqual(base)
+    expect(() => parseHarness(JSON.stringify({ ...base, repair }))).toThrow(/repair/i)
+  })
+})
+
 describe('parseHarness', () => {
   it('imports equivalent JSON, YAML and one Markdown block, preserving task order', () => {
     for (const input of [

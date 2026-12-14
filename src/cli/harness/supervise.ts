@@ -8,6 +8,7 @@ import { isDevCliInvocation } from '../handlers/orchestration/runtime-compatibil
 import { resolveCliBuildProfile } from '../packaged-build-profile'
 import { RuntimeClientError, type RuntimeRpcSuccess } from '../runtime/types'
 import type { HarnessPlan, ExecutionTarget } from './plan'
+import { reviewDecision, repairBatch, type RepairBatch, type Review, type Inbox } from './repair'
 import {
   type Attempt,
   type Observation,
@@ -26,6 +27,7 @@ type TaskRow = {
   spec: string
   deps: string
   dispatch_id?: string
+  result?: string | null
 }
 type TaskList = { runId: string; legacyReadOnly: boolean; count: number; tasks: TaskRow[] }
 type GateList = { runId: string; count: number; gates: unknown[] }
@@ -46,7 +48,7 @@ export async function supervise(
   plan: HarnessPlan,
   target: ExecutionTarget,
   from: string,
-  stage: (guard: StagingGuard) => Promise<Staged>
+  stage: (guard: StagingGuard, batch?: RepairBatch) => Promise<Staged>
 ) {
   const { run, worktree, maxParallel, budgetMs } = target
   const profile = resolveCliBuildProfile()
@@ -60,11 +62,13 @@ export async function supervise(
     return left
   }
   const attempts = new Map<string, Attempt>()
+  const reviews: Review[] = []
   const tasks = new Map(plan.manifest.tasks.map((task) => [task.id, task]))
   const report = () => ({
     run,
     digest: plan.digest,
     executionDigest: target.executionDigest,
+    ...(plan.manifest.repair ? { reviews } : {}),
     tasks: [...attempts.values()]
   })
   let runtimeId: string | undefined
@@ -117,11 +121,17 @@ export async function supervise(
       )
       timeLeft()
     }
-    const staged = await stage({ check, validate: read })
-    for (const task of staged.tasks) {
-      requireProof(task.taskId, 'missing_task')
-      attempts.set(task.id, { id: task.id, taskId: task.taskId, state: 'queued' })
+    async function append(batch?: RepairBatch) {
+      const staged = await stage({ check, validate: read }, batch)
+      for (const extra of batch?.steps ?? []) {
+        tasks.set(extra.id, extra)
+      }
+      for (const task of staged.tasks) {
+        requireProof(task.taskId && !attempts.has(task.id), 'missing_task')
+        attempts.set(task.id, { id: task.id, taskId: task.taskId, state: 'queued' })
+      }
     }
+    await append()
     while (true) {
       await check()
       const list = read(await client.call<TaskList>('orchestration.taskList', { run }))
@@ -181,6 +191,15 @@ export async function supervise(
         )
         if (row.status === 'completed') {
           requireProof(settled, 'completion_unverified')
+          if (plan.manifest.repair && task.role === 'review') {
+            const inbox = read(
+              await client.call<Inbox>('orchestration.inbox', {
+                terminal: `run:${run}`,
+                limit: 100
+              })
+            )
+            reviews.push(reviewDecision(run, attempt, observed, row.result, inbox))
+          }
           attempt.state = 'succeeded'
         } else {
           // A worker may have settled between taskList and workerShow. Re-read before advancing.
@@ -190,6 +209,17 @@ export async function supervise(
       timeLeft()
       if ([...attempts.values()].every((t) => t.state === 'succeeded')) {
         await check()
+        if (plan.manifest.repair) {
+          const decision = reviews.at(-1)
+          requireProof(
+            decision && decision.taskId === [...attempts.values()].at(-1)?.taskId,
+            'review_missing'
+          )
+          if (decision.verdict === 'repair') {
+            await append(repairBatch(plan.manifest, reviews.length, attempts, rows))
+            continue
+          }
+        }
         return { ...report(), status: 'workers_succeeded', acceptance: 'not_evaluated' }
       }
       if (next && active < maxParallel) {
