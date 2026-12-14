@@ -6,8 +6,7 @@ import type {
   SessionNativeOperationResult
 } from '../../../../shared/session-native-execution'
 import { Button } from '../ui/button'
-import { Label } from '../ui/label'
-import { Textarea } from '../ui/textarea'
+import { SessionNativeTaskField, defaultTask } from './SessionNativeTaskField'
 import { SessionNativeWorkspaceField } from './SessionNativeWorkspaceField'
 import { SessionNativeAttemptResultPanel } from './SessionNativeAttemptResultPanel'
 
@@ -137,7 +136,7 @@ function SessionContent({
   const revision = useRef(0)
   const pending = useRef<symbol | null>(null)
   const [workspaceId, setWorkspaceId] = useState(initialWorkspaceId)
-  const [prompt, setPrompt] = useState('Summarize this project.')
+  const [prompt, setPrompt] = useState(defaultTask)
   const [proof, setProof] = useState<Proof | null>(null)
   const [operation, setOperation] = useState<SessionNativeOperationResult | null>(null)
   const [preparedReference, setPreparedReference] = useState<string | null>(null)
@@ -277,25 +276,16 @@ function SessionContent({
           setWorkspaceId(value)
         }}
       />
-      <div className="space-y-1">
-        <Label htmlFor={`${id}-prompt`}>Codex task</Label>
-        <Textarea
-          id={`${id}-prompt`}
-          data-native-prompt
-          value={prompt}
-          maxLength={8000}
-          disabled={busy || !api}
-          onChange={(event) => {
-            clear()
-            void api?.revoke().catch(() => {})
-            setPrompt(event.target.value)
-          }}
-        />
-        <p className="text-muted-foreground">
-          Read-only execution. Review the task and account in the native confirmation before
-          executing.
-        </p>
-      </div>
+      <SessionNativeTaskField
+        id={id}
+        prompt={prompt}
+        disabled={busy || !api}
+        onChange={(value) => {
+          clear()
+          void api?.revoke().catch(() => {})
+          setPrompt(value)
+        }}
+      />
       <div className="flex flex-wrap gap-2">
         <Button
           size="sm"

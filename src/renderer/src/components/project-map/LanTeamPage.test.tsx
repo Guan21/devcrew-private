@@ -26,7 +26,6 @@ vi.mock('./OfflineProjectMapPage', () => ({ OfflineProjectMapPage: () => <span>L
 vi.mock('./SelectedPrSourcePanel', () => ({ default: () => null }))
 vi.mock('./SessionNativeExecutionPanel', () => ({ SessionNativeExecutionPanel: () => null }))
 vi.mock('./LocalRunRecordsPanel', () => ({ LocalRunRecordsPanel: () => null }))
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ i18n: { language: 'en' } }) }))
 vi.mock('./ProjectMapPage', () => ({
   default: ({ snapshot }: { snapshot: LanState['snapshot'] }) => <span>{snapshot?.projectId}</span>
 }))

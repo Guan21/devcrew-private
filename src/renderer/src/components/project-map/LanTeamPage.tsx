@@ -4,7 +4,7 @@ import type { LanState, LanCommand, LanTeamApi } from '../../../../shared/lan-te
 import { Button } from '../ui/button'
 import { LanTeamSetup, LanTeamDevices, useLanText, useRoleNames } from './LanTeamControls'
 import { LanTeamActivity, LanTeamInvite } from './LanTeamActivity'
-import ProjectMapPage from './ProjectMapPage'
+import { ProjectMapViews } from './ProjectMapViews'
 
 function nextView(previous: LanState | undefined, next: LanState, action: LanCommand['type']) {
   if (next.error) {
@@ -202,7 +202,7 @@ export function LanTeamPage({ api }: { api: LanTeamApi }) {
       </fieldset>
       {active && snapshot && (
         <div className="h-full min-h-160">
-          <ProjectMapPage key={snapshot.projectId} snapshot={snapshot} />
+          <ProjectMapViews key={snapshot.projectId} snapshot={snapshot} />
         </div>
       )}
     </>

@@ -3,13 +3,16 @@ import type {
   OfflineContextHandoffApi,
   OfflineProjectMapSnapshot
 } from '../../../../shared/shared-project-context/manual-handoff-ipc'
-import ProjectMapPage from './ProjectMapPage'
+import { ProjectMapViews } from './ProjectMapViews'
+import type { MapWorkspace } from './map-workspace'
 
 export function OfflineProjectMapPage({
+  workspace,
   repositoryId,
   projectId,
   api
 }: {
+  workspace?: MapWorkspace
   repositoryId?: string
   projectId?: string
   api?: OfflineContextHandoffApi
@@ -55,7 +58,9 @@ export function OfflineProjectMapPage({
   const current =
     approval?.api === api && approval?.snapshot.projectId === projectId ? approval : undefined
   return (
-    <ProjectMapPage
+    <ProjectMapViews
+      key={current ? projectId : 'workspace-only'}
+      workspace={workspace}
       projectId={current ? projectId : repositoryId}
       impactDeliveryProjectId={projectId}
       snapshot={current?.snapshot}

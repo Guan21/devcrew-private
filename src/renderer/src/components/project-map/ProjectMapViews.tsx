@@ -1,0 +1,122 @@
+import { useState, type ComponentProps } from 'react'
+import { Activity, ChartNoAxesColumn, ListChecks, Network } from 'lucide-react'
+import { Button } from '../ui/button'
+import { Tabs, TabsList, TabsTrigger, TabsContent } from '../ui/tabs'
+import ProjectMapPage from './ProjectMapPage'
+import { useLanText } from './LanTeamControls'
+import { ArchitectureMap } from './ArchitectureMap'
+import { ObservationMaps } from './ObservationMaps'
+import { WorkspaceObservations } from './WorkspaceObservations'
+import type { MapWorkspace } from './map-workspace'
+
+type Props = ComponentProps<typeof ProjectMapPage> & { workspace?: MapWorkspace }
+type View = 'architecture' | 'activity' | 'progress' | 'tasks'
+
+export function ProjectMapViews({ workspace, ...props }: Props) {
+  const text = useLanText()
+  const [view, setView] = useState<View>(workspace ? 'architecture' : 'tasks')
+  const [file, setFile] = useState<string>()
+  const [filter, setFilter] = useState<string>()
+  const [task, setTask] = useState<string>()
+  const snapshot =
+    (!props.projectId || props.snapshot?.projectId === props.projectId) &&
+    (!props.state || props.state === 'ready')
+      ? props.snapshot
+      : undefined
+  if (!workspace && !snapshot) {
+    return <ProjectMapPage {...props} />
+  }
+  const openFile = workspace
+    ? (path: string) => {
+        setFile(path)
+        setFilter(undefined)
+        setView('architecture')
+      }
+    : undefined
+  return (
+    <Tabs
+      className="h-full min-h-0"
+      activationMode="manual"
+      value={view}
+      onValueChange={(value) => setView(value as View)}
+    >
+      <div className="shrink-0 overflow-x-auto px-5 pt-2 scrollbar-sleek">
+        <TabsList aria-label={text('Project views', '项目视图')} variant="line">
+          {workspace && (
+            <TabsTrigger value="architecture">
+              <Network aria-hidden="true" />
+              {text('Architecture', '架构')}
+            </TabsTrigger>
+          )}
+          <TabsTrigger value="activity">
+            <Activity aria-hidden="true" />
+            {text('Activity', '活动')}
+          </TabsTrigger>
+          <TabsTrigger value="progress">
+            <ChartNoAxesColumn aria-hidden="true" />
+            {text('Progress', '进度')}
+          </TabsTrigger>
+          <TabsTrigger value="tasks">
+            <ListChecks aria-hidden="true" />
+            {text('Task evidence', '任务证据')}
+          </TabsTrigger>
+        </TabsList>
+      </div>
+      {workspace && openFile && (
+        <TabsContent
+          value="architecture"
+          forceMount
+          hidden={view !== 'architecture'}
+          className="min-h-0 overflow-auto scrollbar-sleek"
+        >
+          <ArchitectureMap
+            root={workspace.root}
+            excludePaths={workspace.excludePaths}
+            file={file}
+            onOpenFile={openFile}
+            onExplore={(next, path) => {
+              setFile(path)
+              setFilter(path)
+              setView(next)
+            }}
+          />
+        </TabsContent>
+      )}
+      {(['activity', 'progress'] as const).map((name) => (
+        <TabsContent key={name} value={name} className="min-h-0 overflow-auto scrollbar-sleek">
+          {filter && (
+            <Button
+              className="mx-5 mt-2"
+              size="sm"
+              variant="secondary"
+              onClick={() => setFilter(undefined)}
+            >
+              {text('Clear file filter', '清除文件筛选')}
+            </Button>
+          )}
+          {workspace && openFile && (
+            <WorkspaceObservations
+              {...workspace}
+              view={name}
+              selectedFile={filter}
+              onOpenFile={openFile}
+            />
+          )}
+          <ObservationMaps
+            view={name}
+            snapshot={snapshot}
+            selectedFile={filter}
+            onOpenFile={openFile}
+            onSelectTask={(taskId) => {
+              setTask(taskId)
+              setView('tasks')
+            }}
+          />
+        </TabsContent>
+      ))}
+      <TabsContent value="tasks" className="min-h-0 overflow-auto scrollbar-sleek">
+        <ProjectMapPage {...props} initialTaskId={task} />
+      </TabsContent>
+    </Tabs>
+  )
+}

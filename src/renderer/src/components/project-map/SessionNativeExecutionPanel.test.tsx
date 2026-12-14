@@ -72,6 +72,21 @@ async function click(action: string) {
     element.querySelector<HTMLButtonElement>(`[data-native-${action}]`)!.click()
   )
 }
+it('drafts an architecture question without starting execution and invalidates prior preparation', async () => {
+  const { api } = fixture()
+  await act(async () =>
+    root.render(<SessionNativeExecutionPanel projectId="p-a" workspaceId="w-1" api={api} />)
+  )
+  await click('prepare')
+  expect(element.querySelector<HTMLButtonElement>('[data-native-submit]')!.disabled).toBe(false)
+  await click('architecture')
+  expect(element.querySelector('textarea')?.value).toContain('main modules')
+  expect(element.querySelector<HTMLButtonElement>('[data-native-submit]')!.disabled).toBe(true)
+  expect(api.revoke).toHaveBeenCalledOnce()
+  expect(api.authorize).not.toHaveBeenCalled()
+  expect(api.prepare).toHaveBeenCalledOnce()
+  expect(api.submit).not.toHaveBeenCalled()
+})
 it('shows one full execution chain only from Main proof, and clears on revoke', async () => {
   const f = fixture()
   await act(async () =>

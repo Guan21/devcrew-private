@@ -1,4 +1,9 @@
 import { FolderPlus, PanelsTopLeft, UserRound, UsersRound } from 'lucide-react'
+import { useShallow } from 'zustand/react/shallow'
+import {
+  nestedWorkspacePaths,
+  selectedLocalWorkspace
+} from '../components/project-map/map-workspace'
 import { useAppStore } from '../store'
 import { Button } from '../components/ui/button'
 import { OfflineProjectMapPage } from '../components/project-map/OfflineProjectMapPage'
@@ -13,6 +18,13 @@ import type { LanTeamApi } from '../../../shared/lan-team'
 
 export default function ProjectMapDesktopPage(): React.JSX.Element {
   const { repo, projectId, scopeKey, hostId } = useSelectedImpactProject()
+  const workspace = useAppStore(
+    useShallow((state) => (hostId === 'local' ? selectedLocalWorkspace(state) : undefined))
+  )
+  const excludePaths = useAppStore(
+    useShallow((state) => (workspace ? nestedWorkspacePaths(state, workspace) : []))
+  )
+  const mapKey = JSON.stringify([scopeKey, workspace?.workspaceId, workspace?.root, excludePaths])
   const lan =
     (hostId === 'local' || (!repo && hostId == null)) && window.api?.projectSource?.lanTeam
 
@@ -20,7 +32,16 @@ export default function ProjectMapDesktopPage(): React.JSX.Element {
   // IPC does not deliver facts, credentials, a Main-pinned scope or HEAD.
   // Never derive source truth from renderer's active repository/session.
   const local = (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden">
+    <div className="flex h-full min-h-0 flex-col overflow-auto scrollbar-sleek">
+      <div className="min-h-160 shrink-0 grow">
+        <OfflineProjectMapPage
+          key={mapKey}
+          workspace={workspace && { ...workspace, excludePaths }}
+          repositoryId={repo?.id}
+          projectId={projectId}
+          api={window.api?.projectSource?.offlineContext}
+        />
+      </div>
       <SelectedPrSourcePanel state={{ status: 'disabled' }} />
       {projectId && hostId === 'local' && (
         <SessionNativeExecutionPanel key={`native-${scopeKey}`} projectId={projectId} />
@@ -28,14 +49,6 @@ export default function ProjectMapDesktopPage(): React.JSX.Element {
       {projectId && hostId === 'local' && (
         <LocalRunRecordsPanel key={scopeKey} projectId={projectId} />
       )}
-      <div className="min-h-0 flex-1">
-        <OfflineProjectMapPage
-          key={scopeKey}
-          repositoryId={repo?.id}
-          projectId={projectId}
-          api={window.api?.projectSource?.offlineContext}
-        />
-      </div>
     </div>
   )
   if (!lan) {

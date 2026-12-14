@@ -6,9 +6,28 @@ Tracking: #112 (parent #51), canonical roadmap #47. Domain foundations: #70 / PR
 
 On supported local desktops, the map opens in [Personal mode](personal-and-team-modes.md).
 Select **Team** to view the separate [LAN team journal](lan-team.md).
-The source availability below describes the personal project map.
+The source availability below describes the personal task snapshot.
 
 Project Map is available from the desktop sidebar beside Activity and Review. It reuses top-level views, active-view persistence and Back conventions. The terminal workbench stays mounted while the map is open. The page is keyed by execution host and project, including folder workspaces, so selection cannot cross a project or SSH-host switch.
+
+## Exploring a workspace
+
+Open **Project Map → Personal** with a local worktree or folder selected. The workspace view uses the existing desktop file APIs. It does not need an agent session, a provider account or a project snapshot.
+
+- **Architecture** opens on the most imported file in the analyzed set. Search for a path or a declaration, then choose a file. The arrows point from importer to imported file. Click a neighbor to follow the edge. The declaration list includes line numbers. **File activity** and **Related tasks** filter by exact workspace-relative path. Clear the filter to see the whole project again.
+- **Activity** shows available cached Git changes and the latest observation for each recorded task. An observation can include run status, agent identifiers, file changes, tests and reviews. The Git cache alone does not attribute a change to an agent.
+- **Progress** shows the workspace status and linked work items separately from task completion. The denominator is the number of recorded tasks in the selected scope, including unknown states. This ratio cannot establish overall project completion.
+- **Task evidence** opens the existing task detail, including review and change-impact evidence where authorized. Selecting a task in Activity or Progress opens its detail here.
+
+In **Team**, Activity, Progress and Task evidence use only the LAN journal. The team view has no local architecture reader. Local file paths, declarations, Git cache and linked work items are never added to the journal. No new wire messages are needed.
+
+### Scan scope and limits
+
+The worker uses the existing TypeScript parser on saved JavaScript and TypeScript files including JSX and TSX. It resolves literal relative imports, re-exports, dynamic imports and CommonJS require calls against the analyzed files. These are syntactic links. Aliases, package resolution, runtime calls and inferred service relationships are outside this view. Unresolved relative imports remain visible. The scan executes no workspace code and uploads no sources.
+
+The existing Quick Open listing is bounded to 20,001 entries. The scanner skips hidden paths, symlinks, generated directories, declarations and minified files. It attempts up to 600 candidate files, with a 384 KiB per-file limit, 12 MiB total input budget and a 60 second timeout. Coverage is relative to the returned listing. For partial scans, enter a path fragment and select **Rescan** to prioritize matching paths. The query never becomes a filesystem path. Changes on disk need a rescan. Switching workspace or leaving Personal discards the in-memory analysis. SSH, paired runtimes and UNC paths do not fall back to local reads.
+
+Where **Project execution** is available below the map, **Draft architecture analysis** fills the Codex task field with a read-only analysis request. Clear an existing custom draft before using the template. The same workspace selection, binding, account and execution confirmations as [personal execution](personal-project-execution.md) apply. Drafting alone makes no model call. AI output does not populate the dependency graph or task state.
 
 `ProjectMapPage` accepts a read-only `ProjectStateSnapshot`, optional existing historical `ChangeImpactSignal[]`, loading/error state and optional expected `projectId`. A snapshot for a different expected project or containing foreign-project tasks is rejected. The caller remains responsible for authorization: matching IDs alone does not establish access rights.
 
@@ -20,11 +39,11 @@ Project Map is available from the desktop sidebar beside Activity and Review. It
 - Project mismatch candidates are excluded; selection keys scope project and task. Selection survives snapshot refresh when the task remains present; otherwise it falls back to the first task. Desktop view changes remount selection; task selection is not persisted to disk. Evidence IDs are inert references, not commands or automatically fetched URLs.
 - Loading/error/empty/unavailable states. When no snapshot is supplied, the page clearly states that no authorized project-state source is connected, rather than showing fabricated demo activity.
 
-## Data-source status: unavailable
+## Personal task snapshot availability
 
-There is no production authorized DevelopmentEvent → Activity Graph → Project State Engine source connected to desktop. The in-memory event bus and graph/state selectors have tests but no production ingestion/persistence/authorization adapter. Project Pulse and Review Queue demo defaults cannot supply live project truth.
+The normal desktop launch supplies no approved event replay or team stream to the Personal snapshot reader. Project Pulse and Review Queue demo defaults cannot supply live project truth.
 
-`ProjectMapDesktopPage` intentionally supplies **no snapshot** and displays an explicit source-unavailable state. It imports no demo state, launches no agent, creates no transport, and claims no synchronization or observation persistence. Empty means an authorized snapshot with no observed tasks; unavailable means no connected authorized source. Loading/error hide prior task details.
+`OfflineProjectMapPage` can accept a Main-approved snapshot and invalidates it on retirement. An empty snapshot contains no observed tasks. Unavailable means there is no connected authorized source. Neither a local scan nor a Git cache entry establishes task authority. Loading and error states hide prior task details.
 
 The next source adapter must specify:
 
