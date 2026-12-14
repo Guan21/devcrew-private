@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 
 suite = runpy.run_path(str(Path(__file__).with_name("lan-isolated.py")))
 require = suite["require"]
@@ -45,6 +46,36 @@ def ready(proc):
     require(line.endswith(b"\n"))
     data = json.loads(line)
     require(isinstance(data, dict) and set(data) == {"ready"} and data["ready"] is True)
+
+
+def verdict(state, expected):
+    adapter = state["adapter"]
+    require(adapter in ("VIRTUAL", "MISSING", "UNSUITABLE", "AVAILABLE"))
+    if state["addresses"] == [expected] and adapter == "AVAILABLE":
+        return "MATCH"
+    if state["addresses"]:
+        return "MISMATCH"
+    return "FILTERED" if adapter == "VIRTUAL" else "NO_ADDRESS_" + adapter
+
+
+def inspect_adapter(proc, expected):
+    deadline = time.monotonic() + 8
+    while True:
+        state = suite["act"](proc, "interface", expected=expected)
+        require(state["mode"] == "idle" and state["identity"] is False)
+        result = verdict(state, expected)
+        if result == "MATCH" or time.monotonic() >= deadline:
+            return result
+        time.sleep(0.4)
+
+
+def check_filtered(proc, expected):
+    refusal = suite["command"](proc, "host", name=suite["TEAM"], address=expected)
+    require(refusal.get("error") == "network" and refusal["mode"] == "idle")
+    scan = suite["act"](proc, "discover")
+    require(scan["addresses"] == [] and scan["discovered"] == [])
+    state = suite["act"](proc, "interface", expected=expected)
+    require(state["mode"] == "idle" and not state["identity"] and verdict(state, expected) == "FILTERED")
 
 
 def main():
@@ -119,7 +150,7 @@ def main():
                 stdin=subprocess.PIPE, **options)
             processes[name+"-"+side] = proc
         step("ready")
-        addresses = set()
+        addresses = []
         for container, proc in processes.items():
             ready(proc)
             info = json.loads(run("inspect", container))[0]
@@ -129,11 +160,22 @@ def main():
             require(list(links) == [name] and links[name]["NetworkID"] == network)
             address = links[name]["IPAddress"]
             require(ipaddress.ip_address(address) in ipaddress.ip_network(SUBNET))
-            addresses.add(address)
+            addresses.append(address)
         step("isolation")
-        require(len(addresses) == 2)
-        for proc in processes.values():
-            require(suite["address"](proc) in addresses)
+        require(len(set(addresses)) == 2)
+        pair = list(zip(processes.values(), addresses, strict=True))
+        report["adapters"] = [inspect_adapter(proc, address) for proc, address in pair]
+        if report["adapters"] == ["FILTERED", "FILTERED"]:
+            report["bridgeDenial"] = "FAIL"
+            for proc, address in pair:
+                check_filtered(proc, address)
+            report["bridgeDenial"] = "PASS"
+            for proc, _ in pair:
+                require(suite["command"](proc, "quit") == {"stopped": True})
+                proc.stdin.close()
+                require(proc.wait(timeout=15) == 0)
+                report["controllersStopped"] += 1
+        require(report["adapters"] == ["MATCH", "MATCH"])
         suite["exercise"](*processes.values(), step, extended=True)
         report["controllersStopped"] = 2
         checks[stage] = "PASS"

@@ -15,6 +15,19 @@ def replies(*states):
 
 
 class WindowsPairTests(unittest.TestCase):
+    def test_interface_verdict_never_substitutes_another_address(self):
+        w = runpy.run_path(str(Path(__file__).with_name("lan-windows.py")))
+        expected = "192.168.93.23"
+        def classify(addresses, adapter):
+            return w["verdict"]({"addresses": addresses, "adapter": adapter}, expected)
+        self.assertEqual(classify([expected], "AVAILABLE"), "MATCH")
+        self.assertEqual(classify([], "VIRTUAL"), "FILTERED")
+        self.assertEqual(classify(["192.168.93.24"], "AVAILABLE"), "MISMATCH")
+        self.assertEqual(classify([expected, "192.168.93.25"], "AVAILABLE"), "MISMATCH")
+        self.assertNotEqual(classify([expected], "VIRTUAL"), "MATCH")
+        with self.assertRaises(RuntimeError):
+            classify([], "untrusted free text")
+
     def test_rejection_requires_positive_denial_without_stale_data(self):
         valid = {"mode": "idle", "error": "denied", "addresses": []}
         suite["assert_refused"](replies({"mode": "joining"}, valid))

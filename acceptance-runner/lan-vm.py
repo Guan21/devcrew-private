@@ -89,6 +89,8 @@ def main():
     desktop = os.getenv("VM_MODE") == "desktop"
     accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
     checks = dict.fromkeys(("boot", "ready", *suite["STEPS"]), "NOT_RUN")
+    if not desktop:
+        checks.update(dict.fromkeys(("inviteReplay", "roleChange", "revokedResume"), "NOT_RUN"))
     report = {**ids, "status": "FAIL", "checks": checks, "errorCategory": "NONE",
               "accelerator": accel, "distinctGuestKernels": False,
               "scope": {"network": "QEMU_SOCKETPAIR", "component": "LAN_CONTROLLER",
@@ -154,7 +156,7 @@ def main():
             require(command(client, "restart") == {"restarted": True})
 
         suite["exercise"](*processes, step, guest_shutdown=shutdown,
-                          desktop_restart=restart if desktop else None)
+                          desktop_restart=restart if desktop else None, extended=not desktop)
         if desktop:
             report["scope"].update(installedDesktop="PASS_VM_PAIR", nativeKeyStore="PASS")
         checks[stage] = "PASS"
