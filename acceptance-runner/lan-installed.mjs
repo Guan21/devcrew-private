@@ -41,12 +41,15 @@ const stageNames = [
   'onboarding',
   'map',
   'localDefault',
+  'personalSetup',
+  'manualActivation',
   'idle',
   'lan',
   'controls',
   'adapterSelection',
   'cdp',
   'localReturn',
+  'draftCleared',
   'shutdown',
   'noTeamIdentity'
 ]
@@ -164,7 +167,7 @@ async function idle() {
 }
 
 async function checkAdapterSelection() {
-  const panel = role(page, 'tabpanel', 'LAN Team')
+  const panel = role(page, 'tabpanel', 'Team')
   const state = await idle()
   const count = state.addresses.length
   report.adapterCase = count === 0 ? 'NO_ADDRESS' : count === 1 ? 'SINGLE' : 'MULTIPLE'
@@ -230,14 +233,14 @@ async function capture(cdp) {
 
 const role = (owner, type, name) => owner.getByRole(type, { name, exact: true })
 async function local() {
-  await expect(role(page, 'tab', 'Local')).toHaveAttribute('aria-selected', 'true')
-  const panel = role(page, 'tabpanel', 'Local')
+  await expect(role(page, 'tab', 'Personal')).toHaveAttribute('aria-selected', 'true')
+  const panel = role(page, 'tabpanel', 'Personal')
   await expect(panel).toBeVisible()
   await expect(
     panel.getByRole('status').filter({ hasText: 'No authorized project-state source' })
   ).toBeVisible()
   await expect(page.locator('[data-native-submit]')).toHaveCount(0)
-  await expect(role(page, 'tab', 'LAN Team')).toHaveAttribute('aria-selected', 'false')
+  await expect(role(page, 'tab', 'Team')).toHaveAttribute('aria-selected', 'false')
 }
 
 let executable
@@ -338,18 +341,38 @@ async function run() {
   await stage('map', async () => {
     const launcher = role(page, 'button', 'Project Map')
     await launcher.click({ timeout: 30000 })
-    await expect(role(page, 'tablist', 'Map source')).toBeVisible({ timeout: 20000 })
+    await expect(role(page, 'tablist', 'Work mode')).toBeVisible({ timeout: 20000 })
   })
   await stage('localDefault', local)
+  await stage('personalSetup', async () => {
+    const personal = role(page, 'tabpanel', 'Personal')
+    await expect(personal.getByText('Your agents and projects', { exact: true })).toBeVisible()
+    await role(personal, 'button', 'Add project').click()
+    const add = role(page, 'dialog', 'Add a project')
+    await expect(add).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(add).toHaveCount(0)
+    await local()
+    checkFreshProfile()
+  })
+  await stage('manualActivation', async () => {
+    await role(page, 'tab', 'Personal').press('ArrowRight')
+    await expect
+      .poll(() => role(page, 'tab', 'Team').evaluate((el) => document.activeElement === el))
+      .toBe(true)
+    await local()
+    await expect(role(page, 'tabpanel', 'Team')).toHaveCount(0)
+    checkFreshProfile()
+  })
   await stage('idle', idle)
   await stage('lan', async () => {
-    const tab = role(page, 'tab', 'LAN Team')
-    await tab.click()
+    const tab = role(page, 'tab', 'Team')
+    await tab.press('Enter')
     await expect(tab).toHaveAttribute('aria-selected', 'true')
-    await expect(role(page, 'tab', 'Local')).toHaveAttribute('aria-selected', 'false')
+    await expect(role(page, 'tab', 'Personal')).toHaveAttribute('aria-selected', 'false')
   })
   await stage('controls', async () => {
-    const panel = role(page, 'tabpanel', 'LAN Team')
+    const panel = role(page, 'tabpanel', 'Team')
     await expect(panel).toBeVisible()
     for (const name of ['LAN Team', 'Create a team', 'Join a team']) {
       await expect(role(panel, 'heading', name)).toBeVisible({ timeout: 10000 })
@@ -376,7 +399,7 @@ async function run() {
         assert(
           metrics.cssLayoutViewport.clientWidth > 0 && metrics.cssLayoutViewport.clientHeight > 0
         )
-        const box = await role(page, 'tabpanel', 'LAN Team').boundingBox()
+        const box = await role(page, 'tabpanel', 'Team').boundingBox()
         assert(box && box.width > 0 && box.height > 0)
         assert(box.x < metrics.cssLayoutViewport.clientWidth && box.x + box.width > 0)
         assert(box.y < metrics.cssLayoutViewport.clientHeight && box.y + box.height > 0)
@@ -389,12 +412,25 @@ async function run() {
     20000
   )
   await stage('localReturn', async () => {
-    await role(page, 'tab', 'Local').click()
+    await role(page, 'tabpanel', 'Team')
+      .getByLabel('One-time invite', { exact: true })
+      .fill('unsent-test-draft')
+    await role(page, 'tab', 'Personal').click()
     await local()
-    await expect(role(page, 'tabpanel', 'LAN Team')).toHaveCount(0)
+    await expect(role(page, 'tabpanel', 'Team')).toHaveCount(0)
     await checkHidden()
     await delay(1250)
     await idle()
+  })
+  await stage('draftCleared', async () => {
+    await role(page, 'tab', 'Team').click()
+    await expect(
+      role(page, 'tabpanel', 'Team').getByLabel('One-time invite', { exact: true })
+    ).toHaveValue('')
+    await role(page, 'tab', 'Personal').click()
+    await local()
+    await checkHidden()
+    checkFreshProfile()
   })
 }
 
