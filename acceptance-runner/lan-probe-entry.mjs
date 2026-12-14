@@ -1,4 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { createLanController } from './src/main/lan-team/controller'
 const key = randomBytes(32)
@@ -17,7 +19,7 @@ const storage = {
   }
 }
 async function main() {
-  const app = createLanController('/tmp/team', storage)
+  const app = createLanController(join(tmpdir(), 'team'), storage)
   await app.restore()
   const reader = createInterface({ input: process.stdin, crlfDelay: Infinity, terminal: false })
   process.stdout.write('{"ready":true}\n')

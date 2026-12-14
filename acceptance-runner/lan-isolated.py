@@ -102,7 +102,28 @@ def tasks(state):
     return {task["taskId"]: task for task in state.get("snapshot", {}).get("tasks", [])}
 
 
-def exercise(host, client, step, guest_shutdown=None, desktop_restart=None):
+def assert_refused(client):
+    # The first idle read consumes the unpaired client's terminal error.
+    state = until(client, lambda s: s["mode"] == "idle")
+    require(state.get("error") == "denied" and cleared(state))
+
+
+def reject_and_replay(host, client, device, code):
+    rejected = act(host, "reject", id=device)
+    require(rejected["pending"] == [] and rejected["members"] == [])
+    assert_refused(client)
+    replay = act(client, "join", deviceName=DEVICE, invite=code)
+    require(replay["mode"] == "joining" and replay["deviceId"] == device and cleared(replay))
+    assert_refused(client)
+    empty = act(host, "status")
+    require(empty["pending"] == [] and empty["members"] == [])
+    fresh = act(host, "invite")["invitation"]
+    require(fresh and fresh != code)
+    retry = act(client, "join", deviceName=DEVICE, invite=fresh)
+    require(retry["mode"] == "joining" and retry["deviceId"] == device and cleared(retry))
+
+
+def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, extended=False):
     local = address(host)
     require(local != address(client))
     step("hosting")
@@ -124,7 +145,7 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None):
     require(discovery["mode"] == "idle" and cleared(discovery) and "invitation" not in discovery)
     require(found == [] or found == [offer])
     require(discovery.get("error") in (None, "network", "unavailable"))
-    step("approval", "PASS" if found else "NOT_RUN")
+    step("inviteReplay" if extended else "approval", "PASS" if found else "NOT_RUN")
     joining = act(client, "join", deviceName=DEVICE, invite=code,
                   **({"found": found[0]} if found else {}))
     require(joining["mode"] == "joining" and cleared(joining))
@@ -132,6 +153,11 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None):
     require(re.fullmatch("[0-9a-f]{24}", device) and device != initial["deviceId"])
     pending = until(host, lambda s: bool(s.get("pending")))
     require(pending["pending"] == [{"id": device, "name": DEVICE}] and pending["members"] == [])
+    if extended:
+        reject_and_replay(host, client, device, code)
+        step("approval")
+        pending = until(host, lambda s: bool(s.get("pending")))
+        require(pending["pending"] == [{"id": device, "name": DEVICE}] and pending["members"] == [])
     require(cleared(act(client, "status")))
     act(host, "approve", id=device, role="member")
 
@@ -161,9 +187,15 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None):
     denied = command(client, "publish", action="review.requested", taskId="one")
     require(denied.get("error") == "denied" and denied["mode"] == "connected")
     require(act(host, "status")["reviews"] == [])
-    step("review")
+    step("roleChange" if extended else "review")
     act(host, "role", id=device, role="reviewer")
     connected("reviewer")
+    if extended:
+        prior = act(host, "status")["snapshot"]
+        invalid = command(client, "publish", action="task.started", taskId="forbidden")
+        require(invalid.get("error") == "denied" and invalid["mode"] == "connected")
+        require(act(host, "status")["snapshot"] == prior)
+        step("review")
     act(host, "publish", action="review.requested", taskId="one")
     review = agree(lambda s: len(s["reviews"]) == 1)["reviews"][0]
     require(review["taskId"] == "one")
@@ -194,6 +226,13 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None):
     require(rejected.get("error") == "denied" and cleared(rejected))
     current = act(host, "status")
     require(current["snapshot"] == final["snapshot"] and current["members"] == [])
+    if extended:
+        step("revokedResume")
+        retry = act(client, "resume")
+        require(retry["mode"] == "reconnecting" and retry["deviceId"] == device and cleared(retry))
+        until(client, lambda s: s["mode"] == "disconnected" and s.get("error") == "denied" and cleared(s))
+        current = act(host, "status")
+        require(current["members"] == [] and current["pending"] == [] and current["snapshot"] == final["snapshot"])
     step("shutdown")
     for proc in (client, host):
         require(command(proc, "quit") == {"stopped": True})
