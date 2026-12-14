@@ -63,6 +63,7 @@ export async function supervise(
   }
   const attempts = new Map<string, Attempt>()
   const reviews: Review[] = []
+  const reviewResults = new Map<string, string>()
   const tasks = new Map(plan.manifest.tasks.map((task) => [task.id, task]))
   const report = () => ({
     run,
@@ -169,6 +170,9 @@ export async function supervise(
         }
         if (attempt.state === 'succeeded') {
           requireProof(row.status === 'completed', 'task_changed')
+          if (reviewResults.has(row.id)) {
+            requireProof(row.result === reviewResults.get(row.id), 'review_changed')
+          }
           continue
         }
         requireProof(
@@ -192,6 +196,7 @@ export async function supervise(
         if (row.status === 'completed') {
           requireProof(settled, 'completion_unverified')
           if (plan.manifest.repair && task.role === 'review') {
+            requireProof(typeof row.result === 'string', 'review_evidence')
             const inbox = read(
               await client.call<Inbox>('orchestration.inbox', {
                 terminal: `run:${run}`,
@@ -199,6 +204,7 @@ export async function supervise(
               })
             )
             reviews.push(reviewDecision(run, attempt, observed, row.result, inbox))
+            reviewResults.set(row.id, row.result)
           }
           attempt.state = 'succeeded'
         } else {

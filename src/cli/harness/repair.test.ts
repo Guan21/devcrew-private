@@ -70,6 +70,9 @@ function fixture(verdicts: string[], fault = '') {
         result = { runId: run, count: 0, gates: [] }
         break
       case 'orchestration.taskList':
+        if (fault === 'changedReview' && rows.length === 6) {
+          rows[2].result = 'changed'
+        }
         result = {
           runId: run,
           legacyReadOnly: false,
@@ -254,6 +257,12 @@ it('stops on a repeated defect at the approved cap', async () => {
   const f = fixture(['DEVCREW_REPAIR', 'DEVCREW_REPAIR'])
   await expect(f.execute()).rejects.toMatchObject({ data: { reason: 'repair_limit' } })
   expect(f.launches).toHaveLength(6)
+})
+it('stops before the next dispatch if a settled review is rewritten after staging', async () => {
+  const f = fixture(['DEVCREW_REPAIR', 'DEVCREW_PASS'], 'changedReview')
+  await expect(f.execute()).rejects.toMatchObject({ data: { reason: 'review_changed' } })
+  expect(f.rows).toHaveLength(6)
+  expect(f.launches).toHaveLength(3)
 })
 it.each([
   'dispatch',
