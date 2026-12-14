@@ -26,6 +26,7 @@ export type LanCommand =
 export type LanState = {
   mode: 'idle' | 'hosting' | 'joining' | 'connected' | 'reconnecting' | 'disconnected'
   addresses: string[]
+  interfaceNames?: Record<string, string>
   name?: string
   address?: string
   deviceId?: string

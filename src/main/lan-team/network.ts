@@ -5,7 +5,7 @@ import { isIPv4 } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { z } from 'zod'
 import { publicKeyFromBase64, publicKeyToBase64 } from '../../shared/e2ee-crypto'
-import { lanOffer, type LanOffer } from '../../shared/lan-team'
+import { lanLabel, lanOffer, type LanOffer } from '../../shared/lan-team'
 import { isVirtualBridgeInterface } from '../../shared/pairing-address-auto-selection'
 import { classifyRemotePairingHostname } from '../../shared/remote-pairing-address'
 
@@ -22,16 +22,16 @@ function numeric(address: string) {
   return address.split('.').reduce((ip, octet) => (ip << 8) | Number(octet), 0)
 }
 
-function interfacesFor(peer?: string): string[] {
+function interfacesFor(peer?: string): Map<string, string> {
   if (peer !== undefined && !privateV4(peer)) {
-    return []
+    return new Map()
   }
-  const result = new Set<string>()
+  const result = new Map<string, string>()
   try {
     for (const [name, entries] of Object.entries(networkInterfaces())) {
       for (const { address, internal, family, netmask } of entries ?? []) {
         if (address === peer) {
-          return []
+          return new Map()
         }
         if (
           internal ||
@@ -51,18 +51,31 @@ function interfacesFor(peer?: string): string[] {
         const candidate = peer === undefined ? local : numeric(peer)
         const validHost = (value: number) => (value & hosts) !== 0 && (value & hosts) !== hosts
         if (validHost(local) && validHost(candidate) && (local & mask) === (candidate & mask)) {
-          result.add(address)
+          const previous = result.get(address)
+          result.set(address, previous === undefined || previous === name ? name : '')
         }
       }
     }
   } catch {
-    return []
+    return new Map()
   }
-  return [...result]
+  return result
 }
 
 export function listLanAddresses(): string[] {
-  return interfacesFor()
+  return [...interfacesFor().keys()]
+}
+
+const interfaceName = lanLabel(32)
+
+export function listLanOptions() {
+  const entries = interfacesFor()
+  return {
+    addresses: [...entries.keys()],
+    interfaceNames: Object.fromEntries(
+      [...entries].filter(([, name]) => interfaceName.safeParse(name).success)
+    )
+  }
 }
 
 export function isOnLan(address: string, localAddress?: string): boolean {
@@ -70,7 +83,7 @@ export function isOnLan(address: string, localAddress?: string): boolean {
     return false
   }
   const addresses = interfacesFor(address)
-  return localAddress === undefined ? addresses.length > 0 : addresses.includes(localAddress)
+  return localAddress === undefined ? addresses.size > 0 : addresses.has(localAddress)
 }
 
 const nonce = z.string().regex(/^[0-9a-f]{32}$/)

@@ -28,7 +28,7 @@ function Choice({
 }) {
   return (
     <Select value={value} onValueChange={change}>
-      <SelectTrigger aria-label={title} size="sm">
+      <SelectTrigger aria-label={title} size="sm" className="max-w-full">
         <SelectValue placeholder={title} />
       </SelectTrigger>
       <SelectContent>
@@ -47,8 +47,19 @@ export function LanTeamSetup({ state, send }: Controls) {
   const [team, setTeam] = useState('')
   const [device, setDevice] = useState('')
   const [invite, setInvite] = useState('')
-  const [selected, setSelected] = useState('')
-  const address = state.addresses.includes(selected) ? selected : state.addresses[0]
+  const options = Object.fromEntries(
+    state.addresses.map((ip) => {
+      const name = state.interfaceNames?.[ip]
+      return [ip, name ? `${name} · ${ip}` : ip]
+    })
+  )
+  const [selected, setSelected] = useState(() =>
+    state.addresses.length === 1 ? options[state.addresses[0]] : ''
+  )
+  const address = state.addresses.find((ip) => options[ip] === selected) ?? ''
+  if (selected && !address) {
+    setSelected('')
+  }
   const [choice, setChoice] = useState('')
   const found = state.discovered?.find((o) => JSON.stringify(o) === choice)
   return (
@@ -66,15 +77,23 @@ export function LanTeamSetup({ state, send }: Controls) {
             {text('Team name', '团队名称')}
             <Input maxLength={48} value={team} onChange={(e) => setTeam(e.target.value)} />
           </label>
-          {address ? (
+          {state.addresses.length > 0 ? (
             <div className="space-y-1">
               <p>{text('Host LAN address', '主机局域网地址')}</p>
               <Choice
                 title={text('LAN address', '局域网地址')}
                 value={address}
-                change={setSelected}
-                options={Object.fromEntries(state.addresses.map((ip) => [ip, ip]))}
+                change={(ip) => setSelected(options[ip])}
+                options={options}
               />
+              {!address && (
+                <p className="text-xs text-muted-foreground" role="status">
+                  {text(
+                    'Choose the network shared with your team.',
+                    '请选择与团队其他设备相同的网络。'
+                  )}
+                </p>
+              )}
             </div>
           ) : (
             <p role="status">{text('No LAN address available', '未找到局域网地址')}</p>

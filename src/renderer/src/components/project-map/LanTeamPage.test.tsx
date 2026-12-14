@@ -107,6 +107,43 @@ it('isolates local content and polls only a selected LAN tab in a local scope', 
   expect(button('LAN Team')).toBeUndefined()
 })
 
+it('requires a choice for multiple adapters and never falls back to a different address', async () => {
+  const wifi = '192.168.1.9'
+  const ethernet = '192.168.56.1'
+  const multiple: LanState = {
+    ...idle,
+    addresses: [ethernet, wifi],
+    interfaceNames: { [wifi]: 'Wi-Fi', [ethernet]: 'Ethernet' }
+  }
+  command.mockResolvedValue(multiple)
+  await mount()
+  await fill(0, 'Studio')
+  expect(button('Create team')?.disabled).toBe(true)
+  await act(async () => {
+    element
+      .querySelector('[aria-label="LAN address"]')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'w', bubbles: true }))
+  })
+  expect(button('Create team')?.disabled).toBe(false)
+  await click('Create team')
+  expect(command).toHaveBeenLastCalledWith({ type: 'host', name: 'Studio', address: wifi })
+  command.mockResolvedValue({ ...multiple, addresses: [ethernet] })
+  await tick()
+  expect(button('Create team')?.disabled).toBe(true)
+  command.mockResolvedValue(multiple)
+  await tick()
+  expect(button('Create team')?.disabled).toBe(true)
+})
+
+it('does not move a single-address selection to a replacement network', async () => {
+  await mount()
+  await fill(0, 'Studio')
+  expect(button('Create team')?.disabled).toBe(false)
+  command.mockResolvedValue({ ...idle, addresses: ['192.168.56.2'] })
+  await tick()
+  expect(button('Create team')?.disabled).toBe(true)
+})
+
 it('binds creation to a LAN address, copies only a current invite and retires it on expiry', async () => {
   await mount()
   await fill(0, 'Developer team')

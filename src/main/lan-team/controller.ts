@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { parseLanCommand, type LanState, type LanCommand } from '../../shared/lan-team'
 import { hasLanIdentity, loadLanIdentity, type LanIdentity } from './identity'
-import { listLanAddresses, discoverTeams, isOnLan } from './network'
+import { listLanAddresses, listLanOptions, discoverTeams, isOnLan } from './network'
 import { startLanHost } from './host'
 import { startLanClient } from './client'
 import { principal, readLanInvite, type Failure } from './protocol'
@@ -61,7 +61,7 @@ export function createLanController(
       const active = client.state()
       if (active.mode === 'idle') {
         client = undefined
-        return { ...active, addresses: listLanAddresses() }
+        return { ...active, ...listLanOptions() }
       }
       return { ...active, deviceId: identity && principal(identity.publicKey).clientId }
     }
@@ -69,7 +69,7 @@ export function createLanController(
     const known = saved?.hosting ?? saved?.joined
     return known
       ? { mode: 'disconnected', name: known.name, addresses: [] }
-      : { mode: 'idle', addresses: listLanAddresses() }
+      : { mode: 'idle', ...listLanOptions() }
   }
   async function launchHost(config: Parameters<typeof startLanHost>[2]) {
     const signal = operation.signal
@@ -133,10 +133,11 @@ export function createLanController(
       if (state().mode !== 'idle') {
         return failure('denied')
       }
+      const discovered = await discoverTeams(operation.signal)
       return {
         mode: 'idle',
-        addresses: listLanAddresses(),
-        discovered: await discoverTeams(operation.signal)
+        ...listLanOptions(),
+        discovered
       }
     }
     if (input.type === 'host' || input.type === 'join') {

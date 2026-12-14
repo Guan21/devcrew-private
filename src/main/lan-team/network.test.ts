@@ -3,7 +3,7 @@ import { createSocket, type Socket, type SocketOptions } from 'node:dgram'
 import { EventEmitter } from 'node:events'
 import { networkInterfaces, type NetworkInterfaceInfoIPv4 } from 'node:os'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { advertiseTeam, discoverTeams, isOnLan, listLanAddresses } from './network'
+import { advertiseTeam, discoverTeams, isOnLan, listLanAddresses, listLanOptions } from './network'
 
 vi.mock('node:dgram', () => ({ createSocket: vi.fn() }))
 vi.mock('node:os', async (original) => ({
@@ -57,6 +57,20 @@ afterEach(() => {
   sockets.length = 0
   vi.useRealTimers()
   vi.resetAllMocks()
+})
+
+it('labels only eligible addresses and omits ambiguous and unsafe adapter names', () => {
+  vi.mocked(networkInterfaces).mockReturnValue({
+    'Wi-Fi': [adapter(local)],
+    'vEthernet (WSL)': [adapter('192.168.3.1')],
+    Ethernet: [adapter(peer)],
+    duplicate: [adapter(peer)],
+    'hidden\u202e': [adapter('192.168.2.6')]
+  })
+  expect(listLanOptions()).toEqual({
+    addresses: [local, peer, '192.168.2.6'],
+    interfaceNames: { [local]: 'Wi-Fi' }
+  })
 })
 
 it('selects current private IPv4 adapters and exact subnet host addresses only', () => {

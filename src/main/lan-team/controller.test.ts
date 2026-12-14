@@ -10,6 +10,7 @@ import { parseLanCommand, type LanState } from '../../shared/lan-team'
 const network = vi.hoisted(() => ({ available: true }))
 vi.mock('./network', () => ({
   listLanAddresses: () => (network.available ? ['127.0.0.1'] : []),
+  listLanOptions: () => ({ addresses: network.available ? ['127.0.0.1'] : [] }),
   isOnLan: (address: string) => address === '127.0.0.1',
   advertiseTeam: async () => {},
   discoverTeams: async () => []

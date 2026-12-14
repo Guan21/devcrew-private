@@ -7,8 +7,10 @@ sessions and agent execution. Corporate and serve mode have no LAN Team entry.
 
 ## First connection
 
-1. On one computer enter a team name, choose its local network address and
-   select **Create team**. Check the address in the native confirmation. Leave
+1. On one computer enter a team name and choose its local network address.
+   When several addresses are available, select the Wi-Fi or Ethernet adapter
+   shared with the other devices. A missing address requires a new selection.
+   Check the IP in the native confirmation after selecting **Create team**. Leave
    DevCrew running on this computer while others use the shared Map.
 2. Select **Create invite**, then **Copy invite**. Transfer the whole code to
    one intended recipient through a private channel. It contains a host public
