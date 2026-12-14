@@ -25,7 +25,7 @@ GUEST_ERRORS = set("""mounts node network account machineid dbus systembus deskt
   DIALOG_REGISTRY_NULL_CHILD DIALOG_WINDOW_NULL_CHILD DIALOG_TREE_NULL_CHILD
   DIALOG_EMPTY_CONTROL DIALOG_OTHER_ROLE DIALOG_BUTTON_ACTION
   DIALOG_NATIVE_UNREADABLE DIALOG_NATIVE_NOT_FOUND EARLY_BUSY EARLY_DENIED EARLY_INVALID EARLY_UNAVAILABLE
-  IDLE TASK_VIEW RESTART RESTART_QUIT RESTART_STATE INPUT STATUS COMMAND DIALOG_SOCKET DIALOG
+  IDLE ADAPTER_LABEL TASK_VIEW RESTART RESTART_QUIT RESTART_STATE INPUT STATUS COMMAND DIALOG_SOCKET DIALOG
   ACTION QUIT DIALOG_FAILED DIALOG_BAD_REQUEST DIALOG_PEER DIALOG_PROCESS DIALOG_PROFILE
   DIALOG_ACTION DIALOG_AMBIGUOUS DIALOG_MISMATCH DIALOG_UNAVAILABLE DIALOG_TIMEOUT
   DIALOG_REJECTED interface rootdisk address route""".split())
@@ -89,8 +89,9 @@ def main():
     desktop = os.getenv("VM_MODE") == "desktop"
     accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
     checks = dict.fromkeys(("boot", "ready", *suite["STEPS"]), "NOT_RUN")
+    checks.update(dict.fromkeys(("roleChange", "revokedResume"), "NOT_RUN"))
     if not desktop:
-        checks.update(dict.fromkeys(("inviteReplay", "roleChange", "revokedResume"), "NOT_RUN"))
+        checks["inviteReplay"] = "NOT_RUN"
     report = {**ids, "status": "FAIL", "checks": checks, "errorCategory": "NONE",
               "accelerator": accel, "distinctGuestKernels": False,
               "scope": {"network": "QEMU_SOCKETPAIR", "component": "LAN_CONTROLLER",
@@ -156,7 +157,7 @@ def main():
             require(command(client, "restart") == {"restarted": True})
 
         suite["exercise"](*processes, step, guest_shutdown=shutdown,
-                          desktop_restart=restart if desktop else None, extended=not desktop)
+                          desktop_restart=restart if desktop else None, extended=True)
         if desktop:
             report["scope"].update(installedDesktop="PASS_VM_PAIR", nativeKeyStore="PASS")
         checks[stage] = "PASS"

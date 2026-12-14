@@ -35,7 +35,8 @@ UUID4 = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 ACTIONS = {
     "1": ("host", "invite", "approve", "task.started", "role", "review.requested",
           "stop", "resume", "task.completed", "remove"),
-    "2": ("discover", "join", "task.started", "review.requested", "review.completed", "blocked"),
+    "2": ("discover", "join", "task.started", "review.requested", "review.completed",
+          "forbidden", "blocked", "resume"),
 }
 REASONS = {"BAD_REQUEST", "PEER", "PROCESS", "PROFILE", "ACTION", "AMBIGUOUS",
            "TREE_PENDING", "WINDOW_LIMIT", "DEPTH_LIMIT", "COUNT_LIMIT", "REGISTRY_LIMIT",
@@ -185,16 +186,16 @@ def prompt(side, action, member):
     key = kind
     if kind == "publish":
         key = action["action"]
-        if action.get("taskId") == "blocked" and key == "task.started":
-            key = "blocked"
+        if action.get("taskId") in ("blocked", "forbidden") and key == "task.started":
+            key = action["taskId"]
     check(key in ACTIONS[side], "ACTION")
     if kind == "publish":
         allowed = {("1", "task.started"): "one", ("1", "review.requested"): "one",
                    ("1", "task.completed"): "two", ("2", "task.started"): "two",
                    ("2", "review.requested"): "one", ("2", "review.completed"): "one",
-                   ("2", "blocked"): "blocked"}
+                   ("2", "blocked"): "blocked", ("2", "forbidden"): "forbidden"}
         check((side, key) in allowed and action["taskId"] == allowed[side, key] and
-              (key != "blocked" or action["action"] == "task.started"), "ACTION")
+              (key not in ("blocked", "forbidden") or action["action"] == "task.started"), "ACTION")
         detail = f"Task: {action['taskId']}\nAction: {action['action']}"
         if key == "review.completed":
             check(set(action) == {"type", "action", "taskId", "reviewId"} and

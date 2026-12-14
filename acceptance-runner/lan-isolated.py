@@ -145,7 +145,8 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
     require(discovery["mode"] == "idle" and cleared(discovery) and "invitation" not in discovery)
     require(found == [] or found == [offer])
     require(discovery.get("error") in (None, "network", "unavailable"))
-    step("inviteReplay" if extended else "approval", "PASS" if found else "NOT_RUN")
+    replay = extended and desktop_restart is None
+    step("inviteReplay" if replay else "approval", "PASS" if found else "NOT_RUN")
     joining = act(client, "join", deviceName=DEVICE, invite=code,
                   **({"found": found[0]} if found else {}))
     require(joining["mode"] == "joining" and cleared(joining))
@@ -153,7 +154,7 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
     require(re.fullmatch("[0-9a-f]{24}", device) and device != initial["deviceId"])
     pending = until(host, lambda s: bool(s.get("pending")))
     require(pending["pending"] == [{"id": device, "name": DEVICE}] and pending["members"] == [])
-    if extended:
+    if replay:
         reject_and_replay(host, client, device, code)
         step("approval")
         pending = until(host, lambda s: bool(s.get("pending")))

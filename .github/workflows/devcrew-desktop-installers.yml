@@ -20,8 +20,8 @@ jobs:
     timeout-minutes: 12
     env:
       ORCA_BACKGROUND_LAUNCH: '1'
-      PRODUCT_SHA: '5ce5c056adea21d4edf88eb2e3b65a07b2254fbc'
-      PRODUCT_TREE: '98bc8490f1b17a5464213369fbc568bb9c4ddda8'
+      PRODUCT_SHA: '7c07ba6442b3ad3c7dc52cbadcd288ecc972800b'
+      PRODUCT_TREE: 'ba96fe18a4750dfc6d290211d8a1711f316ce717'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -97,8 +97,8 @@ jobs:
     timeout-minutes: 40
     env:
       ORCA_BACKGROUND_LAUNCH: '1'
-      PRODUCT_SHA: '5ce5c056adea21d4edf88eb2e3b65a07b2254fbc'
-      PRODUCT_TREE: '98bc8490f1b17a5464213369fbc568bb9c4ddda8'
+      PRODUCT_SHA: '7c07ba6442b3ad3c7dc52cbadcd288ecc972800b'
+      PRODUCT_TREE: 'ba96fe18a4750dfc6d290211d8a1711f316ce717'
       VM_MODE: ${{ inputs.target == 'lan-desktop-vm' && 'desktop' || 'controller' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803

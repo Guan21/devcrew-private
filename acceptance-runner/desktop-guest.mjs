@@ -106,8 +106,8 @@ async function guard() {
   const resources = '/opt/DevCrew/resources'
   const identity = JSON.parse(readFileSync(join(resources, 'source-identity.json'), 'utf8'))
   assert.equal(readFileSync(join(resources, 'package-type'), 'utf8').trim(), 'deb')
-  assert.equal(identity.commit, env.PRODUCT_SHA ?? '5ce5c056adea21d4edf88eb2e3b65a07b2254fbc')
-  assert.equal(identity.tree, env.PRODUCT_TREE ?? '98bc8490f1b17a5464213369fbc568bb9c4ddda8')
+  assert.equal(identity.commit, env.PRODUCT_SHA ?? '7c07ba6442b3ad3c7dc52cbadcd288ecc972800b')
+  assert.equal(identity.tree, env.PRODUCT_TREE ?? 'ba96fe18a4750dfc6d290211d8a1711f316ce717')
   assert.equal(identity.dirty, false)
   const hash = createHash('sha256')
   for await (const block of createReadStream(join(resources, 'app.asar'))) {
@@ -282,6 +282,10 @@ async function launch(fresh) {
     assert(
       initial.mode === 'idle' && !initial.error && isDeepStrictEqual(initial.addresses, [env.VMIP])
     )
+    stage = 'ADAPTER_LABEL'
+    assert.equal(initial.interfaceNames?.[env.VMIP], 'eth0')
+    const picker = role(panel(), 'combobox', 'LAN address')
+    await expect(picker).toContainText(`eth0 · ${env.VMIP}`)
     assert(
       !lstatSync(join(profile, 'profiles', 'local-default', 'lan-team'), { throwIfNoEntry: false })
     )
@@ -361,8 +365,11 @@ function permitted(action) {
       )
       return offer.name === 'Isolated team' && offer.address === hostAddress
     }
-    if (action.type === 'discover') {
+    if (action.type === 'discover' || action.type === 'resume') {
       return true
+    }
+    if (action.type === 'publish' && action.taskId === 'forbidden') {
+      return action.action === 'task.started'
     }
   }
   return (

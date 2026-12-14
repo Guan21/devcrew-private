@@ -6,10 +6,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 
-def guard():
+def guard(real_prompt=False):
     code = ast.parse(Path(__file__).with_name("confirm.py").read_text(encoding="utf8"))
     code.body = [node for node in code.body if isinstance(node, ast.ClassDef) or (
-        isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "INCOMPLETE") or (
+        isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") in ("INCOMPLETE","ACTIONS")) or (
+        real_prompt and isinstance(node, ast.FunctionDef) and node.name == "prompt") or (
         isinstance(node, ast.FunctionDef) and node.name in
         {"check", "children", "confirm_owned", "showing", "exact_button", "drain_events",
          "matches_title", "dialog_sources", "listen"})]
@@ -21,6 +22,18 @@ def guard():
 
 
 class DialogChecks(unittest.TestCase):
+    def test_reviewer_negative_case_cannot_approve_other_work(self):
+        g = guard(True)
+        action = {"type": "publish", "action": "task.started", "taskId": "forbidden"}
+        self.assertEqual(g["prompt"]("2", action, None)[0], "forbidden")
+        self.assertEqual(g["prompt"]("2", {"type":"resume"}, None)[0], "resume")
+        with self.assertRaises(g["Denied"]):
+            g["prompt"]("1", action, None)
+        with self.assertRaises(g["Denied"]):
+            g["prompt"]("2", {**action, "action":"task.completed"}, None)
+        with self.assertRaises(g["Denied"]):
+            g["confirm_owned"](None, "2", {"forbidden"}, None, 1, 2, action, None)
+
     def test_listener_does_not_reenter_bus_during_event_delivery(self):
         g = guard()
         listener = Mock()
