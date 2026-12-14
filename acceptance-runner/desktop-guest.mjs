@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { createReadStream, lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { createReadStream, lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -106,8 +106,8 @@ async function guard() {
   const resources = '/opt/DevCrew/resources'
   const identity = JSON.parse(readFileSync(join(resources, 'source-identity.json'), 'utf8'))
   assert.equal(readFileSync(join(resources, 'package-type'), 'utf8').trim(), 'deb')
-  assert.equal(identity.commit, env.PRODUCT_SHA ?? '7c07ba6442b3ad3c7dc52cbadcd288ecc972800b')
-  assert.equal(identity.tree, env.PRODUCT_TREE ?? 'ba96fe18a4750dfc6d290211d8a1711f316ce717')
+  assert.equal(identity.commit, env.PRODUCT_SHA ?? 'a68937cdd79e7fe09107c1051f08791b0918db6e')
+  assert.equal(identity.tree, env.PRODUCT_TREE ?? 'cefa749dcb37ea439f043d0aa9d96c7974f90142')
   assert.equal(identity.dirty, false)
   const hash = createHash('sha256')
   for await (const block of createReadStream(join(resources, 'app.asar'))) {
@@ -292,6 +292,44 @@ async function launch(fresh) {
   }
 }
 
+async function adapterTransition() {
+  assert.equal(env.VMNODE, '1')
+  stage = 'ADAPTER_SINGLE'
+  const name = panel().getByLabel('Team name', { exact: true })
+  const create = role(panel(), 'button', 'Create team')
+  const picker = role(panel(), 'combobox', 'LAN address')
+  await name.fill('Isolated team')
+  await expect(create).toBeEnabled()
+  stage = 'ADAPTER_ADDED'
+  writeFileSync('/run/user/1000/add-test-address', '', { flag: 'wx' })
+  await expect
+    .poll(async () => (await status()).addresses.toSorted(), { timeout: 10000 })
+    .toEqual([hostAddress, '192.168.93.3'])
+  await expect(create).toBeDisabled({ timeout: 10000 })
+  await expect(
+    panel().getByText('Choose the network shared with your team.', { exact: true })
+  ).toBeVisible()
+  stage = 'ADAPTER_PICK'
+  await picker.click()
+  await expect(role(page, 'option', 'eth0 · 192.168.93.3')).toBeVisible()
+  await role(page, 'option', `eth0 · ${hostAddress}`).click()
+  await expect(create).toBeEnabled()
+  stage = 'ADAPTER_RESTORED'
+  writeFileSync('/run/user/1000/drop-test-address', '', { flag: 'wx' })
+  await expect
+    .poll(async () => (await status()).addresses, { timeout: 10000 })
+    .toEqual([hostAddress])
+  await delay(1400)
+  await expect(picker).toContainText(hostAddress)
+  await expect(create).toBeEnabled()
+  await name.fill('')
+  assert(
+    !lstatSync(join(profile, 'profiles', 'local-default', 'lan-team'), { throwIfNoEntry: false })
+  )
+  await hidden()
+  return { selected: true }
+}
+
 async function visibleTasks() {
   stage = 'TASK_VIEW'
   const tasks = panel().locator('[aria-label="Project tasks"]')
@@ -402,6 +440,9 @@ async function waitForConfirmation(socket, action) {
 }
 
 async function command(action) {
+  if (action.type === 'adapterTransition') {
+    return adapterTransition()
+  }
   if (action.type === 'status') {
     stage = 'STATUS'
     return status()

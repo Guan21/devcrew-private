@@ -26,6 +26,7 @@ GUEST_ERRORS = set("""mounts node network account machineid dbus systembus deskt
   DIALOG_EMPTY_CONTROL DIALOG_OTHER_ROLE DIALOG_BUTTON_ACTION
   DIALOG_NATIVE_UNREADABLE DIALOG_NATIVE_NOT_FOUND EARLY_BUSY EARLY_DENIED EARLY_INVALID EARLY_UNAVAILABLE
   IDLE ADAPTER_LABEL TASK_VIEW RESTART RESTART_QUIT RESTART_STATE INPUT STATUS COMMAND DIALOG_SOCKET DIALOG
+  ADAPTER_SINGLE ADAPTER_ADDED ADAPTER_PICK ADAPTER_RESTORED
   ACTION QUIT DIALOG_FAILED DIALOG_BAD_REQUEST DIALOG_PEER DIALOG_PROCESS DIALOG_PROFILE
   DIALOG_ACTION DIALOG_AMBIGUOUS DIALOG_MISMATCH DIALOG_UNAVAILABLE DIALOG_TIMEOUT
   DIALOG_REJECTED interface rootdisk address route""".split())
@@ -121,6 +122,7 @@ def main():
             report["suidFallback"] = "PRESENT" if install["HELPER_MODE"] == "4755" else "UNAVAILABLE"
             report["rendererIsolation"] = "NOT_RUN"
             report["checks"]["map"] = report["checks"]["restart"] = "NOT_RUN"
+            checks["adapterTransition"] = "NOT_RUN"
         report["kernelSha256"] = digest(root / "vmlinuz")
         report["ramfsSha256"] = digest(root / "ramfs.cpio")
         left, right = socket.socketpair()
@@ -139,6 +141,8 @@ def main():
         if desktop:
             report["scope"].update(installedDesktop="PASS_ENTRY_ONLY", nativeKeyStore="AVAILABLE")
             report["rendererIsolation"] = "PASS"
+            step("adapterTransition")
+            require(command(processes[0], "adapterTransition") == {"selected": True})
         step("isolation")
         report["appsStopped"] = 0
         report["guestsPoweredOff"] = 0

@@ -268,6 +268,16 @@ done
 stage=systembus
 timeout 15 dbus-send --system --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.ListNames >/dev/null
 stage=desktop
+if [[ "$VMNODE" == 1 ]]; then
+  # Only this isolated guest can add the one fixed secondary test address.
+  (
+    trap - ERR
+    while [[ ! -f /run/user/1000/add-test-address ]]; do sleep 0.25; done
+    ip addr add 192.168.93.3/24 dev eth0
+    while [[ ! -f /run/user/1000/drop-test-address ]]; do sleep 0.25; done
+    ip addr del 192.168.93.3/24 dev eth0
+  ) 3>&- &
+fi
 rc=0
 runuser -u qa -- env -i HOME=/home/qa USER=qa LOGNAME=qa PATH="$PATH" \
   VMNODE="$VMNODE" VMIP="$VMIP" BOOT_ID="$BOOT_ID" DEV_CREW_VM_BOOT_COUNT="$count" \
