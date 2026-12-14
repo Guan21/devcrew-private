@@ -8,6 +8,16 @@ AI-native engineering control plane for human and AI agent teams.
 
 > **Development preview:** DevCrew is an experimental project under active development, built on the open-source Orca desktop workspace. The architecture below describes the intended system, not a claim of production readiness.
 
+## Explore DevCrew / DevCrewを詳しく知る
+
+| Resource / 資料 | What it covers / 内容 |
+| --- | --- |
+| [Technical article / 技術紹介](docs/devcrew/introducing-devcrew.md) | Why DevCrew exists, architecture decisions, harness, loops and governance |
+| [Interactive architecture / 対話型アーキテクチャ](docs/devcrew/architecture.html) | Download the HTML and open it in a browser; bilingual animated concept simulation, not live product footage |
+| [Roadmap / ロードマップ](docs/devcrew/roadmap.md) | Original 12-item scope, evidence boundaries and future direction |
+| [Case study / ケーススタディ](docs/devcrew/case-study.md) | Recorded local experiments, failures and scoped acceptance |
+| [Demo capture guide / デモ収録ガイド](docs/devcrew/demo.md) | Real recording plan; actual DevCrew GIF not yet published |
+
 ## English
 
 ### Why DevCrew?
