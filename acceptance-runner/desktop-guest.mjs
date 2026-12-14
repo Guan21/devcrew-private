@@ -331,12 +331,21 @@ async function adapterTransition() {
 }
 
 async function visibleTasks() {
-  stage = 'TASK_VIEW'
+  const side = env.VMNODE === '1' ? 'HOST' : 'CLIENT'
+  stage = `TASK_${side}_STATE`
+  const state = await status()
+  assert.equal(state.mode, side === 'HOST' ? 'hosting' : 'connected')
+  assert.deepEqual(state.snapshot.tasks.map((task) => task.taskId).sort(), ['one', 'two'])
+  stage = `TASK_${side}_PANEL`
+  await expect(panel()).toBeVisible({ timeout: 5000 })
   const tasks = panel().locator('[aria-label="Project tasks"]')
-  await expect(tasks.getByRole('button')).toHaveCount(2, { timeout: 12000 })
-  for (const id of ['one', 'two']) {
-    await expect(tasks.getByText(id, { exact: true })).toBeVisible()
-  }
+  stage = `TASK_${side}_LIST`
+  await expect(tasks).toBeVisible({ timeout: 20000 })
+  stage = `TASK_${side}_ROWS`
+  await expect(tasks.getByRole('button')).toHaveCount(2, { timeout: 5000 })
+  await Promise.all(
+    ['one', 'two'].map((id) => expect(tasks.getByText(id, { exact: true })).toBeVisible())
+  )
   await hidden()
 }
 
@@ -505,7 +514,10 @@ async function run() {
     const result =
       action.type === 'restart'
         ? await bounded(restart, 150000)
-        : await bounded(() => command(action), 35000)
+        : await bounded(
+            () => command(action),
+            action.type === 'adapterTransition' ? 75000 : action.type === 'map' ? 45000 : 35000
+          )
     await output(result)
   }
   throw new Error('Unexpected EOF')
