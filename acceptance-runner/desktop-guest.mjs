@@ -106,8 +106,8 @@ async function guard() {
   const resources = '/opt/DevCrew/resources'
   const identity = JSON.parse(readFileSync(join(resources, 'source-identity.json'), 'utf8'))
   assert.equal(readFileSync(join(resources, 'package-type'), 'utf8').trim(), 'deb')
-  assert.equal(identity.commit, env.PRODUCT_SHA ?? 'a68937cdd79e7fe09107c1051f08791b0918db6e')
-  assert.equal(identity.tree, env.PRODUCT_TREE ?? 'cefa749dcb37ea439f043d0aa9d96c7974f90142')
+  assert.equal(identity.commit, env.PRODUCT_SHA ?? '06c91501ec38d6b03b98c40353913bd2a4f35753')
+  assert.equal(identity.tree, env.PRODUCT_TREE ?? '7b59b3f6e3129e6120d3bce865588262ae291279')
   assert.equal(identity.dirty, false)
   const hash = createHash('sha256')
   for await (const block of createReadStream(join(resources, 'app.asar'))) {
@@ -168,7 +168,7 @@ async function hidden() {
 }
 
 const role = (owner, kind, name) => owner.getByRole(kind, { name, exact: true })
-const panel = () => role(page, 'tabpanel', 'LAN Team')
+const panel = () => role(page, 'tabpanel', 'Team')
 const invoke = (action) =>
   page.evaluate((input) => window.api.projectSource.lanTeam.command(input), action)
 async function status() {
@@ -254,17 +254,15 @@ async function launch(fresh) {
     button.click()
   )
   const open = role(page, 'button', 'Project Map')
-  const tabs = role(page, 'tablist', 'Map source')
+  const tabs = role(page, 'tablist', 'Work mode')
   await expect(open.or(tabs).first()).toBeVisible({ timeout: 30000 })
   if (!(await tabs.isVisible())) {
     await open.click()
   }
   await expect(tabs).toBeVisible({ timeout: 15000 })
-  if (fresh) {
-    await expect(role(tabs, 'tab', 'Local')).toHaveAttribute('aria-selected', 'true')
-  }
+  await expect(role(tabs, 'tab', 'Personal')).toHaveAttribute('aria-selected', 'true')
   stage = 'LAN_TAB'
-  await role(tabs, 'tab', 'LAN Team').click()
+  await role(tabs, 'tab', 'Team').click()
   await expect(panel()).toBeVisible({ timeout: 10000 })
   const cdp = await page.context().newCDPSession(page)
   try {
@@ -347,6 +345,30 @@ async function visibleTasks() {
     ['one', 'two'].map((id) => expect(tasks.getByText(id, { exact: true })).toBeVisible())
   )
   await hidden()
+}
+
+async function modeReturn() {
+  stage = 'MODE_PERSONAL'
+  assert.equal(env.VMNODE, '2')
+  const before = await status()
+  assert.equal(before.mode, 'connected')
+  assert.equal(before.role, 'reviewer')
+  const tabs = role(page, 'tablist', 'Work mode')
+  await role(tabs, 'tab', 'Personal').click()
+  await expect(role(page, 'tabpanel', 'Personal')).toBeVisible()
+  await expect(panel()).toHaveCount(0)
+  await expect(page.locator('[aria-label="Project tasks"]')).toHaveCount(0)
+  await delay(1300)
+  stage = 'MODE_TEAM'
+  await role(tabs, 'tab', 'Team').click()
+  await visibleTasks()
+  const after = await status()
+  assert.equal(after.mode, 'connected')
+  assert.equal(after.deviceId, before.deviceId)
+  assert.equal(after.role, before.role)
+  assert.deepEqual(after.snapshot, before.snapshot)
+  assert.deepEqual(after.reviews, before.reviews)
+  return { restored: true }
 }
 
 async function closeApplication() {
@@ -449,6 +471,9 @@ async function waitForConfirmation(socket, action) {
 }
 
 async function command(action) {
+  if (action.type === 'modeReturn') {
+    return modeReturn()
+  }
   if (action.type === 'adapterTransition') {
     return adapterTransition()
   }
@@ -516,7 +541,11 @@ async function run() {
         ? await bounded(restart, 150000)
         : await bounded(
             () => command(action),
-            action.type === 'adapterTransition' ? 75000 : action.type === 'map' ? 45000 : 35000
+            ['adapterTransition', 'modeReturn'].includes(action.type)
+              ? 75000
+              : action.type === 'map'
+                ? 45000
+                : 35000
           )
     await output(result)
   }

@@ -29,6 +29,7 @@ GUEST_ERRORS = set("""mounts node network account machineid dbus systembus deskt
   ADAPTER_SINGLE ADAPTER_ADDED ADAPTER_PICK ADAPTER_RESTORED
   TASK_HOST_STATE TASK_HOST_PANEL TASK_HOST_LIST TASK_HOST_ROWS
   TASK_CLIENT_STATE TASK_CLIENT_PANEL TASK_CLIENT_LIST TASK_CLIENT_ROWS
+  MODE_PERSONAL MODE_TEAM
   ACTION QUIT DIALOG_FAILED DIALOG_BAD_REQUEST DIALOG_PEER DIALOG_PROCESS DIALOG_PROFILE
   DIALOG_ACTION DIALOG_AMBIGUOUS DIALOG_MISMATCH DIALOG_UNAVAILABLE DIALOG_TIMEOUT
   DIALOG_REJECTED interface rootdisk address route""".split())
@@ -125,6 +126,7 @@ def main():
             report["rendererIsolation"] = "NOT_RUN"
             report["checks"]["map"] = report["checks"]["restart"] = "NOT_RUN"
             checks["adapterTransition"] = "NOT_RUN"
+            checks["modeReturn"] = "NOT_RUN"
         report["kernelSha256"] = digest(root / "vmlinuz")
         report["ramfsSha256"] = digest(root / "ramfs.cpio")
         left, right = socket.socketpair()
@@ -159,6 +161,8 @@ def main():
             step("map")
             for proc in (host, client):
                 require(command(proc, "map") == {"visible": True})
+            step("modeReturn")
+            require(command(client, "modeReturn") == {"restored": True})
             step("restart")
             require(command(client, "restart") == {"restarted": True})
 
