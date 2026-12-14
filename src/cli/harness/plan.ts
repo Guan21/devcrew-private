@@ -1,0 +1,81 @@
+import { createHash } from 'node:crypto'
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs'
+import { extname, resolve } from 'node:path'
+import { MAX_HARNESS_BYTES, parseHarness, type HarnessManifest } from './manifest'
+
+function load(cwd: string, file: string) {
+  const path = resolve(cwd, file)
+  let fd: number | undefined
+  try {
+    if (process.platform === 'win32' && (path.startsWith('\\\\') || path.slice(2).includes(':'))) {
+      throw new Error('Unsafe or unstable harness input')
+    }
+    const before = lstatSync(path)
+    if (!before.isFile() || before.size > MAX_HARNESS_BYTES) {
+      throw new Error('Unsafe or unstable harness input')
+    }
+    fd = openSync(
+      path,
+      constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0)
+    )
+    const opened = fstatSync(fd)
+    if (
+      !opened.isFile() ||
+      opened.dev !== before.dev ||
+      opened.ino !== before.ino ||
+      opened.size !== before.size
+    ) {
+      throw new Error('Unsafe or unstable harness input')
+    }
+    const bytes = Buffer.alloc(opened.size + 1)
+    let size = 0
+    while (size < bytes.length) {
+      const n = readSync(fd, bytes, size, bytes.length - size, null)
+      if (!n) {
+        break
+      }
+      size += n
+    }
+    if (size !== opened.size) {
+      throw new Error('Unsafe or unstable harness input')
+    }
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, size))
+  } catch {
+    throw new Error('Expected a readable regular UTF-8 file up to 64 KiB.')
+  } finally {
+    if (fd !== undefined) {
+      closeSync(fd)
+    }
+  }
+}
+
+export function readHarnessPlan(cwd: string, file: string) {
+  const ext = extname(file).toLowerCase()
+  if (!['.json', '.yaml', '.yml', '.md', '.markdown'].includes(ext)) {
+    throw new Error('Expected a JSON, YAML or Markdown file.')
+  }
+  const manifest = parseHarness(
+    load(cwd, file),
+    ext === '.json' ? 'json' : ext === '.md' || ext === '.markdown' ? 'markdown' : 'yaml'
+  )
+  const tasks = new Map(manifest.tasks.map((task) => [task.id, task]))
+  const seen = new Set<string>()
+  function visit(task: HarnessManifest['tasks'][number]) {
+    if (seen.has(task.id)) {
+      return
+    }
+    for (const id of task.dependsOn) {
+      visit(tasks.get(id)!)
+    }
+    seen.add(task.id)
+  }
+  manifest.tasks.forEach(visit)
+  return {
+    manifest,
+    digest: createHash('sha256').update(JSON.stringify(manifest)).digest('hex'),
+    order: [...seen],
+    workersStarted: 0,
+    effect: 'preview' as const
+  }
+}
+export type HarnessPlan = ReturnType<typeof readHarnessPlan>

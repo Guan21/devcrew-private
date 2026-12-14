@@ -1,0 +1,105 @@
+---
+title: Harness
+description: Draft a development workflow, check its dependencies and stage tasks in a dedicated local Run.
+---
+
+A Harness v1 document describes tasks for one supervised development workflow.
+You can prepare and inspect a plan without a running desktop or a provider account.
+Only the final staging step writes to the local runtime.
+
+## Create a draft
+
+If you want an agent to interview you, load the version-matched guide with
+`orca skills get devcrew-harness-builder` in a CLI that includes this feature.
+In an agent conversation, ask it to use the guide to clarify your goal,
+success criteria, constraints and provider choices. Review the draft before staging.
+
+For a deterministic starting point, run the following with a new output path in
+a UTF-8 shell. Shell redirection can overwrite an existing file.
+
+```bash
+orca harness create --goal "Format a meeting duration" --acceptance "61 seconds gives 00:01:01. Reject negative values." --agent codex --reviewer claude > duration.json
+orca harness plan --file duration.json --json
+```
+
+The template produces three roles in order, implementation, test and review.
+The optional `--constraints` flag adds instructions to all three tasks.
+`create` prints a ready-to-import JSON document. With `--json`, extract the
+`result` property before saving the document. The template itself makes no AI calls.
+
+## Bring your own workflow
+
+Use a UTF-8 regular file of at most 64 KiB. Supported suffixes are
+`.json`, `.yaml`, `.yml`, `.md` and `.markdown`. In Markdown, enclose exactly
+one document in a triple-backtick block tagged `devcrew-harness`.
+Other prose stays outside the plan. Plain instructions require an explicit
+conversion and review. Planning does not execute commands from the file.
+
+```yaml
+version: 1
+name: Duration review
+goal: Format meeting durations
+tasks:
+  - id: change
+    role: implement
+    agent: codex
+    spec: Format integer seconds from 0 to 86399. Reject invalid values.
+    dependsOn: []
+  - id: checks
+    role: test
+    agent: codex
+    spec: Check boundaries independently. Record the exact file digest.
+    dependsOn: [change]
+  - id: verify
+    role: review
+    agent: claude
+    spec: Review the same digest, verify the tests and report any gaps.
+    dependsOn: [checks]
+```
+
+- Use 2 to 12 tasks, including at least one implementation and exactly one
+  final review. Every task must lead to the final review, directly or through
+  dependencies. Test tasks are optional for imported workflows.
+- IDs start with an ASCII letter, contain only letters, digits, underscores
+  and hyphens, and have at most 48 characters. Use `implement`, `test` or
+  `review` as the role and `codex` or `claude` as the suggested agent.
+- Keep each task spec self-contained. The runtime receives its spec and
+  role-labelled title. A top-level goal does not get appended to imported specs.
+- Duplicate keys, unknown fields, cycles, missing dependencies, YAML tags,
+  anchors and aliases are rejected. Keep credentials and sensitive data out
+  of prompts, files and terminal output.
+
+## Stage a reviewed plan
+
+Use an authorized local coordinator with orchestration enabled. Check
+`orca orchestration run-current --json` in a dedicated terminal. Creating
+a Run changes the terminal's current binding. Never replace another active
+coordinator's binding to run a plan.
+
+```bash
+orca orchestration run-create --objective "Duration QA" --json
+orca harness apply --file duration.json --run <run-id> --approve <plan-digest> --json
+orca orchestration task-list --run <run-id> --json
+```
+
+Replace the placeholders with the new Run ID and the SHA-256 digest from
+the reviewed preview. The digest binds the parsed manifest. It cannot
+prove human approval or grant execution access. Harness commands reject
+remote selectors. Staging requires a matching, empty, non-legacy local Run.
+
+The receipt maps document IDs to runtime task IDs. No worker starts during
+staging. Use the [supervised orchestration workflow](/docs/cli/orchestration)
+to start each ready task on an explicitly verified workspace. Review the
+workspace, allowed operations and agent choice before each dispatch. A role
+description cannot enforce read-only access or spending limits. Check the
+worker outcome, candidate revision and independent tests before accepting work.
+
+## Interrupted staging
+
+Task writes are sequential. Concurrent CLI writers using the same temp
+directory are serialized by a per-Run lock. There is no global transaction
+across callers or rollback. If staging fails, check the IDs in the partial
+receipt, inspect the Run and use `orca orchestration request-show` for an
+uncertain request ID when available. Do not retry the entire plan blindly.
+An interrupted process can leave a lock directory in the system temp directory.
+Preserve partial work and inspect the coordinator before recovery.

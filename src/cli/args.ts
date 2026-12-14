@@ -109,6 +109,7 @@ export function supportsBrowserPageFlag(commandPath: string[]): boolean {
     [
       'account',
       'artifacts',
+      'harness',
       'automations',
       'project',
       'repo',
@@ -144,7 +145,7 @@ export function effectiveAllowedFlags(spec: CommandSpec): string[] {
   }
   return [
     ...new Set([
-      ...GLOBAL_FLAGS,
+      ...GLOBAL_FLAGS.filter((flag) => spec.path[0] !== 'harness' || !GLOBAL_VALUE_FLAGS.has(flag)),
       ...spec.allowedFlags,
       ...(supportsBrowserPageFlag(spec.path) ? ['page'] : [])
     ])
@@ -157,6 +158,7 @@ export function isCommandGroup(commandPath: string[]): boolean {
       [
         'account',
         'artifacts',
+        'harness',
         'automations',
         'project',
         'host',
