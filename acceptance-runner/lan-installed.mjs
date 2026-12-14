@@ -44,6 +44,7 @@ const stageNames = [
   'idle',
   'lan',
   'controls',
+  'adapterSelection',
   'cdp',
   'localReturn',
   'shutdown',
@@ -61,6 +62,7 @@ const report = {
   processBinding: 'NOT_RUN',
   networkAcceptance: 'NOT_RUN',
   pairingAcceptance: 'NOT_RUN',
+  adapterCase: 'NOT_RUN',
   descendantExitClaimed: false
 }
 const temp = realpathSync.native(env.RUNNER_TEMP)
@@ -136,21 +138,63 @@ function checkFreshProfile() {
 }
 
 async function idle() {
+  let state
   await expect
     .poll(
-      () =>
-        page.evaluate(async () => {
-          const status = await window.api.projectSource.lanTeam.command({ type: 'status' })
-          return (
-            status?.mode === 'idle' &&
-            Array.isArray(status.addresses) &&
-            Object.keys(status).every((key) => key === 'mode' || key === 'addresses')
-          )
-        }),
+      async () => {
+        state = await page.evaluate(() =>
+          window.api.projectSource.lanTeam.command({ type: 'status' })
+        )
+        return state?.mode === 'idle' && !state.error
+      },
       { timeout: 10000 }
     )
     .toBe(true)
+  assert.deepEqual(Object.keys(state).sort(), ['addresses', 'interfaceNames', 'mode'])
+  assert(
+    Array.isArray(state.addresses) && state.interfaceNames && !Array.isArray(state.interfaceNames)
+  )
+  for (const [address, name] of Object.entries(state.interfaceNames)) {
+    assert(state.addresses.includes(address))
+    assert(typeof name === 'string' && name.length > 0 && name.length <= 32 && name === name.trim())
+    assert(!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name))
+  }
   checkFreshProfile()
+  return state
+}
+
+async function checkAdapterSelection() {
+  const panel = role(page, 'tabpanel', 'LAN Team')
+  const state = await idle()
+  const count = state.addresses.length
+  report.adapterCase = count === 0 ? 'NO_ADDRESS' : count === 1 ? 'SINGLE' : 'MULTIPLE'
+  const picker = role(panel, 'combobox', 'LAN address')
+  const team = panel.getByLabel('Team name', { exact: true })
+  const create = role(panel, 'button', 'Create team')
+  await team.fill('QA studio')
+  if (!count) {
+    await expect(picker).toHaveCount(0)
+    await expect(panel.getByText('No LAN address available', { exact: true })).toBeVisible()
+    await expect(create).toBeDisabled()
+  } else {
+    await expect(picker).toBeVisible()
+    const ip = state.addresses[count - 1]
+    const label = state.interfaceNames[ip]
+    if (count > 1) {
+      await expect(create).toBeDisabled()
+      await expect(picker).toHaveAttribute('data-placeholder', '')
+      await picker.click()
+      await role(page, 'option', label ? `${label} · ${ip}` : ip).click()
+    }
+    await expect(picker).toContainText(ip)
+    if (label) {
+      await expect(picker).toContainText(label)
+    }
+    await expect(create).toBeEnabled()
+  }
+  await team.fill('')
+  await expect(create).toBeDisabled()
+  await idle()
 }
 
 // Hidden renderers may return a blank frame. Keep this observation separate from DOM checks.
@@ -212,11 +256,18 @@ async function run() {
     assert.equal(identity.commit, env.ORCA_BUILD_COMMIT)
     assert.equal(identity.tree, env.PRODUCT_TREE)
     assert.equal(identity.dirty, false)
+    assert.match(env.GITHUB_SHA, /^[a-f0-9]{40}$/)
+    assert.match(env.GITHUB_RUN_ID, /^[1-9][0-9]{0,19}$/)
+    report.productSha = identity.commit
+    report.productTree = identity.tree
+    report.harnessSha = env.GITHUB_SHA
+    report.runId = env.GITHUB_RUN_ID
     const digest = createHash('sha256')
     for await (const chunk of createReadStream(join(resources, 'app.asar'))) {
       digest.update(chunk)
     }
     assert.equal(identity.appAsarSha256, digest.digest('hex'))
+    report.appAsarSha256 = identity.appAsarSha256
     const entries = readdirSync(installation, { withFileTypes: true }).filter(
       (file) => file.isFile() && file.name.toLowerCase() === 'devcrew.exe'
     )
@@ -314,6 +365,7 @@ async function run() {
     await expect(panel.getByRole('alert')).toHaveCount(0)
     await idle()
   })
+  await stage('adapterSelection', checkAdapterSelection)
   await stage(
     'cdp',
     async () => {
