@@ -77,8 +77,8 @@ export function LanTeamSetup({ state, send }: Controls) {
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
         {text(
-          'Use a trusted local network. Share only manual task and review updates.',
-          '请使用可信的局域网。仅共享手动上报的任务与复核进度。'
+          'Use a trusted LAN to share task updates and reviews. Each engineer controls their own agents.',
+          '在可信局域网内手动共享任务与复核进度。每位工程师独立管理自己的 Agent。'
         )}
       </p>
       <div className="grid gap-4 md:grid-cols-2">

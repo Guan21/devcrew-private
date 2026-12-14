@@ -4,6 +4,10 @@ Tracking: #112 (parent #51), canonical roadmap #47. Domain foundations: #70 / PR
 
 ## Desktop presentation
 
+On supported local desktops, the map opens in [Personal mode](personal-and-team-modes.md).
+Select **Team** to view the separate [LAN team journal](lan-team.md).
+The source availability below describes the personal project map.
+
 Project Map is available from the desktop sidebar beside Activity and Review. It reuses top-level views, active-view persistence and Back conventions. The terminal workbench stays mounted while the map is open. The page is keyed by execution host and project, including folder workspaces, so selection cannot cross a project or SSH-host switch.
 
 `ProjectMapPage` accepts a read-only `ProjectStateSnapshot`, optional existing historical `ChangeImpactSignal[]`, loading/error state and optional expected `projectId`. A snapshot for a different expected project or containing foreign-project tasks is rejected. The caller remains responsible for authorization: matching IDs alone does not establish access rights.

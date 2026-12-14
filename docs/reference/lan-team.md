@@ -1,7 +1,7 @@
 # LAN Team in DevCrew Personal Desktop
 
-Open **Project Map → LAN Team** in a packaged Personal desktop on a trusted
-private IPv4 network. The normal Map stays on Local until you select LAN Team.
+Open **Project Map → Team** in a packaged Personal desktop on a trusted
+private IPv4 network. The map starts in [Personal mode](personal-and-team-modes.md).
 The LAN view is separate from local repositories, folder contents, remote
 sessions and agent execution. Corporate and serve mode have no LAN Team entry.
 
@@ -51,7 +51,7 @@ Map before submitting another update. There is no offline write queue.
 
 ## Lifecycle and network limits
 
-- Switching tabs keeps the connection active. **Pause network** retains
+- Switching to Personal keeps the connection active. **Pause network** retains
   enrollment and stops automatic reconnect. Use **Reconnect** to resume.
   **Forget connection** removes the saved association from that profile.
   On a host this abandons the team. Its journal stays on disk and a newly

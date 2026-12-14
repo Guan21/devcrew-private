@@ -187,8 +187,8 @@ export function LanTeamPage({ api }: { api: LanTeamApi }) {
                   '解除配对会清除本机的团队绑定。'
                 )
               : text(
-                  'Changing tabs keeps the connection. Pause to turn off automatic reconnect.',
-                  '切换标签会保留连接。暂停网络可关闭自动重连。'
+                  'Returning to Personal keeps the connection. Pause to turn off automatic reconnect.',
+                  '返回个人模式会保留连接。暂停网络可关闭自动重连。'
                 )}
           </p>
         )}

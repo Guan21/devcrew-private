@@ -118,14 +118,29 @@ async function renderView(activeView: AppChromeLayout['activeView']): Promise<vo
       />
     )
   )
+  await act(async () => {
+    await vi.dynamicImportSettled()
+  })
 }
 
 describe('Project Map desktop navigation', () => {
   it('keeps the Agent Session mounted while visiting and leaving Project Map', async () => {
     await renderView('terminal')
     await waitFor(() => expect(container.textContent).toContain('Active Agent Session'))
+    const command = vi.fn().mockResolvedValue({ mode: 'idle', addresses: [] })
+    vi.stubGlobal('api', { projectSource: { lanTeam: { command } } })
     await renderView('project-map')
     await waitFor(() => expect(container.textContent).toContain('Unavailable source'))
+    const modes = container.querySelectorAll('[role="tab"]')
+    expect(modes).toHaveLength(2)
+    for (const tab of [modes[1], modes[0]]) {
+      await act(async () => {
+        tab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+      })
+      expect(tab.getAttribute('aria-selected')).toBe('true')
+      expect(mocks.terminalUnmounts).toBe(0)
+    }
+    expect(command.mock.calls).toEqual([[{ type: 'status' }]])
     expect(
       container.querySelector('[data-terminal-workbench-container]')?.hasAttribute('hidden')
     ).toBe(true)
@@ -150,8 +165,14 @@ describe('Project Map desktop navigation', () => {
     mocks.hostId = 'ssh:host-2'
     await renderView('project-map')
     expect(container.textContent).toContain('Unavailable source')
-    expect(mocks.pageProps.mock.calls.every(([props]) => !('snapshot' in props))).toBe(true)
-    expect(mocks.pageProps).toHaveBeenLastCalledWith({ projectId: 'project-2' })
+    for (const [props] of mocks.pageProps.mock.calls) {
+      expect(props.snapshot).toBeUndefined()
+      expect(props.impactSignals).toBeUndefined()
+      expect(props.impactDeliveryProjectId).toBeUndefined()
+    }
+    expect(mocks.pageProps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ projectId: 'project-2' })
+    )
     expect(mocks.terminalMounts).toBe(1)
     expect(mocks.terminalUnmounts).toBe(0)
   })

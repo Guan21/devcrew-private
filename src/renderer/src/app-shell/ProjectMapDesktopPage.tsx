@@ -1,3 +1,6 @@
+import { FolderPlus, PanelsTopLeft, UserRound, UsersRound } from 'lucide-react'
+import { useAppStore } from '../store'
+import { Button } from '../components/ui/button'
 import { OfflineProjectMapPage } from '../components/project-map/OfflineProjectMapPage'
 import { LanTeamPage } from '../components/project-map/LanTeamPage'
 import { useLanText } from '../components/project-map/LanTeamControls'
@@ -38,21 +41,84 @@ export default function ProjectMapDesktopPage(): React.JSX.Element {
   if (!lan) {
     return local
   }
-  return <MapSources key={scopeKey} local={local} lan={lan} />
+  return (
+    <WorkModes
+      key={scopeKey}
+      personal={local}
+      lan={lan}
+      nativePanel={Boolean(projectId && hostId === 'local' && window.api?.sessionNativeExecution)}
+    />
+  )
 }
 
-function MapSources({ local, lan }: { local: React.JSX.Element; lan: LanTeamApi }) {
+function WorkModes({
+  personal,
+  lan,
+  nativePanel
+}: {
+  personal: React.JSX.Element
+  lan: LanTeamApi
+  nativePanel: boolean
+}) {
   const text = useLanText()
+  const hasWorkspace = useAppStore((state) =>
+    Boolean(state.activeWorkspaceKey ?? state.activeWorktreeId)
+  )
+  const setActiveView = useAppStore((state) => state.setActiveView)
+  const openModal = useAppStore((state) => state.openModal)
   return (
-    <Tabs defaultValue="local" className="h-full min-h-0 gap-0">
-      <TabsList aria-label={text('Map source', '地图来源')} className="mx-5 my-2 shrink-0">
-        <TabsTrigger value="local">{text('Local', '本地')}</TabsTrigger>
-        <TabsTrigger value="lan">{text('LAN Team', '局域网团队')}</TabsTrigger>
+    <Tabs defaultValue="personal" activationMode="manual" className="h-full min-h-0 gap-0">
+      <TabsList aria-label={text('Work mode', '工作模式')} className="mx-5 my-2 shrink-0">
+        <TabsTrigger value="personal">
+          <UserRound aria-hidden="true" />
+          {text('Personal', '个人')}
+        </TabsTrigger>
+        <TabsTrigger value="team">
+          <UsersRound aria-hidden="true" />
+          {text('Team', '多人团队')}
+        </TabsTrigger>
       </TabsList>
-      <TabsContent value="local" className="min-h-0">
-        {local}
+      <TabsContent value="personal" className="flex min-h-0 flex-col">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-5 pb-3">
+          <div className="min-w-0 flex-1 basis-60 space-y-1">
+            <p className="text-sm font-medium">
+              {text('Your agents and projects', '我的 Agent 与项目')}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {text(
+                'Your sessions and files stay private. Existing LAN connections stay active until paused in Team.',
+                '会话和文件不会通过团队共享。已有连接会保留，可在多人团队中暂停。'
+              )}
+            </p>
+            {nativePanel && (
+              <p className="text-xs text-muted-foreground">
+                {text(
+                  'Switching to Team revokes temporary native execution access.',
+                  '切换到多人团队会撤销当前临时原生执行授权。'
+                )}
+              </p>
+            )}
+          </div>
+          {hasWorkspace ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setActiveView('terminal')}
+            >
+              <PanelsTopLeft aria-hidden="true" />
+              {text('Open workspace', '打开工作区')}
+            </Button>
+          ) : (
+            <Button type="button" size="sm" variant="outline" onClick={() => openModal('add-repo')}>
+              <FolderPlus aria-hidden="true" />
+              {text('Add project', '添加项目')}
+            </Button>
+          )}
+        </div>
+        <div className="min-h-0 flex-1">{personal}</div>
       </TabsContent>
-      <TabsContent value="lan" className="min-h-0 overflow-auto scrollbar-sleek">
+      <TabsContent value="team" className="min-h-0 overflow-auto scrollbar-sleek">
         <LanTeamPage api={lan} />
       </TabsContent>
     </Tabs>

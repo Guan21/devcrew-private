@@ -11,6 +11,14 @@ const scope = vi.hoisted(() => ({
   scopeKey: 'scope',
   hostId: 'local' as string | null
 }))
+const workspace = vi.hoisted(() => ({
+  activeWorkspaceKey: 'workspace' as string | null,
+  openModal: vi.fn(),
+  setActiveView: vi.fn()
+}))
+vi.mock('../../store', () => ({
+  useAppStore: (select: (state: typeof workspace) => unknown) => select(workspace)
+}))
 vi.mock('../../app-shell/use-selected-impact-project', () => ({
   useSelectedImpactProject: () => scope
 }))
@@ -55,6 +63,10 @@ beforeEach(() => {
   command.mockReset().mockResolvedValue(idle)
   writeClipboardText.mockReset()
   scope.hostId = 'local'
+  scope.scopeKey = 'scope'
+  workspace.activeWorkspaceKey = 'workspace'
+  workspace.setActiveView.mockClear()
+  workspace.openModal.mockClear()
   scope.repo = { id: 'repo' }
 })
 afterEach(async () => {
@@ -79,32 +91,91 @@ const fill = (index: number, value: string) =>
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
 
-it('isolates local content and polls only a selected LAN tab in a local scope', async () => {
+const selectMode = (name: string) =>
+  act(async () => {
+    button(name)!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+  })
+
+it('opens Personal by default and returns to the current workspace without contacting Team', async () => {
+  await act(async () => root.render(<ProjectMapDesktopPage />))
+  expect(button('Personal')?.getAttribute('aria-selected')).toBe('true')
+  expect(button('Team')?.getAttribute('aria-selected')).toBe('false')
+  await act(async () => button('Team')!.focus())
+  await tick(2200)
+  expect(element.textContent).toContain('Local data')
+  expect(command).not.toHaveBeenCalled()
+  await click('Open workspace')
+  expect(workspace.setActiveView).toHaveBeenCalledWith('terminal')
+  expect(command).not.toHaveBeenCalled()
+})
+
+it('clears team drafts, stops status reads and returns to Personal on a project change', async () => {
+  const render = () => act(async () => root.render(<ProjectMapDesktopPage />))
+  workspace.activeWorkspaceKey = null
+  await render()
+  expect(button('Open workspace')).toBeUndefined()
+  expect(button('Add project')).toBeDefined()
+  await click('Add project')
+  expect(workspace.openModal).toHaveBeenCalledWith('add-repo')
+  expect(command).not.toHaveBeenCalled()
+  expect(button('Team')?.getAttribute('aria-selected')).toBe('false')
+  await selectMode('Team')
+  expect(element.textContent).toContain('LAN Team')
+  await fill(2, 'private-invitation')
+  await selectMode('Personal')
+  expect(element.querySelector('input[type="password"]')).toBeNull()
+  await tick(2200)
+  expect(command.mock.calls).toEqual([[{ type: 'status' }]])
+  await selectMode('Team')
+  expect(element.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe('')
+  scope.scopeKey = 'other-project'
+  await render()
+  expect(button('Personal')?.getAttribute('aria-selected')).toBe('true')
+  await tick(2200)
+  expect(command.mock.calls).toEqual([[{ type: 'status' }], [{ type: 'status' }]])
+})
+
+it('ignores late team results after switching to Personal', async () => {
+  let resolve!: (state: LanState) => void
+  command.mockReturnValueOnce(
+    new Promise((done) => {
+      resolve = done
+    })
+  )
+  await act(async () => root.render(<ProjectMapDesktopPage />))
+  await selectMode('Team')
+  await selectMode('Personal')
+  await act(async () => resolve(hosting))
+  await tick(2000)
+  expect(command.mock.calls).toEqual([[{ type: 'status' }]])
+  expect(element.textContent).not.toContain('shared-map')
+  expect(element.textContent).toContain('Local data')
+})
+
+it('isolates personal content and polls only a selected Team tab in a local scope', async () => {
   const render = () => act(async () => root.render(<ProjectMapDesktopPage />))
   command.mockResolvedValue(hosting)
   await render()
   expect(element.textContent).toContain('Local data')
   expect(command).not.toHaveBeenCalled()
-  await act(async () => {
-    button('LAN Team')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
-  })
+  await selectMode('Team')
   expect(element.textContent).toContain('shared-map')
   expect(element.textContent).not.toContain('Local data')
   scope.hostId = 'ssh:remote'
   await render()
-  expect(button('LAN Team')).toBeUndefined()
+  expect(button('Team')).toBeUndefined()
   expect(element.textContent).not.toContain('shared-map')
   await tick(2000)
   expect(command).toHaveBeenCalledTimes(1)
   scope.hostId = null
   await render()
-  expect(button('LAN Team')).toBeUndefined()
+  expect(button('Team')).toBeUndefined()
   scope.repo = null
   await render()
-  expect(button('LAN Team')).toBeDefined()
+  expect(button('Team')).toBeDefined()
   vi.stubGlobal('api', { projectSource: {} })
   await render()
-  expect(button('LAN Team')).toBeUndefined()
+  expect(button('Team')).toBeUndefined()
 })
 
 it('requires a choice for multiple adapters and never falls back to a different address', async () => {
