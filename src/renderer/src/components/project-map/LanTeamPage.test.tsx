@@ -135,6 +135,32 @@ it('requires a choice for multiple adapters and never falls back to a different 
   expect(button('Create team')?.disabled).toBe(true)
 })
 
+it('requires a choice when a second adapter appears and preserves explicit choices on reorder', async () => {
+  await mount()
+  await fill(0, 'Studio')
+  const wifi = '192.168.2.5'
+  const multiple = {
+    ...idle,
+    addresses: [...idle.addresses, wifi],
+    interfaceNames: { [wifi]: 'Wi-Fi' }
+  }
+  command.mockResolvedValue(multiple)
+  await tick()
+  expect(button('Create team')?.disabled).toBe(true)
+  await act(async () => {
+    element
+      .querySelector('[aria-label="LAN address"]')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'w', bubbles: true }))
+  })
+  command.mockResolvedValue({ ...multiple, addresses: [wifi, ...idle.addresses] })
+  await tick()
+  await click('Create team')
+  expect(command).toHaveBeenLastCalledWith({ type: 'host', name: 'Studio', address: wifi })
+  command.mockResolvedValue({ ...multiple, interfaceNames: { [wifi]: 'Ethernet' } })
+  await tick()
+  expect(button('Create team')?.disabled).toBe(true)
+})
+
 it('does not move a single-address selection to a replacement network', async () => {
   await mount()
   await fill(0, 'Studio')

@@ -53,14 +53,25 @@ export function LanTeamSetup({ state, send }: Controls) {
       return [ip, name ? `${name} · ${ip}` : ip]
     })
   )
+  const selection = (ip: string, explicit: boolean) => ({
+    ip,
+    name: state.interfaceNames?.[ip],
+    explicit
+  })
   const [selected, setSelected] = useState(() =>
-    state.addresses.length === 1 ? options[state.addresses[0]] : ''
+    state.addresses.length === 1 ? selection(state.addresses[0], false) : null
   )
-  const address = state.addresses.find((ip) => options[ip] === selected) ?? ''
-  if (selected && !address) {
-    setSelected('')
-  }
   const [choice, setChoice] = useState('')
+  const address =
+    selected &&
+    (selected.explicit || state.addresses.length === 1) &&
+    state.addresses.includes(selected.ip) &&
+    state.interfaceNames?.[selected.ip] === selected.name
+      ? selected.ip
+      : ''
+  if (selected && !address) {
+    setSelected(null)
+  }
   const found = state.discovered?.find((o) => JSON.stringify(o) === choice)
   return (
     <div className="space-y-4">
@@ -83,7 +94,7 @@ export function LanTeamSetup({ state, send }: Controls) {
               <Choice
                 title={text('LAN address', '局域网地址')}
                 value={address}
-                change={(ip) => setSelected(options[ip])}
+                change={(ip) => setSelected(selection(ip, true))}
                 options={options}
               />
               {!address && (
