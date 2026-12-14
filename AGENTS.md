@@ -97,3 +97,17 @@ Source-control and review changes must consider GitLab and other supported git p
 ## GitHub CLI Usage
 
 Be mindful of the user's `gh` CLI API rate limit — batch requests where possible and avoid unnecessary calls. All code, commands, and scripts must be compatible with macOS, Linux, and Windows.
+
+## GitHub Actions 与安装包资源控制
+
+目标是在完成真实安装和功能验收的同时，减少重复打包、多平台重复运行和不必要的 GitHub 托管 runner 消耗。以下规则适用于本仓库后续工作，不扩大现有授权范围。
+
+1. 先在现有授权环境中运行适用的本地测试、静态检查和工作流输入检查。
+2. 产品源码 SHA 未变化，且已有安装包的来源、完整性和平台匹配时，复用该安装包。验收脚本独立记录其 SHA。仅修改验收脚本时，不重新生成产品安装包。
+3. 排查问题时优先只构建或运行受影响的平台。产品源码变化且需要真实安装验证时，可以按现有授权生成单平台候选包。
+4. 候选稳定后，针对最终产品 SHA 完成必要的 Windows、Mac Intel 和 Mac ARM 真实验收。不得用替身测试或单平台结果冒充完整平台验收。
+5. 正式三平台安装包默认针对源码合并到 `develop` 后的精确 SHA 生成。不得为了打包而绕过审阅、自动合并或扩大现有权限。
+6. 启动付费 job 前，记录目的、产品 SHA、验收脚本 SHA、目标平台和运行范围，并检查是否已有运行或可复用证据。
+7. 失败后先读取日志和回执，确认具体修复或新证据后再运行。不得对相同错误盲目重复运行相同配置。
+8. 已通过且条件未变化的检查不重复执行。遇到异常消耗或资源瓶颈时向 Owner 汇报。
+9. 保留现有 Worker、claims、失败记录、合并、部署、live Source 和安全隔离边界。
