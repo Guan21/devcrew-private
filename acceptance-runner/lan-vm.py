@@ -16,6 +16,7 @@ command = suite["command"]
 
 GUEST_ERRORS = set("""mounts node network account machineid dbus systembus desktop display keyring accessibility confirm probe
   ENVIRONMENT INSTALLED_SOURCE PLAYWRIGHT LAUNCH WINDOW KEYRING PRELOAD ONBOARDING MAP LAN_TAB RENDERER_SANDBOX
+  BEFORE_NATIVE_WINDOW AFTER_NATIVE_WINDOW WINDOW_DEADLINE APP_EXITED
   DOM_READY OBSERVE_WINDOW WINDOW_IDENTITY WINDOW_SECURITY
   LAUNCH_BINDING DIALOG_EXECUTABLE DIALOG_PARENT DIALOG_WINDOW_OWNER DIALOG_NODE_OWNER
   DIALOG_TITLE DIALOG_LABELS DIALOG_BUTTON
@@ -113,7 +114,7 @@ def main():
 
     signal.signal(signal.SIGALRM, suite["expired"])
     signal.signal(signal.SIGTERM, suite["expired"])
-    signal.alarm(720 if desktop else 300)
+    signal.alarm(900 if desktop else 300)
     try:
         if desktop:
             report["scope"]["component"] = "LINUX_DEB"

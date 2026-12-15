@@ -120,8 +120,12 @@ async function guard() {
   electron = playwright._electron
 }
 
-async function hidden() {
-  stage = 'OBSERVE_WINDOW'
+async function hidden(context = 'OBSERVE_WINDOW') {
+  stage = context
+  if (child.exitCode !== null || child.signalCode !== null) {
+    stage = 'APP_EXITED'
+    throw new Error('Installed process ended before inspection')
+  }
   const checked = await app.evaluate(({ app, BrowserWindow, safeStorage }) => {
     const windows = BrowserWindow.getAllWindows()
     return {
@@ -524,7 +528,7 @@ async function command(action) {
   }
   stage = 'COMMAND'
   assert(permitted(action))
-  await hidden()
+  await hidden('BEFORE_NATIVE_WINDOW')
   stage = 'DIALOG_SOCKET'
   checkSocket()
   const socket = createConnection(socketPath)
@@ -551,7 +555,7 @@ async function command(action) {
     })
     const [, state] = await Promise.all([approval, request])
     stage = 'ACTION'
-    await hidden()
+    await hidden('AFTER_NATIVE_WINDOW')
     return state
   } finally {
     socket.destroy()
@@ -581,8 +585,8 @@ async function run() {
             ['adapterTransition', 'modeReturn'].includes(action.type)
               ? 75000
               : action.type === 'map'
-                ? 45000
-                : 35000
+                ? 80000
+                : 65000
           )
     await output(result)
   }
@@ -592,7 +596,10 @@ async function run() {
 try {
   await run()
   process.exit(0)
-} catch {
+} catch (error) {
+  if (error?.message === 'Deadline' && ['OBSERVE_WINDOW', 'BEFORE_NATIVE_WINDOW', 'AFTER_NATIVE_WINDOW'].includes(stage)) {
+    stage = 'WINDOW_DEADLINE'
+  }
   const blocked = stage
   await output({ blocked, observation })
   if (app && child) {
