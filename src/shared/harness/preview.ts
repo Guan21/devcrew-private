@@ -52,3 +52,19 @@ export function isHarnessPlacement(run: string, worktree: string, parallel: stri
     /^[1-4]$/.test(parallel)
   )
 }
+
+export function repairSteps(manifest: HarnessManifest, round: number, last: string) {
+  const policy = manifest.repair
+  if (!policy || round < 1 || round > policy.maxRounds) {
+    throw new Error('Invalid repair round')
+  }
+  const original = (role: HarnessManifest['tasks'][number]['role']) =>
+    manifest.tasks.find((t) => t.role === role)!
+  const prefix = `repair_${round}_`
+  // Only the preapproved instructions, never the review body, can reach another worker.
+  return [
+    { ...original('implement'), id: `${prefix}fix`, spec: policy.spec, dependsOn: [last] },
+    { ...original('test'), id: `${prefix}test`, spec: policy.retest, dependsOn: [`${prefix}fix`] },
+    { ...original('review'), id: `${prefix}review`, dependsOn: [`${prefix}test`] }
+  ]
+}

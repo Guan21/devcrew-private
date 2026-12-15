@@ -1,8 +1,11 @@
+import { phaseLabels, taskLabels } from './execution-labels'
 import { useEffect, useRef, useState } from 'react'
 import { Activity, Pause, Play } from 'lucide-react'
 import type { HarnessAction, HarnessTarget, HarnessView } from '../../../../shared/harness/control'
 import { Button } from '@/components/ui/button'
 import { translate } from '@/i18n/i18n'
+import { ExecutionReportPanel } from './ExecutionReport'
+import type { DesktopPlan } from './desktop-plan'
 
 function matches(view: HarnessView | null, target: HarnessTarget) {
   const other = view?.target
@@ -14,7 +17,7 @@ function matches(view: HarnessView | null, target: HarnessTarget) {
     other.maxParallel === target.maxParallel
   )
 }
-export function LiveHarness({ target }: { target: HarnessTarget }) {
+export function LiveHarness({ target, plan }: { target: HarnessTarget; plan?: DesktopPlan }) {
   const [view, setView] = useState<HarnessView | null>(null)
   const [busy, setBusy] = useState(false)
   const [offline, setOffline] = useState(true)
@@ -92,17 +95,8 @@ export function LiveHarness({ target }: { target: HarnessTarget }) {
       setBusy(false)
     }
   }
-  const phases = {
-    unverifiable: translate(
-      'harness.liveUnverifiable',
-      'Worker status unverified · scheduling stopped'
-    ),
-    ready: translate('harness.liveReady', 'Waiting for approval'),
-    running: translate('harness.liveRunning', 'Supervising workers'),
-    blocked: translate('harness.liveBlocked', 'Waiting for active workers'),
-    resumable: translate('harness.liveResumable', 'Ready to resume'),
-    completed: translate('harness.liveCompleted', 'Workers finished · verify results')
-  }
+  const phases = phaseLabels()
+  const states = taskLabels()
   const actions = {
     start: translate('harness.liveStart', 'Approve start'),
     pause: translate('harness.livePause', 'Pause scheduling'),
@@ -189,7 +183,7 @@ export function LiveHarness({ target }: { target: HarnessTarget }) {
                 <li key={task.taskId} className="py-2 text-xs [overflow-wrap:anywhere]">
                   <div className="flex flex-wrap justify-between gap-2">
                     <strong>{task.id}</strong>
-                    <span>{task.state}</span>
+                    <span>{states[task.state]}</span>
                   </div>
                   <code className="select-text text-muted-foreground">
                     {task.taskId}
@@ -216,13 +210,16 @@ export function LiveHarness({ target }: { target: HarnessTarget }) {
             </ol>
             {current.reviews?.map((review) => (
               <code key={review.messageId} className="mt-2 block select-text break-all text-xs">
-                {review.verdict} · {review.dispatchId} · {review.messageId}
+                {states[review.verdict]} · {review.dispatchId} · {review.messageId}
               </code>
             ))}
             <code className="mt-2 block select-text break-all text-xs">
               {current.executionDigest}
             </code>
           </details>
+          {plan && !offline && current.tasks.length > 0 && (
+            <ExecutionReportPanel plan={plan} view={current} />
+          )}
         </>
       )}
     </section>

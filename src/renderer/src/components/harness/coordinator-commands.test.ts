@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { coordinatorCommands } from './coordinator-commands'
+import { coordinatorCommands, runInput } from './coordinator-commands'
 
 const target = {
   file: 'workflow.v1.json',
@@ -10,6 +10,25 @@ const target = {
   receipt: ''
 }
 const executionDigest = 'b'.repeat(64)
+it('extracts only the current nonlegacy Run id and ignores other untrusted fields', () => {
+  const run = {
+    id: 'run_one',
+    legacy: 0,
+    consumer_generation: 1,
+    objective: 'private',
+    command: 'never'
+  }
+  expect(runInput(' run_one ')).toBe('run_one')
+  expect(runInput(JSON.stringify({ ok: true, result: { run } }))).toBe('run_one')
+  for (const patch of [
+    { legacy: 1 },
+    { id: 'run_one;exit' },
+    { consumer_generation: -1 },
+    { consumer_generation: null }
+  ]) {
+    expect(runInput(JSON.stringify({ ok: true, result: { run: { ...run, ...patch } } }))).toBe('')
+  }
+})
 const resumeDigest = 'c'.repeat(64)
 const bound = {
   run: target.run,
@@ -28,6 +47,7 @@ const status = { ...bound, status: 'resumable', resumeDigest, next: 'review' }
 const args =
   '--file workflow.v1.json --run run_123 --worktree identity:wt2:local:qa-1 --max-parallel 2 --checkpoint devcrew-run_123'
 const initial = {
+  report: `orca harness report ${args}`,
   connect: `orca harness connect ${args} --digest ${target.digest} --json`,
   plan: `orca harness plan ${args} --json`,
   status: `orca harness status ${args} --json`

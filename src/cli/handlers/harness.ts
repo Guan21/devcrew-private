@@ -13,6 +13,7 @@ import {
 } from '../harness/plan'
 import { supervise, type StagingGuard } from '../harness/supervise'
 import { connectDesktop, type DesktopControl } from '../harness/connect'
+import { printExecutionReport } from '../harness/print-report'
 import type { RepairBatch } from '../harness/repair'
 import { RuntimeClientError } from '../runtime/types'
 import { isOrchestrationRetryRequestId } from '../../shared/orchestration-retry-request-id'
@@ -281,6 +282,7 @@ export const HARNESS_HANDLERS: Record<string, CommandHandler> = {
     const plan = preview(context)
     output(await stageTasks(context, plan, executionTarget(context, plan), 'status'), context.json)
   },
+  'harness report': async (context) => printExecutionReport(context, preview(context)),
   'harness resume': async (context) => {
     const plan = preview(context)
     output(await stageTasks(context, plan, executionTarget(context, plan), 'resume'), context.json)

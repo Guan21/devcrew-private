@@ -1,3 +1,4 @@
+import { repairSteps } from '../../shared/harness/preview'
 import { isDeepStrictEqual } from 'node:util'
 import type { HarnessManifest } from '../../shared/harness/manifest'
 import { type Attempt, type Observation, requireProof } from './worker-proof'
@@ -101,20 +102,11 @@ export function verifyReport(
   return { message, filesModified: pointer.filesModified, dispatchId: attempt.dispatchId }
 }
 
+export type VerifiedReport = ReturnType<typeof verifyReport>
 export function reviewDecision(
-  run: string,
   attempt: Attempt,
-  observation: Observation,
-  result: unknown,
-  inbox: Inbox
+  { message, filesModified, dispatchId }: VerifiedReport
 ): Review {
-  const { message, filesModified, dispatchId } = verifyReport(
-    run,
-    attempt,
-    observation,
-    result,
-    inbox
-  )
   requireProof(filesModified.length === 0, 'review_evidence')
   requireProof(
     message.subject === 'DEVCREW_PASS' || message.subject === 'DEVCREW_REPAIR',
@@ -136,16 +128,9 @@ export function repairBatch(
 ): RepairBatch {
   const policy = manifest.repair
   requireProof(policy && round <= policy.maxRounds, 'repair_limit')
-  const original = (role: Task['role']) => manifest.tasks.find((t) => t.role === role)!
   const previous = new Map([...attempts].map(([key, task]) => [key, task.taskId]))
   const last = [...attempts.keys()].at(-1)!
-  const prefix = `repair_${round}_`
-  // Only the preapproved instructions, never the review body, can reach another worker.
-  const steps = [
-    { ...original('implement'), id: `${prefix}fix`, spec: policy.spec, dependsOn: [last] },
-    { ...original('test'), id: `${prefix}test`, spec: policy.retest, dependsOn: [`${prefix}fix`] },
-    { ...original('review'), id: `${prefix}review`, dependsOn: [`${prefix}test`] }
-  ]
+  const steps = repairSteps(manifest, round, last)
   return {
     steps,
     previous,

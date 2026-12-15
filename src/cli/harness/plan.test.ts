@@ -76,6 +76,40 @@ it('prints a machine-readable template without launching workers', async () => {
   })
   expect(JSON.parse(String(log.mock.calls.at(-1)?.[0])).tasks).toHaveLength(3)
 })
+it('renders a historical receipt without runtime access or a usable approval', async () => {
+  const { digest } = await plan()
+  const receipt = join(root, 'receipt.json')
+  const result = {
+    run: 'run_qa',
+    worktree: 'identity:wt2:local:qa',
+    maxParallel: 1,
+    digest,
+    executionDigest: 'a'.repeat(64),
+    status: 'paused',
+    resumeDigest: 'f'.repeat(64),
+    tasks: ['build', 'test', 'review'].map((id, i) => ({
+      id,
+      taskId: `task_${i}`,
+      state: i ? 'queued' : 'succeeded',
+      ...(!i ? { dispatchId: 'ctx_0' } : {})
+    }))
+  }
+  writeFileSync(receipt, JSON.stringify({ ok: true, result }))
+  await dispatch(['harness', 'report'], context({ file, receipt }))
+  const summary = JSON.parse(String(log.mock.calls.at(-1)?.[0])).result
+  expect(summary).toMatchObject({ source: 'imported_receipt', phase: 'paused', completed: 1 })
+  expect(summary.resumeDigest).toBeUndefined()
+  await main(['harness', 'report', '--file', file, '--receipt', receipt], root)
+  expect(log.mock.calls.at(-1)?.[0]).toContain('# DevCrew Harness')
+  for (const override of [{ run: 'run_other' }, { evidence: 'details' }] as Record<
+    string,
+    string
+  >[]) {
+    await expect(
+      dispatch(['harness', 'report'], context({ file, receipt, ...override }))
+    ).rejects.toThrow()
+  }
+})
 it('creates a bounded draft offline and rejects incomplete or malformed allowances', async () => {
   const flags = {
     agent: 'codex',

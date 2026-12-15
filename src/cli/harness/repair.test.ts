@@ -195,7 +195,7 @@ function fixture(verdicts: string[], fault = '', pauseAfter?: string) {
     }
     return { id: '1', ok: true, _meta: { runtimeId: 'rt' }, result }
   })
-  async function command(verb: string, approve?: string) {
+  async function command(verb: string, approve?: string, extra: Record<string, string> = {}) {
     const flags = new Map(
       Object.entries({
         file,
@@ -204,7 +204,8 @@ function fixture(verdicts: string[], fault = '', pauseAfter?: string) {
           ? { checkpoint: join(dir, `recover-${pauseAfter}`), 'pause-after': pauseAfter }
           : {}),
         ...(verb === 'apply' ? {} : { worktree }),
-        ...(approve ? { approve } : {})
+        ...(approve ? { approve } : {}),
+        ...extra
       })
     )
     await dispatch(['harness', verb], {
@@ -222,6 +223,39 @@ function fixture(verdicts: string[], fault = '', pauseAfter?: string) {
   }
   return { execute, rows, launches, call, command }
 }
+
+it('reports verified evidence only from a read-only checkpoint, with optional private detail', async () => {
+  const f = fixture(['DEVCREW_REPAIR', 'DEVCREW_PASS'], '', '2')
+  await f.execute()
+  const s = await f.command('status')
+  await f.command('resume', s.resumeDigest)
+  f.call.mockClear()
+  const report = await f.command('report')
+  expect(report.source).toBe('rechecked_checkpoint')
+  expect(report.repairRounds).toBe(1)
+  expect(report.receipts).toHaveLength(6)
+  expect(report.receipts[0]).toMatchObject({ messageId: 'msg_task_0', modifiedFileCount: 0 })
+  expect(JSON.stringify(report)).not.toContain(evidence)
+  expect(JSON.stringify(report)).not.toContain('resumeDigest')
+  const details = await f.command('report', undefined, { evidence: 'details' })
+  expect(details.receipts[1].workerSummary).toBe(evidence)
+  expect(details.testOutcome).toBe('not_evaluated')
+  f.rows[0].result = 'replaced'
+  await expect(f.command('report')).rejects.toThrow()
+  expect(
+    f.call.mock.calls.every(([name]) =>
+      [
+        'worktree.show',
+        'orchestration.runCurrent',
+        'orchestration.taskList',
+        'orchestration.gateList',
+        'orchestration.workerShow',
+        'orchestration.workerList',
+        'orchestration.inbox'
+      ].includes(name)
+    )
+  ).toBe(true)
+})
 
 it.each(['3', '4', '5'])(
   'keeps the repair budget and rechecks earlier reports after %s starts',

@@ -16,6 +16,7 @@ import {
   repairBatch,
   type RepairBatch,
   type Review,
+  type VerifiedReport,
   type Inbox
 } from './repair'
 import { Checkpoint, type Mode } from './checkpoint'
@@ -41,7 +42,8 @@ export async function supervise(
   from: string,
   stage: (guard: StagingGuard, batch?: RepairBatch) => Promise<Staged>,
   mode: Mode = 'supervise',
-  control?: DesktopControl
+  control?: DesktopControl,
+  collect?: (receipt: VerifiedReport) => void
 ) {
   const { run, worktree, maxParallel, budgetMs } = target
   const profile = resolveCliBuildProfile()
@@ -180,11 +182,11 @@ export async function supervise(
                 limit: 100
               })
             )
+            const verified = verifyReport(run, attempt, observed, row.result, inbox)
             if (review) {
-              reviews.push(reviewDecision(run, attempt, observed, row.result, inbox))
-            } else {
-              verifyReport(run, attempt, observed, row.result, inbox)
+              reviews.push(reviewDecision(attempt, verified))
             }
+            collect?.(verified)
             pinnedResults.set(row.id, row.result)
           }
           attempt.state = 'succeeded'

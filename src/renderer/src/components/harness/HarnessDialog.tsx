@@ -15,6 +15,7 @@ import { HarnessReview } from './HarnessReview'
 import { CoordinatorHandoff, initialTarget } from './CoordinatorHandoff'
 import { isCoordinatorFile } from './coordinator-commands'
 import { HarnessTemplates } from './HarnessTemplates'
+import { ExecutionReportPanel } from './ExecutionReport'
 
 export default function HarnessDialog() {
   const [draft, setDraft] = useState(initialDraft)
@@ -134,15 +135,11 @@ export default function HarnessDialog() {
           ) : (
             <>
               {file ? (
-                <CoordinatorHandoff
-                  file={file}
-                  digest={plan.digest}
-                  target={target}
-                  setTarget={setTarget}
-                />
+                <CoordinatorHandoff file={file} plan={plan} target={target} setTarget={setTarget} />
               ) : (
                 <>
                   <HarnessReview plan={plan} />
+                  <ExecutionReportPanel plan={plan} key={plan.digest} />
                   <HarnessTemplates plan={plan} onLoad={loadTemplate} />
                 </>
               )}

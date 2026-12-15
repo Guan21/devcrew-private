@@ -7,8 +7,11 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { coordinatorCommands } from './coordinator-commands'
+import { coordinatorCommands, runInput } from './coordinator-commands'
 import { LiveHarness } from './LiveHarness'
+import { LocalWorktreePicker } from './LocalWorktreePicker'
+import { ExecutionReportPanel } from './ExecutionReport'
+import type { DesktopPlan } from './desktop-plan'
 
 function Command({
   text,
@@ -51,16 +54,17 @@ function Command({
 export const initialTarget = { run: '', worktree: '', parallel: '1' }
 export function CoordinatorHandoff({
   file,
-  digest,
+  plan,
   target,
   setTarget
 }: {
   file: string
-  digest: string
+  plan: DesktopPlan
   target: typeof initialTarget
   setTarget: (target: typeof initialTarget) => void
 }) {
   const [receipt, setReceipt] = useState('')
+  const { digest } = plan
   const [confirmed, setConfirmed] = useState(false)
   const linux =
     window.api?.platform?.get?.()?.platform === 'linux' || navigator.userAgent.includes('Linux')
@@ -75,7 +79,10 @@ export function CoordinatorHandoff({
           placeholder={hint}
           spellCheck={false}
           onChange={(event) => {
-            setTarget({ ...target, [key]: event.target.value })
+            setTarget({
+              ...target,
+              [key]: key === 'run' ? runInput(event.target.value) : event.target.value
+            })
             setReceipt('')
             setConfirmed(false)
           }}
@@ -94,7 +101,11 @@ export function CoordinatorHandoff({
         ).replace('orca orchestration', linux ? 'orca-ide orchestration' : 'orca orchestration')}
       </p>
       <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-3">
-        {field('run', translate('harness.run', 'Run ID'), 'run_…')}
+        {field(
+          'run',
+          translate('harness.run', 'Run ID'),
+          translate('harness.useRunResult', 'Paste a Run ID or run-current JSON')
+        )}
         <div className="max-w-32">
           {field('parallel', translate('harness.parallel', 'Parallelism'), '1–4')}
         </div>
@@ -104,6 +115,13 @@ export function CoordinatorHandoff({
         translate('harness.worktree', 'Worktree identity'),
         'identity:wt2:local:…'
       )}
+      <LocalWorktreePicker
+        onPick={(worktree) => {
+          setTarget({ ...target, worktree })
+          setReceipt('')
+          setConfirmed(false)
+        }}
+      />
       {!commands && target.worktree && target.run && (
         <p role="alert" className="text-xs text-destructive">
           {translate(
@@ -118,6 +136,7 @@ export function CoordinatorHandoff({
             <>
               <LiveHarness
                 key={commands.connect}
+                plan={plan}
                 target={{
                   digest,
                   run: target.run,
@@ -214,6 +233,11 @@ export function CoordinatorHandoff({
                 />
               </>
             )}
+            {progress && <ExecutionReportPanel plan={plan} receipt={receipt} />}
+            <Command
+              text={commands.report}
+              label={translate('harness.saveReadOnly', 'Copy report command')}
+            />
           </details>
         </>
       )}

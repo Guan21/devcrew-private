@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { MAX_RECEIPT_BYTES } from '../../../../shared/harness/report'
 import { normalizeBrowserDownloadFilename } from '../../../../shared/browser-download-filename'
 import { isHarnessPlacement } from '../../../../shared/harness/preview'
 import { getOrcaCliCommandNameForPlatform } from '../../../../shared/orca-cli-command-name'
@@ -13,6 +14,7 @@ type CoordinatorInput = {
   linux?: boolean
 }
 type Commands = {
+  report: string
   connect: string
   plan: string
   status: string
@@ -119,8 +121,6 @@ function summarize(
   }
 }
 
-const MAX_RECEIPT_BYTES = 256 * 1024
-
 function isDigest(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
 }
@@ -153,6 +153,23 @@ export function isCoordinatorFile(file: string) {
   )
 }
 
+export function runInput(text: string) {
+  const value = text.trim()
+  if (!value.startsWith('{')) {
+    return value
+  }
+  const row = readReceipt(value)?.run
+  return isRecord(row) &&
+    row.legacy === 0 &&
+    typeof row.consumer_generation === 'number' &&
+    Number.isSafeInteger(row.consumer_generation) &&
+    row.consumer_generation >= 0 &&
+    typeof row.id === 'string' &&
+    /^run_[\w-]{1,120}$/.test(row.id)
+    ? row.id
+    : ''
+}
+
 export function coordinatorCommands({
   file,
   digest,
@@ -173,6 +190,7 @@ export function coordinatorCommands({
   const cli = linux ? getOrcaCliCommandNameForPlatform('linux') : 'orca'
   const args = `--file ${file} --run ${run} --worktree ${worktree} --max-parallel ${parallel} --checkpoint ${checkpoint}`
   const commands = {
+    report: `${cli} harness report ${args}`,
     connect: `${cli} harness connect ${args} --digest ${digest} --json`,
     plan: `${cli} harness plan ${args} --json`,
     status: `${cli} harness status ${args} --json`

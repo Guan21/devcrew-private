@@ -17,7 +17,10 @@ run locally and start no agents. Both desktop and CLI need the matching
 Harness version for connected control.
 
 1. Choose **Guided setup** to enter your goal, acceptance criteria and
-   constraints. Select providers for implementation, testing and review.
+   constraints. In a blank draft, **Start from an example** fills these
+   fields with an editable feature, regression fix or refactoring example.
+   Provider choices and allowances stay unchanged. Select providers for
+   implementation, testing and review.
    Expand **Limits per approval** to change the default three worker starts
    and 15 scheduling minutes. Cost estimates are optional and cannot cap
    actual provider billing.
@@ -31,7 +34,11 @@ Harness version for connected control.
    supported shells. An unchanged imported JSON file can be reused directly.
 4. In the local coordinator terminal, switch to the saved file's folder.
    Use the dedicated Run and secondary worktree described below. Enter the
-   Run ID and full `identity:wt2:local:…` selector in the dialog. Keep the same
+   Run ID or paste the JSON from `orca orchestration run-current --json`.
+   Only the non-legacy Run ID is used. Use **Choose local worktree** to
+   select a secondary local checkout, or enter its full `identity:wt2:local:…`
+   selector if the list is incomplete. The picker reads up to 100 entries
+   on demand. The coordinator still checks the actual binding. Keep the same
    directory, filename, target and parallelism for subsequent commands.
 5. To use desktop controls, follow the connection instructions below. For
    manual operation, copy the **plan** command and run it in that terminal. Paste its complete
@@ -101,6 +108,46 @@ If the terminal exits, scheduling times out, or contact is lost, inspect
 the Run and checkpoint before reconnecting. Do not run a second supervisor.
 An older runtime may report `method_not_found` for the connection. Use the
 matching desktop build or the manual flow supported by that version.
+
+## Review and export an execution report
+
+For a connected workflow, expand **Execution report** to save a local
+snapshot in Markdown or JSON. For an earlier run, preview the matching
+workflow, expand **Review a saved run** and choose a result JSON or report
+JSON file. The desktop checks its workflow digest, task order, dependencies,
+repair decisions and totals. An imported snapshot cannot start or resume work.
+
+The CLI offers two ways to generate reports. Use the original manifest and
+the same execution options for a read-only checkpoint check. Include the
+original `--pause-after` and `--max-parallel` settings if you used them.
+
+```bash
+orca harness report --file duration.json --run <run-id> --worktree "identity:<local-worktree-key>" --checkpoint <directory>
+orca harness report --file duration.json --receipt <saved-result.json> --json
+```
+
+The first command rechecks the bound Run, worktree, dispatch history and
+original completion messages. Each completed task gets a message reference,
+a count of files reported by its worker and a SHA-256 digest of the worker
+summary. No workers are launched and no messages are consumed. The second
+command runs offline, even after the original coordinator is gone. It accepts
+a successful `supervise`, `connect`, `resume` or `status` JSON result or
+a saved JSON report up to 256 KiB. It labels the result `imported_receipt`
+and discards prior evidence details and approval data.
+
+The default CLI format is Markdown. Add `--json` for structured output.
+The default reports omit instructions, worker prose, reported filenames,
+terminal handles and resume approvals. Reports include Run and worktree
+identifiers, so check them before sharing. Only the live checkpoint command
+accepts `--evidence details --json`. That option includes worker-supplied
+summaries and file lists, which may contain sensitive data. Keep detailed
+output private and treat the text as untrusted.
+
+A test worker can successfully diagnose failing tests. A review can
+request a repair even though its own task completed. Check test results
+and the actual candidate before accepting. The report leaves the test
+outcome and human acceptance at `not_evaluated`. Actual provider charges
+remain unavailable.
 
 ## Personal templates
 

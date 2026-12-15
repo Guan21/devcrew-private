@@ -1,5 +1,11 @@
-import { Upload } from 'lucide-react'
+import { ChevronDown, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger
+} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -13,6 +19,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { translate } from '@/i18n/i18n'
 import { buildHarness } from '../../../../shared/harness/builder'
+import { getHarnessStarters } from './harness-starters'
 
 export const initialDraft = {
   mode: 'guided',
@@ -106,10 +113,37 @@ export function HarnessEditor({ draft, change, load }: Props) {
   }
   return (
     <Tabs value={draft.mode} onValueChange={(mode) => change({ mode })} className="gap-4">
-      <TabsList>
-        <TabsTrigger value="guided">{translate('harness.guided', 'Guided setup')}</TabsTrigger>
-        <TabsTrigger value="import">{translate('harness.import', 'Import')}</TabsTrigger>
-      </TabsList>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <TabsList>
+          <TabsTrigger value="guided">{translate('harness.guided', 'Guided setup')}</TabsTrigger>
+          <TabsTrigger value="import">{translate('harness.import', 'Import')}</TabsTrigger>
+        </TabsList>
+        {draft.mode === 'guided' &&
+          !draft.goal &&
+          !draft.acceptance &&
+          !draft.constraints &&
+          !draft.source &&
+          !draft.importedName && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button type="button" variant="outline" size="sm">
+                  {translate('harness.starterMenu', 'Start from an example')}
+                  <ChevronDown />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {getHarnessStarters().map(({ label, goal, acceptance, constraints }) => (
+                  <DropdownMenuItem
+                    key={label}
+                    onSelect={() => change({ goal, acceptance, constraints })}
+                  >
+                    {label}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+      </div>
       <TabsContent value="guided" className="space-y-4">
         <div className="space-y-2">
           <Label htmlFor="harness-goal">{translate('harness.goal', 'Goal')}</Label>

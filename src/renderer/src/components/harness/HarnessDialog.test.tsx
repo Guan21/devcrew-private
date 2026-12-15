@@ -74,7 +74,16 @@ it('requires a matching receipt and resets confirmation after target edits', asy
   await click('Preview workflow')
   save.mockResolvedValueOnce({ canceled: false, destinationPath: 'E:\\drafts\\workflow.json' })
   await click('Save JSON')
-  fill('run', 'run_one')
+  fill(
+    'run',
+    JSON.stringify({
+      ok: true,
+      result: {
+        run: { id: 'run_one', legacy: 0, consumer_generation: 1, objective: 'private text' }
+      }
+    })
+  )
+  expect(document.querySelector<HTMLInputElement>('#harness-run')?.value).toBe('run_one')
   fill('worktree', 'identity:wt2:local:sample')
   const digest = document
     .querySelector('[data-manifest-digest]')!

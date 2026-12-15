@@ -64,6 +64,15 @@ export const HARNESS_COMMAND_SPECS: CommandSpec[] = [
     allowedFlags: targeted
   },
   {
+    path: ['harness', 'report'],
+    summary: 'Export a read-only workflow report from a checkpoint or saved JSON result',
+    usage: `orca harness report ${recovery} [--evidence details --json] [--json] | orca harness report --file <path> --receipt <result.json> [--json]`,
+    allowedFlags: [...targeted, 'receipt', 'evidence'],
+    notes: [
+      'Prints Markdown by default. Imported results are unverified. Detailed JSON includes potentially sensitive worker text and reported filenames from a live checkpoint.'
+    ]
+  },
+  {
     path: ['harness', 'resume'],
     destructive: true,
     summary: 'Continue verified unfinished work with a new approval from harness status',

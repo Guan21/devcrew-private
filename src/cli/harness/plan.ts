@@ -7,7 +7,7 @@ import { extname, resolve } from 'node:path'
 import { MAX_HARNESS_BYTES, parseHarness } from '../../shared/harness/manifest'
 import { workflowPreview, defaultMinutes, isHarnessPlacement } from '../../shared/harness/preview'
 
-export function readBoundedFile(cwd: string, file: string) {
+export function readBoundedFile(cwd: string, file: string, maxBytes = MAX_HARNESS_BYTES) {
   const path = resolve(cwd, file)
   let fd: number | undefined
   try {
@@ -15,7 +15,7 @@ export function readBoundedFile(cwd: string, file: string) {
       throw new Error('Unsafe or unstable harness input')
     }
     const before = lstatSync(path)
-    if (!before.isFile() || before.size > MAX_HARNESS_BYTES) {
+    if (!before.isFile() || before.size > maxBytes) {
       throw new Error('Unsafe or unstable harness input')
     }
     fd = openSync(
@@ -45,7 +45,7 @@ export function readBoundedFile(cwd: string, file: string) {
     }
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, size))
   } catch {
-    throw new Error('Expected a readable regular UTF-8 file up to 64 KiB.')
+    throw new Error(`Expected a readable regular UTF-8 file up to ${maxBytes / 1024} KiB.`)
   } finally {
     if (fd !== undefined) {
       closeSync(fd)

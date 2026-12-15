@@ -21,6 +21,7 @@ export const HANDLER_GROUPS: readonly HandlerGroup[] = [
       'harness apply',
       'harness supervise',
       'harness status',
+      'harness report',
       'harness resume'
     ],
     load: async () => (await import('./handlers/harness.js')).HARNESS_HANDLERS
