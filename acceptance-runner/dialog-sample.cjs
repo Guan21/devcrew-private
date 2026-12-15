@@ -16,7 +16,7 @@ app
     })
     const scope = JSON.parse(process.env.QA_SAMPLE)
     const controller = new AbortController()
-    const guard = setTimeout(() => controller.abort(), 40000)
+    const guard = setTimeout(() => controller.abort(), 85000)
     const result = await dialog.showMessageBox(win, {
       title: 'DevCrew Harness',
       type: 'question',

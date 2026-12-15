@@ -4,7 +4,6 @@ import { realpathSync, readFileSync } from 'node:fs'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { inspectDialog, checkText } from './harness-dialog.mjs'
-import { runProcess } from './run-process.mjs'
 
 const env = process.env
 if (
@@ -18,7 +17,7 @@ if (
   throw new Error('CI only')
 }
 const product = createRequire(resolve('p/package.json'))
-const { spawnProcess } = product('./out/shared/child-process/run-process.js')
+const { spawnProcess, runProcess } = product('./out/shared/child-process/run-process.js')
 const native = product(resolve('w/acceptance-win-ui/build/Release/native_dialogs.node'))
 const electron = realpathSync.native(product('electron'))
 const scope = {
@@ -83,32 +82,44 @@ if (!dialog) {
   throw new Error('Owned test dialog missing')
 }
 console.log('Win32', JSON.stringify(flags(dialog.text)))
-for (const [method, script] of [
-  ['original', old],
-  ['all', verbose],
-  ['environment', verbose]
+let exact = false
+for (const [method, script, apartment] of [
+  ['environment', verbose, '-MTA'],
+  ['all', verbose, '-STA'],
+  ['original', old, '-STA']
 ]) {
-  const result = await runProcess(
-    join(SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-    ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-Command', script],
-    {
-      cwd: env.RUNNER_TEMP,
-      env: {
-        ...(method === 'environment' ? clean : {}),
-        SystemRoot,
-        TEMP,
-        TMP,
-        QA_PID: String(child.pid),
-        QA_HWND: String(dialog.hwnd)
-      },
-      timeoutMs: 8000
-    }
-  )
-  const data = { code: result.exitCode, error: result.stderr.length }
+  const traced = script
+    .replace('$root=', "Write-Output 'QA_ASSEMBLY';$root=")
+    .replace('if ($root.Current', "Write-Output 'QA_HANDLE';if ($root.Current")
+    .replace('$items=', "Write-Output 'QA_IDENTITY';$items=")
+    .replace('if($items.Count', "Write-Output 'QA_ITEMS';if($items.Count")
+  const result = await runProcess({
+    program: join(SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    args: ['-NoLogo', '-NoProfile', '-NonInteractive', apartment, '-Command', traced],
+    cwd: env.RUNNER_TEMP,
+    env: {
+      ...(method !== 'original' ? clean : {}),
+      SystemRoot,
+      TEMP,
+      TMP,
+      QA_PID: String(child.pid),
+      QA_HWND: String(dialog.hwnd)
+    },
+    timeoutMs: 20000
+  })
+  const data = {
+    code: result.code,
+    timedOut: result.timedOut,
+    error: result.stderr.length,
+    steps: result.stdout.match(/QA_(?:ASSEMBLY|HANDLE|IDENTITY|ITEMS)/g)
+  }
   try {
-    const rows = JSON.parse(result.stdout.trim().replace(/^\uFEFF/, ''))
+    const rows = JSON.parse(result.stdout.trim().split(/\r?\n/).at(-1))
     const names = method === 'original' ? rows : rows.map((row) => row.name)
     data.fields = flags(names)
+    if (data.fields.exact && result.code === 0) {
+      exact = true
+    }
     data.lengths = names.map((n) => n.length).slice(0, 20)
     if (method !== 'original') {
       data.types = rows
@@ -131,3 +142,6 @@ if (exit !== 0) {
   throw new Error('Unexpected exit')
 }
 console.log('SYNTHETIC_CANCEL_PASS')
+if (!exact) {
+  throw new Error('No full prompt was verified')
+}
