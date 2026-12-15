@@ -14,7 +14,9 @@ export const mapStages = [
   'mapArchitecture',
   'mapViewTabs',
   ...views.map(([name]) => name),
-  'mapTeamIdle'
+  'mapTeamIdle',
+  'mapBack',
+  'mapReentry'
 ]
 
 export async function exerciseMap({
@@ -46,9 +48,9 @@ export async function exerciseMap({
   const failed = []
   const record = (key, work) => stage(key, work).catch(() => failed.push(key))
   await record('mapRoute', async () => {
-    await expect(role(page, 'button', 'Project Map')).toHaveAttribute('aria-current', 'page', {
-      timeout: 15000
-    })
+    // The full-page map replaces the sidebar with titlebar navigation.
+    await expect(role(page, 'button', 'Close DevCrew Project Map')).toBeVisible({ timeout: 15000 })
+    await expect(role(page, 'button', 'Project Map')).toHaveCount(0)
   })
   await stage('mapPersonal', async () => {
     await expect(role(modes, 'tab', 'Personal')).toHaveAttribute('aria-selected', 'true', {
@@ -105,6 +107,21 @@ export async function exerciseMap({
     await expect(panel.locator('[data-harness-map]')).toHaveCount(0)
     await expect(panel).not.toContainText(run)
     await expect(role(panel, 'tablist', 'Project views')).toHaveCount(0)
+    await checkHidden()
+  })
+  await stage('mapBack', async () => {
+    await role(page, 'button', 'Close DevCrew Project Map').click({ timeout: 10000 })
+    await expect(modes).toHaveCount(0)
+    await expect(role(page, 'button', 'Project Map')).toBeVisible({ timeout: 15000 })
+    await checkHidden()
+  })
+  await stage('mapReentry', async () => {
+    await role(page, 'button', 'Project Map').click({ timeout: 10000 })
+    await expect(role(modes, 'tab', 'Personal')).toHaveAttribute('aria-selected', 'true')
+    await role(tabs, 'tab', 'Task evidence').click({ timeout: 10000 })
+    const summary = personal.locator('[data-harness-map="tasks"]')
+    await expect(summary.getByText(run, { exact: true })).toBeVisible()
+    await expect(summary.getByText(executionDigest, { exact: true })).toBeVisible()
     await checkHidden()
   })
   assert.equal(failed.length, 0)

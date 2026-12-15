@@ -3,10 +3,11 @@ import test from 'node:test'
 import { exerciseMap, mapStages } from './harness-map.mjs'
 import { stageNames } from './harness-flow.mjs'
 
-function fixture({ wrongView, missingRoute = false, leak = false } = {}) {
+function fixture({ wrongView, missingRoute = false, staleReturn = false, leak = false } = {}) {
   const run = 'run_qa-123'
   const stages = {}
   const clicks = []
+  let inMap = false
   const node = (name) => ({
     name,
     keyboard: { press: async (key) => assert.equal(key, 'Escape') },
@@ -19,12 +20,27 @@ function fixture({ wrongView, missingRoute = false, leak = false } = {}) {
       return node(value)
     },
     locator: node,
-    click: async () => clicks.push(name)
+    click: async () => {
+      clicks.push(name)
+      if (name === 'Open target in Project Map' || name === 'Project Map') {
+        inMap = true
+      }
+      if (name === 'Close DevCrew Project Map' && !staleReturn) {
+        inMap = false
+      }
+    }
   })
-  const expect = () => ({
+  const expect = ({ name }) => ({
     toHaveCount: async () => {},
-    toBeVisible: async () => {},
-    toHaveAttribute: async (key) => assert(!(missingRoute && key === 'aria-current')),
+    toBeVisible: async () => {
+      if (name === 'Close DevCrew Project Map') {
+        assert(inMap && !missingRoute)
+      }
+      if (name === 'Project Map') {
+        assert(!inMap)
+      }
+    },
+    toHaveAttribute: async () => assert(!(inMap && name === 'Project Map')),
     toContainText: async (value) => assert(['dispatch1', 'dispatch2'].includes(value)),
     not: { toContainText: async (value) => assert(!(leak ? run : 'LAN Team').includes(value)) }
   })
@@ -56,7 +72,10 @@ test('register all installed map stages and never start hosting or join a team',
     'Activity',
     'Progress',
     'Task evidence',
-    'Team'
+    'Team',
+    'Close DevCrew Project Map',
+    'Project Map',
+    'Task evidence'
   ])
 })
 
@@ -75,11 +94,23 @@ test('fail if the idle team panel exposes the personal run', async () => {
   assert.equal(stages.mapTeamIdle, 'FAIL')
 })
 
-test('an unavailable sidebar indicator fails without erasing independent map verdicts', async () => {
+test('an unavailable titlebar control fails without erasing independent map verdicts', async () => {
   const { stages, options } = fixture({ missingRoute: true })
   await assert.rejects(exerciseMap(options))
   assert.equal(stages.mapRoute, 'FAIL')
-  for (const name of ['mapPersonal', 'mapArchitecture', 'mapActivity', 'mapProgress', 'mapEvidence']) {
+  for (const name of [
+    'mapPersonal',
+    'mapArchitecture',
+    'mapActivity',
+    'mapProgress',
+    'mapEvidence'
+  ]) {
     assert.equal(stages[name], 'PASS')
   }
+})
+
+test('reject a titlebar action that leaves the full-page map mounted', async () => {
+  const { stages, options } = fixture({ staleReturn: true })
+  await assert.rejects(exerciseMap(options))
+  assert.equal(stages.mapBack, 'FAIL')
 })
