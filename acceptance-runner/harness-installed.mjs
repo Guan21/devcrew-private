@@ -82,6 +82,20 @@ async function stage(name, work, timeout = 60000) {
     await limit(work, timeout)
     report.stages[name] = 'PASS'
   } catch (error) {
+    if (name.startsWith('map') && page && !page.isClosed()) {
+      report.mapState = await limit(() => page.evaluate(() => {
+        const workModes = document.querySelector('[role="tablist"][aria-label="Work mode"]')
+        return {
+          route: !!document.querySelector('button[aria-current="page"]'),
+          dialog: !!document.querySelector('[role="dialog"]'),
+          modes: !!workModes,
+          hidden: !!workModes?.closest('[aria-hidden="true"]'),
+          firstSelected: workModes?.querySelector('[role="tab"]')?.getAttribute('aria-selected') === 'true',
+          views: !!document.querySelector('[role="tablist"][aria-label="Project views"]'),
+          snapshot: !!document.querySelector('[data-harness-map]')
+        }
+      }), 3000).catch(() => null)
+    }
     report.fault ??= publicCode(error?.code)
     report.stages[name] = 'FAIL'
     report.errorCategory ??= name
@@ -249,6 +263,10 @@ async function run() {
       await expect(add).toHaveCount(0)
       const promo = role(page, 'dialog', 'Let agents drive DevCrew with the DevCrew CLI')
       await page.addLocatorHandler(promo, async (dialog) => role(dialog, 'button', 'Close').click())
+      for (const name of [/^Jump to a worktree with(?: .+)?$/, /^Dictate into any pane$/]) {
+        const tip = page.getByRole('dialog', { name })
+        await page.addLocatorHandler(tip, (dialog) => role(dialog, 'button', 'Close').click())
+      }
       await page.addLocatorHandler(role(page, 'button', 'Dismiss tour'), async (button) =>
         button.click()
       )

@@ -4,26 +4,26 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: Isolated Windows Harness verification
+        description: Isolated desktop verification
         required: true
         type: choice
         default: windows-x64
-        options: [windows-x64]
+        options: [windows-x64, macos-x64, macos-arm64]
 
 permissions:
   contents: read
 
 jobs:
   components:
-    if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && inputs.target == 'windows-x64' && github.ref == 'refs/heads/ci/harness-map-windows-20261215'
-    runs-on: windows-2022
+    if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["windows-x64","macos-x64","macos-arm64"]'), inputs.target) && github.ref == 'refs/heads/ci/harness-map-windows-20261215'
+    runs-on: ${{ fromJSON('{"windows-x64":"windows-2022","macos-x64":"macos-15-intel","macos-arm64":"macos-15"}')[inputs.target] }}
     timeout-minutes: 90
     env:
       ORCA_BACKGROUND_LAUNCH: '1'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       ORCA_POWERSHELL_BIN: pwsh
-      ORCA_BUILD_COMMIT: 'ceb525e282e5272bbc3683a13d2f78481373a388'
-      PRODUCT_TREE: '630e58c3c72eb76d430686b5e3d0f29d22f4a582'
+      ORCA_BUILD_COMMIT: 'cb993153e943552bd294f21b5e249430eb5308d4'
+      PRODUCT_TREE: 'e5c6017c25e02a26a2994192d019aa29493fcafb'
       TARGET: ${{ inputs.target }}
     defaults:
       run:
@@ -97,7 +97,7 @@ jobs:
         run: |
           exec > "$RUNNER_TEMP/regression.log" 2>&1
           unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
-          pnpm test src/renderer/src/components/project-map/ src/renderer/src/app-shell/ProjectMapDesktopPage src/renderer/src/app-shell/project-map-navigation src/main/lan-team/ src/shared/harness/ src/cli/harness/ src/renderer/src/components/harness/ src/main/harness/ src/main/runtime/rpc/methods/orchestration/harness-pulse.test.ts src/main/runtime/runtime-rpc/runtime-rpc-local-admission.test.ts src/preload/corporate-preload-api-filter.test.ts src/main/startup/desktop-startup-ordering.test.ts --maxWorkers=1 --no-file-parallelism --exclude '**/*.electron.test.*' --reporter=json --outputFile="$RUNNER_TEMP/regression.json"
+          pnpm test src/main/updater-release-builds.test.ts src/main/updater.build-channel-selection.test.ts src/main/updater.startup-scheduling.test.ts src/renderer/src/components/project-map/ src/renderer/src/app-shell/ProjectMapDesktopPage src/renderer/src/app-shell/project-map-navigation src/main/lan-team/ src/shared/harness/ src/cli/harness/ src/renderer/src/components/harness/ src/main/harness/ src/main/runtime/rpc/methods/orchestration/harness-pulse.test.ts src/main/runtime/runtime-rpc/runtime-rpc-local-admission.test.ts src/preload/corporate-preload-api-filter.test.ts src/main/startup/desktop-startup-ordering.test.ts --maxWorkers=1 --no-file-parallelism --exclude '**/*.electron.test.*' --reporter=json --outputFile="$RUNNER_TEMP/regression.json"
       - name: Verify native Project root custody
         id: native
         run: |
