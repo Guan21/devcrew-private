@@ -1,4 +1,4 @@
-name: DevCrew installed Harness verification
+name: DevCrew installed Harness and Project Map verification
 
 on:
   workflow_dispatch:
@@ -8,22 +8,22 @@ on:
         required: true
         type: choice
         default: windows-x64
-        options: [windows-x64, dialog-probe]
+        options: [windows-x64]
 
 permissions:
   contents: read
 
 jobs:
   components:
-    if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && inputs.target == 'windows-x64' && github.ref == 'refs/heads/ci/harness-windows-20261215'
+    if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && inputs.target == 'windows-x64' && github.ref == 'refs/heads/ci/harness-map-windows-20261215'
     runs-on: windows-2022
     timeout-minutes: 90
     env:
       ORCA_BACKGROUND_LAUNCH: '1'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       ORCA_POWERSHELL_BIN: pwsh
-      ORCA_BUILD_COMMIT: '0d3076e84ab523090848fc1fb579993ec8cf3dfb'
-      PRODUCT_TREE: '74fe324eb44df123944c52f325cc51024233e022'
+      ORCA_BUILD_COMMIT: 'a4493840df87e0f2e554ca982614a3e2a116aec3'
+      PRODUCT_TREE: 'b9f76f315547a01b777e53b3766e4c4cf07d465f'
       TARGET: ${{ inputs.target }}
     defaults:
       run:
@@ -92,12 +92,12 @@ jobs:
           unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
           test "$(pnpm --version)" = '12.0.0'
           pnpm install --frozen-lockfile
-      - name: Check Harness and orchestration regressions
+      - name: Check Project Map, LAN, Harness and orchestration regressions
         id: regression
         run: |
           exec > "$RUNNER_TEMP/regression.log" 2>&1
           unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
-          pnpm test src/shared/harness/ src/cli/harness/ src/renderer/src/components/harness/ src/main/harness/ src/main/runtime/rpc/methods/orchestration/harness-pulse.test.ts src/main/runtime/runtime-rpc/runtime-rpc-local-admission.test.ts src/preload/corporate-preload-api-filter.test.ts src/main/startup/desktop-startup-ordering.test.ts --maxWorkers=1 --no-file-parallelism --exclude '**/*.electron.test.*' --reporter=json --outputFile="$RUNNER_TEMP/regression.json"
+          pnpm test src/renderer/src/components/project-map/ src/renderer/src/app-shell/ProjectMapDesktopPage src/renderer/src/app-shell/project-map-navigation src/main/lan-team/ src/shared/harness/ src/cli/harness/ src/renderer/src/components/harness/ src/main/harness/ src/main/runtime/rpc/methods/orchestration/harness-pulse.test.ts src/main/runtime/runtime-rpc/runtime-rpc-local-admission.test.ts src/preload/corporate-preload-api-filter.test.ts src/main/startup/desktop-startup-ordering.test.ts --maxWorkers=1 --no-file-parallelism --exclude '**/*.electron.test.*' --reporter=json --outputFile="$RUNNER_TEMP/regression.json"
       - name: Verify native Project root custody
         id: native
         run: |
@@ -162,7 +162,7 @@ jobs:
           exec > "$RUNNER_TEMP/installation.log" 2>&1
           unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
           node config/scripts/install-desktop-candidate.mjs
-      - name: Exercise installed local Harness and native approval with offline agents
+      - name: Exercise installed Harness, native approval and Project Map with offline agents
         id: harness_entry
         if: runner.os == 'Windows'
         working-directory: .
@@ -201,93 +201,3 @@ jobs:
           path: ${{ runner.temp }}/platform-receipt.json
           if-no-files-found: error
           retention-days: 14
-  dialog-probe:
-    if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && inputs.target == 'dialog-probe' && github.ref == 'refs/heads/ci/harness-windows-20261215'
-    runs-on: windows-2022
-    timeout-minutes: 12
-    env:
-      ORCA_BACKGROUND_LAUNCH: '1'
-      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-      ORCA_POWERSHELL_BIN: pwsh
-      ORCA_BUILD_COMMIT: '86d07a33042eac5b49494f4efd87a6708d162ee6'
-      PRODUCT_TREE: '09c24774352aec79364e322c1d8bd8b78c53ac88'
-      TARGET: windows-x64
-      ORCA_DISPOSABLE_NATIVE_UI: '1'
-    defaults:
-      run:
-        shell: bash
-        working-directory: p
-    steps:
-      - name: Check out the pinned verification driver
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ github.sha }}
-          path: v
-          persist-credentials: false
-          sparse-checkout: acceptance-runner/
-          sparse-checkout-cone-mode: false
-      - name: Check out the independent product revision
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ env.ORCA_BUILD_COMMIT }}
-          path: p
-          persist-credentials: false
-      - name: Check out the verified Windows process handle helper
-        if: runner.os == 'Windows'
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: 6d566bd5959893b8c6e5a0e2bdb07107584c0ede
-          path: w
-          persist-credentials: false
-          sparse-checkout: acceptance-win-ui
-      - name: Set up product Node
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
-        with:
-          node-version-file: p/package.json
-      - name: Verify product, verification and runner identity
-        id: identity
-        run: |
-          exec > "$RUNNER_TEMP/identity.log" 2>&1
-          test "$(git rev-parse HEAD)" = "$ORCA_BUILD_COMMIT"
-          test "$(git rev-parse 'HEAD^{tree}')" = "$PRODUCT_TREE"
-          test "$(git -C ../v rev-parse HEAD)" = "$GITHUB_SHA"
-          node -e "const os = {win32:'windows',darwin:'macos'}[process.platform]; if (os+'-'+process.arch !== process.env.TARGET || process.env.RUNNER_ENVIRONMENT !== 'github-hosted') process.exit(1)"
-      - name: Install the pinned Windows package manager
-        id: windows_pm
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $root = Join-Path $env:RUNNER_TEMP 'pm'
-          $log = Join-Path $env:RUNNER_TEMP 'pm.log'
-          npm install --prefix $root pnpm@12.0.0 --ignore-scripts --no-audit --no-fund *> $log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $bin = Join-Path $root 'node_modules/pnpm'
-          node (Join-Path $bin 'install.js') *>> $log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $bin | Add-Content -LiteralPath $env:GITHUB_PATH
-      - name: Install the pinned macOS package manager
-        id: mac_pm
-        if: runner.os == 'macOS'
-        run: |
-          exec > "$RUNNER_TEMP/pm.log" 2>&1
-          npm install --prefix "$RUNNER_TEMP/pm" pnpm@12.0.0 --ignore-scripts --no-audit --no-fund
-          node "$RUNNER_TEMP/pm/node_modules/pnpm/install.js"
-          echo "$RUNNER_TEMP/pm/node_modules/pnpm" >> "$GITHUB_PATH"
-      - name: Install exact dependencies
-        id: dependencies
-        run: |
-          exec > "$RUNNER_TEMP/dependencies.log" 2>&1
-          unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
-          test "$(pnpm --version)" = '12.0.0'
-          pnpm install --frozen-lockfile --ignore-scripts
-      - name: Prepare pinned Electron and process wrappers only
-        working-directory: .
-        run: |
-          test "$(git -C w rev-parse HEAD)" = '6d566bd5959893b8c6e5a0e2bdb07107584c0ede'
-          node w/acceptance-win-ui/build.mjs p > "$RUNNER_TEMP/probe-helper.log" 2>&1
-          cd p
-          node node_modules/electron/install.js
-          node -e "if(require('electron/package.json').version!=='43.6.0')throw Error('version');require('esbuild').buildSync({entryPoints:['src/shared/child-process/run-process.ts'],outfile:'out/shared/child-process/run-process.js',bundle:true,platform:'node',target:'node24',format:'cjs'})"
-      - name: Compare synthetic dialog readers without granting approval
-        working-directory: .
-        run: node v/acceptance-runner/dialog-probe.mjs

@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { respond } from './harness-dialog.mjs'
+import { exerciseMap, mapStages } from './harness-map.mjs'
 import { prepareWorkspace } from './harness-workspace.mjs'
 import { runProcess } from './run-process.mjs'
 import { digest, content, projectOutcome, publicCode } from './harness-checks.mjs'
@@ -30,7 +31,8 @@ const stageNames = [
   'reportUi',
   'reportCheckpoint',
   'reportOffline',
-  'localPicker'
+  'localPicker',
+  ...mapStages
 ]
 export { stageNames }
 export function marker(root, name) {
@@ -236,8 +238,10 @@ export async function exercise({
     },
     135000
   )
+  let dispatches
   await stage('history', async () => {
     const final = await state()
+    dispatches = final.tasks.map((task) => task.dispatchId)
     assert(final.history.some((item) => item.phase === 'resumable' && item.completed === 1))
     await page.locator('section details summary').filter({ hasText: 'Session history' }).click()
     for (const task of final.tasks) {
@@ -266,6 +270,7 @@ export async function exercise({
     assert.equal(reports().offline, true)
   })
   // Keep picker coverage separate from the original manual target and native approval checks.
+  let worktreeId
   await stage('localPicker', async () => {
     const response = await runProcess(cli, ['worktree', 'show', '--worktree', worktree, '--json'], {
       cwd: root,
@@ -279,11 +284,22 @@ export async function exercise({
     assert.equal(selectedTree.isMainWorktree, false)
     assert.equal(selectedTree.isBare, false)
     assert(selectedTree.path)
+    worktreeId = selectedTree.id
     await field('worktree').fill('')
     await role(page, 'combobox', 'Choose local worktree').click()
     await role(page, 'option', selectedTree.path).click()
     await expect(field('worktree')).toHaveValue(worktree)
     await expect(field('run')).toHaveValue(run)
     await checkHidden()
+  })
+  await exerciseMap({
+    page,
+    expect,
+    stage,
+    checkHidden,
+    worktreeId,
+    run,
+    executionDigest,
+    dispatches
   })
 }
