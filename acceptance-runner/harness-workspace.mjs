@@ -154,9 +154,7 @@ export async function prepareWorkspace({ page, profile, cli, root, clean, digest
       'main',
       '--setup',
       'skip',
-      '--no-parent',
-      '--agent',
-      'codex'
+      '--no-parent'
     )
     code = 'WORKSPACE_IDENTITY'
     check(typeof created.worktree?.id === 'string' && created.worktree.id.length > 0)
@@ -173,6 +171,24 @@ export async function prepareWorkspace({ page, profile, cli, root, clean, digest
     )
     const worktree = `identity:${tree.identity.key}`
     writeJson(root, 'target.json', { worktree, cli, digest, content })
+    // Keep the granting terminal in a different checkout from its workers.
+    code = 'WORKSPACE_AGENT'
+    const coordinator = await invoke(
+      'worktree',
+      'create',
+      '--repo',
+      `id:${added.repo.id}`,
+      '--name',
+      'harness-control',
+      '--base-branch',
+      'main',
+      '--setup',
+      'skip',
+      '--no-parent',
+      '--agent',
+      'codex'
+    )
+    check(coordinator.worktree?.id && coordinator.worktree.id !== tree.id)
 
     const end = performance.now() + 60000
     const runPath = join(root, 'run.json')

@@ -1,5 +1,6 @@
 import { exercise, marker, stageNames as workflowStages } from './harness-flow.mjs'
-import { publicCode } from './harness-checks.mjs'
+import { publicCode, runtimeFault } from './harness-checks.mjs'
+import { runProcess } from './run-process.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import {
@@ -316,6 +317,41 @@ try {
   if (root) {
     report.coordinator = marker(root, 'coordinator')
     report.worker = marker(root, 'worker')
+    try {
+      Object.assign(
+        report,
+        runtimeFault(JSON.parse(readFileSync(join(root, 'failure.json'), 'utf8')))
+      )
+    } catch {
+      /* No CLI category available. */
+    }
+    if (report.errorCategory && clean) {
+      try {
+        const { run } = JSON.parse(readFileSync(join(root, 'run.json'), 'utf8'))
+        assert.match(run, /^run_[\w-]{1,120}$/)
+        for (const key of ['task', 'worker']) {
+          const check = await runProcess(
+            join(installation, 'resources', 'bin', 'orca.exe'),
+            ['orchestration', `${key}-list`, '--run', run, '--json'],
+            { cwd: root, env: clean, timeoutMs: 8000 }
+          )
+          assert.equal(check.exitCode, 0)
+          const rows = JSON.parse(check.stdout).result[`${key}s`]
+          assert(Array.isArray(rows) && rows.length <= 12)
+          report[`${key}Inventory`] = rows.map((row) => {
+            const value = row.status ?? row.workerState
+            return typeof value === 'string' &&
+              /^(ready|pending|dispatched|failed|starting|start_unknown|completed|succeeded|stopped|blocked|abandoned)$/.test(
+                value
+              )
+              ? value
+              : 'other'
+          })
+        }
+      } catch {
+        /* Never retry an unknown outcome. */
+      }
+    }
     try {
       const value = readFileSync(join(root, 'worker-gap.txt'), 'utf8')
       if (

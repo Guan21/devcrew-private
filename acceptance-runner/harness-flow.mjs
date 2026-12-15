@@ -203,7 +203,12 @@ export async function exercise({
     'completion',
     async () => {
       const receipt = join(root, 'end.json')
-      await expect.poll(() => existsSync(receipt), { timeout: 120000 }).toBe(true)
+      await expect
+        .poll(() => existsSync(receipt) || existsSync(join(root, 'failure.json')), {
+          timeout: 120000
+        })
+        .toBe(true)
+      assert(existsSync(receipt))
       assert(projectOutcome(JSON.parse(readFileSync(receipt, 'utf8'))))
       const final = await state()
       assert.equal(final.phase, 'completed')

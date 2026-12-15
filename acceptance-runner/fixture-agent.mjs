@@ -2,6 +2,7 @@ import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync } fro
 import { basename, isAbsolute, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
+import { runtimeFault } from './harness-checks.mjs'
 
 function requireValid(ok) {
   if (!ok) {
@@ -286,6 +287,9 @@ async function main() {
         for (const output of [result.stderr, result.stdout]) {
           try {
             const failure = JSON.parse(output.trim()).error
+            if (argv[1] === 'connect') {
+              publish('failure.json', runtimeFault(failure.data))
+            }
             if (
               typeof failure.data?.gap === 'string' &&
               /^(identity|terminal|outcome|missing_status|stale_status|liveness|attention)$/.test(

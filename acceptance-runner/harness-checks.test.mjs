@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { projectOutcome, publicCode, manifest, digest } from './harness-checks.mjs'
+import { projectOutcome, publicCode, manifest, digest, runtimeFault } from './harness-checks.mjs'
+test('reports only known failure categories and no response text', () => {
+  assert.deepEqual(
+    runtimeFault({ gap: 'worker_start', runtimeCode: 'runtime_timeout', extra: 'private' }),
+    { gap: 'worker_start', runtimeCode: 'runtime_timeout' }
+  )
+  assert.deepEqual(runtimeFault({ gap: 'private', runtimeCode: 'unknown_private' }), {})
+})
 import { createHash } from 'node:crypto'
 test('bind the fixture to the scheduled order and exact estimate', () => {
   assert.equal(createHash('sha256').update(JSON.stringify(manifest)).digest('hex'), digest)

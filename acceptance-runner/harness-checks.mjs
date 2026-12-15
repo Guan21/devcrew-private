@@ -14,6 +14,24 @@ export const manifest = {
   }
 }
 export const content = JSON.stringify(manifest)
+export function runtimeFault(data) {
+  const gap = data?.gap
+  const runtimeCode = data?.runtimeCode
+  return {
+    ...(typeof gap === 'string' &&
+    /^(identity|terminal|outcome|missing_status|stale_status|liveness|attention|control|binding|task_list|worker_start|worker_read|dispatch_history|inbox|checkpoint)$/.test(
+      gap
+    )
+      ? { gap }
+      : {}),
+    ...(typeof runtimeCode === 'string' &&
+    /^(consumer_fenced|operation_unknown|request_mismatch|invalid_argument|internal_error|runtime_timeout|runtime_unavailable|runtime_busy|runtime_error|contract_mismatch|task_not_found|task_not_ready|task_not_startable|worker_not_found|worker_start_failed|worktree_not_found|dispatch_not_found|permission_denied|unauthorized|method_not_found|harness_control_unavailable|terminal_not_found|agent_not_found|agent_unavailable|nested_worker_depth_exceeded|worker_limit_reached|terminal_unavailable|run_not_found|type_error|syntax_error|other_rpc|unexpected)$/.test(
+      runtimeCode
+    )
+      ? { runtimeCode }
+      : {})
+  }
+}
 export const digest = createHash('sha256').update(content).digest('hex')
 export function publicCode(value) {
   if (typeof value !== 'string' || value.length > 48) {
