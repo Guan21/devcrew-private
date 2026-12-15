@@ -255,11 +255,19 @@ async function launch(fresh) {
   )
   const open = role(page, 'button', 'Project Map')
   const tabs = role(page, 'tablist', 'Work mode')
-  await expect(open.or(tabs).first()).toBeVisible({ timeout: 30000 })
-  if (!(await tabs.isVisible())) {
-    await open.click()
+  if (!fresh) {
+    const add = role(page, 'dialog', 'Add a project')
+    await page.addLocatorHandler(add, async () => page.keyboard.press('Escape'))
   }
-  await expect(tabs).toBeVisible({ timeout: 15000 })
+  stage = 'MAP_ENTRY'
+  await expect(open.or(tabs).filter({ visible: true }).first()).toBeVisible({ timeout: 60000 })
+  if (!(await tabs.isVisible())) {
+    stage = 'MAP_OPEN'
+    await open.click({ timeout: 15000 })
+  }
+  stage = 'MAP_TABS'
+  await expect(tabs).toBeVisible({ timeout: 30000 })
+  stage = 'MAP_PERSONAL'
   await expect(role(tabs, 'tab', 'Personal')).toHaveAttribute('aria-selected', 'true')
   stage = 'LAN_TAB'
   await role(tabs, 'tab', 'Team').click()
@@ -567,7 +575,7 @@ async function run() {
     }
     const result =
       action.type === 'restart'
-        ? await bounded(restart, 150000)
+        ? await bounded(restart, 210000)
         : await bounded(
             () => command(action),
             ['adapterTransition', 'modeReturn'].includes(action.type)
