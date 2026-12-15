@@ -271,8 +271,13 @@ async function launch(fresh) {
   }
   stage = 'MAP_TABS'
   await expect(tabs).toBeVisible({ timeout: 30000 })
-  stage = 'MAP_PERSONAL'
-  await expect(role(tabs, 'tab', 'Personal')).toHaveAttribute('aria-selected', 'true')
+  stage = 'MAP_PERSONAL_TAB'
+  const personalTab = role(tabs, 'tab', 'Personal')
+  await expect(personalTab).toBeVisible({ timeout: 20000 })
+  stage = 'MAP_PERSONAL_SELECTED'
+  await expect(personalTab).toHaveAttribute('aria-selected', 'true', { timeout: 15000 })
+  stage = 'MAP_PANEL'
+  await expect(role(page, 'tabpanel', 'Personal')).toBeVisible({ timeout: 15000 })
   stage = 'LAN_TAB'
   await role(tabs, 'tab', 'Team').click()
   await expect(panel()).toBeVisible({ timeout: 10000 })
