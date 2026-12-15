@@ -154,6 +154,7 @@ describe('AutomationsListPanel search field persistence', () => {
     renderPanel([], '')
 
     expect(searchField()).not.toBeNull()
+    expect(container.querySelector('[data-harness-launcher]')).not.toBeNull()
   })
 
   it('survives a refresh tick that momentarily empties the list', () => {

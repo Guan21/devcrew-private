@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { CommandHandler, HandlerContext } from '../dispatch'
 import { getRequiredStringFlag, getOptionalStringFlag } from '../flags'
-import { buildHarness } from '../harness/builder'
+import { buildHarness } from '../../shared/harness/builder'
 import type { Mode } from '../harness/checkpoint'
 import {
   readHarnessPlan,

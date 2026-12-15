@@ -416,6 +416,7 @@ it('rechecks prior workers, requires fresh approval and continues exactly once',
   f.call.mockClear()
   const state = await cli('status', flags, f)
   expect(state.status).toBe('resumable')
+  expect(state).toMatchObject({ worktree: target.worktree, maxParallel: 1 })
   expect(state.resumeDigest).toMatch(/^[a-f0-9]{64}$/)
   expect(state.resumeDigest).not.toBe(plan.executionDigest)
   expect(f.call.mock.calls.some(([m]) => m === 'orchestration.workerShow')).toBe(true)

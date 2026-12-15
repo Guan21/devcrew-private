@@ -10,6 +10,46 @@ and launch workers. Plans with `repair` require supervision. **Do not run
 both commands on the same Run.** Plans with resource limits also require
 supervision and a checkpoint.
 
+## Prepare a workflow on the desktop
+
+Open **Automations → Harness** in the desktop app. The dialog runs locally
+and starts no agents. Both desktop and CLI must include this version of
+Harness to exchange results.
+
+1. Choose **Guided setup** to enter your goal, acceptance criteria and
+   constraints. Select providers for implementation, testing and review.
+   Expand **Limits per approval** to change the default three worker starts
+   and 15 scheduling minutes. Cost estimates are optional and cannot cap
+   actual provider billing.
+2. Alternatively, choose **Import** to pick a UTF-8 file or paste a workflow.
+   The source is validated locally. Save a copy before leaving Automations
+   if you want to keep your edits.
+3. Select **Preview workflow**. Expand each step and check the instructions,
+   agent choices, dependencies, optional repair instructions and total budget.
+   **Save JSON** opens a local save dialog. Choose a private folder outside
+   the worker checkout. A simple filename such as `orders.json` works across
+   supported shells. An unchanged imported JSON file can be reused directly.
+4. In the local coordinator terminal, switch to the saved file's folder.
+   Use the dedicated Run and secondary worktree described below. Enter the
+   Run ID and full `identity:wt2:local:…` selector in the dialog. Keep the same
+   directory, filename, target and parallelism for subsequent commands.
+5. Copy the **plan** command and run it in that terminal. Paste its complete
+   JSON output into the dialog. After reviewing the workflow and checking
+   the confirmation box, copy the **start** command. Only running that
+   command in the bound coordinator can start workers.
+6. For a checkpointed workflow, copy and run the **status** command.
+   Paste the result to see the reported progress. A matching `resumable`
+   report offers a **resume** command after confirmation. Check the actual
+   files and remaining work before running it. Each resume grants fresh
+   scheduling limits.
+
+The dialog prepares commands with a relative checkpoint folder named
+`devcrew-<run-id>`. Use the CLI directly for custom checkpoint paths or
+`--pause-after`. The dialog treats pasted JSON as a snapshot. It cannot
+authenticate the result, observe live activity or grant terminal authority.
+The coordinator checks the approval again. Changing the target clears the
+previous receipt and confirmation. The paired web client omits this dialog.
+
 ## Create a draft
 
 If you want an agent to interview you, load the version-matched guide with

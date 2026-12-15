@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import type { HarnessManifest } from './manifest'
+import type { HarnessManifest } from '../../shared/harness/manifest'
 import { type Attempt, type Observation, requireProof } from './worker-proof'
 
 type Task = HarnessManifest['tasks'][number]

@@ -221,7 +221,7 @@ function checkRepairChain(tasks: HarnessManifest['tasks']) {
 export function parseHarness(text: string, format?: 'json' | 'yaml' | 'markdown'): HarnessManifest {
   if (
     typeof text !== 'string' ||
-    Buffer.byteLength(text) > MAX_HARNESS_BYTES ||
+    new TextEncoder().encode(text).length > MAX_HARNESS_BYTES ||
     !text.isWellFormed()
   ) {
     throw new Error('Use a valid UTF-8 harness of at most 64 KiB.')

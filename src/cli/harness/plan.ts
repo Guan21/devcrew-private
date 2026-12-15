@@ -4,8 +4,8 @@ import { RuntimeClientError } from '../runtime/types'
 import { createHash } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs'
 import { extname, resolve } from 'node:path'
-import { MAX_HARNESS_BYTES, parseHarness, launchCeiling, type HarnessManifest } from './manifest'
-import { previewBudget, defaultMinutes } from './budget'
+import { MAX_HARNESS_BYTES, parseHarness } from '../../shared/harness/manifest'
+import { workflowPreview, defaultMinutes, isHarnessPlacement } from '../../shared/harness/preview'
 
 export function readBoundedFile(cwd: string, file: string) {
   const path = resolve(cwd, file)
@@ -62,26 +62,9 @@ export function readHarnessPlan(cwd: string, file: string) {
     readBoundedFile(cwd, file),
     ext === '.json' ? 'json' : ext === '.md' || ext === '.markdown' ? 'markdown' : 'yaml'
   )
-  const tasks = new Map(manifest.tasks.map((task) => [task.id, task]))
-  const seen = new Set<string>()
-  function visit(task: HarnessManifest['tasks'][number]) {
-    if (seen.has(task.id)) {
-      return
-    }
-    for (const id of task.dependsOn) {
-      visit(tasks.get(id)!)
-    }
-    seen.add(task.id)
-  }
-  manifest.tasks.forEach(visit)
   return {
-    manifest,
-    digest: createHash('sha256').update(JSON.stringify(manifest)).digest('hex'),
-    order: [...seen],
-    ...(manifest.limits ? { budget: previewBudget(manifest) } : {}),
-    ...(manifest.repair || manifest.limits ? { maxWorkerStarts: launchCeiling(manifest) } : {}),
-    workersStarted: 0,
-    effect: 'preview' as const
+    ...workflowPreview(manifest),
+    digest: createHash('sha256').update(JSON.stringify(manifest)).digest('hex')
   }
 }
 export type HarnessPlan = ReturnType<typeof readHarnessPlan>
@@ -90,11 +73,7 @@ export function executionTarget({ flags, cwd }: HandlerContext, plan: HarnessPla
   const run = getRequiredStringFlag(flags, 'run')
   const worktree = getRequiredStringFlag(flags, 'worktree')
   const parallel = flags.has('max-parallel') ? getRequiredStringFlag(flags, 'max-parallel') : '1'
-  if (
-    !/^run_[A-Za-z0-9_-]{1,120}$/.test(run) ||
-    !/^identity:wt2:local:[A-Za-z0-9_-]{1,128}$/.test(worktree) ||
-    !/^[1-4]$/.test(parallel)
-  ) {
+  if (!isHarnessPlacement(run, worktree, parallel)) {
     throw new RuntimeClientError(
       'invalid_argument',
       'Expected an explicit Run ID, identity:wt2:local:<instance> and parallelism 1–4.'

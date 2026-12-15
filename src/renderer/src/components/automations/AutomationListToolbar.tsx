@@ -1,6 +1,7 @@
 import React from 'react'
 import { History, Plus, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { HarnessLauncher } from '@/components/harness/HarnessLauncher'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { translate } from '@/i18n/i18n'
 import { cn } from '@/lib/utils'
@@ -91,6 +92,7 @@ export function AutomationListToolbar({
         </Tooltip>
       </div>
       <div className="flex shrink-0 items-center gap-2">
+        <HarnessLauncher />
         <Button
           type="button"
           variant="outline"

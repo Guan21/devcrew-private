@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { stringify } from 'yaml'
-import { parseHarness, type HarnessManifest } from './manifest'
+import { parseHarness, type HarnessManifest } from '../../shared/harness/manifest'
 
 const sample: HarnessManifest = {
   version: 1,

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
-import { buildHarness } from './builder'
-import { parseHarness } from './manifest'
+import { buildHarness } from '../../shared/harness/builder'
+import { parseHarness } from '../../shared/harness/manifest'
 
 const answers = {
   goal: 'Export orders as CSV',

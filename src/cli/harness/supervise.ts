@@ -65,6 +65,8 @@ export async function supervise(
   const tasks = new Map(plan.manifest.tasks.map((task) => [task.id, task]))
   const report = () => ({
     run,
+    worktree,
+    maxParallel,
     digest: plan.digest,
     executionDigest: target.executionDigest,
     ...budget.report(attempts, tasks),

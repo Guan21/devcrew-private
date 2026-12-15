@@ -1,31 +1,8 @@
-import { launchCeiling, type HarnessManifest } from './manifest'
+import type { HarnessManifest } from '../../shared/harness/manifest'
+import { previewBudget } from '../../shared/harness/preview'
 import { requireProof, type Attempt } from './worker-proof'
 
 type Task = HarnessManifest['tasks'][number]
-export const defaultMinutes = 15
-
-export function previewBudget(manifest: HarnessManifest) {
-  const { limits, tasks, repair } = manifest
-  const estimate = limits?.estimate
-  // Each repair repeats the three original roles with the same providers.
-  const base =
-    estimate && tasks.reduce((sum, task) => sum + estimate.usdCentsPerStart[task.agent]!, 0)
-  return {
-    scope: 'per_approval' as const,
-    providerSpendCap: 'unavailable' as const,
-    maxStarts: limits?.maxStarts ?? launchCeiling(manifest),
-    maxMinutes: limits?.maxMinutes ?? defaultMinutes,
-    ...(estimate && base
-      ? {
-          estimateSource: 'manifest' as const,
-          usdCentsPerStart: estimate.usdCentsPerStart,
-          maxUsdCents: estimate.maxUsdCents,
-          worstCaseEstimatedUsdCents: base * (1 + (repair?.maxRounds ?? 0))
-        }
-      : {})
-  }
-}
-
 export function schedulingBudget(manifest: HarnessManifest, budgetMs: number) {
   const start = performance.now()
   const { limits } = manifest
