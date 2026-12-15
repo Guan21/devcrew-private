@@ -1,6 +1,16 @@
 import { describe, expect, it, vi } from 'vitest'
 import { filterPreloadApiForBuildProfile } from './corporate-preload-api-filter'
 
+it('omits local Harness control in corporate builds', () => {
+  const harnessControl = { request: vi.fn() }
+  expect(filterPreloadApiForBuildProfile({ harnessControl }, 'corporate')).not.toHaveProperty(
+    'harnessControl'
+  )
+  expect(filterPreloadApiForBuildProfile({ harnessControl }, 'default').harnessControl).toBe(
+    harnessControl
+  )
+})
+
 it('blocks isolated session binding in Corporate even if an unguarded namespace is supplied', async () => {
   const remote = vi.fn()
   const filtered = filterPreloadApiForBuildProfile(

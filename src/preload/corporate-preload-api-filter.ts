@@ -99,6 +99,7 @@ export function filterPreloadApiForBuildProfile<T extends object>(
   }
 
   const filtered = { ...api } as Record<string, unknown>
+  delete filtered.harnessControl
   if (isBridgeNamespace(filtered.sessionNativeExecution)) {
     filtered.sessionNativeExecution = {
       enabled: async () => false,

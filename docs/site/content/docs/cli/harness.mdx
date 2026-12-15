@@ -12,9 +12,9 @@ supervision and a checkpoint.
 
 ## Prepare a workflow on the desktop
 
-Open **Automations → Harness** in the desktop app. The dialog runs locally
-and starts no agents. Both desktop and CLI must include this version of
-Harness to exchange results.
+Open **Automations → Harness** in the desktop app. Drafting and preview
+run locally and start no agents. Both desktop and CLI need the matching
+Harness version for connected control.
 
 1. Choose **Guided setup** to enter your goal, acceptance criteria and
    constraints. Select providers for implementation, testing and review.
@@ -33,7 +33,8 @@ Harness to exchange results.
    Use the dedicated Run and secondary worktree described below. Enter the
    Run ID and full `identity:wt2:local:…` selector in the dialog. Keep the same
    directory, filename, target and parallelism for subsequent commands.
-5. Copy the **plan** command and run it in that terminal. Paste its complete
+5. To use desktop controls, follow the connection instructions below. For
+   manual operation, copy the **plan** command and run it in that terminal. Paste its complete
    JSON output into the dialog. After reviewing the workflow and checking
    the confirmation box, copy the **start** command. Only running that
    command in the bound coordinator can start workers.
@@ -49,6 +50,60 @@ The dialog prepares commands with a relative checkpoint folder named
 authenticate the result, observe live activity or grant terminal authority.
 The coordinator checks the approval again. Changing the target clears the
 previous receipt and confirmation. The paired web client omits this dialog.
+
+## Connect a local coordinator
+
+Connected control requires the packaged personal desktop, its current
+main window and an authenticated agent terminal bound to a dedicated local
+Run. A plain shell without live launch evidence cannot act as the coordinator.
+Paired clients, remote shells, worker terminals, corporate builds and
+development windows cannot authorize a start through this panel.
+
+Choose **Copy connection command** and run it once from the private
+workflow directory in that terminal. For example, use the manifest digest
+shown on the review screen and the same target for later reconnections.
+
+```bash
+orca harness connect --file orders.json --run <run-id> --worktree "identity:<local-worktree-key>" --max-parallel 1 --checkpoint devcrew-<run-id> --digest <manifest-digest> --json
+```
+
+Keep the coordinator process running. The connection uses the existing
+authenticated local runtime transport. No new network listener is needed.
+It waits up to ten minutes for each decision. A new Run must be empty.
+For an existing checkpoint the coordinator first verifies the live Run
+and its previous worker receipts.
+
+- **Approve start** opens a native confirmation. Check the Run, local
+  worktree, workflow and execution digests, parallelism and allowance.
+  Cancel is the default. The coordinator checks the file and binding again.
+- **Pause scheduling** asks the coordinator to stop before the next dispatch.
+  Work already admitted or in flight can continue. Wait for active workers
+  to settle before approving more work.
+- **Renew allowance and resume** grants another window with the same
+  reviewed limits. It cannot change the rates, task graph or repair ceiling.
+  The original limits still apply independently to each new approval.
+- **Session history** shows up to 32 recent transitions, task and dispatch
+  references, the execution digest and available repair review references.
+  Completed snapshots can remain available in memory for up to two hours.
+  Worker completion still requires independent acceptance.
+
+Loss of contact for 12 seconds makes live controls unavailable. It does
+not prove a worker exited. Reloading or replacing the desktop document
+invalidates its approvals. Closing only the dialog does not stop the CLI.
+If the terminal exits, scheduling times out, or contact is lost, inspect
+the Run and checkpoint before reconnecting. Do not run a second supervisor.
+An older runtime may report `method_not_found` for the connection. Use the
+matching desktop build or the manual flow supported by that version.
+
+## Personal templates
+
+Expand **Save as a personal template** after previewing a workflow.
+Choose a unique name and confirm that you have removed secrets and
+sensitive data. Templates contain the complete workflow in plain text in
+the local browser profile. They do not include a Run binding, live approval
+or checkpoint. In an empty editor, expand **Personal templates** to load
+a saved workflow for review or confirm its removal. Export JSON separately
+if you need a portable copy.
 
 ## Create a draft
 

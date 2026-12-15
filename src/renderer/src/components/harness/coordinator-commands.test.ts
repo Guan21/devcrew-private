@@ -28,6 +28,7 @@ const status = { ...bound, status: 'resumable', resumeDigest, next: 'review' }
 const args =
   '--file workflow.v1.json --run run_123 --worktree identity:wt2:local:qa-1 --max-parallel 2 --checkpoint devcrew-run_123'
 const initial = {
+  connect: `orca harness connect ${args} --digest ${target.digest} --json`,
   plan: `orca harness plan ${args} --json`,
   status: `orca harness status ${args} --json`
 }

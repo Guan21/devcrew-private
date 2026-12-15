@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { coordinatorCommands } from './coordinator-commands'
+import { LiveHarness } from './LiveHarness'
 
 function Command({
   text,
@@ -47,8 +48,18 @@ function Command({
   )
 }
 
-export function CoordinatorHandoff({ file, digest }: { file: string; digest: string }) {
-  const [target, setTarget] = useState({ run: '', worktree: '', parallel: '1' })
+export const initialTarget = { run: '', worktree: '', parallel: '1' }
+export function CoordinatorHandoff({
+  file,
+  digest,
+  target,
+  setTarget
+}: {
+  file: string
+  digest: string
+  target: typeof initialTarget
+  setTarget: (target: typeof initialTarget) => void
+}) {
   const [receipt, setReceipt] = useState('')
   const [confirmed, setConfirmed] = useState(false)
   const linux =
@@ -103,76 +114,107 @@ export function CoordinatorHandoff({ file, digest }: { file: string; digest: str
       )}
       {commands && (
         <>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <Command text={commands.plan} label={translate('harness.plan', 'Copy plan command')} />
-            <Command
-              text={commands.status}
-              label={translate('harness.status', 'Copy status command')}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="harness-receipt">
-              {translate('harness.receipt', 'Paste the CLI JSON result')}
-            </Label>
-            <Textarea
-              id="harness-receipt"
-              spellCheck={false}
-              className="h-20 font-mono text-xs"
-              value={receipt}
-              onChange={(e) => {
-                setReceipt(e.target.value)
-                setConfirmed(false)
-              }}
-              aria-invalid={!!commands.invalidReceipt}
-            />
-            {commands.invalidReceipt && (
-              <p role="alert" className="text-xs text-destructive">
-                {translate(
-                  'harness.mismatch',
-                  'The result is invalid or does not match this workflow and target. Check the CLI version and options.'
-                )}
-              </p>
-            )}
-            {progress && (
-              <p role="status" className="text-xs">
-                {translate(
-                  'harness.report',
-                  'Pasted report · {{status}} · {{done}} of {{total}} completed',
-                  { status: progress.status, done: progress.completed, total: progress.total }
-                )}
-                {progress.totalEstimatedUsdCents !== undefined &&
-                  translate('harness.reportCost', ' · {{total}}¢ estimated', {
-                    total: progress.totalEstimatedUsdCents
-                  })}
-              </p>
-            )}
-          </div>
-          {commands.approved && (
+          {window.api?.harnessControl && (
             <>
-              <div className="flex items-start gap-2">
-                <Checkbox
-                  id="harness-confirm"
-                  checked={confirmed}
-                  onCheckedChange={(value) => setConfirmed(value === true)}
-                />
-                <Label htmlFor="harness-confirm" className="text-xs leading-relaxed">
-                  {translate(
-                    'harness.confirm',
-                    'I reviewed the tasks, target and allowance. Running the command can change files and incur charges. The coordinator rechecks approval.'
-                  )}
-                </Label>
-              </div>
-              <Command
-                text={commands.approved}
-                disabled={!confirmed}
-                label={
-                  commands.action === 'resume'
-                    ? translate('harness.copyResume', 'Copy resume command')
-                    : translate('harness.copyStart', 'Copy start command')
-                }
+              <LiveHarness
+                key={commands.connect}
+                target={{
+                  digest,
+                  run: target.run,
+                  worktree: target.worktree,
+                  maxParallel: Number(target.parallel)
+                }}
               />
+              <Command
+                text={commands.connect}
+                label={translate('harness.copyConnect', 'Copy connection command')}
+              />
+              <p className="text-xs text-muted-foreground">
+                {translate(
+                  'harness.liveHint',
+                  'Keep the coordinator open for desktop control. Pausing stops new starts only. To work manually, use the commands below instead.'
+                )}
+              </p>
             </>
           )}
+          <details className="space-y-3" open={!window.api?.harnessControl}>
+            <summary className="cursor-pointer text-xs font-medium">
+              {translate('harness.manualCommands', 'Manual commands and receipts')}
+            </summary>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Command
+                text={commands.plan}
+                label={translate('harness.plan', 'Copy plan command')}
+              />
+              <Command
+                text={commands.status}
+                label={translate('harness.status', 'Copy status command')}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="harness-receipt">
+                {translate('harness.receipt', 'Paste the CLI JSON result')}
+              </Label>
+              <Textarea
+                id="harness-receipt"
+                spellCheck={false}
+                className="h-20 font-mono text-xs"
+                value={receipt}
+                onChange={(e) => {
+                  setReceipt(e.target.value)
+                  setConfirmed(false)
+                }}
+                aria-invalid={!!commands.invalidReceipt}
+              />
+              {commands.invalidReceipt && (
+                <p role="alert" className="text-xs text-destructive">
+                  {translate(
+                    'harness.mismatch',
+                    'The result is invalid or does not match this workflow and target. Check the CLI version and options.'
+                  )}
+                </p>
+              )}
+              {progress && (
+                <p role="status" className="text-xs">
+                  {translate(
+                    'harness.report',
+                    'Pasted report · {{status}} · {{done}} of {{total}} completed',
+                    { status: progress.status, done: progress.completed, total: progress.total }
+                  )}
+                  {progress.totalEstimatedUsdCents !== undefined &&
+                    translate('harness.reportCost', ' · {{total}}¢ estimated', {
+                      total: progress.totalEstimatedUsdCents
+                    })}
+                </p>
+              )}
+            </div>
+            {commands.approved && (
+              <>
+                <div className="flex items-start gap-2">
+                  <Checkbox
+                    id="harness-confirm"
+                    checked={confirmed}
+                    onCheckedChange={(value) => setConfirmed(value === true)}
+                  />
+                  <Label htmlFor="harness-confirm" className="text-xs leading-relaxed">
+                    {translate(
+                      'harness.confirm',
+                      'I reviewed the tasks, target and allowance. Running the command can change files and incur charges. The coordinator rechecks approval.'
+                    )}
+                  </Label>
+                </div>
+                <Command
+                  text={commands.approved}
+                  disabled={!confirmed}
+                  label={
+                    commands.action === 'resume'
+                      ? translate('harness.copyResume', 'Copy resume command')
+                      : translate('harness.copyStart', 'Copy start command')
+                  }
+                />
+              </>
+            )}
+          </details>
         </>
       )}
     </div>

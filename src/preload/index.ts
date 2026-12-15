@@ -1,4 +1,5 @@
 import { runProjectAssignmentApi } from './api/run-project-assignment-bridge'
+import { harnessControlApi } from './api/harness-control-bridge'
 import { sessionNativeExecutionApi } from './api/session-native-execution-bridge'
 import { contextBridge, ipcRenderer } from 'electron'
 import type { PreloadApi } from './api-types'
@@ -113,6 +114,7 @@ const rawApi = {
   projects: projectsApi,
   projectSource: projectSourceApi,
   runProjectAssignment: runProjectAssignmentApi,
+  harnessControl: harnessControlApi,
   sessionNativeExecution: sessionNativeExecutionApi,
   projectGroups: projectGroupsApi,
   folderWorkspaces: folderWorkspacesApi,

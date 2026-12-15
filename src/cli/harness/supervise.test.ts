@@ -1,3 +1,4 @@
+import type { HarnessPulse } from '../../shared/harness/control'
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -45,7 +46,7 @@ type Row = {
   result?: string
   dispatch_id?: string
 }
-function fixture() {
+function fixture(control?: (input: HarnessPulse) => string) {
   const rows: Row[] = []
   const launches: string[] = []
   const messages: unknown[] = []
@@ -75,6 +76,11 @@ function fixture() {
   const call = vi.fn(async (method: string, p: Record<string, string>) => {
     let result
     switch (method) {
+      case 'orchestration.harnessPulse': {
+        const pulse = p as unknown as HarnessPulse
+        result = { sessionId: pulse.sessionId, seq: pulse.seq, command: control?.(pulse) }
+        break
+      }
       case 'worktree.show':
         result = {
           worktree: {
@@ -269,6 +275,74 @@ async function execute(f: ReturnType<typeof fixture>, parallel = '1') {
   const { executionDigest } = await cli('plan', flags, f)
   return cli('supervise', { ...flags, approve: executionDigest }, f)
 }
+
+it('only starts after the desktop approves, pauses at a dispatch boundary and resumes without repeats', async () => {
+  const phases: string[] = []
+  let paused = false
+  const f = fixture((p) => {
+    phases.push(p.phase)
+    if (p.phase === 'ready') {
+      expect(f.rows).toHaveLength(0)
+      return 'start'
+    }
+    if (p.phase === 'running' && !paused && p.tasks[0]?.state === 'succeeded') {
+      paused = true
+      return 'pause'
+    }
+    if (p.phase === 'resumable') {
+      expect(f.launches).toEqual(['task_0'])
+      expect(p.resumeDigest).toMatch(/^[a-f0-9]{64}$/)
+      return 'resume'
+    }
+    return 'wait'
+  })
+  const flags = { ...target, checkpoint: checkpointFlags().checkpoint }
+  const { digest } = await cli('plan', flags, f)
+  const result = await cli('connect', { ...flags, digest }, f)
+  expect(result.status).toBe('workers_succeeded')
+  expect(phases[0]).toBe('ready')
+  expect(phases).toContain('resumable')
+  expect(phases.at(-1)).toBe('completed')
+  expect(f.launches).toEqual(['task_0', 'task_1', 'task_2'])
+  expect(f.rows).toHaveLength(3)
+})
+it('checks for file drift after approval and before task creation', async () => {
+  const flags = limited({ maxStarts: 2 })
+  const f = fixture(() => {
+    writeFileSync(flags.file, JSON.stringify(source))
+    return 'start'
+  })
+  const { digest } = await cli('plan', flags, f)
+  await expect(cli('connect', { ...flags, digest }, f)).rejects.toMatchObject({
+    code: 'harness_control_unavailable'
+  })
+  expect(f.rows).toEqual([])
+})
+it('refuses stale, malformed or dropped desktop control before launching a worker', async () => {
+  for (const fault of ['bad', 'lost', 'stale', 'wrongAction']) {
+    const f = fixture((p) => {
+      if (fault === 'bad') {
+        return 'bad'
+      }
+      if (fault === 'wrongAction') {
+        return 'resume'
+      }
+      if (p.phase === 'ready') {
+        return 'start'
+      }
+      throw new Error('lost')
+    })
+    const flags = { ...target, checkpoint: checkpointFlags().checkpoint }
+    const { digest } = await cli('plan', flags, f)
+    await expect(
+      cli('connect', { ...flags, digest: fault === 'stale' ? 'b'.repeat(64) : digest }, f)
+    ).rejects.toThrow()
+    expect(f.launches).toEqual([])
+    if (fault !== 'lost') {
+      expect(f.rows).toHaveLength(0)
+    }
+  }
+})
 
 it('requires separate execution approval bound to plan, Run, workspace and parallelism', async () => {
   const f = fixture()

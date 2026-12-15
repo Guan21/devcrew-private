@@ -47,6 +47,17 @@ export const HARNESS_COMMAND_SPECS: CommandSpec[] = [
     ]
   },
   {
+    path: ['harness', 'connect'],
+    destructive: true,
+    summary: 'Wait for local desktop approval on this bound coordinator and stream task progress',
+    usage:
+      'orca harness connect --file <path> --run <run-id> --worktree identity:<key> --checkpoint <dir> --digest <manifest-digest> [--max-parallel <1-4>] [--json]',
+    allowedFlags: ['file', 'run', 'worktree', 'checkpoint', 'digest', 'max-parallel'],
+    notes: [
+      'Keep this coordinator open. Each start or resume needs desktop confirmation. Pausing stops new dispatches only.'
+    ]
+  },
+  {
     path: ['harness', 'status'],
     summary: 'Check a local checkpoint against the current Run without scheduling work',
     usage: `orca harness status ${recovery} [--json]`,

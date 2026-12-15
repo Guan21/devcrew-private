@@ -12,6 +12,7 @@ import {
   type HarnessPlan
 } from '../harness/plan'
 import { supervise, type StagingGuard } from '../harness/supervise'
+import { connectDesktop, type DesktopControl } from '../harness/connect'
 import type { RepairBatch } from '../harness/repair'
 import { RuntimeClientError } from '../runtime/types'
 import { isOrchestrationRetryRequestId } from '../../shared/orchestration-retry-request-id'
@@ -82,7 +83,8 @@ async function stageTasks(
   context: HandlerContext,
   plan: HarnessPlan,
   target?: ExecutionTarget,
-  mode: Mode = 'supervise'
+  mode: Mode = 'supervise',
+  control?: DesktopControl
 ) {
   const { flags } = context
   if (plan.manifest.repair && !target) {
@@ -114,7 +116,7 @@ async function stageTasks(
     if (mode === 'resume') {
       getRequiredStringFlag(flags, 'approve')
     }
-    return supervise(context, plan, target, from, stage, mode)
+    return supervise(context, plan, target, from, stage, mode, control)
   }
   // Serialize initial writers. Recovery uses exclusive checkpoint entries, even after a crash.
   const lock = join(tmpdir(), `devcrew-harness-${run}.lock`)
@@ -124,7 +126,9 @@ async function stageTasks(
     invalid('Cannot claim this Run. Check for an active or interrupted harness apply.')
   }
   try {
-    return target ? await supervise(context, plan, target, from, stage) : await stage()
+    return target
+      ? await supervise(context, plan, target, from, stage, mode, control)
+      : await stage()
   } finally {
     rmdirSync(lock)
   }
@@ -254,6 +258,20 @@ export const HARNESS_HANDLERS: Record<string, CommandHandler> = {
       context.flags.has(key)
     )
     output(targeted ? { ...plan, ...executionTarget(context, plan) } : plan, context.json)
+  },
+  'harness connect': async (context) => {
+    const plan = preview(context)
+    const target = executionTarget(context, plan)
+    output(
+      await connectDesktop(context, plan, target, async (flags, mode, control) => {
+        const result = await stageTasks({ ...context, flags }, plan, target, mode, control)
+        if (!('status' in result)) {
+          invalid('Missing supervised result.')
+        }
+        return result
+      }),
+      context.json
+    )
   },
   'harness supervise': async (context) => {
     const plan = preview(context)

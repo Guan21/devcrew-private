@@ -6,6 +6,17 @@ import type { ExecutionTarget } from './plan'
 import { requireProof, type Attempt } from './worker-proof'
 import { verifyInventory, type Inventory } from './checkpoint'
 
+type TaskRow = {
+  id: string
+  run_id: string
+  status: string
+  task_title: string
+  spec: string
+  deps: string
+  dispatch_id?: string
+  result?: string | null
+}
+type TaskList = { runId: string; legacyReadOnly: boolean; count: number; tasks: TaskRow[] }
 type Binding = { run: { id: string; legacy: number; consumer_generation: number } | null }
 type GateList = { runId: string; count: number; gates: unknown[] }
 
@@ -66,11 +77,22 @@ export async function pinCoordinator(
     timeLeft()
   }
 
+  async function taskRows(attempts: Map<string, Attempt>) {
+    const list = read(await client.call<TaskList>('orchestration.taskList', { run }))
+    requireProof(
+      list.runId === run &&
+        list.legacyReadOnly === false &&
+        list.count === attempts.size &&
+        list.tasks.length === attempts.size,
+      'task_set_changed'
+    )
+    return new Map(list.tasks.map((row) => [row.id, row]))
+  }
   async function checkHistory(attempts: Map<string, Attempt>) {
     const inventory = read(
       await client.call<Inventory>('orchestration.workerList', { run, paginate: true, limit: 50 })
     )
     verifyInventory(run, attempts, inventory)
   }
-  return { pinned, check, read, runtimeId, checkHistory }
+  return { pinned, check, read, runtimeId, checkHistory, taskRows }
 }

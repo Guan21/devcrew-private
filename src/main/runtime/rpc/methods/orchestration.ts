@@ -1,4 +1,5 @@
 import type { RpcMethod } from '../core'
+import { HARNESS_PULSE_METHOD } from './orchestration/harness-pulse'
 import { ORCHESTRATION_RUN_METHODS } from './orchestration/runs/runs'
 import { ORCHESTRATION_WORKER_METHODS } from './orchestration/worker/worker-methods'
 import { ORCHESTRATION_FEDERATION_METHODS } from './orchestration/federation/federation-methods'
@@ -12,6 +13,7 @@ import { ORCHESTRATION_GATE_METHODS } from './orchestration/gates/gates'
 import { ORCHESTRATION_RESET_METHODS } from './orchestration/runs/reset-methods'
 
 export const ORCHESTRATION_METHODS: RpcMethod[] = [
+  HARNESS_PULSE_METHOD,
   ...ORCHESTRATION_RUN_METHODS,
   ...ORCHESTRATION_WORKER_METHODS,
   ...ORCHESTRATION_FEDERATION_METHODS,

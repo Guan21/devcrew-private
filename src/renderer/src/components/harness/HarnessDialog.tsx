@@ -12,15 +12,22 @@ import { translate } from '@/i18n/i18n'
 import { desktopPlan, importWorkflow, type DesktopPlan } from './desktop-plan'
 import { HarnessEditor, draftSource, initialDraft, type Draft } from './HarnessEditor'
 import { HarnessReview } from './HarnessReview'
-import { CoordinatorHandoff } from './CoordinatorHandoff'
+import { CoordinatorHandoff, initialTarget } from './CoordinatorHandoff'
 import { isCoordinatorFile } from './coordinator-commands'
+import { HarnessTemplates } from './HarnessTemplates'
 
 export default function HarnessDialog() {
   const [draft, setDraft] = useState(initialDraft)
   const [plan, setPlan] = useState<DesktopPlan>()
   const [file, setFile] = useState('')
+  const [target, setTarget] = useState(initialTarget)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const empty = !draft.source && !draft.goal && !draft.acceptance && !draft.constraints
+  function loadTemplate(source: string) {
+    setDraft({ ...initialDraft, mode: 'import', source })
+    setError('')
+  }
   function change(patch: Partial<Draft>) {
     setDraft({ ...draft, ...patch })
     setError('')
@@ -121,14 +128,23 @@ export default function HarnessDialog() {
         className="scrollbar-sleek min-h-0 overflow-y-auto px-6 py-4"
       >
         <fieldset disabled={busy} className="min-w-0 space-y-3">
+          {!plan && empty && <HarnessTemplates onLoad={loadTemplate} />}
           {!plan ? (
             <HarnessEditor draft={draft} change={change} load={(input) => void load(input)} />
           ) : (
             <>
               {file ? (
-                <CoordinatorHandoff file={file} digest={plan.digest} />
+                <CoordinatorHandoff
+                  file={file}
+                  digest={plan.digest}
+                  target={target}
+                  setTarget={setTarget}
+                />
               ) : (
-                <HarnessReview plan={plan} />
+                <>
+                  <HarnessReview plan={plan} />
+                  <HarnessTemplates plan={plan} onLoad={loadTemplate} />
+                </>
               )}
               <p
                 className="select-text break-all font-mono text-xs text-muted-foreground"
@@ -158,6 +174,7 @@ export default function HarnessDialog() {
                 setFile('')
               } else {
                 setPlan(undefined)
+                setTarget(initialTarget)
               }
             }}
           >

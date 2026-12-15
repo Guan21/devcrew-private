@@ -1,4 +1,5 @@
 import type { RunProjectAssignmentApi } from './api/run-project-assignment-api'
+import type { HarnessControlApi } from '../shared/harness/control'
 import type { SessionNativeExecutionApi } from '../shared/session-native-execution'
 import type {
   ClaudeAccountsApi,
@@ -77,6 +78,7 @@ export type PreloadApi = {
   projects: ProjectsApi
   projectSource: ProjectSourceApi
   runProjectAssignment: RunProjectAssignmentApi
+  harnessControl?: HarnessControlApi
   sessionNativeExecution?: SessionNativeExecutionApi
   projectGroups: ProjectGroupsApi
   folderWorkspaces: FolderWorkspacesApi

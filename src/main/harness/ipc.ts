@@ -1,0 +1,183 @@
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import {
+  app,
+  dialog,
+  ipcMain,
+  type BrowserWindow,
+  type IpcMainInvokeEvent,
+  type WebFrameMain
+} from 'electron'
+import { getOrcaBuildProfile } from '../../shared/corporate-build-profile'
+import { harnessRequestSchema, type HarnessView } from '../../shared/harness/control'
+import { verifyProjectSourceWindowDocument } from '../github/project-source-window-document'
+import { harnessControl } from './control'
+
+const channel = 'harness:control'
+type Owner = { frame: WebFrameMain; abort: AbortController; confirming: boolean }
+let detachPrevious: (() => void) | undefined
+
+function scope(view: HarnessView) {
+  const { run, worktree, digest, maxParallel } = view.target
+  return [
+    `Run: ${run}`,
+    `Local worktree: ${worktree}`,
+    `Workflow SHA-256: ${digest}`,
+    `Execution SHA-256: ${view.executionDigest}`,
+    `Up to ${view.maxStarts} starts, ${maxParallel} in parallel. Scheduling window: ${view.maxMinutes} min.`,
+    ...(view.maxUsdCents === undefined
+      ? []
+      : [`Estimated allowance: ${view.maxUsdCents} US cents.`]),
+    'This approval can start workers, modify files and incur provider charges. Actual charges are uncapped. Active workers may continue after scheduling pauses.'
+  ].join('\n')
+}
+
+export function attachHarnessControl(
+  window: BrowserWindow,
+  currentContext: () => boolean
+): () => void {
+  detachPrevious?.()
+  const contents = window.webContents
+  const origin = {
+    approvedWindow: window,
+    approvedSession: contents.session,
+    expectedDocumentUrl: pathToFileURL(join(__dirname, '../renderer/index.html')).href,
+    currentAppProfile: (): 'corporate' | 'personal' | 'development' =>
+      getOrcaBuildProfile() === 'corporate'
+        ? 'corporate'
+        : app.isPackaged
+          ? 'personal'
+          : 'development'
+  }
+  let active: Owner | undefined
+  let disposed = false
+  const retire = () => {
+    const prior = active
+    active = undefined
+    if (prior) {
+      prior.abort.abort()
+      harnessControl.revoke()
+    }
+  }
+  const live = (owner: Owner) => {
+    if (disposed || owner !== active) {
+      return false
+    }
+    if (!currentContext() || !verifyProjectSourceWindowDocument(origin, contents, owner.frame)) {
+      retire()
+      return false
+    }
+    return true
+  }
+  const loaded = () => {
+    retire()
+    if (!disposed && !contents.isDestroyed()) {
+      active = { frame: contents.mainFrame, abort: new AbortController(), confirming: false }
+    }
+  }
+  const navigate = (
+    event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
+    _url: string,
+    sameDocument: boolean,
+    main: boolean
+  ) => {
+    if ((event.isMainFrame ?? main) && !(event.isSameDocument ?? sameDocument)) {
+      retire()
+    }
+  }
+  const recheck = () => {
+    if (active) {
+      live(active)
+    }
+  }
+  const handle = async (
+    event: IpcMainInvokeEvent,
+    ...args: unknown[]
+  ): Promise<HarnessView | null> => {
+    try {
+      const owner = active
+      if (
+        !owner ||
+        event.sender !== contents ||
+        event.senderFrame !== owner.frame ||
+        !live(owner) ||
+        args.length !== 1
+      ) {
+        return null
+      }
+      const input = harnessRequestSchema.parse(args[0])
+      const view = harnessControl.snapshot(input.target)
+      if (!view || input.type === 'status') {
+        return view
+      }
+      const phase =
+        input.type === 'start' ? 'ready' : input.type === 'resume' ? 'resumable' : 'running'
+      const matches = (value: HarnessView | null) =>
+        value?.sessionId === input.sessionId &&
+        value.revision === input.revision &&
+        value.phase === phase &&
+        value.queued === null
+      if (!matches(view) || owner.confirming) {
+        return null
+      }
+      if (input.type !== 'pause') {
+        owner.confirming = true
+        try {
+          const detail = scope(view)
+          const result = await dialog.showMessageBox(window, {
+            type: 'question',
+            title: 'DevCrew Harness',
+            message:
+              input.type === 'start'
+                ? 'Start this workflow?'
+                : 'Resume this workflow with a fresh allowance?',
+            detail,
+            buttons: ['Cancel', input.type === 'start' ? 'Start' : 'Resume'],
+            cancelId: 0,
+            defaultId: 0,
+            noLink: true,
+            signal: owner.abort.signal
+          })
+          if (result.response !== 1 || !live(owner)) {
+            return null
+          }
+          const latest = harnessControl.snapshot(input.target)
+          if (!latest || !matches(latest) || scope(latest) !== detail) {
+            return null
+          }
+        } finally {
+          owner.confirming = false
+        }
+      }
+      return harnessControl.queue(input, () => live(owner))
+    } catch {
+      return null
+    }
+  }
+  const dispose = () => {
+    if (disposed) {
+      return
+    }
+    disposed = true
+    retire()
+    ipcMain.removeHandler(channel)
+    contents.removeListener('did-finish-load', loaded)
+    contents.removeListener('did-start-navigation', navigate)
+    contents.removeListener('did-navigate-in-page', recheck)
+    contents.removeListener('render-process-gone', retire)
+    contents.removeListener('destroyed', dispose)
+    window.removeListener('closed', dispose)
+    if (detachPrevious === dispose) {
+      detachPrevious = undefined
+    }
+  }
+  ipcMain.handle(channel, handle)
+  detachPrevious = dispose
+  contents.on('did-finish-load', loaded)
+  contents.on('did-start-navigation', navigate)
+  contents.on('did-navigate-in-page', recheck)
+  contents.on('render-process-gone', retire)
+  contents.once('destroyed', dispose)
+  window.once('closed', dispose)
+  return dispose
+}

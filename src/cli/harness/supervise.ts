@@ -1,4 +1,5 @@
 import { pinCoordinator } from './coordinator-binding'
+import type { DesktopControl } from './connect'
 import { schedulingBudget } from './budget'
 import { assertAgentAllowedForBuildProfile } from '../../shared/corporate-build-profile'
 import { isOrchestrationRetryRequestId } from '../../shared/orchestration-retry-request-id'
@@ -28,17 +29,6 @@ import {
 } from './worker-proof'
 
 type Staged = { tasks: { id: string; taskId: string | undefined }[] }
-type TaskRow = {
-  id: string
-  run_id: string
-  status: string
-  task_title: string
-  spec: string
-  deps: string
-  dispatch_id?: string
-  result?: string | null
-}
-type TaskList = { runId: string; legacyReadOnly: boolean; count: number; tasks: TaskRow[] }
 export type StagingGuard = {
   check: () => Promise<void>
   validate: (response: RuntimeRpcSuccess<unknown>) => void
@@ -50,7 +40,8 @@ export async function supervise(
   target: ExecutionTarget,
   from: string,
   stage: (guard: StagingGuard, batch?: RepairBatch) => Promise<Staged>,
-  mode: Mode = 'supervise'
+  mode: Mode = 'supervise',
+  control?: DesktopControl
 ) {
   const { run, worktree, maxParallel, budgetMs } = target
   const profile = resolveCliBuildProfile()
@@ -74,12 +65,13 @@ export async function supervise(
     tasks: [...attempts.values()]
   })
   try {
-    const { pinned, check, read, runtimeId, checkHistory } = await pinCoordinator(
+    const { pinned, check, read, runtimeId, checkHistory, taskRows } = await pinCoordinator(
       client,
       target,
       from,
       timeLeft
     )
+    control?.verify(runtimeId, pinned)
     const checkpoint = target.checkpoint
       ? new Checkpoint(
           target.checkpoint,
@@ -112,15 +104,7 @@ export async function supervise(
     }
     while (true) {
       await check()
-      const list = read(await client.call<TaskList>('orchestration.taskList', { run }))
-      requireProof(
-        list.runId === run &&
-          list.legacyReadOnly === false &&
-          list.count === attempts.size &&
-          list.tasks.length === attempts.size,
-        'task_set_changed'
-      )
-      const rows = new Map(list.tasks.map((row) => [row.id, row]))
+      const rows = await taskRows(attempts)
       let active = 0
       let next: Attempt | undefined
       for (const attempt of attempts.values()) {
@@ -231,6 +215,9 @@ export async function supervise(
         recovering = false
         // Re-read the task set after checking historical receipts.
         continue
+      }
+      if (control && (!allDone || needsRepair) && (await control.pause(report()))) {
+        return { ...report(), status: 'paused', reason: 'desktop_pause' }
       }
       const batch = needsRepair
         ? repairBatch(plan.manifest, reviews.length, attempts, rows)

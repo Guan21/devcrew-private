@@ -13,6 +13,7 @@ type CoordinatorInput = {
   linux?: boolean
 }
 type Commands = {
+  connect: string
   plan: string
   status: string
   approved?: string
@@ -172,6 +173,7 @@ export function coordinatorCommands({
   const cli = linux ? getOrcaCliCommandNameForPlatform('linux') : 'orca'
   const args = `--file ${file} --run ${run} --worktree ${worktree} --max-parallel ${parallel} --checkpoint ${checkpoint}`
   const commands = {
+    connect: `${cli} harness connect ${args} --digest ${digest} --json`,
     plan: `${cli} harness plan ${args} --json`,
     status: `${cli} harness status ${args} --json`
   }

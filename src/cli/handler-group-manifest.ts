@@ -16,6 +16,7 @@ export const HANDLER_GROUPS: readonly HandlerGroup[] = [
     name: 'harness',
     keys: [
       'harness create',
+      'harness connect',
       'harness plan',
       'harness apply',
       'harness supervise',
