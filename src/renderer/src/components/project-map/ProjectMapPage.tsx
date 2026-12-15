@@ -25,6 +25,7 @@ import type { OfflineContextHandoffApi } from '../../../../shared/shared-project
 import type { ChangeImpactSignal } from '../../../../shared/change-impact/change-impact'
 
 type ProjectMapPageProps = {
+  initialTaskId?: string
   projectId?: string
   snapshot?: ProjectStateSnapshot
   impactSignals?: readonly ChangeImpactSignal[]
@@ -54,6 +55,7 @@ function Metric({ label, count }: { label: string; count: number }): React.JSX.E
 }
 
 export function ProjectMapPage({
+  initialTaskId,
   snapshot: suppliedSnapshot,
   projectId = suppliedSnapshot?.projectId,
   impactSignals = EMPTY_SIGNALS,
@@ -72,7 +74,9 @@ export function ProjectMapPage({
     suppliedSnapshot?.tasks.every((task) => task.projectId === projectId)
       ? suppliedSnapshot
       : undefined
-  const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const [selectedKey, setSelectedKey] = useState<string | null>(() =>
+    initialTaskId && projectId ? JSON.stringify([projectId, initialTaskId]) : null
+  )
   const tasks = snapshot?.tasks ?? []
   const selected = tasks.find((task) => taskSelectionKey(task) === selectedKey) ?? tasks[0]
   const selectedTaskId = selected?.taskId
