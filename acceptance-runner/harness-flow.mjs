@@ -11,6 +11,7 @@ const role = (owner, type, name) => owner.getByRole(type, { name, exact: true })
 const stageNames = [
   'installedCli',
   'automations',
+  'starter',
   'guided',
   'templates',
   'import',
@@ -25,7 +26,11 @@ const stageNames = [
   'settled',
   'resume',
   'completion',
-  'history'
+  'history',
+  'reportUi',
+  'reportCheckpoint',
+  'reportOffline',
+  'localPicker'
 ]
 export { stageNames }
 export function marker(root, name) {
@@ -71,6 +76,15 @@ export async function exercise({
     assert.match(response.stdout, /--digest/)
   })
   await stage('automations', show)
+  await stage('starter', async () => {
+    await button('Start from an example').click()
+    await role(page, 'menuitem', 'Fix a regression').click()
+    await expect(field('goal')).toHaveValue(/pagination/)
+    await expect(field('acceptance')).toHaveValue(/failing test/)
+    await expect(field('constraints')).toHaveValue(/page size/)
+    await expect(button('Start from an example')).toHaveCount(0)
+    await field('constraints').fill('')
+  })
   await stage('guided', async () => {
     await field('goal').fill('Count whole blocks')
     await field('acceptance').fill('One minute gives one block.')
@@ -229,6 +243,47 @@ export async function exercise({
     for (const task of final.tasks) {
       await expect(page.locator('section code').filter({ hasText: task.dispatchId })).toBeVisible()
     }
+    await checkHidden()
+  })
+  await stage('reportUi', async () => {
+    const report = page
+      .locator('section details')
+      .filter({ has: page.getByText('Execution report', { exact: true }) })
+    await report.locator('summary').click()
+    await expect(report).toContainText('Local coordinator snapshot.')
+    await expect(report).toContainText('2 of 2 completed')
+    await expect(report).toContainText('Cumulative estimate 60 US cents')
+    await expect(role(report, 'button', 'Save Markdown')).toBeEnabled()
+    await expect(role(report, 'button', 'Save report JSON')).toBeEnabled()
+    await expect(page.locator('[data-harness-action]')).toHaveCount(0)
+    await checkHidden()
+  })
+  const reports = () => JSON.parse(readFileSync(join(root, 'reports.json'), 'utf8'))
+  await stage('reportCheckpoint', async () => {
+    assert.equal(reports().checkpoint, true)
+  })
+  await stage('reportOffline', async () => {
+    assert.equal(reports().offline, true)
+  })
+  // Keep picker coverage separate from the original manual target and native approval checks.
+  await stage('localPicker', async () => {
+    const response = await runProcess(cli, ['worktree', 'show', '--worktree', worktree, '--json'], {
+      cwd: root,
+      env: { ...clean, ORCA_USER_DATA_PATH: profile },
+      timeoutMs: 25000
+    })
+    assert.equal(response.exitCode, 0)
+    const selectedTree = JSON.parse(response.stdout).result.worktree
+    assert.equal(`identity:${selectedTree.identity.key}`, worktree)
+    assert.equal(selectedTree.hostId, 'local')
+    assert.equal(selectedTree.isMainWorktree, false)
+    assert.equal(selectedTree.isBare, false)
+    assert(selectedTree.path)
+    await field('worktree').fill('')
+    await role(page, 'combobox', 'Choose local worktree').click()
+    await role(page, 'option', selectedTree.path).click()
+    await expect(field('worktree')).toHaveValue(worktree)
+    await expect(field('run')).toHaveValue(run)
     await checkHidden()
   })
 }

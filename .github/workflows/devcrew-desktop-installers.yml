@@ -22,8 +22,8 @@ jobs:
       ORCA_BACKGROUND_LAUNCH: '1'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       ORCA_POWERSHELL_BIN: pwsh
-      ORCA_BUILD_COMMIT: 'c2ca9561d35617c75f081d5b324f9f7938bb431d'
-      PRODUCT_TREE: 'de2ec1af05f37197f6ed7c3280a1c6259f8afa5f'
+      ORCA_BUILD_COMMIT: '0d3076e84ab523090848fc1fb579993ec8cf3dfb'
+      PRODUCT_TREE: '74fe324eb44df123944c52f325cc51024233e022'
       TARGET: ${{ inputs.target }}
     defaults:
       run:
@@ -97,7 +97,7 @@ jobs:
         run: |
           exec > "$RUNNER_TEMP/regression.log" 2>&1
           unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
-          pnpm test src/cli/harness/ src/renderer/src/components/harness/ src/main/harness/ src/main/runtime/rpc/methods/orchestration/harness-pulse.test.ts src/main/runtime/runtime-rpc/runtime-rpc-local-admission.test.ts src/preload/corporate-preload-api-filter.test.ts src/main/startup/desktop-startup-ordering.test.ts --maxWorkers=1 --no-file-parallelism --exclude '**/*.electron.test.*' --reporter=json --outputFile="$RUNNER_TEMP/regression.json"
+          pnpm test src/shared/harness/ src/cli/harness/ src/renderer/src/components/harness/ src/main/harness/ src/main/runtime/rpc/methods/orchestration/harness-pulse.test.ts src/main/runtime/runtime-rpc/runtime-rpc-local-admission.test.ts src/preload/corporate-preload-api-filter.test.ts src/main/startup/desktop-startup-ordering.test.ts --maxWorkers=1 --no-file-parallelism --exclude '**/*.electron.test.*' --reporter=json --outputFile="$RUNNER_TEMP/regression.json"
       - name: Verify native Project root custody
         id: native
         run: |

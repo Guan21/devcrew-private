@@ -6,6 +6,7 @@ import {
   parseDispatch,
   promptReader,
   runCoordinator,
+  verifyReports,
   sendCompletion
 } from './fixture-agent.mjs'
 
@@ -141,6 +142,68 @@ test('make waits and verification uses the review protocol without writing any r
     ])
   }
 })
+const work = ['make', 'verify'].map((id, i) => ({
+  id,
+  taskId: `task_${i}`,
+  dispatchId: `ctx_${i}`,
+  state: 'succeeded'
+}))
+const proof = work.map(({ dispatchId }, i) => ({
+  dispatchId,
+  messageId: `msg_${i}`,
+  modifiedFileCount: 0,
+  summarySha256: 'd'.repeat(64)
+}))
+const result = {
+  run: 'run_qa',
+  worktree: target.worktree,
+  digest: target.digest,
+  executionDigest: 'b'.repeat(64),
+  tasks: work
+}
+const summary = {
+  ...result,
+  version: 1,
+  phase: 'completed',
+  completed: 2,
+  totalStarts: 2,
+  totalEstimatedUsdCents: 60,
+  testOutcome: 'not_evaluated',
+  acceptance: 'not_evaluated',
+  actualCost: 'unavailable'
+}
+const checked = { ...summary, source: 'rechecked_checkpoint', receipts: proof }
+const imported = { ...summary, source: 'imported_receipt' }
+test('refuses mismatched, unverified and non-redacted reports', async () => {
+  for (const invalid of [
+    { source: 'imported_receipt' },
+    { completed: 1 },
+    { digest: 'c'.repeat(64) },
+    { receipts: [proof[0], proof[0]] },
+    { tasks: work.toReversed() },
+    { workerSummary: 'private' },
+    { nested: { resumeDigest: 'secret' } },
+    { message: 'HARNESS_CI_MAKE' },
+    { acceptance: 'passed' }
+  ]) {
+    await assert.rejects(
+      verifyReports(
+        result,
+        [],
+        () => assert.fail(),
+        async () => ({ ...checked, ...invalid })
+      )
+    )
+  }
+  await assert.rejects(
+    verifyReports(
+      result,
+      [],
+      () => {},
+      async (args) => (args.includes('--receipt') ? { ...imported, receipts: proof } : checked)
+    )
+  )
+})
 test('coordinator publishes redacted run and completion receipts only after successful commands', async () => {
   for (const created of [{ run: { id: 'run_qa' } }, { runId: 'run_qa' }]) {
     const executionDigest = 'b'.repeat(64)
@@ -154,6 +217,9 @@ test('coordinator publishes redacted run and completion receipts only after succ
       if (args[1] === 'plan') {
         return { ...target, run: 'run_qa', executionDigest }
       }
+      if (args[1] === 'report') {
+        return args.includes('--receipt') ? imported : checked
+      }
       return {
         run: 'run_qa',
         executionDigest,
@@ -161,7 +227,7 @@ test('coordinator publishes redacted run and completion receipts only after succ
         worktree: target.worktree,
         acceptance: 'not_evaluated',
         status: 'workers_succeeded',
-        tasks: [{ state: 'succeeded' }, { state: 'succeeded' }],
+        tasks: work,
         budget: { totalStarts: 2, totalEstimatedUsdCents: 60 },
         secret: 'test-only'
       }
@@ -174,10 +240,20 @@ test('coordinator publishes redacted run and completion receipts only after succ
     )
     assert.deepEqual(
       commands.map((c) => c[1]),
-      ['run-create', 'plan', 'connect']
+      ['run-create', 'plan', 'connect', 'report', 'report']
     )
+    assert.deepEqual(commands[3].slice(2), commands[1].slice(2))
+    assert.deepEqual(commands[4].slice(2), [
+      '--file',
+      'blocks.json',
+      '--receipt',
+      'checked.json',
+      '--json'
+    ])
     assert.deepEqual(records, [
       ['run.json', { run: 'run_qa', executionDigest }],
+      ['checked.json', checked],
+      ['reports.json', { checkpoint: true, offline: true }],
       [
         'end.json',
         {

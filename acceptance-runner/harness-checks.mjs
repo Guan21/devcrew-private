@@ -34,6 +34,9 @@ export function runtimeFault(data) {
 }
 export const digest = createHash('sha256').update(content).digest('hex')
 export function publicCode(value) {
+  if (value === 'REPORT' || value === 'FAIL_REPORT') {
+    return value
+  }
   if (typeof value !== 'string' || value.length > 48) {
     return null
   }

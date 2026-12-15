@@ -150,6 +150,60 @@ export async function sendCompletion(data, stage, release, invoke) {
   stage(`${data.role}_DONE`)
 }
 
+function verifySummary(report, result, source) {
+  requireValid(report?.version === 1 && report.source === source && report.phase === 'completed')
+  requireValid(
+    report.completed === 2 && report.totalStarts === 2 && report.totalEstimatedUsdCents === 60
+  )
+  requireValid(
+    report.acceptance === 'not_evaluated' &&
+      report.testOutcome === 'not_evaluated' &&
+      report.actualCost === 'unavailable'
+  )
+  for (const k of ['run', 'worktree', 'digest', 'executionDigest']) {
+    requireValid(report[k] === result[k])
+  }
+  requireValid(
+    report.tasks.length === 2 &&
+      report.tasks.every((row, i) =>
+        ['id', 'taskId', 'dispatchId', 'state'].every((k) => row[k] === result.tasks[i][k])
+      )
+  )
+  requireValid(
+    !/HARNESS_CI_|Offline fixture received|Protocol checks passed|dcap_|"(?:resumeDigest|workerSummary|reportedFiles|body|spec|prompt|command|agentTerminalHandle|capability)":/.test(
+      JSON.stringify(report)
+    )
+  )
+}
+
+export async function verifyReports(result, args, publish, invoke) {
+  const checked = await invoke(['harness', 'report', ...args])
+  verifySummary(checked, result, 'rechecked_checkpoint')
+  const receipts = checked.receipts
+  requireValid(receipts.length === 2 && new Set(receipts.map((r) => r.messageId)).size === 2)
+  requireValid(
+    receipts.every(
+      (r, i) =>
+        r.dispatchId === result.tasks[i].dispatchId &&
+        /^msg_[\w-]+$/.test(r.messageId) &&
+        r.modifiedFileCount === 0 &&
+        /^[a-f0-9]{64}$/.test(r.summarySha256)
+    )
+  )
+  publish('checked.json', checked)
+  const imported = await invoke([
+    'harness',
+    'report',
+    '--file',
+    'blocks.json',
+    '--receipt',
+    'checked.json',
+    '--json'
+  ])
+  verifySummary(imported, result, 'imported_receipt')
+  requireValid(!('receipts' in imported))
+}
+
 export async function runCoordinator(target, stage, publish, invoke) {
   let run = target.run
   if (!run) {
@@ -207,6 +261,22 @@ export async function runCoordinator(target, stage, publish, invoke) {
       Number.isSafeInteger(budget.totalEstimatedUsdCents) &&
       budget.totalEstimatedUsdCents >= 0
   )
+  stage('REPORT')
+  let stageChecked = false
+  try {
+    await verifyReports(
+      result,
+      args,
+      (name, value) => {
+        publish(name, value)
+        stageChecked = true
+      },
+      invoke
+    )
+    publish('reports.json', { checkpoint: true, offline: true })
+  } catch {
+    publish('reports.json', { checkpoint: stageChecked, offline: false })
+  }
   publish('end.json', {
     status,
     totalStarts: budget.totalStarts,
