@@ -34,7 +34,8 @@ function scope(view: HarnessView) {
 
 export function attachHarnessControl(
   window: BrowserWindow,
-  currentContext: () => boolean
+  currentContext: () => boolean,
+  isQuitting: () => boolean
 ): () => void {
   detachPrevious?.()
   const contents = window.webContents
@@ -60,7 +61,7 @@ export function attachHarnessControl(
     }
   }
   const live = (owner: Owner) => {
-    if (disposed || owner !== active) {
+    if (disposed || owner !== active || isQuitting()) {
       return false
     }
     if (!currentContext() || !verifyProjectSourceWindowDocument(origin, contents, owner.frame)) {
@@ -73,6 +74,14 @@ export function attachHarnessControl(
     retire()
     if (!disposed && !contents.isDestroyed()) {
       active = { frame: contents.mainFrame, abort: new AbortController(), confirming: false }
+    }
+  }
+  // A canceled quit keeps the same document, but must not revive an earlier approval.
+  const beforeQuit = () => {
+    const frame = active?.frame
+    retire()
+    if (frame && !disposed && !contents.isDestroyed() && contents.mainFrame === frame) {
+      active = { frame, abort: new AbortController(), confirming: false }
     }
   }
   const navigate = (
@@ -122,6 +131,17 @@ export function attachHarnessControl(
       }
       if (input.type !== 'pause') {
         owner.confirming = true
+        const stale = new AbortController()
+        const signal = AbortSignal.any([owner.abort.signal, stale.signal])
+        const check = setInterval(() => {
+          try {
+            if (!live(owner) || !matches(harnessControl.snapshot(input.target))) {
+              stale.abort()
+            }
+          } catch {
+            stale.abort()
+          }
+        }, 1000)
         try {
           const detail = scope(view)
           const result = await dialog.showMessageBox(window, {
@@ -136,9 +156,9 @@ export function attachHarnessControl(
             cancelId: 0,
             defaultId: 0,
             noLink: true,
-            signal: owner.abort.signal
+            signal
           })
-          if (result.response !== 1 || !live(owner)) {
+          if (result.response !== 1 || signal.aborted || !live(owner)) {
             return null
           }
           const latest = harnessControl.snapshot(input.target)
@@ -146,6 +166,7 @@ export function attachHarnessControl(
             return null
           }
         } finally {
+          clearInterval(check)
           owner.confirming = false
         }
       }
@@ -160,6 +181,7 @@ export function attachHarnessControl(
     }
     disposed = true
     retire()
+    app.removeListener('before-quit', beforeQuit)
     ipcMain.removeHandler(channel)
     contents.removeListener('did-finish-load', loaded)
     contents.removeListener('did-start-navigation', navigate)
@@ -172,6 +194,7 @@ export function attachHarnessControl(
     }
   }
   ipcMain.handle(channel, handle)
+  app.on('before-quit', beforeQuit)
   detachPrevious = dispose
   contents.on('did-finish-load', loaded)
   contents.on('did-start-navigation', navigate)

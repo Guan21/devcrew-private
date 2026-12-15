@@ -8,7 +8,7 @@ import { attachHarnessControl } from './ipc'
 const mocks = vi.hoisted(() => ({
   handlers: new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>(),
   windows: new Map<unknown, unknown>(),
-  app: { isPackaged: true },
+  app: { isPackaged: true, on: vi.fn(), removeListener: vi.fn() },
   profile: vi.fn(() => 'personal'),
   prompt: vi.fn<(_: unknown, options: MessageBoxOptions) => Promise<{ response: number }>>(),
   snapshot: vi.fn(),
@@ -80,12 +80,13 @@ function fixture() {
   })
   mocks.windows.set(contents, window)
   const current = vi.fn(() => true)
-  cleanup.push(attachHarnessControl(window as unknown as BrowserWindow, current))
+  const quitting = vi.fn(() => false)
+  cleanup.push(attachHarnessControl(window as unknown as BrowserWindow, current, quitting))
   const handle = mocks.handlers.get('harness:control')!
   const event = { sender: contents, senderFrame: frame }
   const invoke = (...args: unknown[]) => handle(event, ...args)
   const load = () => contents.emit('did-finish-load')
-  return { invoke, handle, event, load, contents, frame, window, current }
+  return { invoke, handle, event, load, contents, frame, window, current, quitting }
 }
 
 beforeEach(() => {
@@ -96,6 +97,7 @@ beforeEach(() => {
   mocks.queue.mockReturnValue({ ...view, queued: 'start' })
 })
 afterEach(() => {
+  vi.useRealTimers()
   for (const dispose of cleanup.splice(0)) {
     dispose()
   }
@@ -227,6 +229,45 @@ it.each(['navigation', 'reload', 'frame', 'profile', 'revision', 'replacement', 
   }
 )
 
+it('retires a native decision on quit even when the window remains and quit is vetoed', async () => {
+  const f = fixture()
+  f.load()
+  const pending = Promise.withResolvers<{ response: number }>()
+  mocks.prompt.mockReturnValueOnce(pending.promise)
+  const result = f.invoke(start)
+  const signal = mocks.prompt.mock.calls[0][1].signal
+  const quit = mocks.app.on.mock.calls.find(([name]) => name === 'before-quit')?.[1]
+  expect(quit).toBeTypeOf('function')
+  f.quitting.mockReturnValue(true)
+  quit()
+  expect(signal?.aborted).toBe(true)
+  expect(mocks.revoke).toHaveBeenCalled()
+  expect(await f.invoke(status)).toBeNull()
+  f.quitting.mockReturnValue(false)
+  pending.resolve({ response: 1 })
+  expect(await result).toBeNull()
+  expect(mocks.queue).not.toHaveBeenCalled()
+  expect(await f.invoke(status)).toEqual(view)
+  f.window.emit('closed')
+  expect(mocks.app.removeListener).toHaveBeenCalledWith('before-quit', quit)
+})
+it('dismisses an unverified proposal and never revives its old confirmation', async () => {
+  vi.useFakeTimers()
+  const f = fixture()
+  f.load()
+  const pending = Promise.withResolvers<{ response: number }>()
+  mocks.prompt.mockReturnValueOnce(pending.promise)
+  const result = f.invoke(start)
+  const signal = mocks.prompt.mock.calls[0][1].signal
+  mocks.snapshot.mockReturnValue(null)
+  await vi.advanceTimersByTimeAsync(1100)
+  expect(signal?.aborted).toBe(true)
+  mocks.snapshot.mockReturnValue(view)
+  pending.resolve({ response: 1 })
+  expect(await result).toBeNull()
+  expect(mocks.queue).not.toHaveBeenCalled()
+  expect(vi.getTimerCount()).toBe(0)
+})
 it('fails closed on stale or unavailable sessions and never forwards a private error', async () => {
   const f = fixture()
   f.load()

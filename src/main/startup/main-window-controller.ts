@@ -199,7 +199,8 @@ export function openMainWindow(options: { revealOnDidFinishLoad?: boolean } = {}
       runtime !== null &&
       state.runtime === runtime &&
       runtimeRpc !== null &&
-      state.runtimeRpc === runtimeRpc
+      state.runtimeRpc === runtimeRpc,
+    () => state.isQuitting
   )
   window.on('show', resumeSyntheticTitleSpinnerTimer)
   window.on('restore', resumeSyntheticTitleSpinnerTimer)
