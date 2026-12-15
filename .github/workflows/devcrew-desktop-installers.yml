@@ -22,8 +22,8 @@ jobs:
       ORCA_BACKGROUND_LAUNCH: '1'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       ORCA_POWERSHELL_BIN: pwsh
-      ORCA_BUILD_COMMIT: 'a4493840df87e0f2e554ca982614a3e2a116aec3'
-      PRODUCT_TREE: 'b9f76f315547a01b777e53b3766e4c4cf07d465f'
+      ORCA_BUILD_COMMIT: 'edafd4cf7395c1bff5cf0ac886d65092d144dbf3'
+      PRODUCT_TREE: 'eb54339a33a1ab1d6125e7ea7403db0da4b0df27'
       TARGET: ${{ inputs.target }}
     defaults:
       run:
@@ -109,11 +109,14 @@ jobs:
       - name: Run serial type checks
         id: types
         run: |
-          exec > "$RUNNER_TEMP/types.log" 2>&1
           unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
-          pnpm run typecheck:node
-          pnpm run typecheck:cli
-          pnpm run typecheck:web
+          for part in node cli web; do
+            if ! pnpm run "typecheck:$part" > "$RUNNER_TEMP/types-$part.log" 2>&1; then
+              echo "::error::Type check failed in $part"
+              grep -Eo 'error TS[0-9]{3,6}:' "$RUNNER_TEMP/types-$part.log" | sort | uniq -c || true
+              exit 1
+            fi
+          done
       - name: Build the application and prepare Electron
         id: build
         run: |
