@@ -6,70 +6,16 @@ on:
       target:
         description: Isolated guest pair
         type: choice
-        default: lan-vm
+        default: lan-desktop-vm
         required: true
-        options: [lan-vm, lan-desktop-vm, gtk-read, windows-pair]
+        options: [lan-desktop-vm]
 
 permissions:
   contents: read
 
 jobs:
-  windows-pair:
-    if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && inputs.target == 'windows-pair'
-    runs-on: windows-2022
-    timeout-minutes: 12
-    env:
-      ORCA_BACKGROUND_LAUNCH: '1'
-      PRODUCT_SHA: '06c91501ec38d6b03b98c40353913bd2a4f35753'
-      PRODUCT_TREE: '7b59b3f6e3129e6120d3bce865588262ae291279'
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ github.sha }}
-          path: v
-          persist-credentials: false
-          sparse-checkout: acceptance-runner
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ env.PRODUCT_SHA }}
-          path: p
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
-        with:
-          node-version-file: p/package.json
-      - name: Verify source and bundle only the Windows controller
-        working-directory: p
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $true
-          if ((git rev-parse HEAD) -cne $env:PRODUCT_SHA -or
-              (git rev-parse 'HEAD^{tree}') -cne $env:PRODUCT_TREE -or
-              (git -C ../v rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'Revision mismatch' }
-          python -B ../v/acceptance-runner/test_windows_pair.py
-          $pm = Join-Path $env:RUNNER_TEMP 'pm'
-          npm install --prefix $pm pnpm@12.0.0 --ignore-scripts --no-audit --no-fund
-          node "$pm/node_modules/pnpm/install.js"
-          & "$pm/node_modules/pnpm/pnpm.exe" install --frozen-lockfile --ignore-scripts
-          $dest = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'pair')
-          Copy-Item -LiteralPath (Get-Command node.exe).Source -Destination $dest.FullName
-          node -e "const fs=require('fs');require('esbuild').buildSync({stdin:{contents:fs.readFileSync('../v/acceptance-runner/lan-probe-entry.mjs','utf8'),resolveDir:process.cwd(),loader:'js'},bundle:true,platform:'node',target:'node24',format:'cjs',outfile:process.env.RUNNER_TEMP+'/pair/probe.cjs'})"
-      - name: Exercise two Windows Server Core network endpoints
-        id: check
-        shell: pwsh
-        run: |
-          python -B v/acceptance-runner/lan-windows.py *> (Join-Path $env:RUNNER_TEMP 'pair.log')
-          exit $LASTEXITCODE
-      - name: Save only the fixed controller verdict
-        if: always() && (steps.check.outcome == 'success' || steps.check.outcome == 'failure')
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: pair-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/windows-pair.json
-          if-no-files-found: error
-          retention-days: 14
   gtk-read:
-    if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && (inputs.target == 'gtk-read' || inputs.target == 'lan-desktop-vm')
+    if: github.ref == 'refs/heads/ci/harness-map-vm-20261215' && github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && inputs.target == 'lan-desktop-vm'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -91,14 +37,14 @@ jobs:
   vm:
     needs: gtk-read
     if: >-
-      !cancelled() && github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' &&
-      (inputs.target == 'lan-vm' || (inputs.target == 'lan-desktop-vm' && needs.gtk-read.result == 'success'))
+      !cancelled() && github.ref == 'refs/heads/ci/harness-map-vm-20261215' && github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' &&
+      inputs.target == 'lan-desktop-vm' && needs.gtk-read.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
       ORCA_BACKGROUND_LAUNCH: '1'
-      PRODUCT_SHA: '06c91501ec38d6b03b98c40353913bd2a4f35753'
-      PRODUCT_TREE: '7b59b3f6e3129e6120d3bce865588262ae291279'
+      PRODUCT_SHA: 'a4493840df87e0f2e554ca982614a3e2a116aec3'
+      PRODUCT_TREE: 'b9f76f315547a01b777e53b3766e4c4cf07d465f'
       VM_MODE: ${{ inputs.target == 'lan-desktop-vm' && 'desktop' || 'controller' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803

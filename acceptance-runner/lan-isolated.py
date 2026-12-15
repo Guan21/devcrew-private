@@ -219,6 +219,10 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
     require(agree(completed)["snapshot"] == before)
     act(host, "publish", action="task.completed", taskId="two")
     final = agree(lambda s: tasks(s).get("two", {}).get("lifecycle") == "completed")
+    if desktop_restart:
+        step("mapAfterReconnect")
+        for proc in (host, client):
+            require(command(proc, "map", completed=True) == {"visible": True})
     step("revocation")
     removed = act(host, "remove", id=device)
     require(removed["members"] == [] and removed["pending"] == [])

@@ -347,6 +347,35 @@ async function visibleTasks() {
   await hidden()
 }
 
+async function checkTeamViews(completed) {
+  await visibleTasks()
+  const tabs = role(panel(), 'tablist', 'Project views')
+  await expect(role(tabs, 'tab', 'Architecture')).toHaveCount(0)
+  await expect(panel().locator('[data-harness-map]')).toHaveCount(0)
+  stage = 'MAP_ACTIVITY'
+  await role(tabs, 'tab', 'Activity').click()
+  const activity = role(panel(), 'tabpanel', 'Activity')
+  for (const id of ['one', 'two']) {
+    await expect(role(activity, 'button', id)).toBeVisible()
+  }
+  stage = 'MAP_PROGRESS'
+  await role(tabs, 'tab', 'Progress').click()
+  const progress = role(panel(), 'tabpanel', 'Progress')
+  await expect(progress.getByText(completed ? '1 / 2' : '0 / 2', { exact: true })).toBeVisible({ timeout: 12000 })
+  stage = 'MAP_EVIDENCE'
+  const id = completed ? 'two' : 'one'
+  await role(progress, 'button', id).click()
+  const evidence = role(panel(), 'tabpanel', 'Task evidence')
+  await expect(role(evidence, 'heading', id)).toBeVisible()
+  const task = (await status()).snapshot.tasks.find((row) => row.taskId === id)
+  assert.equal(task.lifecycle, completed ? 'completed' : 'started')
+  assert(task.evidenceRefs.length >= 2)
+  for (const ref of task.evidenceRefs) {
+    await expect(evidence.getByText(ref, { exact: true })).toHaveCount(1)
+  }
+  await hidden()
+}
+
 async function modeReturn() {
   stage = 'MODE_PERSONAL'
   assert.equal(env.VMNODE, '2')
@@ -482,7 +511,7 @@ async function command(action) {
     return status()
   }
   if (action.type === 'map') {
-    await visibleTasks()
+    await checkTeamViews(action.completed === true)
     return { visible: true }
   }
   stage = 'COMMAND'
