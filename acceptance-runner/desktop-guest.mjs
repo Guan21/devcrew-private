@@ -254,6 +254,10 @@ async function launch(fresh) {
   stage = 'MAP'
   const promotion = role(page, 'dialog', 'Let agents drive DevCrew with the DevCrew CLI')
   await page.addLocatorHandler(promotion, async (dialog) => role(dialog, 'button', 'Close').click())
+  for (const name of [/^Jump to a worktree with(?: .+)?$/, /^Dictate into any pane$/]) {
+    const tip = page.getByRole('dialog', { name })
+    await page.addLocatorHandler(tip, (dialog) => role(dialog, 'button', 'Close').click())
+  }
   await page.addLocatorHandler(role(page, 'button', 'Dismiss tour'), async (button) =>
     button.click()
   )

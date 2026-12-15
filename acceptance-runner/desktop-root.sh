@@ -88,6 +88,8 @@ stage=identity
 exe=/opt/DevCrew/orca-ide
 [[ $("${offline[@]}" dpkg-query -L orca-ide | grep -Fx "$exe") == "$exe" ]]
 [[ -x $root$exe && ! -L $root$exe ]]
+[[ $(readlink -- "$root/usr/bin/orca-ide") == /opt/DevCrew/resources/bin/orca-ide ]]
+[[ -x "$root/opt/DevCrew/resources/bin/orca-ide" && ! -L "$root/opt/DevCrew/resources/bin/orca-ide" ]]
 [[ $(cat "$root/opt/DevCrew/resources/package-type") == deb ]]
 for asset in "$root$exe" "$root/opt/DevCrew/resources/source-identity.json"; do
   [[ -f $asset && ! -L $asset && $(stat -c %u "$asset") == 0 ]]
@@ -125,7 +127,7 @@ cp "$root/etc/devcrew-package" "$RUNNER_TEMP/desktop-install.txt"
 stage=sandbox
 [[ ! -L "$root/opt/DevCrew/chrome-sandbox" ]]
 helper=$(stat -c '%u:%g:%a' "$root/opt/DevCrew/chrome-sandbox")
-[[ $helper == '0:0:4755' || $helper == '0:0:755' ]]
+[[ $helper == '0:0:4755' ]]
 printf 'HELPER_MODE=%s\n' "${helper##*:}" >> "$RUNNER_TEMP/desktop-install.txt"
 rm -f "$root/tmp/desktop.deb" "$root/usr/sbin/policy-rc.d" "$root/etc/machine-id" "$root/var/lib/dbus/machine-id"
 rm -rf "$root/var/lib/apt/lists" "$root/var/log/apt"
