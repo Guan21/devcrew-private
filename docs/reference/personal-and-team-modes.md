@@ -29,8 +29,9 @@ available without a mode selector.
 ## Check a Harness run in Personal
 
 Watch the local coordinator in the Harness dialog. Once the desktop can
-validate an execution report, open the **target worktree** in the same
-window and select **Project Map → Personal**. The coordinator can run in
+validate an execution report, choose **Open target in Project Map** to
+switch to the matching local checkout. You can also select the target
+worktree in the same window and open **Project Map → Personal**. The coordinator can run in
 a different checkout.
 
 - **Activity** shows the last observed tasks, agents and review decisions.

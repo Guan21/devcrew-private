@@ -43,6 +43,30 @@ function localTargets(trees: AppState['worktreesByRepo']) {
   return index
 }
 
+export function harnessMapWorkspace(state: AppState, target: string): Worktree | undefined {
+  if (state.settings?.activeRuntimeEnvironmentId || !target.startsWith('identity:wt2:local:')) {
+    return
+  }
+  const tree = localTargets(state.worktreesByRepo).get(target.slice('identity:'.length))
+  if (!tree || state.getKnownWorktreeById(tree.id, 'local') !== tree) {
+    return
+  }
+  const repo = state.repos.find((item) => item.id === tree.repoId)
+  if (
+    !repo ||
+    repo.connectionId ||
+    getRepoExecutionHostId(repo) !== 'local' ||
+    !isLocalRoot(tree.path)
+  ) {
+    return
+  }
+  return localWorktreeOptions([tree])[0]?.selector === target ? tree : undefined
+}
+
+function isLocalRoot(path: string) {
+  return /^(?:\/(?!\/)|[a-z]:[\\/])/i.test(path)
+}
+
 export function selectedLocalWorkspace(state: AppState): MapWorkspace | undefined {
   const workspaceId = getActiveSidebarWorkspaceId(state.activeWorkspaceKey, state.activeWorktreeId)
   if (!workspaceId || state.settings?.activeRuntimeEnvironmentId) {
@@ -93,7 +117,7 @@ export function selectedLocalWorkspace(state: AppState): MapWorkspace | undefine
     }
   }
   // Do not turn a UNC or WSL workspace into a local background read.
-  if (!root || !/^(?:\/(?!\/)|[a-z]:[\\/])/i.test(root)) {
+  if (!root || !isLocalRoot(root)) {
     return
   }
   return {

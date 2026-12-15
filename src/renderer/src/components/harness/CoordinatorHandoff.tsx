@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { coordinatorCommands, runInput } from './coordinator-commands'
+import { HarnessMapLink } from './HarnessMapLink'
 import { LiveHarness } from './LiveHarness'
 import { LocalWorktreePicker } from './LocalWorktreePicker'
 import { ExecutionReportPanel } from './ExecutionReport'
@@ -134,6 +135,14 @@ export function CoordinatorHandoff({
         <>
           {window.api?.harnessControl && (
             <>
+              <HarnessMapLink
+                target={{
+                  digest,
+                  run: target.run,
+                  worktree: target.worktree,
+                  maxParallel: Number(target.parallel)
+                }}
+              />
               <LiveHarness
                 key={commands.connect}
                 plan={plan}

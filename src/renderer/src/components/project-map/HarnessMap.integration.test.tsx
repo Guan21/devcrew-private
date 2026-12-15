@@ -3,6 +3,9 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { buildHarness } from '../../../../shared/harness/builder'
 import { desktopPlan } from '../harness/desktop-plan'
+import { Dialog, DialogContent, DialogTitle } from '../ui/dialog'
+import { useAppStore } from '../../store'
+import { HarnessMapLink } from '../harness/HarnessMapLink'
 import { LiveHarness } from '../harness/LiveHarness'
 import { ExecutionReportPanel } from '../harness/ExecutionReport'
 import { ProjectMapViews } from './ProjectMapViews'
@@ -17,7 +20,7 @@ vi.mock('./ArchitectureMap', () => ({
 }))
 vi.mock('./LanTeamControls', () => ({ useLanText: () => (en: string) => en }))
 
-function workspace(id: string) {
+function workspaceState(id: string) {
   const tree = {
     id: 'wt',
     repoId: 'r',
@@ -29,7 +32,7 @@ function workspace(id: string) {
     instanceId: id,
     identity: { key: `wt2:local:${id}`, instanceId: id, executionHostId: 'local' }
   }
-  return selectedLocalWorkspace({
+  return {
     activeRepoId: 'r',
     repos: [{ id: 'r', executionHostId: 'local' }],
     activeWorktreeId: 'wt',
@@ -37,7 +40,10 @@ function workspace(id: string) {
     activeWorkspaceExecutionHostId: 'local',
     worktreesByRepo: { r: [tree] },
     getKnownWorktreeById: () => tree
-  } as unknown as AppState)!
+  } as unknown as AppState
+}
+function workspace(id: string) {
+  return selectedLocalWorkspace(workspaceState(id))!
 }
 function tab(name: string) {
   fireEvent.mouseDown(screen.getByRole('tab', { name }), { button: 0 })
@@ -113,4 +119,39 @@ it('shows observed work only on its target checkout after closing Harness and ne
   expect(screen.queryByText(/run_check/)).toBeNull()
   map.rerender(<ProjectMapViews />)
   expect(screen.queryByText(/run_check/)).toBeNull()
+  map.unmount()
+  const saved = useAppStore.getState()
+  const open = vi.fn()
+  const activate = vi.fn(() => true)
+  const closed = vi.fn()
+  try {
+    useAppStore.setState({
+      ...workspaceState('replacement'),
+      setActiveWorktree: activate,
+      openProjectMapPage: open
+    })
+    const link = (run: string) => (
+      <Dialog open onOpenChange={closed}>
+        <DialogContent aria-describedby={undefined}>
+          <DialogTitle>Harness</DialogTitle>
+          <HarnessMapLink target={{ ...target, run }} />
+        </DialogContent>
+      </Dialog>
+    )
+    const dialog = render(link('run_other'))
+    const label = 'Open target in Project Map'
+    expect(screen.queryByText(label)).toBeNull()
+    dialog.rerender(link(target.run))
+    fireEvent.click(screen.getByText(label))
+    expect(activate).not.toHaveBeenCalled()
+    expect(closed).not.toHaveBeenCalled()
+    useAppStore.setState(workspaceState('qa'))
+    fireEvent.click(screen.getByText(label))
+    expect(activate).toHaveBeenCalledWith('wt', 'local', expect.any(Object))
+    expect(open).toHaveBeenCalledOnce()
+    expect(closed).toHaveBeenCalledWith(false)
+    expect(request).toHaveBeenCalledOnce()
+  } finally {
+    useAppStore.setState(saved, true)
+  }
 })
