@@ -52,8 +52,7 @@ test('register all installed map stages and never start hosting or join a team',
   assert.deepEqual(Object.keys(stages), mapStages)
   assert.deepEqual(stageNames.slice(-mapStages.length), mapStages)
   assert.deepEqual(clicks, [
-    '[data-worktree-card-surface]',
-    'Project Map',
+    'Open target in Project Map',
     'Activity',
     'Progress',
     'Task evidence',

@@ -7,6 +7,7 @@ const views = [
 ]
 
 export const mapStages = [
+  'mapLink',
   'mapWorkspace',
   'mapPersonal',
   ...views.map(([name]) => name),
@@ -27,23 +28,20 @@ export async function exerciseMap({
   const modes = role(page, 'tablist', 'Work mode')
   const personal = role(page, 'tabpanel', 'Personal')
   const tabs = role(personal, 'tablist', 'Project views')
-  await stage('mapWorkspace', async () => {
+  await stage('mapLink', async () => {
     assert(typeof worktreeId === 'string' && worktreeId.length > 0)
     assert(/^run_[a-zA-Z0-9_-]{1,120}$/.test(run))
-    await page.keyboard.press('Escape')
+    const link = role(page, 'button', 'Open target in Project Map')
+    await expect(link).toBeVisible({ timeout: 15000 })
+    await checkHidden()
+  })
+  await stage('mapWorkspace', async () => {
+    await role(page, 'button', 'Open target in Project Map').click({ timeout: 15000 })
     await expect(page.locator('#harness-run')).toHaveCount(0)
-    // The active coordinator checkout is deliberately different from the worker target.
-    const row = page
-      .locator(
-        `[data-worktree-sidebar] [role="option"][data-worktree-id=${JSON.stringify(worktreeId)}]`
-      )
-      .first()
-    await row.locator('[data-worktree-card-surface]').first().click({ timeout: 20000 })
-    await expect(row).toHaveAttribute('aria-current', 'page', { timeout: 15000 })
     await checkHidden()
   })
   await stage('mapPersonal', async () => {
-    await role(page, 'button', 'Project Map').click({ timeout: 20000 })
+    await expect(role(page, 'button', 'Project Map')).toHaveAttribute('aria-current', 'page')
     await expect(role(modes, 'tab', 'Personal')).toHaveAttribute('aria-selected', 'true', {
       timeout: 15000
     })
