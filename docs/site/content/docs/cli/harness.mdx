@@ -130,7 +130,7 @@ record in the dedicated Run, a request for input, an unknown state, a
 failure or expiry of the 15-minute scheduling budget stops new launches.
 The budget does not cancel in-flight RPCs or running workers. Inspect the
 Run and workers before intervening. No automatic retries or forced cleanup
-occur. The supervisor does not restart an interrupted Run.
+occur. Use the optional checkpoint workflow below to resume explicitly.
 
 On success check `result.status` for `workers_succeeded` and inspect the
 task and dispatch IDs. The result explicitly leaves acceptance as
@@ -174,6 +174,53 @@ A completed test investigation can report a reproducible defect. Report
 an execution failure as failed. A worker failure, uncertain status, need
 for human input, invalid verdict or exhausted repair allowance stops new
 launches. Inspect the evidence before deciding what to do next.
+
+## Pause and resume on this machine
+
+For recoverable supervision, add `--checkpoint <new-directory>` to the
+targeted plan and supervise commands. Choose a new directory under an
+existing private local parent outside the worker checkout. Keep the
+directory and original manifest in place. The preview resolves the path
+without creating it. The execution digest binds the path and optional
+pause count as well as the original execution settings.
+
+The example stops after the first worker settles. Replace each placeholder
+and repeat the same target options in all four commands.
+
+```bash
+orca harness plan --file duration.json --run <run-id> --worktree "identity:<local-worktree-key>" --checkpoint <new-directory> --pause-after 1 --json
+orca harness supervise --file duration.json --run <run-id> --worktree "identity:<local-worktree-key>" --checkpoint <new-directory> --pause-after 1 --approve <execution-digest> --json
+orca harness status --file duration.json --run <run-id> --worktree "identity:<local-worktree-key>" --checkpoint <new-directory> --pause-after 1 --json
+orca harness resume --file duration.json --run <run-id> --worktree "identity:<local-worktree-key>" --checkpoint <new-directory> --pause-after 1 --approve <resume-digest> --json
+```
+
+1. `--pause-after N` limits **initial worker starts**, including repairs.
+   Existing workers can finish. Omit it everywhere for uninterrupted
+   supervision with recovery available after a CLI interruption.
+2. Wait for the previous supervisor to exit. `status` checks the current
+   coordinator, runtime, Run generation, worktree, task graph, dispatch
+   inventory and original worker reports. It schedules no work and consumes
+   no messages. `running` means to wait. `workers_succeeded` means there
+   is no work to resume. Check the result independently before acceptance.
+3. Only `resumable` gives a `result.resumeDigest`. Review `next`, inspect
+   the actual files and confirm the remaining work before using that digest.
+   The digest covers scheduling evidence. It does not attest file contents.
+   Resume lifts the initial pause, starts a fresh 15-minute scheduling
+   window and can spend provider credits. The original concurrency and
+   repair limits still apply. Completed tasks are rechecked and skipped.
+
+Recovery requires the same local coordinator terminal and running desktop
+instance. A changed binding, active decision gate, incomplete dispatch
+history, missing report or 100-message inbox limit blocks recovery.
+Checkpoints contain task and dispatch identifiers and checksums. Keep them
+private. Checksums detect accidental changes and provide no authentication.
+Never edit, roll back or share a checkpoint to bypass a failed check.
+
+Each staging batch and worker start writes an exclusive journal entry before
+the request and a confirmation after receipt. If the CLI exits during the
+request, `checkpoint_incomplete` requires manual inspection. An active
+worker may continue. Recovery preserves the initial lock after an abrupt exit.
+Plans started without a checkpoint and manual `apply` runs cannot be resumed.
 
 ## Interrupted staging
 

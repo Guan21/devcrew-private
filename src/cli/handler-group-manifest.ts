@@ -14,7 +14,14 @@ export type HandlerGroup = {
 export const HANDLER_GROUPS: readonly HandlerGroup[] = [
   {
     name: 'harness',
-    keys: ['harness create', 'harness plan', 'harness apply', 'harness supervise'],
+    keys: [
+      'harness create',
+      'harness plan',
+      'harness apply',
+      'harness supervise',
+      'harness status',
+      'harness resume'
+    ],
     load: async () => (await import('./handlers/harness.js')).HARNESS_HANDLERS
   },
   {

@@ -1,5 +1,9 @@
 import type { CommandSpec } from '../command-spec'
 
+const targeted = ['file', 'run', 'worktree', 'max-parallel', 'checkpoint', 'pause-after']
+const recovery =
+  '--file <path> --run <run-id> --worktree identity:<key> --checkpoint <dir> [--max-parallel <1-4>] [--pause-after <starts>]'
+
 export const HARNESS_COMMAND_SPECS: CommandSpec[] = [
   {
     path: ['harness', 'create'],
@@ -13,8 +17,8 @@ export const HARNESS_COMMAND_SPECS: CommandSpec[] = [
     path: ['harness', 'plan'],
     summary: 'Validate a local JSON, YAML or fenced Markdown workflow and preview its task order',
     usage:
-      'orca harness plan --file <path> [--run <run-id> --worktree identity:<key> [--max-parallel <1-4>]] [--json]',
-    allowedFlags: ['file', 'run', 'worktree', 'max-parallel'],
+      'orca harness plan --file <path> [--run <run-id> --worktree identity:<key> [--max-parallel <1-4>] [--checkpoint <new-dir> [--pause-after <starts>]]] [--json]',
+    allowedFlags: targeted,
     notes: ['Review every instruction before staging tasks. Planning has no runtime effects.']
   },
   {
@@ -22,10 +26,26 @@ export const HARNESS_COMMAND_SPECS: CommandSpec[] = [
     destructive: true,
     summary: 'Stage and launch workers on one explicitly approved local worktree',
     usage:
-      'orca harness supervise --file <path> --run <run-id> --worktree identity:<key> [--max-parallel <1-4>] --approve <execution-digest> [--json]',
-    allowedFlags: ['file', 'run', 'worktree', 'max-parallel', 'approve'],
+      'orca harness supervise --file <path> --run <run-id> --worktree identity:<key> [--max-parallel <1-4>] [--checkpoint <new-dir> [--pause-after <starts>]] --approve <execution-digest> [--json]',
+    allowedFlags: [...targeted, 'approve'],
     notes: [
       'Use the executionDigest from a targeted plan and a dedicated empty Run. Workers may modify files and use provider credits. Supervision pauses on uncertainty without killing running workers.'
+    ]
+  },
+  {
+    path: ['harness', 'status'],
+    summary: 'Check a local checkpoint against the current Run without scheduling work',
+    usage: `orca harness status ${recovery} [--json]`,
+    allowedFlags: targeted
+  },
+  {
+    path: ['harness', 'resume'],
+    destructive: true,
+    summary: 'Continue verified unfinished work with a new approval from harness status',
+    usage: `orca harness resume ${recovery} --approve <resume-digest> [--json]`,
+    allowedFlags: [...targeted, 'approve'],
+    notes: [
+      'Repeat the original options. Resume lifts the initial pause and can launch paid workers.'
     ]
   },
   {

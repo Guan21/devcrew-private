@@ -88,3 +88,33 @@ export function checkObservation(
   )
   return false
 }
+
+export type Launch = {
+  runId: string
+  taskId: string
+  dispatchId: string
+  state: string
+  workerOutcome?: string
+}
+
+export function confirmLaunch(
+  launch: Launch,
+  next: Attempt,
+  run: string,
+  attempts: Map<string, Attempt>
+) {
+  requireProof(
+    launch.runId === run &&
+      launch.taskId === next.taskId &&
+      /^ctx_[a-zA-Z0-9_-]+$/.test(launch.dispatchId) &&
+      ![...attempts.values()].some((item) => item.dispatchId === launch.dispatchId),
+    'launch_identity'
+  )
+  next.dispatchId = launch.dispatchId
+  requireProof(
+    launch.state === 'ready' &&
+      (launch.workerOutcome === undefined || launch.workerOutcome === 'succeeded'),
+    'launch_unconfirmed'
+  )
+  next.state = 'running'
+}

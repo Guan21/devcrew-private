@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { dispatch, type HandlerContext } from '../dispatch'
@@ -42,11 +42,13 @@ type Row = {
   spec: string
   status: string
   deps: string
+  result?: string
   dispatch_id?: string
 }
 function fixture() {
   const rows: Row[] = []
   const launches: string[] = []
+  const messages: unknown[] = []
   const run = { id: target.run, legacy: 0, consumer_generation: 1 }
   const opts = {
     settle: true,
@@ -56,6 +58,7 @@ function fixture() {
     stageDrift: false,
     restart: false,
     lateGate: false,
+    lateDuplicate: false,
     invalidObservation: false,
     contradictory: false,
     fastFailure: false,
@@ -65,7 +68,9 @@ function fixture() {
     wrongProof: false,
     unknown: false,
     changeSpec: false,
-    remote: false
+    remote: false,
+    duplicate: false,
+    partial: false
   }
   const call = vi.fn(async (method: string, p: Record<string, string>) => {
     let result
@@ -100,6 +105,27 @@ function fixture() {
         result = { runId: run.id, legacyReadOnly: false, count: tasks.length, tasks }
         break
       }
+      case 'orchestration.workerList': {
+        expect(p.run).toBe(run.id)
+        const workers = launches.map((taskId) => ({
+          runId: run.id,
+          taskId,
+          dispatchId: `ctx_${taskId}`,
+          workerState: opts.settle ? 'succeeded' : 'ready',
+          dispatchStatus: opts.settle ? 'completed' : 'dispatched'
+        }))
+        if (opts.duplicate) {
+          workers.push(workers[0])
+        }
+        result = {
+          workers,
+          page: { total: workers.length, hasMore: opts.partial, nextCursor: null }
+        }
+        break
+      }
+      case 'orchestration.inbox':
+        result = { messages, count: messages.length }
+        break
       case 'orchestration.taskCreate': {
         const row = {
           id: `task_${rows.length}`,
@@ -131,6 +157,30 @@ function fixture() {
         row.dispatch_id = id
         if (opts.settle) {
           row.status = opts.failed ? 'failed' : 'completed'
+          const messageId = `msg_${row.id}`
+          const report = {
+            subject: 'done',
+            body: 'proof',
+            filesModified: ['example'],
+            outcome: 'succeeded'
+          }
+          row.result = JSON.stringify({
+            ...report,
+            messageId,
+            provenance: 'worker_report',
+            reportedBy: 'worker',
+            completedBy: 'worker'
+          })
+          messages.push({
+            ...report,
+            id: messageId,
+            type: 'worker_done',
+            from_handle: 'worker',
+            to_handle: `run:${run.id}`,
+            run_id: run.id,
+            delivery_contract: 'current_delivery',
+            payload: JSON.stringify({ ...report, dispatchId: id, taskId: row.id })
+          })
           delete row.dispatch_id
           if (
             rows[2].status === 'pending' &&
@@ -152,11 +202,15 @@ function fixture() {
         if (opts.lateGate) {
           opts.gate = true
         }
+        if (opts.lateDuplicate) {
+          opts.duplicate = true
+        }
         const taskId = p.dispatch.slice(4)
         const ids = { taskId, runId: run.id, dispatchId: p.dispatch }
         result = {
           dispatch: {
             id: p.dispatch,
+            assigneeHandle: 'worker',
             taskId: opts.wrongProof ? 'task_unrelated' : taskId,
             runId: run.id,
             status: opts.settle ? 'completed' : 'dispatched'
@@ -320,5 +374,154 @@ it('stops rather than scheduling another task on contradictory live observations
   const action = execute(f, '2').catch((e) => e)
   await vi.advanceTimersByTimeAsync(910000)
   expect((await action).data.reason).toBe('worker_unverifiable')
+  expect(f.launches).toEqual(['task_0'])
+})
+
+function checkpointFlags() {
+  return {
+    ...target,
+    checkpoint: join(mkdtempSync(join(root, 'case-')), 'journal'),
+    'pause-after': '1'
+  }
+}
+
+async function paused() {
+  const f = fixture()
+  const flags = checkpointFlags()
+  const plan = await cli('plan', flags, f)
+  const result = await cli('supervise', { ...flags, approve: plan.executionDigest }, f)
+  expect(result.status).toBe('paused')
+  expect(f.launches).toEqual(['task_0'])
+  return { f, flags, plan }
+}
+
+it('previews a bound checkpoint and stop count without touching runtime or disk', async () => {
+  const f = fixture()
+  const flags = checkpointFlags()
+  const plan = await cli('plan', flags, f)
+  expect(plan.checkpoint).toBe(flags.checkpoint)
+  expect(plan.pauseAfter).toBe(1)
+  expect(() => readdirSync(flags.checkpoint)).toThrow()
+  await expect(cli('supervise', { ...target, approve: plan.executionDigest }, f)).rejects.toThrow()
+  for (const n of ['0', '1.1', '4']) {
+    await expect(cli('plan', { ...flags, 'pause-after': n }, f)).rejects.toThrow()
+  }
+  await expect(cli('plan', { ...target, 'pause-after': '1' }, f)).rejects.toThrow()
+  expect(f.call).not.toHaveBeenCalled()
+})
+
+it('rechecks prior workers, requires fresh approval and continues exactly once', async () => {
+  const { f, flags, plan } = await paused()
+  const files = readdirSync(flags.checkpoint)
+  f.call.mockClear()
+  const state = await cli('status', flags, f)
+  expect(state.status).toBe('resumable')
+  expect(state.resumeDigest).toMatch(/^[a-f0-9]{64}$/)
+  expect(state.resumeDigest).not.toBe(plan.executionDigest)
+  expect(f.call.mock.calls.some(([m]) => m === 'orchestration.workerShow')).toBe(true)
+  expect(readdirSync(flags.checkpoint)).toEqual(files)
+  await expect(cli('resume', { ...flags, approve: plan.executionDigest }, f)).rejects.toThrow()
+  expect(f.launches).toEqual(['task_0'])
+  const args = { ...flags, approve: state.resumeDigest }
+  const end = await cli('resume', args, f)
+  expect(end.status).toBe('workers_succeeded')
+  expect(end.acceptance).toBe('not_evaluated')
+  const done = await cli('status', flags, f)
+  expect(done.status).toBe('workers_succeeded')
+  expect(done.resumeDigest).toBeUndefined()
+  await expect(cli('resume', args, f)).rejects.toThrow()
+  expect(f.launches).toEqual(['task_0', 'task_1', 'task_2'])
+  expect(f.rows).toHaveLength(3)
+})
+
+it.each([
+  'drift',
+  'gate',
+  'restart',
+  'wrongProof',
+  'changeSpec',
+  'foreignHost',
+  'contradictory',
+  'partial',
+  'lateDuplicate',
+  'duplicate'
+] as const)('blocks resume after %s even with the last approval', async (fault) => {
+  const { f, flags } = await paused()
+  const { resumeDigest } = await cli('status', flags, f)
+  f.opts[fault] = true
+  await expect(cli('resume', { ...flags, approve: resumeDigest }, f)).rejects.toThrow()
+  expect(f.launches).toEqual(['task_0'])
+})
+
+it('refuses an uncertain start, including when the task still appears ready', async () => {
+  const f = fixture()
+  f.opts.unknown = true
+  const flags = checkpointFlags()
+  const plan = await cli('plan', flags, f)
+  await expect(cli('supervise', { ...flags, approve: plan.executionDigest }, f)).rejects.toThrow()
+  await expect(cli('status', flags, f)).rejects.toMatchObject({
+    data: { reason: 'checkpoint_incomplete' }
+  })
+  expect(f.launches).toEqual(['task_0'])
+})
+
+it('admits a single concurrent resumer after an interruption with a confirmed start', async () => {
+  const f = fixture()
+  const flags = { ...target, checkpoint: checkpointFlags().checkpoint }
+  const plan = await cli('plan', flags, f)
+  f.opts.gate = true
+  await expect(
+    cli('supervise', { ...flags, approve: plan.executionDigest }, f)
+  ).rejects.toMatchObject({ data: { reason: 'decision_gate' } })
+  f.opts.gate = false
+  const { resumeDigest } = await cli('status', flags, f)
+  const args = { ...flags, approve: resumeDigest }
+  const attempts = await Promise.allSettled([cli('resume', args, f), cli('resume', args, f)])
+  expect(attempts.filter((a) => a.status === 'fulfilled')).toHaveLength(1)
+  expect(f.launches).toEqual(['task_0', 'task_1', 'task_2'])
+})
+
+it('blocks a different coordinator, a replaced result or a corrupt checkpoint', async () => {
+  const { f, flags } = await paused()
+  const { resumeDigest } = await cli('status', flags, f)
+  const args = { ...flags, approve: resumeDigest }
+  vi.stubEnv('ORCA_TERMINAL_HANDLE', 'term_other')
+  await expect(cli('resume', args, f)).rejects.toMatchObject({
+    data: { reason: 'checkpoint_changed' }
+  })
+  vi.stubEnv('ORCA_TERMINAL_HANDLE', 'term_qa')
+  const result = f.rows[0].result!
+  f.rows[0].result = result.replace('proof', 'forged')
+  await expect(cli('resume', args, f)).rejects.toMatchObject({ data: { reason: 'review_message' } })
+  f.rows[0].result = result
+  writeFileSync(join(flags.checkpoint, 'step-03.json'), '{')
+  await expect(cli('resume', args, f)).rejects.toMatchObject({
+    data: { reason: 'checkpoint_invalid' }
+  })
+  expect(f.launches).toEqual(['task_0'])
+})
+
+it('never dispatches a queued task with an unexplained prior result', async () => {
+  const { f, flags } = await paused()
+  const { resumeDigest } = await cli('status', flags, f)
+  f.rows[1].result = 'old result'
+  await expect(cli('resume', { ...flags, approve: resumeDigest }, f)).rejects.toThrow()
+  expect(f.launches).toEqual(['task_0'])
+})
+
+it('does not grant resume while a worker remains active', async () => {
+  const f = fixture()
+  f.opts.settle = false
+  f.opts.gate = true
+  const flags = checkpointFlags()
+  const { executionDigest } = await cli('plan', flags, f)
+  await expect(cli('supervise', { ...flags, approve: executionDigest }, f)).rejects.toThrow()
+  f.opts.gate = false
+  const state = await cli('status', flags, f)
+  expect(state.status).toBe('running')
+  expect(state.resumeDigest).toBeUndefined()
+  await expect(cli('resume', { ...flags, approve: executionDigest }, f)).rejects.toMatchObject({
+    data: { reason: 'active_workers' }
+  })
   expect(f.launches).toEqual(['task_0'])
 })

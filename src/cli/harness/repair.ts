@@ -40,13 +40,13 @@ function record(input: unknown) {
   return parsed as Record<string, unknown>
 }
 
-export function reviewDecision(
+export function verifyReport(
   run: string,
   attempt: Attempt,
   observation: Observation,
   result: unknown,
   inbox: Inbox
-): Review {
+) {
   // task.result can be edited. Corroborate it against the original, dispatch-bound report.
   const pointer = record(result)
   const sender = observation.dispatch.assigneeHandle
@@ -58,8 +58,7 @@ export function reviewDecision(
       pointer.outcome === 'succeeded' &&
       pointer.reportedBy === sender &&
       pointer.completedBy === sender &&
-      Array.isArray(pointer.filesModified) &&
-      pointer.filesModified.length === 0,
+      Array.isArray(pointer.filesModified),
     'review_evidence'
   )
   requireProof(
@@ -93,17 +92,37 @@ export function reviewDecision(
       payload.dispatchId === attempt.dispatchId &&
       payload.outcome === 'succeeded' &&
       !Object.hasOwn(payload, '_orcaLifecycleRejection') &&
-      (payload.filesModified === undefined ||
-        (Array.isArray(payload.filesModified) && payload.filesModified.length === 0)),
+      isDeepStrictEqual(
+        payload.filesModified === undefined ? [] : payload.filesModified,
+        pointer.filesModified
+      ),
     'review_dispatch'
   )
+  return { message, filesModified: pointer.filesModified, dispatchId: attempt.dispatchId }
+}
+
+export function reviewDecision(
+  run: string,
+  attempt: Attempt,
+  observation: Observation,
+  result: unknown,
+  inbox: Inbox
+): Review {
+  const { message, filesModified, dispatchId } = verifyReport(
+    run,
+    attempt,
+    observation,
+    result,
+    inbox
+  )
+  requireProof(filesModified.length === 0, 'review_evidence')
   requireProof(
     message.subject === 'DEVCREW_PASS' || message.subject === 'DEVCREW_REPAIR',
     'review_verdict'
   )
   return {
     taskId: attempt.taskId,
-    dispatchId: attempt.dispatchId,
+    dispatchId,
     messageId: message.id,
     verdict: message.subject === 'DEVCREW_PASS' ? 'pass' : 'repair'
   }

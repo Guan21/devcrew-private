@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { CommandHandler, HandlerContext } from '../dispatch'
 import { getRequiredStringFlag, getOptionalStringFlag } from '../flags'
 import { buildHarness } from '../harness/builder'
+import type { Mode } from '../harness/checkpoint'
 import {
   readHarnessPlan,
   executionTarget,
@@ -48,13 +49,21 @@ function output(value: unknown, json: boolean) {
 }
 
 type Row = { id: string; run_id: string; status: string }
-async function stageTasks(context: HandlerContext, plan: HarnessPlan, target?: ExecutionTarget) {
+async function stageTasks(
+  context: HandlerContext,
+  plan: HarnessPlan,
+  target?: ExecutionTarget,
+  mode: Mode = 'supervise'
+) {
   const { flags } = context
   if (plan.manifest.repair && !target) {
     invalid('Repair plans require a targeted preview and harness supervise.')
   }
   const run = getRequiredStringFlag(flags, 'run')
-  if (getRequiredStringFlag(flags, 'approve') !== (target?.executionDigest ?? plan.digest)) {
+  if (
+    mode === 'supervise' &&
+    getRequiredStringFlag(flags, 'approve') !== (target?.executionDigest ?? plan.digest)
+  ) {
     invalid('Review the current plan and supply its exact digest.')
   }
   if (!/^run_[a-zA-Z0-9_-]{1,120}$/.test(run)) {
@@ -64,7 +73,18 @@ async function stageTasks(context: HandlerContext, plan: HarnessPlan, target?: E
   if (!from || process.env.ORCA_CLI_CWD) {
     invalid('Use a local coordinator with its own terminal identity.')
   }
-  // Serialize CLI writers sharing this temp directory. The runtime still owns each task.
+  const stage = (guard?: StagingGuard, batch?: RepairBatch) =>
+    writeTasks(context, plan, run, from, guard, batch)
+  if (mode !== 'supervise') {
+    if (!target?.checkpoint) {
+      invalid('Repeat the original checkpoint and target options.')
+    }
+    if (mode === 'resume') {
+      getRequiredStringFlag(flags, 'approve')
+    }
+    return supervise(context, plan, target, from, stage, mode)
+  }
+  // Serialize initial writers. Recovery uses exclusive checkpoint entries, even after a crash.
   const lock = join(tmpdir(), `devcrew-harness-${run}.lock`)
   try {
     mkdirSync(lock, { mode: 0o700 })
@@ -72,8 +92,6 @@ async function stageTasks(context: HandlerContext, plan: HarnessPlan, target?: E
     invalid('Cannot claim this Run. Check for an active or interrupted harness apply.')
   }
   try {
-    const stage = (guard?: StagingGuard, batch?: RepairBatch) =>
-      writeTasks(context, plan, run, from, guard, batch)
     return target ? await supervise(context, plan, target, from, stage) : await stage()
   } finally {
     rmdirSync(lock)
@@ -199,12 +217,22 @@ export const HARNESS_HANDLERS: Record<string, CommandHandler> = {
   },
   'harness plan': async (context) => {
     const plan = preview(context)
-    const targeted = ['run', 'worktree', 'max-parallel'].some((key) => context.flags.has(key))
-    output(targeted ? { ...plan, ...executionTarget(context.flags, plan) } : plan, context.json)
+    const targeted = ['run', 'worktree', 'max-parallel', 'checkpoint', 'pause-after'].some((key) =>
+      context.flags.has(key)
+    )
+    output(targeted ? { ...plan, ...executionTarget(context, plan) } : plan, context.json)
   },
   'harness supervise': async (context) => {
     const plan = preview(context)
-    output(await stageTasks(context, plan, executionTarget(context.flags, plan)), context.json)
+    output(await stageTasks(context, plan, executionTarget(context, plan)), context.json)
+  },
+  'harness status': async (context) => {
+    const plan = preview(context)
+    output(await stageTasks(context, plan, executionTarget(context, plan), 'status'), context.json)
+  },
+  'harness resume': async (context) => {
+    const plan = preview(context)
+    output(await stageTasks(context, plan, executionTarget(context, plan), 'resume'), context.json)
   },
   'harness apply': async (context) =>
     output(await stageTasks(context, preview(context)), context.json)

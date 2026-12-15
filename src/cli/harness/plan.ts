@@ -6,7 +6,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from '
 import { extname, resolve } from 'node:path'
 import { MAX_HARNESS_BYTES, parseHarness, type HarnessManifest } from './manifest'
 
-function load(cwd: string, file: string) {
+export function readBoundedFile(cwd: string, file: string) {
   const path = resolve(cwd, file)
   let fd: number | undefined
   try {
@@ -58,7 +58,7 @@ export function readHarnessPlan(cwd: string, file: string) {
     throw new Error('Expected a JSON, YAML or Markdown file.')
   }
   const manifest = parseHarness(
-    load(cwd, file),
+    readBoundedFile(cwd, file),
     ext === '.json' ? 'json' : ext === '.md' || ext === '.markdown' ? 'markdown' : 'yaml'
   )
   const tasks = new Map(manifest.tasks.map((task) => [task.id, task]))
@@ -87,7 +87,7 @@ export function readHarnessPlan(cwd: string, file: string) {
 export type HarnessPlan = ReturnType<typeof readHarnessPlan>
 
 const budgetMs = 15 * 60 * 1000
-export function executionTarget(flags: HandlerContext['flags'], plan: HarnessPlan) {
+export function executionTarget({ flags, cwd }: HandlerContext, plan: HarnessPlan) {
   const run = getRequiredStringFlag(flags, 'run')
   const worktree = getRequiredStringFlag(flags, 'worktree')
   const parallel = flags.has('max-parallel') ? getRequiredStringFlag(flags, 'max-parallel') : '1'
@@ -101,7 +101,38 @@ export function executionTarget(flags: HandlerContext['flags'], plan: HarnessPla
       'Expected an explicit Run ID, identity:wt2:local:<instance> and parallelism 1–4.'
     )
   }
-  const target = { run, worktree, maxParallel: Number(parallel), budgetMs }
+  const checkpoint = flags.has('checkpoint')
+    ? resolve(cwd, getRequiredStringFlag(flags, 'checkpoint'))
+    : undefined
+  const pauseAfter = flags.has('pause-after')
+    ? getRequiredStringFlag(flags, 'pause-after')
+    : undefined
+  if (
+    checkpoint &&
+    process.platform === 'win32' &&
+    (checkpoint.startsWith('\\\\') || checkpoint.slice(2).includes(':'))
+  ) {
+    throw new RuntimeClientError('invalid_argument', 'Choose a new local checkpoint directory.')
+  }
+  if (
+    pauseAfter !== undefined &&
+    (!checkpoint ||
+      !/^[1-9]\d?$/.test(pauseAfter) ||
+      Number(pauseAfter) > (plan.maxWorkerStarts ?? plan.order.length))
+  ) {
+    throw new RuntimeClientError(
+      'invalid_argument',
+      'Use --checkpoint and a positive pause count within the launch limit.'
+    )
+  }
+  const target = {
+    run,
+    worktree,
+    maxParallel: Number(parallel),
+    budgetMs,
+    ...(checkpoint ? { checkpoint } : {}),
+    ...(pauseAfter ? { pauseAfter: Number(pauseAfter) } : {})
+  }
   const executionDigest = createHash('sha256')
     .update(JSON.stringify(['supervise-v1', plan.digest, target]))
     .digest('hex')

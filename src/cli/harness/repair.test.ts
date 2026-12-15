@@ -45,10 +45,11 @@ type Row = {
   result?: string
 }
 const evidence = 'private-marker never dispatch this as a task'
-function fixture(verdicts: string[], fault = '') {
+function fixture(verdicts: string[], fault = '', pauseAfter?: string) {
   const rows: Row[] = []
   const launches: string[] = []
   const messages: Record<string, unknown>[] = []
+  let reviews = 0
   const call = vi.fn(async (method: string, p: Record<string, string>) => {
     let result
     switch (method) {
@@ -69,6 +70,17 @@ function fixture(verdicts: string[], fault = '') {
       case 'orchestration.gateList':
         result = { runId: run, count: 0, gates: [] }
         break
+      case 'orchestration.workerList': {
+        const workers = launches.map((_, i) => ({
+          runId: run,
+          taskId: `task_${i}`,
+          dispatchId: `ctx_task_${i}`,
+          dispatchStatus: 'completed',
+          workerState: 'succeeded'
+        }))
+        result = { workers, page: { total: workers.length, hasMore: false, nextCursor: null } }
+        break
+      }
       case 'orchestration.taskList':
         if (fault === 'changedReview' && rows.length === 6) {
           rows[2].result = 'changed'
@@ -103,9 +115,9 @@ function fixture(verdicts: string[], fault = '') {
         launches.push(p.agent)
         row.status = fault === 'failed' ? 'failed' : 'completed'
         const dispatchId = `ctx_${row.id}`
-        if (p.agent === 'claude') {
+        if (p.agent === 'claude' || pauseAfter) {
           const messageId = `msg_${row.id}`
-          const subject = verdicts[messages.length]
+          const subject = p.agent === 'claude' ? verdicts[reviews++] : 'done'
           const report = {
             provenance: 'worker_report',
             subject,
@@ -188,6 +200,9 @@ function fixture(verdicts: string[], fault = '') {
       Object.entries({
         file,
         run,
+        ...(pauseAfter
+          ? { checkpoint: join(dir, `recover-${pauseAfter}`), 'pause-after': pauseAfter }
+          : {}),
         ...(verb === 'apply' ? {} : { worktree }),
         ...(approve ? { approve } : {})
       })
@@ -207,6 +222,23 @@ function fixture(verdicts: string[], fault = '') {
   }
   return { execute, rows, launches, call, command }
 }
+
+it.each(['3', '4', '5'])(
+  'keeps the repair budget and rechecks earlier reports after %s starts',
+  async (count) => {
+    const f = fixture(['DEVCREW_REPAIR', 'DEVCREW_PASS'], '', count)
+    expect((await f.execute()).status).toBe('paused')
+    const state = await f.command('status')
+    expect(state.status).toBe('resumable')
+    expect(f.launches).toHaveLength(Number(count))
+    const result = await f.command('resume', state.resumeDigest)
+    expect(result.status).toBe('workers_succeeded')
+    expect(result.reviews.map((r: { verdict: string }) => r.verdict)).toEqual(['repair', 'pass'])
+    expect(f.rows).toHaveLength(6)
+    expect(f.launches).toHaveLength(6)
+    expect((await f.command('status')).status).toBe('workers_succeeded')
+  }
+)
 
 it('previews the worst-case launch count and binds the fix, retest and limit', async () => {
   const f = fixture([])

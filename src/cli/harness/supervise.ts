@@ -1,23 +1,31 @@
+import { pinCoordinator } from './coordinator-binding'
 import { assertAgentAllowedForBuildProfile } from '../../shared/corporate-build-profile'
 import { isOrchestrationRetryRequestId } from '../../shared/orchestration-retry-request-id'
-import type { RuntimeWorktreeRecord } from '../../shared/runtime-worktree-contracts'
-import { canonicalWorktreeIdentity } from '../../shared/worktree/identity'
 import type { HandlerContext } from '../dispatch'
 import { callOrchestrationMutation } from '../handlers/orchestration/mutation-request'
 import { isDevCliInvocation } from '../handlers/orchestration/runtime-compatibility'
 import { resolveCliBuildProfile } from '../packaged-build-profile'
 import { RuntimeClientError, type RuntimeRpcSuccess } from '../runtime/types'
 import type { HarnessPlan, ExecutionTarget } from './plan'
-import { reviewDecision, repairBatch, type RepairBatch, type Review, type Inbox } from './repair'
+import {
+  verifyReport,
+  reviewDecision,
+  repairBatch,
+  type RepairBatch,
+  type Review,
+  type Inbox
+} from './repair'
+import { Checkpoint, type Mode } from './checkpoint'
 import {
   type Attempt,
   type Observation,
   Pause,
   requireProof,
-  checkObservation
+  checkObservation,
+  confirmLaunch,
+  type Launch
 } from './worker-proof'
 
-type Binding = { run: { id: string; legacy: number; consumer_generation: number } | null }
 type Staged = { tasks: { id: string; taskId: string | undefined }[] }
 type TaskRow = {
   id: string
@@ -30,14 +38,6 @@ type TaskRow = {
   result?: string | null
 }
 type TaskList = { runId: string; legacyReadOnly: boolean; count: number; tasks: TaskRow[] }
-type GateList = { runId: string; count: number; gates: unknown[] }
-type Launch = {
-  runId: string
-  taskId: string
-  dispatchId: string
-  state: string
-  workerOutcome?: string
-}
 export type StagingGuard = {
   check: () => Promise<void>
   validate: (response: RuntimeRpcSuccess<unknown>) => void
@@ -48,7 +48,8 @@ export async function supervise(
   plan: HarnessPlan,
   target: ExecutionTarget,
   from: string,
-  stage: (guard: StagingGuard, batch?: RepairBatch) => Promise<Staged>
+  stage: (guard: StagingGuard, batch?: RepairBatch) => Promise<Staged>,
+  mode: Mode = 'supervise'
 ) {
   const { run, worktree, maxParallel, budgetMs } = target
   const profile = resolveCliBuildProfile()
@@ -63,7 +64,7 @@ export async function supervise(
   }
   const attempts = new Map<string, Attempt>()
   const reviews: Review[] = []
-  const reviewResults = new Map<string, string>()
+  const pinnedResults = new Map<string, string>()
   const tasks = new Map(plan.manifest.tasks.map((task) => [task.id, task]))
   const report = () => ({
     run,
@@ -72,57 +73,25 @@ export async function supervise(
     ...(plan.manifest.repair ? { reviews } : {}),
     tasks: [...attempts.values()]
   })
-  let runtimeId: string | undefined
-  function read<T>(response: RuntimeRpcSuccess<T>): T {
-    const id = response._meta?.runtimeId
-    requireProof(id && (!runtimeId || id === runtimeId), 'runtime_changed')
-    runtimeId = id
-    return response.result
-  }
-  async function binding() {
-    timeLeft()
-    const current = read(await client.call<Binding>('orchestration.runCurrent', { from })).run
-    requireProof(
-      current?.id === run &&
-        current.legacy === 0 &&
-        Number.isSafeInteger(current.consumer_generation),
-      'run_changed'
-    )
-    const tree = read(
-      await client.call<{ worktree: RuntimeWorktreeRecord }>('worktree.show', { worktree })
-    ).worktree
-    requireProof(
-      tree?.id &&
-        tree.hostId === 'local' &&
-        tree.isBare === false &&
-        tree.isMainWorktree === false &&
-        tree.identity?.executionHostId === 'local' &&
-        tree.identity.instanceId &&
-        `identity:${tree.identity.key}` === worktree &&
-        canonicalWorktreeIdentity({ ...tree.identity, worktreeId: tree.id }) === tree.identity.key,
-      'workspace_changed'
-    )
-    const gates = read(await client.call<GateList>('orchestration.gateList', { run }))
-    requireProof(
-      gates.runId === run &&
-        gates.count === 0 &&
-        Array.isArray(gates.gates) &&
-        gates.gates.length === 0,
-      'decision_gate'
-    )
-    return { workspace: tree.id, generation: current.consumer_generation }
-  }
   try {
-    const pinned = await binding()
-    async function check() {
-      const current = await binding()
-      requireProof(
-        current.workspace === pinned.workspace && current.generation === pinned.generation,
-        'binding_changed'
-      )
-      timeLeft()
-    }
+    const { pinned, check, read, runtimeId, checkHistory } = await pinCoordinator(
+      client,
+      target,
+      from,
+      timeLeft
+    )
+    const checkpoint = target.checkpoint
+      ? new Checkpoint(
+          target.checkpoint,
+          [target.executionDigest, from, runtimeId, pinned],
+          attempts
+        )
+      : undefined
+    let recovering = mode !== 'supervise'
+    const pauseAfter = recovering ? undefined : target.pauseAfter
+    let rounds = 0
     async function append(batch?: RepairBatch) {
+      checkpoint?.save(true)
       const staged = await stage({ check, validate: read }, batch)
       for (const extra of batch?.steps ?? []) {
         tasks.set(extra.id, extra)
@@ -131,8 +100,16 @@ export async function supervise(
         requireProof(task.taskId && !attempts.has(task.id), 'missing_task')
         attempts.set(task.id, { id: task.id, taskId: task.taskId, state: 'queued' })
       }
+      checkpoint?.save(false)
     }
-    await append()
+    if (recovering) {
+      requireProof(checkpoint, 'checkpoint_required')
+      rounds = checkpoint.restore(plan, tasks)
+      await checkHistory(attempts)
+    } else {
+      checkpoint?.create()
+      await append()
+    }
     while (true) {
       await check()
       const list = read(await client.call<TaskList>('orchestration.taskList', { run }))
@@ -160,7 +137,9 @@ export async function supervise(
         requireProof(!['blocked', 'failed'].includes(row.status), 'task_blocked_or_failed')
         if (attempt.state === 'queued') {
           requireProof(
-            (row.status === 'pending' || row.status === 'ready') && !row.dispatch_id,
+            (row.status === 'pending' || row.status === 'ready') &&
+              !row.dispatch_id &&
+              (!checkpoint || row.result == null),
             'unexpected_dispatch'
           )
           if (row.status === 'ready' && deps.every((dep) => dep.state === 'succeeded')) {
@@ -170,8 +149,8 @@ export async function supervise(
         }
         if (attempt.state === 'succeeded') {
           requireProof(row.status === 'completed', 'task_changed')
-          if (reviewResults.has(row.id)) {
-            requireProof(row.result === reviewResults.get(row.id), 'review_changed')
+          if (pinnedResults.has(row.id)) {
+            requireProof(row.result === pinnedResults.get(row.id), 'review_changed')
           }
           continue
         }
@@ -180,6 +159,12 @@ export async function supervise(
             (row.status === 'dispatched' && row.dispatch_id === attempt.dispatchId),
           'task_dispatch_changed'
         )
+        if (recovering) {
+          requireProof(
+            deps.every((dep) => dep.state === 'succeeded'),
+            'dependency_unverified'
+          )
+        }
         const observed = read(
           await client.call<Observation>('orchestration.workerShow', {
             dispatch: attempt.dispatchId
@@ -195,7 +180,8 @@ export async function supervise(
         )
         if (row.status === 'completed') {
           requireProof(settled, 'completion_unverified')
-          if (plan.manifest.repair && task.role === 'review') {
+          const review = plan.manifest.repair && task.role === 'review'
+          if (recovering || review) {
             requireProof(typeof row.result === 'string', 'review_evidence')
             const inbox = read(
               await client.call<Inbox>('orchestration.inbox', {
@@ -203,8 +189,12 @@ export async function supervise(
                 limit: 100
               })
             )
-            reviews.push(reviewDecision(run, attempt, observed, row.result, inbox))
-            reviewResults.set(row.id, row.result)
+            if (review) {
+              reviews.push(reviewDecision(run, attempt, observed, row.result, inbox))
+            } else {
+              verifyReport(run, attempt, observed, row.result, inbox)
+            }
+            pinnedResults.set(row.id, row.result)
           }
           attempt.state = 'succeeded'
         } else {
@@ -213,7 +203,41 @@ export async function supervise(
         }
       }
       timeLeft()
-      if ([...attempts.values()].every((t) => t.state === 'succeeded')) {
+      const allDone = [...attempts.values()].every((t) => t.state === 'succeeded')
+      const needsRepair = allDone && reviews.at(-1)?.verdict === 'repair'
+      if (recovering) {
+        requireProof(
+          checkpoint &&
+            reviews.length >= rounds &&
+            reviews.slice(0, rounds).every((r) => r.verdict === 'repair'),
+          'review_history'
+        )
+        await checkHistory(attempts)
+        await check()
+        requireProof(active || next || allDone, 'no_ready_task')
+        if (needsRepair) {
+          requireProof(reviews.length <= plan.manifest.repair!.maxRounds, 'repair_limit')
+        }
+        const state = checkpoint.recovery(
+          mode,
+          flags.get('approve'),
+          pinnedResults,
+          needsRepair ? 'repair' : next?.id,
+          active
+        )
+        if (state) {
+          return { ...report(), ...state }
+        }
+        recovering = false
+        // Re-read the task set after checking historical receipts.
+        continue
+      }
+      const atLimit =
+        pauseAfter && [...attempts.values()].filter((a) => a.dispatchId).length >= pauseAfter
+      if (atLimit && !active && (!allDone || needsRepair)) {
+        return { ...report(), status: 'paused' }
+      }
+      if (allDone) {
         await check()
         if (plan.manifest.repair) {
           const decision = reviews.at(-1)
@@ -228,10 +252,11 @@ export async function supervise(
         }
         return { ...report(), status: 'workers_succeeded', acceptance: 'not_evaluated' }
       }
-      if (next && active < maxParallel) {
+      if (!atLimit && next && active < maxParallel) {
         await check()
         const task = tasks.get(next.id)!
         next.state = 'starting'
+        checkpoint?.save(true)
         const launch = read(
           await callOrchestrationMutation<Launch>(client, flags, 'orchestration.workerStart', {
             run,
@@ -242,20 +267,8 @@ export async function supervise(
             devMode: isDevCliInvocation()
           })
         )
-        requireProof(
-          launch.runId === run &&
-            launch.taskId === next.taskId &&
-            /^ctx_[a-zA-Z0-9_-]+$/.test(launch.dispatchId) &&
-            ![...attempts.values()].some((item) => item.dispatchId === launch.dispatchId),
-          'launch_identity'
-        )
-        next.dispatchId = launch.dispatchId
-        requireProof(
-          launch.state === 'ready' &&
-            (launch.workerOutcome === undefined || launch.workerOutcome === 'succeeded'),
-          'launch_unconfirmed'
-        )
-        next.state = 'running'
+        confirmLaunch(launch, next, run, attempts)
+        checkpoint?.save(false)
         continue
       }
       requireProof(active > 0, 'no_ready_task')
