@@ -4,7 +4,8 @@ import { RuntimeClientError } from '../runtime/types'
 import { createHash } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs'
 import { extname, resolve } from 'node:path'
-import { MAX_HARNESS_BYTES, parseHarness, type HarnessManifest } from './manifest'
+import { MAX_HARNESS_BYTES, parseHarness, launchCeiling, type HarnessManifest } from './manifest'
+import { previewBudget, defaultMinutes } from './budget'
 
 export function readBoundedFile(cwd: string, file: string) {
   const path = resolve(cwd, file)
@@ -77,16 +78,14 @@ export function readHarnessPlan(cwd: string, file: string) {
     manifest,
     digest: createHash('sha256').update(JSON.stringify(manifest)).digest('hex'),
     order: [...seen],
-    ...(manifest.repair
-      ? { maxWorkerStarts: manifest.tasks.length + 3 * manifest.repair.maxRounds }
-      : {}),
+    ...(manifest.limits ? { budget: previewBudget(manifest) } : {}),
+    ...(manifest.repair || manifest.limits ? { maxWorkerStarts: launchCeiling(manifest) } : {}),
     workersStarted: 0,
     effect: 'preview' as const
   }
 }
 export type HarnessPlan = ReturnType<typeof readHarnessPlan>
 
-const budgetMs = 15 * 60 * 1000
 export function executionTarget({ flags, cwd }: HandlerContext, plan: HarnessPlan) {
   const run = getRequiredStringFlag(flags, 'run')
   const worktree = getRequiredStringFlag(flags, 'worktree')
@@ -107,6 +106,12 @@ export function executionTarget({ flags, cwd }: HandlerContext, plan: HarnessPla
   const pauseAfter = flags.has('pause-after')
     ? getRequiredStringFlag(flags, 'pause-after')
     : undefined
+  if (plan.manifest.limits && !checkpoint) {
+    throw new RuntimeClientError(
+      'invalid_argument',
+      'Plans with limits require --checkpoint for supervised recovery.'
+    )
+  }
   if (
     checkpoint &&
     process.platform === 'win32' &&
@@ -129,7 +134,7 @@ export function executionTarget({ flags, cwd }: HandlerContext, plan: HarnessPla
     run,
     worktree,
     maxParallel: Number(parallel),
-    budgetMs,
+    budgetMs: (plan.manifest.limits?.maxMinutes ?? defaultMinutes) * 60_000,
     ...(checkpoint ? { checkpoint } : {}),
     ...(pauseAfter ? { pauseAfter: Number(pauseAfter) } : {})
   }

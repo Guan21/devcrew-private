@@ -76,6 +76,39 @@ it('prints a machine-readable template without launching workers', async () => {
   })
   expect(JSON.parse(String(log.mock.calls.at(-1)?.[0])).tasks).toHaveLength(3)
 })
+it('creates a bounded draft offline and rejects incomplete or malformed allowances', async () => {
+  const flags = {
+    agent: 'codex',
+    reviewer: 'claude',
+    goal: 'Report totals',
+    acceptance: 'Check zeros',
+    'max-starts': '2',
+    'max-minutes': '5',
+    'estimate-limit-cents': '60',
+    'codex-start-cents': '30',
+    'claude-start-cents': '45'
+  }
+  await dispatch(['harness', 'create'], context(flags))
+  const draft = JSON.parse(String(log.mock.calls.at(-1)?.[0])).result
+  expect(draft.limits).toEqual({
+    maxStarts: 2,
+    maxMinutes: 5,
+    estimate: { maxUsdCents: 60, usdCentsPerStart: { codex: 30, claude: 45 } }
+  })
+  const required = { agent: 'codex', goal: 'G', acceptance: 'A' }
+  const invalidLimits: Record<string, string>[] = [
+    { 'max-minutes': '' },
+    { 'max-starts': '2e0' },
+    { 'max-starts': '4' },
+    { 'estimate-limit-cents': '30' },
+    { 'codex-start-cents': '10' }
+  ]
+  for (const bad of invalidLimits) {
+    await expect(
+      dispatch(['harness', 'create'], context({ ...required, ...bad }))
+    ).rejects.toMatchObject({ code: 'invalid_argument' })
+  }
+})
 it('rejects oversized and non-file inputs without echoing raw data', async () => {
   const large = join(root, 'large.yaml')
   writeFileSync(large, 'private-marker'.repeat(7000))

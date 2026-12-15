@@ -3,6 +3,23 @@ import { z } from 'zod'
 
 export const MAX_HARNESS_BYTES = 64 * 1024
 const MAX_TASKS = 12
+const cents = z
+  .number()
+  .int()
+  .min(1)
+  .max(Math.floor(Number.MAX_SAFE_INTEGER / MAX_TASKS))
+export const harnessLimits = z
+  .strictObject({
+    maxStarts: z.number().int().min(1).max(MAX_TASKS).optional(),
+    maxMinutes: z.number().int().min(1).max(60).optional(),
+    estimate: z
+      .strictObject({
+        maxUsdCents: cents,
+        usdCentsPerStart: z.strictObject({ codex: cents.optional(), claude: cents.optional() })
+      })
+      .optional()
+  })
+  .refine((value) => Object.keys(value).length > 0)
 const identifier = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,47}$/)
 const prose = (max: number) =>
   z
@@ -26,6 +43,7 @@ const schema = z.strictObject({
   name: prose(80).refine((name) => !/[\r\n\t]/.test(name)),
   goal: prose(2000),
   tasks: z.array(task).min(1).max(MAX_TASKS),
+  limits: harnessLimits.optional(),
   repair: z
     .strictObject({
       maxRounds: z.literal([1, 2]),
@@ -35,6 +53,31 @@ const schema = z.strictObject({
     .optional()
 })
 export type HarnessManifest = z.infer<typeof schema>
+
+export function launchCeiling(manifest: HarnessManifest) {
+  return manifest.tasks.length + 3 * (manifest.repair?.maxRounds ?? 0)
+}
+
+function checkLimits(manifest: HarnessManifest) {
+  const { limits } = manifest
+  if (!limits) {
+    return
+  }
+  if (limits.maxStarts && limits.maxStarts > launchCeiling(manifest)) {
+    throw new Error('limits.maxStarts exceeds the maximum number of workers in this workflow.')
+  }
+  if (limits.estimate) {
+    const { maxUsdCents, usdCentsPerStart } = limits.estimate
+    for (const { agent } of manifest.tasks) {
+      const rate = usdCentsPerStart[agent]
+      if (!rate || rate > maxUsdCents) {
+        throw new Error(
+          `Set a positive per-start estimate for ${agent} within the approval allowance.`
+        )
+      }
+    }
+  }
+}
 
 function markdownBlock(source: string): string {
   const lines = source.split(/\r?\n/)
@@ -199,5 +242,6 @@ export function parseHarness(text: string, format?: 'json' | 'yaml' | 'markdown'
   if (result.data.repair) {
     checkRepairChain(result.data.tasks)
   }
+  checkLimits(result.data)
   return result.data
 }

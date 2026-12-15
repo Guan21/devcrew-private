@@ -76,6 +76,22 @@ imported documents into a shell.
 }
 ```
 
+## Optional resource limits
+
+If requested, ask how many workers may start per approval and how long
+scheduling may continue. Set the top-level `limits.maxStarts` to a positive
+integer within the workflow ceiling and `limits.maxMinutes` to 1–60.
+Omit unspecified settings. Concurrency is chosen separately with
+`--max-parallel` during the targeted preview.
+
+For estimated cost control use `limits.estimate.maxUsdCents` and
+`limits.estimate.usdCentsPerStart` with positive whole cents for each
+selected provider (`codex`, `claude`). Ask for estimates. Never invent
+prices or substitute an estimate for a required billing guarantee. Explain
+that provider spending caps are unavailable and running workers can still
+incur charges. Each approved resume grants a new allowance. Limited plans
+require supervised execution with a checkpoint. Never resume from this guide.
+
 ## Optional supervised repair
 
 Omit `repair` unless the user requests it. Allow only the three-task

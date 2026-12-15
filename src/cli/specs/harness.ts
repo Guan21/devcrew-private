@@ -9,9 +9,23 @@ export const HARNESS_COMMAND_SPECS: CommandSpec[] = [
     path: ['harness', 'create'],
     summary: 'Draft a local implementation, test and review workflow. No model calls.',
     usage:
-      'orca harness create --goal <text> --acceptance <text> --agent <codex|claude> [--reviewer <codex|claude>] [--constraints <text>] [--json]',
-    allowedFlags: ['goal', 'acceptance', 'agent', 'reviewer', 'constraints'],
-    notes: ['Default output is an importable JSON document. --json wraps the document in result.']
+      'orca harness create --goal <text> --acceptance <text> --agent <codex|claude> [--reviewer <codex|claude>] [--constraints <text>] [--max-starts <1-3>] [--max-minutes <1-60>] [--estimate-limit-cents <n> [--codex-start-cents <n>] [--claude-start-cents <n>]] [--json]',
+    allowedFlags: [
+      'goal',
+      'acceptance',
+      'agent',
+      'reviewer',
+      'constraints',
+      'max-starts',
+      'max-minutes',
+      'estimate-limit-cents',
+      'codex-start-cents',
+      'claude-start-cents'
+    ],
+    notes: [
+      'Default output is an importable JSON document. --json wraps the document in result.',
+      'Limits apply per approval and require a checkpoint. Supply an estimate in USD cents for each selected provider. Actual provider charges may exceed estimates.'
+    ]
   },
   {
     path: ['harness', 'plan'],

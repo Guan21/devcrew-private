@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { parseHarness, type HarnessManifest } from './manifest'
+import { harnessLimits, parseHarness, type HarnessManifest } from './manifest'
 
 const provider = z.enum(['codex', 'claude'])
 const field = (limit: number) => z.string().max(limit).regex(/\S/u)
@@ -8,6 +8,7 @@ const answers = z.strictObject({
   acceptance: field(1000),
   agent: provider,
   reviewer: provider.optional(),
+  limits: harnessLimits.optional(),
   constraints: field(600).optional()
 })
 
@@ -43,6 +44,7 @@ export function buildHarness(input: z.infer<typeof answers>): HarnessManifest {
     version: 1,
     name: zh ? '开发、验证与复核' : 'Implementation, testing and review',
     goal,
+    ...(parsed.data.limits ? { limits: parsed.data.limits } : {}),
     tasks: roles.map((role, index) => ({
       id: role,
       role,

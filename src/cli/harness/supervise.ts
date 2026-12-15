@@ -1,4 +1,5 @@
 import { pinCoordinator } from './coordinator-binding'
+import { schedulingBudget } from './budget'
 import { assertAgentAllowedForBuildProfile } from '../../shared/corporate-build-profile'
 import { isOrchestrationRetryRequestId } from '../../shared/orchestration-retry-request-id'
 import type { HandlerContext } from '../dispatch'
@@ -56,12 +57,8 @@ export async function supervise(
   for (const task of plan.manifest.tasks) {
     assertAgentAllowedForBuildProfile(task.agent, profile)
   }
-  const start = performance.now()
-  function timeLeft() {
-    const left = budgetMs - (performance.now() - start)
-    requireProof(left > 0, 'timeout')
-    return left
-  }
+  const budget = schedulingBudget(plan.manifest, budgetMs)
+  const { timeLeft } = budget
   const attempts = new Map<string, Attempt>()
   const reviews: Review[] = []
   const pinnedResults = new Map<string, string>()
@@ -70,6 +67,7 @@ export async function supervise(
     run,
     digest: plan.digest,
     executionDigest: target.executionDigest,
+    ...budget.report(attempts, tasks),
     ...(plan.manifest.repair ? { reviews } : {}),
     tasks: [...attempts.values()]
   })
@@ -232,10 +230,16 @@ export async function supervise(
         // Re-read the task set after checking historical receipts.
         continue
       }
+      const batch = needsRepair
+        ? repairBatch(plan.manifest, reviews.length, attempts, rows)
+        : undefined
+      const candidate = next ? tasks.get(next.id) : batch?.steps[0]
+      const reason = candidate && budget.blocked(candidate)
       const atLimit =
-        pauseAfter && [...attempts.values()].filter((a) => a.dispatchId).length >= pauseAfter
+        reason ||
+        (pauseAfter && [...attempts.values()].filter((a) => a.dispatchId).length >= pauseAfter)
       if (atLimit && !active && (!allDone || needsRepair)) {
-        return { ...report(), status: 'paused' }
+        return { ...report(), status: 'paused', ...(reason ? { reason } : {}) }
       }
       if (allDone) {
         await check()
@@ -245,8 +249,8 @@ export async function supervise(
             decision && decision.taskId === [...attempts.values()].at(-1)?.taskId,
             'review_missing'
           )
-          if (decision.verdict === 'repair') {
-            await append(repairBatch(plan.manifest, reviews.length, attempts, rows))
+          if (batch) {
+            await append(batch)
             continue
           }
         }
@@ -255,8 +259,9 @@ export async function supervise(
       if (!atLimit && next && active < maxParallel) {
         await check()
         const task = tasks.get(next.id)!
-        next.state = 'starting'
         checkpoint?.save(true)
+        budget.reserve(task)
+        next.state = 'starting'
         const launch = read(
           await callOrchestrationMutation<Launch>(client, flags, 'orchestration.workerStart', {
             run,

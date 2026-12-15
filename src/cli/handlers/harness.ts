@@ -34,6 +34,35 @@ function agent(value: string): 'codex' | 'claude' {
   return value
 }
 
+function draftLimits(flags: HandlerContext['flags']) {
+  function count(name: string) {
+    if (!flags.has(name)) {
+      return undefined
+    }
+    const raw = getRequiredStringFlag(flags, name)
+    if (!/^[1-9]\d*$/.test(raw)) {
+      invalid(`Use a positive decimal integer for --${name}.`)
+    }
+    return Number(raw)
+  }
+  const maxStarts = count('max-starts')
+  const maxMinutes = count('max-minutes')
+  const maxUsdCents = count('estimate-limit-cents')
+  const codex = count('codex-start-cents')
+  const claude = count('claude-start-cents')
+  if (!maxUsdCents && (codex || claude)) {
+    invalid('Supply --estimate-limit-cents with per-start estimates.')
+  }
+  if (!maxStarts && !maxMinutes && !maxUsdCents) {
+    return undefined
+  }
+  return {
+    maxStarts,
+    maxMinutes,
+    estimate: maxUsdCents ? { maxUsdCents, usdCentsPerStart: { codex, claude } } : undefined
+  }
+}
+
 function preview(context: HandlerContext) {
   localOnly(context)
   const file = getRequiredStringFlag(context.flags, 'file')
@@ -58,6 +87,9 @@ async function stageTasks(
   const { flags } = context
   if (plan.manifest.repair && !target) {
     invalid('Repair plans require a targeted preview and harness supervise.')
+  }
+  if (plan.manifest.limits && !target) {
+    invalid('Plans with limits require supervised execution and a checkpoint.')
   }
   const run = getRequiredStringFlag(flags, 'run')
   if (
@@ -204,6 +236,7 @@ export const HARNESS_HANDLERS: Record<string, CommandHandler> = {
       goal: getRequiredStringFlag(flags, 'goal'),
       acceptance: getRequiredStringFlag(flags, 'acceptance'),
       agent: agent(getRequiredStringFlag(flags, 'agent')),
+      limits: draftLimits(flags),
       reviewer: reviewer === undefined ? undefined : agent(reviewer),
       constraints: getOptionalStringFlag(flags, 'constraints')
     }

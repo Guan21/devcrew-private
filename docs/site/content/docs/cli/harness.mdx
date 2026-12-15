@@ -7,7 +7,8 @@ A Harness v1 document describes tasks for one supervised development workflow.
 You can prepare and inspect a plan without a running desktop or a provider account.
 Choose `apply` to stage tasks for manual dispatch or `supervise` to stage
 and launch workers. Plans with `repair` require supervision. **Do not run
-both commands on the same Run.**
+both commands on the same Run.** Plans with resource limits also require
+supervision and a checkpoint.
 
 ## Create a draft
 
@@ -127,7 +128,7 @@ The example's dependency chain still runs one task at a time.
 
 The supervisor polls without consuming inbox messages. Any decision gate
 record in the dedicated Run, a request for input, an unknown state, a
-failure or expiry of the 15-minute scheduling budget stops new launches.
+failure or expiry of the scheduling budget (15 minutes by default) stops new launches.
 The budget does not cancel in-flight RPCs or running workers. Inspect the
 Run and workers before intervening. No automatic retries or forced cleanup
 occur. Use the optional checkpoint workflow below to resume explicitly.
@@ -175,6 +176,59 @@ an execution failure as failed. A worker failure, uncertain status, need
 for human input, invalid verdict or exhausted repair allowance stops new
 launches. Inspect the evidence before deciding what to do next.
 
+## Set limits per approval
+
+Use optional limits to bound the work started by one approved `supervise`
+or `resume` command. For example, create a draft that allows two starts
+and five minutes of scheduling per approval. The example uses hypothetical
+estimates in whole US cents.
+
+```bash
+orca harness create --goal "Format a meeting duration" --acceptance "61 seconds gives 00:01:01" --agent codex --reviewer claude --max-starts 2 --max-minutes 5 --estimate-limit-cents 60 --codex-start-cents 30 --claude-start-cents 45 > bounded.json
+orca harness plan --file bounded.json --json
+```
+
+To configure an existing manifest, put `limits` alongside `tasks`. Include
+only the controls you need.
+
+```yaml
+limits:
+  maxStarts: 2
+  maxMinutes: 5
+  estimate:
+    maxUsdCents: 60
+    usdCentsPerStart:
+      codex: 30
+      claude: 45
+```
+
+- `maxStarts` counts worker launch attempts, including parallel work and
+  repairs. Choose 1 through the plan's maximum worker count. One worker
+  can make multiple model calls. `--max-parallel` separately controls how
+  many workers can be in flight at once.
+- `maxMinutes` accepts 1–60 and defaults to 15. A timeout stops scheduling
+  with `harness_supervision_paused`. Existing workers and in-flight requests
+  can continue. Check the Run and any incomplete checkpoint first.
+- `estimate` reserves the declared amount before each start. Supply a
+  positive integer for every provider used. Each start must fit on its own.
+  The example reserves 60 cents for implementation and testing. A fresh
+  approval is needed for the 45-cent review. The complete estimate is 105
+  cents. **Actual provider spending is uncapped by Harness.** The preview
+  reports `providerSpendCap: unavailable`. No provider billing query occurs.
+
+For targeted planning and execution, follow the checkpoint commands below
+with your bounded file. Omit `--pause-after` unless you want an additional
+one-time stop. The supervisor waits for active workers to settle when the
+next task would exceed the start or estimate limit. It returns `paused`
+with `start_limit` or `estimate_limit`. Read `budget.totalStarts` and
+`budget.totalEstimatedUsdCents` for cumulative usage. Uncertain starts can
+consume a reservation without proof that the worker ran.
+
+**Each approved resume grants a fresh allowance.** The `status` command
+previews that allowance with zero starts used and retains cumulative totals.
+Inspect the remaining tasks and the estimates before granting it. Changes
+to any limits invalidate the previous plan and checkpoint binding.
+
 ## Pause and resume on this machine
 
 For recoverable supervision, add `--checkpoint <new-directory>` to the
@@ -205,7 +259,7 @@ orca harness resume --file duration.json --run <run-id> --worktree "identity:<lo
 3. Only `resumable` gives a `result.resumeDigest`. Review `next`, inspect
    the actual files and confirm the remaining work before using that digest.
    The digest covers scheduling evidence. It does not attest file contents.
-   Resume lifts the initial pause, starts a fresh 15-minute scheduling
+   Resume lifts the initial pause, starts a fresh scheduling
    window and can spend provider credits. The original concurrency and
    repair limits still apply. Completed tasks are rechecked and skipped.
 

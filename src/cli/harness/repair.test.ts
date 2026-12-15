@@ -267,6 +267,29 @@ it('finishes immediately on verified first pass', async () => {
   expect(f.launches).toHaveLength(3)
   expect(r.acceptance).toBe('not_evaluated')
 })
+
+it('budgets all repair rounds and pauses before staging an unaffordable fix', async () => {
+  const f = fixture(['DEVCREW_REPAIR', 'DEVCREW_PASS'], '', '6')
+  const limits = { estimate: { maxUsdCents: 70, usdCentsPerStart: { codex: 20, claude: 25 } } }
+  writeFileSync(file, JSON.stringify({ ...manifest, limits }))
+  const plan = await f.command('plan')
+  expect(plan.budget.worstCaseEstimatedUsdCents).toBe(130)
+  const first = await f.command('supervise', plan.executionDigest)
+  expect(first).toMatchObject({
+    status: 'paused',
+    reason: 'estimate_limit',
+    budget: { estimatedUsdCents: 65, remainingUsdCents: 5 }
+  })
+  expect(f.rows).toHaveLength(3)
+  const state = await f.command('status')
+  expect(state.next).toBe('repair')
+  const final = await f.command('resume', state.resumeDigest)
+  expect(final).toMatchObject({
+    status: 'workers_succeeded',
+    budget: { startsUsed: 3, totalStarts: 6, totalEstimatedUsdCents: 130 }
+  })
+  expect(f.rows).toHaveLength(6)
+})
 it.each([1, 2])(
   'appends %i new triples in strict order without forwarding worker text',
   async (n) => {

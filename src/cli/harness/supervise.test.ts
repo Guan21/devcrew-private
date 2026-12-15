@@ -525,3 +525,129 @@ it('does not grant resume while a worker remains active', async () => {
   })
   expect(f.launches).toEqual(['task_0'])
 })
+
+const estimate = { maxUsdCents: 60, usdCentsPerStart: { codex: 30, claude: 45 } }
+function limited(limits: unknown) {
+  const { checkpoint } = checkpointFlags()
+  const file = `${checkpoint}.json`
+  writeFileSync(file, JSON.stringify({ ...source, limits }))
+  return { ...target, checkpoint, file }
+}
+
+it('binds limits and previews the full estimate without allowing manual or uncheckpointed staging', async () => {
+  const f = fixture()
+  const flags = limited({ maxStarts: 2, maxMinutes: 4, estimate })
+  const plan = await cli('plan', flags, f)
+  expect(plan.budgetMs).toBe(240000)
+  expect(plan.budget).toMatchObject({
+    scope: 'per_approval',
+    providerSpendCap: 'unavailable',
+    maxStarts: 2,
+    maxMinutes: 4,
+    maxUsdCents: 60,
+    worstCaseEstimatedUsdCents: 105
+  })
+  await expect(cli('plan', { ...target, file: flags.file }, f)).rejects.toThrow()
+  await expect(
+    cli('apply', { run: target.run, file: flags.file, approve: plan.digest }, f)
+  ).rejects.toThrow()
+  writeFileSync(
+    flags.file,
+    JSON.stringify({ ...source, limits: { maxStarts: 3, maxMinutes: 4, estimate } })
+  )
+  await expect(cli('supervise', { ...flags, approve: plan.executionDigest }, f)).rejects.toThrow()
+  expect(f.call).not.toHaveBeenCalled()
+})
+
+it('requires fresh approvals for each start allowance and preserves cumulative totals', async () => {
+  const f = fixture()
+  const flags = { ...limited({ maxStarts: 1 }), 'max-parallel': '2' }
+  const plan = await cli('plan', flags, f)
+  const first = await cli('supervise', { ...flags, approve: plan.executionDigest }, f)
+  expect(first).toMatchObject({
+    status: 'paused',
+    reason: 'start_limit',
+    budget: { startsUsed: 1, startsRemaining: 0, totalStarts: 1 }
+  })
+  const status = await cli('status', flags, f)
+  expect(status.budget).toMatchObject({ startsUsed: 0, startsRemaining: 1, totalStarts: 1 })
+  const second = await cli('resume', { ...flags, approve: status.resumeDigest }, f)
+  expect(second).toMatchObject({
+    status: 'paused',
+    reason: 'start_limit',
+    budget: { startsUsed: 1, totalStarts: 2 }
+  })
+  await expect(cli('resume', { ...flags, approve: status.resumeDigest }, f)).rejects.toThrow()
+  expect(f.launches).toEqual(['task_0', 'task_1'])
+  const final = await cli(
+    'resume',
+    { ...flags, approve: (await cli('status', flags, f)).resumeDigest },
+    f
+  )
+  expect(final).toMatchObject({
+    status: 'workers_succeeded',
+    budget: { startsUsed: 1, totalStarts: 3 }
+  })
+})
+
+it('admits an exact fit and charges a different review estimate only in its approved window', async () => {
+  const f = fixture()
+  const flags = limited({ estimate })
+  const plan = await cli('plan', flags, f)
+  const paused = await cli('supervise', { ...flags, approve: plan.executionDigest }, f)
+  expect(paused).toMatchObject({
+    status: 'paused',
+    reason: 'estimate_limit',
+    budget: { estimatedUsdCents: 60, remainingUsdCents: 0, totalEstimatedUsdCents: 60 }
+  })
+  expect(f.launches).toEqual(['task_0', 'task_1'])
+  const state = await cli('status', flags, f)
+  expect(state.budget).toMatchObject({ estimatedUsdCents: 0, totalEstimatedUsdCents: 60 })
+  expect(state.budget.usdCentsPerStart).toEqual({ codex: 30, claude: 45 })
+  const final = await cli('resume', { ...flags, approve: state.resumeDigest }, f)
+  expect(final).toMatchObject({
+    status: 'workers_succeeded',
+    budget: { estimatedUsdCents: 45, remainingUsdCents: 15, totalEstimatedUsdCents: 105 }
+  })
+})
+
+it('charges an in-flight launch before allowing parallel work and stops on its own deadline', async () => {
+  vi.useFakeTimers()
+  const f = fixture()
+  const flags = {
+    ...limited({ maxMinutes: 1, estimate: { ...estimate, maxUsdCents: 50 } }),
+    'max-parallel': '2'
+  }
+  const plan = await cli('plan', flags, f)
+  f.opts.settle = false
+  const result = cli('supervise', { ...flags, approve: plan.executionDigest }, f).catch((e) => e)
+  await vi.advanceTimersByTimeAsync(61000)
+  expect((await result).data).toMatchObject({
+    reason: 'timeout',
+    budget: { startsUsed: 1, estimatedUsdCents: 30 }
+  })
+  expect(f.launches).toEqual(['task_0'])
+  expect(f.call.mock.calls.some(([name]) => name === 'orchestration.workerStop')).toBe(false)
+})
+
+it('rejects missing rates, impossible limits, fractions, unsupported hard caps and unsafe amounts offline', async () => {
+  const f = fixture()
+  for (const limits of [
+    {},
+    { maxMinutes: 0 },
+    { maxMinutes: 61 },
+    { maxStarts: 4 },
+    { maxStarts: 1.2 },
+    { maxStarts: '2' },
+    { maxUsdCents: 100 },
+    { estimate: { ...estimate, usdCentsPerStart: { codex: 20 } } },
+    { estimate: { ...estimate, maxUsdCents: 44 } },
+    { estimate: { ...estimate, maxUsdCents: Number.MAX_SAFE_INTEGER } },
+    { estimate: { ...estimate, usdCentsPerStart: { codex: 0, claude: 1 } } }
+  ]) {
+    await expect(cli('plan', limited(limits), f)).rejects.toMatchObject({
+      code: 'invalid_argument'
+    })
+  }
+  expect(f.call).not.toHaveBeenCalled()
+})
