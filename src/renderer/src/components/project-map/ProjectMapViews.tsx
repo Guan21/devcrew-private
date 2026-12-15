@@ -5,6 +5,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '../ui/tabs'
 import ProjectMapPage from './ProjectMapPage'
 import { useLanText } from './LanTeamControls'
 import { ArchitectureMap } from './ArchitectureMap'
+import { useHarnessSnapshots } from '../harness/map-snapshots'
 import { HarnessObservations } from './HarnessObservations'
 import { ObservationMaps } from './ObservationMaps'
 import { WorkspaceObservations } from './WorkspaceObservations'
@@ -19,6 +20,11 @@ export function ProjectMapViews({ workspace, ...props }: Props) {
   const [file, setFile] = useState<string>()
   const [filter, setFilter] = useState<string>()
   const [task, setTask] = useState<string>()
+  const report = useHarnessSnapshots((rows) =>
+    workspace?.harnessTarget
+      ? rows.find((row) => row.worktree === workspace.harnessTarget)
+      : undefined
+  )
   const snapshot =
     (!props.projectId || props.snapshot?.projectId === props.projectId) &&
     (!props.state || props.state === 'ready')
@@ -108,9 +114,9 @@ export function ProjectMapViews({ workspace, ...props }: Props) {
               onOpenFile={openFile}
             />
           )}
-          {workspace?.harnessTarget && !filter && (
+          {report && !filter && (
             <HarnessObservations
-              target={workspace.harnessTarget}
+              report={report}
               view={name}
               onEvidence={() => {
                 setTask(undefined)
@@ -118,22 +124,22 @@ export function ProjectMapViews({ workspace, ...props }: Props) {
               }}
             />
           )}
-          <ObservationMaps
-            view={name}
-            snapshot={snapshot}
-            selectedFile={filter}
-            onOpenFile={openFile}
-            onSelectTask={(taskId) => {
-              setTask(taskId)
-              setView('tasks')
-            }}
-          />
+          {(!report || filter || snapshot) && (
+            <ObservationMaps
+              view={name}
+              snapshot={snapshot}
+              selectedFile={filter}
+              onOpenFile={openFile}
+              onSelectTask={(taskId) => {
+                setTask(taskId)
+                setView('tasks')
+              }}
+            />
+          )}
         </TabsContent>
       ))}
       <TabsContent value="tasks" className="min-h-0 overflow-auto scrollbar-sleek">
-        {workspace?.harnessTarget && !task && (
-          <HarnessObservations target={workspace.harnessTarget} view="tasks" />
-        )}
+        {report && !task && <HarnessObservations report={report} view="tasks" />}
         <ProjectMapPage {...props} initialTaskId={task} />
       </TabsContent>
     </Tabs>

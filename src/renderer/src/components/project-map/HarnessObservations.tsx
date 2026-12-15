@@ -1,4 +1,4 @@
-import { useHarnessSnapshots } from '../harness/map-snapshots'
+import type { ExecutionReport } from '../../../../shared/harness/report'
 import { phaseLabels, taskLabels } from '../harness/execution-labels'
 import { Button } from '../ui/button'
 import { Progress } from '../ui/progress'
@@ -6,16 +6,12 @@ import { useLanText } from './LanTeamControls'
 
 type Props = {
   view: 'activity' | 'progress' | 'tasks'
-  target: string
+  report: ExecutionReport
   onEvidence?: () => void
 }
 
-export function HarnessObservations({ view, target, onEvidence }: Props) {
-  const report = useHarnessSnapshots((rows) => rows.find((row) => row.worktree === target))
+export function HarnessObservations({ view, report, onEvidence }: Props) {
   const text = useLanText()
-  if (!report) {
-    return null
-  }
   const states = taskLabels()
   const total = report.tasks.length
   return (
