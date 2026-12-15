@@ -2,9 +2,16 @@ import { getRepoExecutionHostId } from '../../../../shared/execution-host'
 import { relativePathInsideRoot } from '../../../../shared/cross-platform-path'
 import { getActiveSidebarWorkspaceId, parseWorkspaceKey } from '../../../../shared/workspace-scope'
 import { resolveWorktreeOperationRoute } from '../../lib/worktree-operation-route'
+import { localWorktreeOptions } from '../harness/local-worktree-options'
+import type { Worktree } from '../../../../shared/worktree/types'
 import type { AppState } from '../../store/types'
 
-export type MapWorkspace = { workspaceId: string; root: string; excludePaths?: string[] }
+export type MapWorkspace = {
+  workspaceId: string
+  root: string
+  excludePaths?: string[]
+  harnessTarget?: string
+}
 
 export function nestedWorkspacePaths(state: AppState, workspace: MapWorkspace): string[] {
   const paths = new Set<string>()
@@ -14,6 +21,25 @@ export function nestedWorkspacePaths(state: AppState, workspace: MapWorkspace): 
     }
   }
   return [...paths].sort()
+}
+
+// The app selector also runs on unrelated store writes.
+const targets = new WeakMap<AppState['worktreesByRepo'], Map<string, Worktree | null>>()
+function localTargets(trees: AppState['worktreesByRepo']) {
+  let index = targets.get(trees)
+  if (!index) {
+    index = new Map()
+    for (const rows of Object.values(trees)) {
+      for (const tree of rows) {
+        if (tree.identity && !tree.runtimeOwnerEnvironmentId) {
+          const key = tree.identity.key
+          index.set(key, index.has(key) ? null : tree)
+        }
+      }
+    }
+    targets.set(trees, index)
+  }
+  return index
 }
 
 export function selectedLocalWorkspace(state: AppState): MapWorkspace | undefined {
@@ -27,6 +53,7 @@ export function selectedLocalWorkspace(state: AppState): MapWorkspace | undefine
   }
   const scope = parseWorkspaceKey(workspaceId)
   let root: string | undefined
+  let harnessTarget: string | undefined
   if (scope?.type === 'folder') {
     const folders = state.folderWorkspaces.filter(
       (folder) =>
@@ -54,10 +81,17 @@ export function selectedLocalWorkspace(state: AppState): MapWorkspace | undefine
       return
     }
     root = tree.path
+    if (
+      tree.identity &&
+      tree.id === workspaceId &&
+      localTargets(state.worktreesByRepo).get(tree.identity.key) === tree
+    ) {
+      harnessTarget = localWorktreeOptions([tree])[0]?.selector
+    }
   }
   // Do not turn a UNC or WSL workspace into a local background read.
   if (!root || !/^(?:\/(?!\/)|[a-z]:[\\/])/i.test(root)) {
     return
   }
-  return { workspaceId, root }
+  return { workspaceId, root, ...(harnessTarget ? { harnessTarget } : {}) }
 }

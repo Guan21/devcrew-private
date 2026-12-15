@@ -43,3 +43,25 @@ it.each([
 ])('refuses to turn foreign or ambiguous workspace %s into a local scan', (patch) => {
   expect(selectedLocalWorkspace(state(patch))).toBeUndefined()
 })
+
+it('only attaches an unambiguous local Harness target', () => {
+  const local = {
+    ...tree,
+    identity: { key: 'wt2:local:qa', instanceId: 'qa', executionHostId: 'local' },
+    isMainWorktree: false,
+    isBare: false,
+    head: 'abc'
+  }
+  const resolve = (rows: unknown[]) =>
+    selectedLocalWorkspace(
+      state({
+        getKnownWorktreeById: () => local,
+        worktreesByRepo: { r: rows }
+      })
+    )?.harnessTarget
+  expect(resolve([local])).toBe('identity:wt2:local:qa')
+  expect(resolve([local, { ...local, id: 'other' }])).toBeUndefined()
+  expect(resolve([{ ...local, instanceId: 'different' }])).toBeUndefined()
+  expect(resolve([{ ...local, runtimeOwnerEnvironmentId: 'paired' }])).toBeUndefined()
+  expect(resolve([{ ...local, path: '/other' }])).toBeUndefined()
+})

@@ -1,5 +1,6 @@
 import { phaseLabels, taskLabels } from './execution-labels'
-import { useId, useRef, useState } from 'react'
+import { rememberHarnessSnapshot } from './map-snapshots'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Download, FileText, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -139,7 +140,15 @@ export function ExecutionReportPanel({ plan, view, receipt }: Props) {
   const [failed, setFailed] = useState(false)
   const [reading, setReading] = useState(false)
   const importing = !view && receipt === undefined
-  const data = importing ? loaded : parse({ plan, view, receipt })
+  const data = useMemo(
+    () => (importing ? loaded : parse({ plan, view, receipt })),
+    [importing, loaded, plan, view, receipt]
+  )
+  useEffect(() => {
+    if (data?.source === 'desktop_snapshot') {
+      rememberHarnessSnapshot(data)
+    }
+  }, [data])
   async function load(file: File) {
     setLoaded(null)
     setFailed(false)

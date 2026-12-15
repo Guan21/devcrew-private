@@ -26,6 +26,30 @@ Corporate, serve mode and SSH project contexts do not gain a LAN entry.
 Where the LAN capability is absent the existing project map remains
 available without a mode selector.
 
+## Check a Harness run in Personal
+
+Watch the local coordinator in the Harness dialog. Once the desktop can
+validate an execution report, open the **target worktree** in the same
+window and select **Project Map → Personal**. The coordinator can run in
+a different checkout.
+
+- **Activity** shows the last observed tasks, agents and review decisions.
+- **Progress** counts finished workers and shows the number of repair rounds.
+  A request for repairs may remain open even if every worker has finished.
+- **View Harness evidence** opens **Task evidence** with the run, task,
+  dispatch and available review message IDs and the execution digest.
+
+Check the snapshot time. Closing the dialog stops observation. The window
+keeps one snapshot per target for up to 12 recently observed local
+worktrees. Reloading the window clears them. Save a report in Harness for
+longer retention. Opening a saved report cannot replace a coordinator
+observation.
+
+The map does not start work, verify tests, infer who edited a file or mark
+the project accepted. File-filtered views omit Harness snapshots. Team
+shows updates explicitly shared through the LAN journal. It receives no
+personal Harness snapshots, source files or execution controls.
+
 ## Two workflows
 
 **Working independently.** Open a workspace and use separate agent sessions

@@ -5,6 +5,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '../ui/tabs'
 import ProjectMapPage from './ProjectMapPage'
 import { useLanText } from './LanTeamControls'
 import { ArchitectureMap } from './ArchitectureMap'
+import { HarnessObservations } from './HarnessObservations'
 import { ObservationMaps } from './ObservationMaps'
 import { WorkspaceObservations } from './WorkspaceObservations'
 import type { MapWorkspace } from './map-workspace'
@@ -38,7 +39,12 @@ export function ProjectMapViews({ workspace, ...props }: Props) {
       className="h-full min-h-0"
       activationMode="manual"
       value={view}
-      onValueChange={(value) => setView(value as View)}
+      onValueChange={(value) => {
+        if (value === 'tasks') {
+          setTask(undefined)
+        }
+        setView(value as View)
+      }}
     >
       <div className="shrink-0 overflow-x-auto px-5 pt-2 scrollbar-sleek">
         <TabsList aria-label={text('Project views', '项目视图')} variant="line">
@@ -102,6 +108,16 @@ export function ProjectMapViews({ workspace, ...props }: Props) {
               onOpenFile={openFile}
             />
           )}
+          {workspace?.harnessTarget && !filter && (
+            <HarnessObservations
+              target={workspace.harnessTarget}
+              view={name}
+              onEvidence={() => {
+                setTask(undefined)
+                setView('tasks')
+              }}
+            />
+          )}
           <ObservationMaps
             view={name}
             snapshot={snapshot}
@@ -115,6 +131,9 @@ export function ProjectMapViews({ workspace, ...props }: Props) {
         </TabsContent>
       ))}
       <TabsContent value="tasks" className="min-h-0 overflow-auto scrollbar-sleek">
+        {workspace?.harnessTarget && !task && (
+          <HarnessObservations target={workspace.harnessTarget} view="tasks" />
+        )}
         <ProjectMapPage {...props} initialTaskId={task} />
       </TabsContent>
     </Tabs>

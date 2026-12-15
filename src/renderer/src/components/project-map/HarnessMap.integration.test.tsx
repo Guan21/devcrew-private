@@ -1,0 +1,116 @@
+// @vitest-environment happy-dom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { buildHarness } from '../../../../shared/harness/builder'
+import { desktopPlan } from '../harness/desktop-plan'
+import { LiveHarness } from '../harness/LiveHarness'
+import { ExecutionReportPanel } from '../harness/ExecutionReport'
+import { ProjectMapViews } from './ProjectMapViews'
+import { selectedLocalWorkspace } from './map-workspace'
+import type { AppState } from '../../store/types'
+
+vi.mock('./WorkspaceObservations', () => ({ WorkspaceObservations: () => null }))
+vi.mock('./ArchitectureMap', () => ({
+  ArchitectureMap: ({ onExplore }: { onExplore: (view: string, path: string) => void }) => (
+    <button onClick={() => onExplore('activity', 'index.ts')}>File activity</button>
+  )
+}))
+vi.mock('./LanTeamControls', () => ({ useLanText: () => (en: string) => en }))
+
+function workspace(id: string) {
+  const tree = {
+    id: 'wt',
+    repoId: 'r',
+    path: '/qa',
+    hostId: 'local',
+    head: 'abc',
+    isMainWorktree: false,
+    isBare: false,
+    instanceId: id,
+    identity: { key: `wt2:local:${id}`, instanceId: id, executionHostId: 'local' }
+  }
+  return selectedLocalWorkspace({
+    activeRepoId: 'r',
+    repos: [{ id: 'r', executionHostId: 'local' }],
+    activeWorktreeId: 'wt',
+    activeWorkspaceKey: 'worktree:wt',
+    activeWorkspaceExecutionHostId: 'local',
+    worktreesByRepo: { r: [tree] },
+    getKnownWorktreeById: () => tree
+  } as unknown as AppState)!
+}
+function tab(name: string) {
+  fireEvent.mouseDown(screen.getByRole('tab', { name }), { button: 0 })
+}
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+it('shows observed work only on its target checkout after closing Harness and never attributes it to a file', async () => {
+  const plan = await desktopPlan(
+    JSON.stringify(
+      buildHarness({ agent: 'codex', goal: 'private-goal', acceptance: 'private-check' })
+    )
+  )
+  const target = {
+    run: 'run_check',
+    digest: plan.digest,
+    maxParallel: 1,
+    worktree: 'identity:wt2:local:qa'
+  }
+  const tasks = plan.order.map((id, i) => ({
+    id,
+    taskId: `task_${i}`,
+    dispatchId: `ctx_${i}`,
+    state: 'succeeded'
+  }))
+  const result = {
+    target,
+    tasks,
+    phase: 'completed',
+    executionDigest: 'e'.repeat(64),
+    history: [],
+    sessionId: 'private-session',
+    queued: null
+  }
+  const request = vi.fn().mockResolvedValue(result)
+  vi.stubGlobal('api', { harnessControl: { request } })
+  const live = render(<LiveHarness plan={plan} target={target} />)
+  await screen.findByText('Execution report')
+  live.unmount()
+  const imported = render(
+    <ExecutionReportPanel
+      plan={plan}
+      receipt={JSON.stringify({
+        ok: true,
+        result: {
+          ...target,
+          run: 'run_forged',
+          tasks,
+          status: 'workers_succeeded',
+          executionDigest: result.executionDigest
+        }
+      })}
+    />
+  )
+  expect(screen.getByText(/Imported snapshot/)).toBeTruthy()
+  imported.unmount()
+  const map = render(<ProjectMapViews workspace={workspace('qa')} />)
+  fireEvent.click(screen.getByText('File activity'))
+  expect(screen.queryByText(/run_check/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Clear file filter' }))
+  expect(screen.getByText(/run_check/)).toBeTruthy()
+  expect(screen.queryByText(/run_forged/)).toBeNull()
+  tab('Progress')
+  expect(screen.getByText('3 / 3')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'View Harness evidence' }))
+  expect(screen.getByText(/task_2/)).toBeTruthy()
+  expect(map.container.textContent).toContain('ctx_2')
+  expect(map.container.textContent).not.toMatch(/private-|run_forged/)
+  expect(request.mock.calls).toEqual([[{ type: 'status', target }]])
+  map.rerender(<ProjectMapViews workspace={workspace('new')} />)
+  expect(screen.queryByText(/run_check/)).toBeNull()
+  map.rerender(<ProjectMapViews />)
+  expect(screen.queryByText(/run_check/)).toBeNull()
+})

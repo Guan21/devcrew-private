@@ -2,7 +2,8 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { LocalWorktreePicker, localWorktreeOptions } from './LocalWorktreePicker'
+import { LocalWorktreePicker } from './LocalWorktreePicker'
+import { localWorktreeOptions } from './local-worktree-options'
 
 const identity = { key: 'wt2:local:qa', executionHostId: 'local', instanceId: 'qa' }
 const tree = {
