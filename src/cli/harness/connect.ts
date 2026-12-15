@@ -82,7 +82,9 @@ export async function connectDesktop(
       gap,
       tasks: gap
         ? report.tasks.map((task) =>
-            task.state === 'running' ? { ...task, state: 'unverifiable' } : task
+            task.state === 'running' || task.state === 'starting'
+              ? { ...task, state: 'unverifiable' }
+              : task
           )
         : report.tasks,
       reviews: report.reviews,

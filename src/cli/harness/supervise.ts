@@ -2,7 +2,8 @@ import { pinCoordinator } from './coordinator-binding'
 import type { DesktopControl } from './connect'
 import { schedulingBudget } from './budget'
 import { assertAgentAllowedForBuildProfile } from '../../shared/corporate-build-profile'
-import { isOrchestrationRetryRequestId } from '../../shared/orchestration-retry-request-id'
+import { supervisionFailure } from './supervision-failure'
+import type { HarnessPulse } from '../../shared/harness/control'
 import type { HandlerContext } from '../dispatch'
 import { callOrchestrationMutation } from '../handlers/orchestration/mutation-request'
 import { isDevCliInvocation } from '../handlers/orchestration/runtime-compatibility'
@@ -21,8 +22,6 @@ import { Checkpoint, type Mode } from './checkpoint'
 import {
   type Attempt,
   type Observation,
-  Pause,
-  UnverifiableWorker,
   requireProof,
   checkObservation,
   confirmLaunch,
@@ -65,6 +64,7 @@ export async function supervise(
     ...(plan.manifest.repair ? { reviews } : {}),
     tasks: [...attempts.values()]
   })
+  let operation: NonNullable<HarnessPulse['gap']> = 'binding'
   try {
     const { pinned, check, read, runtimeId, checkHistory, taskRows } = await pinCoordinator(
       client,
@@ -97,14 +97,18 @@ export async function supervise(
     }
     if (recovering) {
       requireProof(checkpoint, 'checkpoint_required')
+      operation = 'checkpoint'
       rounds = checkpoint.restore(plan, tasks)
+      operation = 'dispatch_history'
       await checkHistory(attempts)
     } else {
       checkpoint?.create()
       await append()
     }
     while (true) {
+      operation = 'binding'
       await check()
+      operation = 'task_list'
       const rows = await taskRows(attempts)
       let active = 0
       let next: Attempt | undefined
@@ -150,6 +154,7 @@ export async function supervise(
             'dependency_unverified'
           )
         }
+        operation = 'worker_read'
         const observed = read(
           await client.call<Observation>('orchestration.workerShow', {
             dispatch: attempt.dispatchId
@@ -168,6 +173,7 @@ export async function supervise(
           const review = plan.manifest.repair && task.role === 'review'
           if (recovering || review) {
             requireProof(typeof row.result === 'string', 'review_evidence')
+            operation = 'inbox'
             const inbox = read(
               await client.call<Inbox>('orchestration.inbox', {
                 terminal: `run:${run}`,
@@ -197,12 +203,15 @@ export async function supervise(
             reviews.slice(0, rounds).every((r) => r.verdict === 'repair'),
           'review_history'
         )
+        operation = 'dispatch_history'
         await checkHistory(attempts)
+        operation = 'binding'
         await check()
         requireProof(active || next || allDone, 'no_ready_task')
         if (needsRepair) {
           requireProof(reviews.length <= plan.manifest.repair!.maxRounds, 'repair_limit')
         }
+        operation = 'checkpoint'
         const state = checkpoint.recovery(
           mode,
           flags.get('approve'),
@@ -217,6 +226,7 @@ export async function supervise(
         // Re-read the task set after checking historical receipts.
         continue
       }
+      operation = 'control'
       if (control && (!allDone || needsRepair) && (await control.pause(report()))) {
         return { ...report(), status: 'paused', reason: 'desktop_pause' }
       }
@@ -232,6 +242,7 @@ export async function supervise(
         return { ...report(), status: 'paused', ...(reason ? { reason } : {}) }
       }
       if (allDone) {
+        operation = 'binding'
         await check()
         if (plan.manifest.repair) {
           const decision = reviews.at(-1)
@@ -247,11 +258,13 @@ export async function supervise(
         return { ...report(), status: 'workers_succeeded', acceptance: 'not_evaluated' }
       }
       if (!atLimit && next && active < maxParallel) {
+        operation = 'binding'
         await check()
         const task = tasks.get(next.id)!
         checkpoint?.save(true)
         budget.reserve(task)
         next.state = 'starting'
+        operation = 'worker_start'
         const launch = read(
           await callOrchestrationMutation<Launch>(client, flags, 'orchestration.workerStart', {
             run,
@@ -270,17 +283,9 @@ export async function supervise(
       await new Promise((resolve) => setTimeout(resolve, Math.min(3000, timeLeft())))
     }
   } catch (error) {
-    if (error instanceof RuntimeClientError && error.code === 'harness_staging_incomplete') {
-      throw error
-    }
-    const data = error instanceof RuntimeClientError ? error.data : undefined
-    const requestId =
-      data && typeof data === 'object' && 'orchestrationRequestId' in data
-        ? data.orchestrationRequestId
-        : undefined
-    const reason = error instanceof Pause ? error.message : 'runtime_unverified'
-    const gap = error instanceof UnverifiableWorker ? error.gap : undefined
-    if (gap && control) {
+    const failure = supervisionFailure(error, operation)
+    const { reason, gap } = failure
+    if (gap && control && gap !== 'control' && gap !== 'binding') {
       await control.unverifiable(report(), gap).catch(() => undefined)
     }
     throw new RuntimeClientError(
@@ -288,9 +293,7 @@ export async function supervise(
       `Supervision stopped (${reason}). Inspect Run ${run} before recovery. Active workers may continue.`,
       {
         ...report(),
-        reason,
-        ...(gap ? { gap } : {}),
-        ...(isOrchestrationRetryRequestId(requestId) ? { requestId } : {})
+        ...failure
       }
     )
   }

@@ -438,6 +438,11 @@ it.each([
     expect(f.rows).toHaveLength(0)
   }
   if (flag === 'unknown') {
+    expect(error.data).toMatchObject({
+      reason: 'runtime_unverified',
+      gap: 'worker_start',
+      runtimeCode: 'runtime_timeout'
+    })
     expect(error.data.requestId).toBe('3cf176bb-cbf1-4169-98ee-7771d20a7fea')
     expect(JSON.stringify(error.data)).not.toContain('sensitive')
   }
@@ -451,6 +456,24 @@ it('respects concurrency and times out without stopping or replacing active work
   expect((await result).data.reason).toBe('timeout')
   expect(f.launches).toEqual(['task_0'])
   expect(f.call.mock.calls.some(([name]) => name === 'orchestration.workerStop')).toBe(false)
+})
+it('retains only bounded fault fields for a lost desktop pulse', async () => {
+  const f = fixture((p) => {
+    if (p.phase === 'ready') {
+      return 'start'
+    }
+    throw new RuntimeClientError('private-secret', 'private-output', { unsafe: 'secret' })
+  })
+  const flags = { ...target, checkpoint: checkpointFlags().checkpoint }
+  const { digest } = await cli('plan', flags, f)
+  const error = await cli('connect', { ...flags, digest }, f).catch((e) => e)
+  expect(error.data).toMatchObject({
+    reason: 'runtime_unverified',
+    gap: 'control',
+    runtimeCode: 'other_rpc'
+  })
+  expect(JSON.stringify(error.data)).not.toContain('private')
+  expect(f.launches).toEqual([])
 })
 
 it.each(['stageDrift', 'restart'] as const)('stops staging on %s', async (flag) => {

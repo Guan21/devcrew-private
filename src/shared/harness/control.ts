@@ -29,6 +29,14 @@ export const harnessPulseSchema = z
     gap: z
       .enum([
         'identity',
+        'control',
+        'binding',
+        'task_list',
+        'worker_start',
+        'worker_read',
+        'dispatch_history',
+        'inbox',
+        'checkpoint',
         'terminal',
         'outcome',
         'missing_status',
