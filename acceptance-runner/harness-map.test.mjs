@@ -3,7 +3,7 @@ import test from 'node:test'
 import { exerciseMap, mapStages } from './harness-map.mjs'
 import { stageNames } from './harness-flow.mjs'
 
-function fixture({ wrongView, leak = false } = {}) {
+function fixture({ wrongView, missingRoute = false, leak = false } = {}) {
   const run = 'run_qa-123'
   const stages = {}
   const clicks = []
@@ -24,7 +24,7 @@ function fixture({ wrongView, leak = false } = {}) {
   const expect = () => ({
     toHaveCount: async () => {},
     toBeVisible: async () => {},
-    toHaveAttribute: async () => {},
+    toHaveAttribute: async (key) => assert(!(missingRoute && key === 'aria-current')),
     toContainText: async (value) => assert(['dispatch1', 'dispatch2'].includes(value)),
     not: { toContainText: async (value) => assert(!(leak ? run : 'LAN Team').includes(value)) }
   })
@@ -73,4 +73,13 @@ test('fail if the idle team panel exposes the personal run', async () => {
   const { stages, options } = fixture({ leak: true })
   await assert.rejects(exerciseMap(options))
   assert.equal(stages.mapTeamIdle, 'FAIL')
+})
+
+test('an unavailable sidebar indicator fails without erasing independent map verdicts', async () => {
+  const { stages, options } = fixture({ missingRoute: true })
+  await assert.rejects(exerciseMap(options))
+  assert.equal(stages.mapRoute, 'FAIL')
+  for (const name of ['mapPersonal', 'mapArchitecture', 'mapActivity', 'mapProgress', 'mapEvidence']) {
+    assert.equal(stages[name], 'PASS')
+  }
 })

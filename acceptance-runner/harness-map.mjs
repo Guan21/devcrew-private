@@ -9,7 +9,10 @@ const views = [
 export const mapStages = [
   'mapLink',
   'mapWorkspace',
+  'mapRoute',
   'mapPersonal',
+  'mapArchitecture',
+  'mapViewTabs',
   ...views.map(([name]) => name),
   'mapTeamIdle'
 ]
@@ -40,23 +43,33 @@ export async function exerciseMap({
     await expect(page.locator('#harness-run')).toHaveCount(0)
     await checkHidden()
   })
-  await stage('mapPersonal', async () => {
-    await expect(role(page, 'button', 'Project Map')).toHaveAttribute('aria-current', 'page')
-    await expect(role(modes, 'tab', 'Personal')).toHaveAttribute('aria-selected', 'true', {
+  const failed = []
+  const record = (key, work) => stage(key, work).catch(() => failed.push(key))
+  await record('mapRoute', async () => {
+    await expect(role(page, 'button', 'Project Map')).toHaveAttribute('aria-current', 'page', {
       timeout: 15000
     })
+  })
+  await stage('mapPersonal', async () => {
+    await expect(role(modes, 'tab', 'Personal')).toHaveAttribute('aria-selected', 'true', {
+      timeout: 20000
+    })
+    await expect(personal).toBeVisible({ timeout: 10000 })
+  })
+  await checkHidden()
+  await record('mapArchitecture', async () => {
     await expect(role(tabs, 'tab', 'Architecture')).toHaveAttribute('aria-selected', 'true')
     await expect(role(personal, 'tabpanel', 'Architecture')).toBeVisible()
+  })
+  await record('mapViewTabs', async () => {
     for (const [, name] of views) {
       await expect(role(tabs, 'tab', name)).toBeVisible()
     }
-    await checkHidden()
   })
-  const failed = []
   for (const [key, name, marker] of views) {
     await checkHidden()
     // Keep independent tab verdicts even if another view is missing its snapshot.
-    await stage(key, async () => {
+    await record(key, async () => {
       const tab = role(tabs, 'tab', name)
       await tab.click({ timeout: 10000 })
       await expect(tab).toHaveAttribute('aria-selected', 'true')
@@ -79,7 +92,7 @@ export async function exerciseMap({
         }
       }
       await expect(panel.locator('[data-harness-action]')).toHaveCount(0)
-    }).catch(() => failed.push(key))
+    })
   }
   await checkHidden()
   await stage('mapTeamIdle', async () => {
