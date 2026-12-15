@@ -87,6 +87,13 @@ and its previous worker receipts.
   Completed snapshots can remain available in memory for up to two hours.
   Worker completion still requires independent acceptance.
 
+If worker evidence becomes unverifiable, scheduling stops. An inspection-only
+report can show which check failed. A `binding` gap covers the coordinator,
+worktree and decision gate checks. A `worker_start` gap means the launcher
+could not verify the start. Check the dispatch inventory before intervening.
+The desktop withdraws outstanding decisions when their proposal expires
+or the app begins quitting, even if the user later cancels the quit.
+
 Loss of contact for 12 seconds makes live controls unavailable. It does
 not prove a worker exited. Reloading or replacing the desktop document
 invalidates its approvals. Closing only the dialog does not stop the CLI.
@@ -225,8 +232,12 @@ The supervisor polls without consuming inbox messages. Any decision gate
 record in the dedicated Run, a request for input, an unknown state, a
 failure or expiry of the scheduling budget (15 minutes by default) stops new launches.
 The budget does not cancel in-flight RPCs or running workers. Inspect the
-Run and workers before intervening. No automatic retries or forced cleanup
-occur. Use the optional checkpoint workflow below to resume explicitly.
+Run and workers before intervening. After a local transport failure, a
+coordinator with an existing binding can repeat the complete read-only
+Run, workspace and gate check once. The runtime, generation and workspace
+must still match. A rejection from the server, a timeout or a second loss
+stops the check. This never retries task creation, worker launches or
+approval delivery. Use the checkpoint workflow below to resume explicitly.
 
 On success check `result.status` for `workers_succeeded` and inspect the
 task and dispatch IDs. The result explicitly leaves acceptance as

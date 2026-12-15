@@ -457,6 +457,42 @@ it('respects concurrency and times out without stopping or replacing active work
   expect(f.launches).toEqual(['task_0'])
   expect(f.call.mock.calls.some(([name]) => name === 'orchestration.workerStop')).toBe(false)
 })
+it.each([1, 2, 3, 4, 5, 6])(
+  'revalidates post-resume binding read %i without replaying the first worker',
+  async (position) => {
+    let interrupted = false
+    let reads = 0
+    let resuming = false
+    const f = fixture((p) => {
+      if (p.phase === 'ready') {
+        return 'start'
+      }
+      if (p.phase === 'running' && !resuming && p.tasks[0]?.state === 'succeeded') {
+        return 'pause'
+      }
+      if (p.phase === 'resumable') {
+        resuming = true
+        return 'resume'
+      }
+      return 'wait'
+    })
+    const original = f.call.getMockImplementation()!
+    f.call.mockImplementation(async (method, params) => {
+      if (resuming && method === 'orchestration.gateList' && ++reads === position) {
+        interrupted = true
+        throw new RuntimeClientError('runtime_unavailable', 'lost read')
+      }
+      return original(method, params)
+    })
+    const flags = { ...target, checkpoint: checkpointFlags().checkpoint }
+    const { digest } = await cli('plan', flags, f)
+    const final = await cli('connect', { ...flags, digest }, f)
+    expect(interrupted).toBe(true)
+    expect(final.status).toBe('workers_succeeded')
+    expect(f.launches).toEqual(['task_0', 'task_1', 'task_2'])
+    expect(f.rows).toHaveLength(3)
+  }
+)
 it('retains only bounded fault fields for a lost desktop pulse', async () => {
   const f = fixture((p) => {
     if (p.phase === 'ready') {

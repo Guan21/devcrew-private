@@ -70,9 +70,9 @@ export async function supervise(
       client,
       target,
       from,
-      timeLeft
+      timeLeft,
+      control?.verify
     )
-    control?.verify(runtimeId, pinned)
     const checkpoint = target.checkpoint
       ? new Checkpoint(
           target.checkpoint,

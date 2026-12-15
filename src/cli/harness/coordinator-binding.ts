@@ -1,7 +1,12 @@
 import type { RuntimeWorktreeRecord } from '../../shared/runtime-worktree-contracts'
 import { canonicalWorktreeIdentity } from '../../shared/worktree/identity'
 import type { HandlerContext } from '../dispatch'
-import type { RuntimeRpcSuccess } from '../runtime/types'
+import { setTimeout as delay } from 'node:timers/promises'
+import {
+  RuntimeClientError,
+  RuntimeRpcFailureError,
+  type RuntimeRpcSuccess
+} from '../runtime/types'
 import type { ExecutionTarget } from './plan'
 import { requireProof, type Attempt } from './worker-proof'
 import { verifyInventory, type Inventory } from './checkpoint'
@@ -24,7 +29,11 @@ export async function pinCoordinator(
   client: HandlerContext['client'],
   { run, worktree }: ExecutionTarget,
   from: string,
-  timeLeft: () => number
+  timeLeft: () => number,
+  verifyExisting?: (
+    runtimeId: string | undefined,
+    pinned: { workspace: string; generation: number }
+  ) => void
 ) {
   let runtimeId: string | undefined
   function read<T>(response: RuntimeRpcSuccess<T>): T {
@@ -67,9 +76,31 @@ export async function pinCoordinator(
     return { workspace: tree.id, generation: current.consumer_generation }
   }
 
-  const pinned = await binding()
+  // One lost local read may be repeated only under an existing pin. Never retry a mutation.
+  let retried = false
+  async function revalidate() {
+    try {
+      return await binding()
+    } catch (error) {
+      if (
+        retried ||
+        client.isRemote ||
+        !(error instanceof RuntimeClientError) ||
+        error instanceof RuntimeRpcFailureError ||
+        error.code !== 'runtime_unavailable'
+      ) {
+        throw error
+      }
+      retried = true
+      timeLeft()
+      await delay(150)
+      return binding()
+    }
+  }
+  const pinned = verifyExisting ? await revalidate() : await binding()
+  verifyExisting?.(runtimeId, pinned)
   async function check() {
-    const current = await binding()
+    const current = await revalidate()
     requireProof(
       current.workspace === pinned.workspace && current.generation === pinned.generation,
       'binding_changed'
