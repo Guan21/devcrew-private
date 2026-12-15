@@ -37,6 +37,38 @@ export function fixtureAllowed(host, env, platform, arch) {
   )
 }
 
+// Mirror the local events used by orchestration-legacy-worker-restart-recovery.spec.ts.
+export async function notifyActivity(env, event, post) {
+  const port = env.ORCA_AGENT_HOOK_PORT
+  requireValid(/^\d{1,5}$/.test(port) && Number(port) > 0 && Number(port) < 65536)
+  requireValid(
+    env.ORCA_AGENT_HOOK_TOKEN &&
+      env.ORCA_AGENT_LAUNCH_TOKEN &&
+      env.ORCA_PANE_KEY &&
+      env.ORCA_WORKTREE_ID
+  )
+  requireValid(['SessionStart', 'UserPromptSubmit'].includes(event))
+  const response = await post(`http://127.0.0.1:${port}/hook/codex`, {
+    method: 'POST',
+    redirect: 'error',
+    signal: AbortSignal.timeout(4500),
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Orca-Agent-Hook-Token': env.ORCA_AGENT_HOOK_TOKEN
+    },
+    body: JSON.stringify({
+      paneKey: env.ORCA_PANE_KEY,
+      tabId: env.ORCA_TAB_ID,
+      worktreeId: env.ORCA_WORKTREE_ID,
+      env: env.ORCA_AGENT_HOOK_ENV,
+      version: env.ORCA_AGENT_HOOK_VERSION,
+      launchToken: env.ORCA_AGENT_LAUNCH_TOKEN,
+      payload: { hook_event_name: event, prompt: 'Offline Harness protocol fixture' }
+    })
+  })
+  requireValid(response.ok)
+}
+
 export function promptReader(endPaste, onPrompt) {
   const start = '\x1b[200~'
   const end = '\x1b[201~'
@@ -254,6 +286,14 @@ async function main() {
         for (const output of [result.stderr, result.stdout]) {
           try {
             const failure = JSON.parse(output.trim()).error
+            if (
+              typeof failure.data?.gap === 'string' &&
+              /^(identity|terminal|outcome|missing_status|stale_status|liveness|attention)$/.test(
+                failure.data.gap
+              )
+            ) {
+              writeFileSync(join(root, 'worker-gap.txt'), failure.data.gap, { flag: 'wx' })
+            }
             const reason = failure.data?.reason ?? failure.code
             if (
               typeof reason === 'string' &&
@@ -277,6 +317,8 @@ async function main() {
       await runCoordinator(target, stage, publish, invoke)
       return
     }
+    stage('SESSION')
+    await notifyActivity(process.env, 'SessionStart', fetch)
     stage('READY')
     const release = async () => {
       const until = Date.now() + 180000
@@ -292,7 +334,9 @@ async function main() {
         stage('ACK')
         process.stdout.write('\x1b]0;Codex Working\x07ACK\n')
         setTimeout(() => process.stdout.write(ready), 100)
-        void sendCompletion(data, stage, release, invoke).catch(fail)
+        void notifyActivity(process.env, 'UserPromptSubmit', fetch)
+          .then(() => sendCompletion(data, stage, release, invoke))
+          .catch(fail)
       }
     )
     process.stdin.on('data', (chunk) => {

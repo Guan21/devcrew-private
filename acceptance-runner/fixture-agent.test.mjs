@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   fixtureAllowed,
+  notifyActivity,
   parseDispatch,
   promptReader,
   runCoordinator,
@@ -21,6 +22,36 @@ const env = {
   ORCA_AGENT_LAUNCH_TOKEN: 'test-only'
 }
 const tasks = [{ spec: 'Example HARNESS_CI_MAKE' }, { spec: 'Review HARNESS_CI_VERIFY' }]
+test('announces only the local test terminal activity, never a raw dispatch prompt', async () => {
+  const local = {
+    ...env,
+    ORCA_AGENT_HOOK_PORT: '12345',
+    ORCA_AGENT_HOOK_TOKEN: 'synthetic',
+    ORCA_AGENT_HOOK_ENV: 'test',
+    ORCA_AGENT_HOOK_VERSION: '1',
+    ORCA_WORKTREE_ID: 'wt_example',
+    ORCA_TAB_ID: 'tab_example'
+  }
+  const seen = []
+  const post = async (url, init) => {
+    assert.equal(url, 'http://127.0.0.1:12345/hook/codex')
+    assert.equal(init.redirect, 'error')
+    const data = JSON.parse(init.body)
+    assert.equal(data.paneKey, local.ORCA_PANE_KEY)
+    assert(!data.payload.prompt?.includes('dcap_'))
+    seen.push(data.payload.hook_event_name)
+    return { ok: true }
+  }
+  for (const event of ['SessionStart', 'UserPromptSubmit']) {
+    await notifyActivity(local, event, post)
+  }
+  await assert.rejects(
+    notifyActivity({ ...local, ORCA_AGENT_HOOK_PORT: '12345@elsewhere' }, 'SessionStart', post)
+  )
+  await assert.rejects(notifyActivity(local, 'Stop', post))
+  await assert.rejects(notifyActivity(local, 'SessionStart', async () => ({ ok: false })))
+  assert.deepEqual(seen, ['SessionStart', 'UserPromptSubmit'])
+})
 const target = {
   worktree: 'identity:wt2:local:abc',
   digest: 'a'.repeat(64),

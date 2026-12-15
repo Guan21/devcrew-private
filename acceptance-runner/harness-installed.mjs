@@ -288,15 +288,13 @@ async function shutdown() {
   assert(!exited)
   const finished = once(child, 'exit')
   report.quitStage = 'REQUEST'
-  const close = app.close()
-  await Promise.all([
-    close.then(() => {
-      report.closeReturned = true
-    }),
-    finished.then(() => {
-      report.launcherExited = true
-    })
-  ])
+  // An inherited pipe can outlive the processes. Preserve both exit observations separately.
+  const close = app.close().then(
+    () => true,
+    () => false
+  )
+  await finished
+  report.launcherExited = true
   report.quitStage = 'LAUNCHER'
   assert.equal(child.exitCode, 0)
   assert.equal(child.signalCode, null)
@@ -306,6 +304,7 @@ async function shutdown() {
   assert(exit.exited && exit.retainedIdentityMatches && exit.exitCodeAvailable)
   assert.equal(exit.exitCode, 0)
   report.mainExit = 'PASS_MAIN_EXIT'
+  report.closeReturned = await limit(() => close, 5000).catch(() => false)
   report.quitStage = 'CLEAN'
 }
 
@@ -317,6 +316,16 @@ try {
   if (root) {
     report.coordinator = marker(root, 'coordinator')
     report.worker = marker(root, 'worker')
+    try {
+      const value = readFileSync(join(root, 'worker-gap.txt'), 'utf8')
+      if (
+        /^(identity|terminal|outcome|missing_status|stale_status|liveness|attention)$/.test(value)
+      ) {
+        report.gap = value
+      }
+    } catch {
+      /* No gap was reported. */
+    }
     try {
       const kind = readFileSync(join(root, 'error-kind.txt'), 'utf8')
       if (
