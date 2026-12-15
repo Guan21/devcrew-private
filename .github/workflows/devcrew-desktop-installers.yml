@@ -1,29 +1,29 @@
-name: DevCrew installed platform components
+name: DevCrew installed Harness verification
 
 on:
   workflow_dispatch:
     inputs:
       target:
-        description: Single isolated component check
+        description: Isolated Windows Harness verification
         required: true
         type: choice
         default: windows-x64
-        options: [windows-x64, macos-x64, macos-arm64, lan-network]
+        options: [windows-x64]
 
 permissions:
   contents: read
 
 jobs:
   components:
-    if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && inputs.target != 'lan-network'
-    runs-on: ${{ fromJSON('{"windows-x64":"windows-2022","macos-x64":"macos-15-intel","macos-arm64":"macos-15"}')[inputs.target] }}
+    if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && inputs.target == 'windows-x64' && github.ref == 'refs/heads/ci/harness-windows-20261215'
+    runs-on: windows-2022
     timeout-minutes: 90
     env:
       ORCA_BACKGROUND_LAUNCH: '1'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       ORCA_POWERSHELL_BIN: pwsh
-      ORCA_BUILD_COMMIT: 'a68937cdd79e7fe09107c1051f08791b0918db6e'
-      PRODUCT_TREE: 'cefa749dcb37ea439f043d0aa9d96c7974f90142'
+      ORCA_BUILD_COMMIT: '86d07a33042eac5b49494f4efd87a6708d162ee6'
+      PRODUCT_TREE: '09c24774352aec79364e322c1d8bd8b78c53ac88'
       TARGET: ${{ inputs.target }}
     defaults:
       run:
@@ -92,12 +92,12 @@ jobs:
           unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
           test "$(pnpm --version)" = '12.0.0'
           pnpm install --frozen-lockfile
-      - name: Run the Team and native Project regression suites
+      - name: Check Harness and orchestration regressions
         id: regression
         run: |
           exec > "$RUNNER_TEMP/regression.log" 2>&1
           unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
-          pnpm test src/main/lan-team/ src/preload/api/project-source-bridge.test.ts src/renderer/src/components/project-map/LanTeamPage.test.tsx src/renderer/src/app-shell/ProjectMapDesktopPage.integration.test.tsx src/renderer/src/app-shell/ProjectPulseDesktopPage.test.tsx src/main/startup/main-process-ready-phase-ordering.test.ts config/scripts/build-mac-local.test.mjs src/main/offline-team-project- src/main/manual-context-handoff-ipc.test.ts src/renderer/src/components/project-map/ContextHandoffExport.test.tsx src/renderer/src/components/project-map/ProjectMapPage.test.tsx src/main/run-project-assignment src/renderer/src/components/project-map/SessionNativeExecutionPanel.test.tsx src/renderer/src/components/project-map/SessionNativeAttemptResultPanel.test.tsx src/preload/api/session-native-execution-bridge.test.ts config/scripts/electron-builder-native-rebuild.test.mjs --maxWorkers=1 --no-file-parallelism --exclude '**/*.electron.test.*' --reporter=json --outputFile="$RUNNER_TEMP/regression.json"
+          pnpm test src/cli/harness/ src/renderer/src/components/harness/ src/main/harness/ src/main/runtime/rpc/methods/orchestration/harness-pulse.test.ts src/main/runtime/runtime-rpc/runtime-rpc-local-admission.test.ts src/preload/corporate-preload-api-filter.test.ts src/main/startup/desktop-startup-ordering.test.ts --maxWorkers=1 --no-file-parallelism --exclude '**/*.electron.test.*' --reporter=json --outputFile="$RUNNER_TEMP/regression.json"
       - name: Verify native Project root custody
         id: native
         run: |
@@ -162,22 +162,24 @@ jobs:
           exec > "$RUNNER_TEMP/installation.log" 2>&1
           unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
           node config/scripts/install-desktop-candidate.mjs
-      - name: Check installed LAN entry without opening a listener
-        id: lan_entry
+      - name: Exercise installed local Harness and native approval with offline agents
+        id: harness_entry
         if: runner.os == 'Windows'
         working-directory: .
         env:
           ORCA_DISPOSABLE_NATIVE_UI: '1'
         run: |
           test "$(git -C w rev-parse HEAD)" = '6d566bd5959893b8c6e5a0e2bdb07107584c0ede'
-          node w/acceptance-win-ui/build.mjs p > "$RUNNER_TEMP/lan-helper.log" 2>&1
-          node v/acceptance-runner/lan-installed.mjs > "$RUNNER_TEMP/lan-installed.log" 2>&1
-      - name: Retain the installed entry verdict
-        if: always() && runner.os == 'Windows' && steps.lan_entry.outcome != 'skipped'
+          unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
+          node --test v/acceptance-runner/*.test.mjs > "$RUNNER_TEMP/verifier.log" 2>&1
+          node w/acceptance-win-ui/build.mjs p > "$RUNNER_TEMP/harness-helper.log" 2>&1
+          node v/acceptance-runner/harness-installed.mjs > "$RUNNER_TEMP/harness-installed.log" 2>&1
+      - name: Retain only the fixed Harness verdict
+        if: always() && runner.os == 'Windows' && steps.harness_entry.outcome != 'skipped'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: entry-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/lan-installed.json
+          name: harness-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/harness-installed.json
           if-no-files-found: error
           retention-days: 14
       - name: Validate fixed receipt fields
@@ -197,61 +199,5 @@ jobs:
         with:
           name: components-${{ inputs.target }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/platform-receipt.json
-          if-no-files-found: error
-          retention-days: 14
-  isolated:
-    if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && inputs.target == 'lan-network'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    env:
-      ORCA_BACKGROUND_LAUNCH: '1'
-      PRODUCT_SHA: 'a68937cdd79e7fe09107c1051f08791b0918db6e'
-      PRODUCT_TREE: 'cefa749dcb37ea439f043d0aa9d96c7974f90142'
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ github.sha }}
-          path: v
-          persist-credentials: false
-          sparse-checkout: acceptance-runner
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ env.PRODUCT_SHA }}
-          path: p
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
-        with:
-          node-version-file: p/package.json
-      - name: Pin product and install build tools
-        working-directory: p
-        shell: bash
-        run: |
-          test "$(git rev-parse HEAD)" = "$PRODUCT_SHA"
-          test "$(git rev-parse 'HEAD^{tree}')" = "$PRODUCT_TREE"
-          test "$(git -C ../v rev-parse HEAD)" = "$GITHUB_SHA"
-          npm install --prefix "$RUNNER_TEMP/pm" pnpm@12.0.0 --ignore-scripts --no-audit --no-fund
-          node "$RUNNER_TEMP/pm/node_modules/pnpm/install.js"
-          "$RUNNER_TEMP/pm/node_modules/pnpm/pnpm" install --frozen-lockfile --ignore-scripts
-      - name: Assemble a local image containing only Node, system libraries and the bundled controller
-        working-directory: p
-        shell: bash
-        run: |
-          mkdir "$RUNNER_TEMP/image"
-          node -e "const fs=require('fs');require('esbuild').buildSync({stdin:{contents:fs.readFileSync('../v/acceptance-runner/lan-probe-entry.mjs','utf8'),resolveDir:process.cwd(),loader:'js'},bundle:true,platform:'node',target:'node24',format:'cjs',outfile:process.env.RUNNER_TEMP+'/image/probe.cjs'})"
-          cd "$RUNNER_TEMP/image"
-          cp "$(command -v node)" node
-          ldd ./node | awk '{ for (i=1;i<=NF;i++) if ($i ~ /^\//) print $i }' | while read -r lib; do cp -L --parents "$lib" .; done
-          printf '%s\n' 'FROM scratch' 'COPY . /' 'ENTRYPOINT ["/node","/probe.cjs"]' > Dockerfile
-          docker build --network=none --pull=false -t "devcrew-lan-probe:$GITHUB_SHA" .
-      - name: Exercise independent devices without published ports
-        shell: bash
-        run: |
-          python3 v/acceptance-runner/lan-isolated.py > "$RUNNER_TEMP/isolated.log" 2>&1
-      - name: Preserve only the network verdict
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: network-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/lan-isolated.json
           if-no-files-found: error
           retention-days: 14
