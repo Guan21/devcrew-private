@@ -24,7 +24,13 @@ export default function ProjectMapDesktopPage(): React.JSX.Element {
   const excludePaths = useAppStore(
     useShallow((state) => (workspace ? nestedWorkspacePaths(state, workspace) : []))
   )
-  const mapKey = JSON.stringify([scopeKey, workspace?.workspaceId, workspace?.root, excludePaths])
+  const mapKey = JSON.stringify([
+    scopeKey,
+    workspace?.workspaceId,
+    workspace?.instanceId,
+    workspace?.root,
+    excludePaths
+  ])
   const lan =
     (hostId === 'local' || (!repo && hostId == null)) && window.api?.projectSource?.lanTeam
 

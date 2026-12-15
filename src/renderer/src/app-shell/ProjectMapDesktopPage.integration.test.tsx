@@ -1,8 +1,18 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
+import { render, screen } from '@testing-library/react'
+import { useAppStore } from '../store'
+import { scanArchitecture } from '../components/project-map/architecture-scan'
+import { buildArchitectureGraph, parseModule } from '../components/project-map/architecture-graph'
+import type { AppState } from '../store/types'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import ProjectMapDesktopPage from './ProjectMapDesktopPage'
+
+vi.mock('../components/project-map/architecture-scan', () => ({ scanArchitecture: vi.fn() }))
+vi.mock('../components/project-map/LanTeamControls', () => ({
+  useLanText: () => (en: string) => en
+}))
 
 const scope = vi.hoisted(() => ({
   repo: { id: 'repo-a' },
@@ -55,4 +65,42 @@ it('keeps offline Map and Impact scope alongside local Run and native gates', as
   expect(container.textContent).not.toContain('Native project-a')
   expect(container.textContent).toContain('Map repo-a Impact project-a')
   await act(async () => root.unmount())
+})
+
+it('retires the old scan if a checkout is replaced at the same path', async () => {
+  const previous = useAppStore.getState()
+  function select(instanceId: string) {
+    const tree = { id: 'wt', path: '/demo', repoId: 'repo-a', hostId: 'local', instanceId }
+    useAppStore.setState({
+      activeRepoId: 'repo-a',
+      repos: [{ id: 'repo-a', executionHostId: 'local' }],
+      activeWorktreeId: 'wt',
+      activeWorkspaceKey: 'worktree:wt',
+      activeWorkspaceExecutionHostId: 'local',
+      worktreesByRepo: { 'repo-a': [tree] },
+      getKnownWorktreeById: () => tree
+    } as unknown as Partial<AppState>)
+  }
+  const scan = (name: string) => ({
+    candidates: 1,
+    listingLimited: false,
+    nodes: buildArchitectureGraph([parseModule(name, 'export const value = 1')])
+  })
+  vi.mocked(scanArchitecture)
+    .mockResolvedValueOnce(scan('old.ts'))
+    .mockResolvedValueOnce(scan('new.ts'))
+  select('first')
+  const page = render(<ProjectMapDesktopPage />)
+  try {
+    await screen.findByRole('heading', { name: 'old.ts' })
+    const signal = vi.mocked(scanArchitecture).mock.calls[0][1]
+    act(() => select('second'))
+    expect(signal.aborted).toBe(true)
+    expect(screen.queryByRole('heading', { name: 'old.ts' })).toBeNull()
+    await screen.findByRole('heading', { name: 'new.ts' })
+    expect(scanArchitecture).toHaveBeenCalledTimes(2)
+  } finally {
+    page.unmount()
+    useAppStore.setState(previous, true)
+  }
 })

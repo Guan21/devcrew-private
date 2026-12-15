@@ -10,6 +10,7 @@ export type MapWorkspace = {
   workspaceId: string
   root: string
   excludePaths?: string[]
+  instanceId?: string
   harnessTarget?: string
 }
 
@@ -53,6 +54,7 @@ export function selectedLocalWorkspace(state: AppState): MapWorkspace | undefine
   }
   const scope = parseWorkspaceKey(workspaceId)
   let root: string | undefined
+  let instanceId: string | undefined
   let harnessTarget: string | undefined
   if (scope?.type === 'folder') {
     const folders = state.folderWorkspaces.filter(
@@ -81,6 +83,7 @@ export function selectedLocalWorkspace(state: AppState): MapWorkspace | undefine
       return
     }
     root = tree.path
+    instanceId = tree.instanceId ?? tree.identity?.instanceId
     if (
       tree.identity &&
       tree.id === workspaceId &&
@@ -93,5 +96,10 @@ export function selectedLocalWorkspace(state: AppState): MapWorkspace | undefine
   if (!root || !/^(?:\/(?!\/)|[a-z]:[\\/])/i.test(root)) {
     return
   }
-  return { workspaceId, root, ...(harnessTarget ? { harnessTarget } : {}) }
+  return {
+    workspaceId,
+    root,
+    ...(instanceId ? { instanceId } : {}),
+    ...(harnessTarget ? { harnessTarget } : {})
+  }
 }
