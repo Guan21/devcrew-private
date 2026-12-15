@@ -1,7 +1,6 @@
 import { net } from 'electron'
 import {
   findInstallerAssetName,
-  getReleaseRepoForChannel,
   getVersionChannel,
   hasInstallableArtifactForPlatform,
   normalizeTagToVersion,
@@ -9,17 +8,38 @@ import {
   type ReleaseBuild,
   type ReleaseChannel
 } from '../shared/release-channel'
+import { getOrcaBuildProfile } from '../shared/corporate-build-profile'
 import { isValidVersion } from './updater-fallback'
+import { getReleaseDownloadBaseUrl } from './updater-prerelease-feed'
 
 const FETCH_TIMEOUT_MS = 8000
 const MAX_LISTED_BUILDS = 100
 
-function getReleasesApiUrl(repo: string): string {
-  return `https://api.github.com/repos/${repo}/releases?per_page=${MAX_LISTED_BUILDS}`
-}
+type BuildSource = { base: string; repo?: string }
 
-export function getReleaseDownloadUrlForRepo(repo: string, tag: string): string {
-  return `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}`
+function configuredBuildSource(): BuildSource | null {
+  if (getOrcaBuildProfile() === 'corporate') {
+    return null
+  }
+  const configured = getReleaseDownloadBaseUrl()
+  if (!configured || !URL.canParse(configured)) {
+    return null
+  }
+  const url = new URL(configured)
+  if (url.protocol !== 'https:' || url.username || url.password || /[?#]/.test(configured)) {
+    return null
+  }
+  const base = url.href.replace(/\/+$/, '')
+  if (url.hostname !== 'github.com') {
+    return { base }
+  }
+
+  // Only a canonical GitHub download path identifies a repository for discovery.
+  const repo = /^\/([a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+)\/releases\/download\/?$/.exec(url.pathname)?.[1]
+  if (!repo || url.port || /^stablyai\/orca(?:$|[-.])/i.test(repo)) {
+    return null
+  }
+  return { base, repo }
 }
 
 type GitHubReleaseEntry = {
@@ -27,7 +47,6 @@ type GitHubReleaseEntry = {
   name?: unknown
   draft?: unknown
   published_at?: unknown
-  html_url?: unknown
   assets?: unknown
 }
 
@@ -42,10 +61,10 @@ function readAssetNames(assets: unknown): string[] {
 
 function parseReleaseEntry(
   entry: GitHubReleaseEntry,
-  repo: string,
+  source: Required<BuildSource>,
   platform: NodeJS.Platform
 ): ReleaseBuild | null {
-  if (typeof entry.tag_name !== 'string' || entry.draft === true) {
+  if (!entry || typeof entry.tag_name !== 'string' || entry.draft === true) {
     return null
   }
   const tag = entry.tag_name
@@ -73,12 +92,9 @@ function parseReleaseEntry(
     channel,
     name: name && name !== tag ? name : null,
     publishedAt: typeof entry.published_at === 'string' ? entry.published_at : null,
-    releaseUrl:
-      typeof entry.html_url === 'string'
-        ? entry.html_url
-        : `https://github.com/${repo}/releases/tag/${encodeURIComponent(tag)}`,
+    releaseUrl: `https://github.com/${source.repo}/releases/tag/${encodeURIComponent(tag)}`,
     installerUrl: installerAsset
-      ? `${getReleaseDownloadUrlForRepo(repo, tag)}/${encodeURIComponent(installerAsset)}`
+      ? `${source.base}/${encodeURIComponent(tag)}/${encodeURIComponent(installerAsset)}`
       : null
   }
 }
@@ -96,11 +112,19 @@ export async function listReleaseBuilds(
   channel: ReleaseChannel,
   platform: NodeJS.Platform = process.platform
 ): Promise<ReleaseBuild[]> {
-  const repo = getReleaseRepoForChannel(channel)
-  const res = await net.fetch(getReleasesApiUrl(repo), {
-    headers: { Accept: 'application/vnd.github+json' },
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
-  })
+  const source = configuredBuildSource()
+  if (!source?.repo) {
+    return []
+  }
+  const { repo, base } = source
+  const res = await net.fetch(
+    `https://api.github.com/repos/${repo}/releases?per_page=${MAX_LISTED_BUILDS}`,
+    {
+      redirect: 'error',
+      headers: { Accept: 'application/vnd.github+json' },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
+    }
+  )
   if (!res.ok) {
     if (res.status === 404) {
       throw new Error(`No releases repository found at ${repo}.`)
@@ -115,7 +139,7 @@ export async function listReleaseBuilds(
     throw new Error(`Could not read the ${channel} release list.`)
   }
   const builds = payload
-    .map((entry) => parseReleaseEntry(entry as GitHubReleaseEntry, repo, platform))
+    .map((entry) => parseReleaseEntry(entry as GitHubReleaseEntry, { repo, base }, platform))
     .filter((build): build is ReleaseBuild => build !== null)
     // Why: the main repo serves both stable and rc, so filter to the asked-for channel.
     .filter((build) => build.channel === channel)
@@ -134,6 +158,12 @@ export function resolveTargetBuild(channel: ReleaseChannel, tag: string): Resolv
   if (!isValidVersion(version)) {
     throw new Error(`"${tag}" is not a valid release tag.`)
   }
-  const repo = getReleaseRepoForChannel(channel)
-  return { tag, version, feedUrl: getReleaseDownloadUrlForRepo(repo, tag) }
+  if (getVersionChannel(version) !== channel) {
+    throw new Error('Release tag does not match the selected channel.')
+  }
+  const source = configuredBuildSource()
+  if (!source) {
+    throw new Error('Release download source is not configured.')
+  }
+  return { tag, version, feedUrl: `${source.base}/${encodeURIComponent(tag)}` }
 }

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type * as PrereleaseFeed from './updater-prerelease-feed'
 import { loadUpdaterModule, warmUpdaterModule } from './updater-test-module-loader'
 
 const {
@@ -21,7 +22,10 @@ vi.mock('./updater-lifecycle-diagnostics', () => moduleFactories.updaterLifecycl
 vi.mock('./updater-changelog', () => moduleFactories.updaterChangelog())
 vi.mock('./updater-nudge', () => moduleFactories.updaterNudge())
 vi.mock('./update-install-exit-watchdog', () => moduleFactories.updateInstallExitWatchdog())
-vi.mock('./updater-prerelease-feed', () => moduleFactories.updaterPrereleaseFeed())
+vi.mock('./updater-prerelease-feed', async (importOriginal) => ({
+  ...(await importOriginal<typeof PrereleaseFeed>()),
+  ...moduleFactories.updaterPrereleaseFeed()
+}))
 vi.mock('./local-builds/local-build-switch', () => moduleFactories.localBuildSwitch())
 vi.mock('./local-builds/local-build-feed-server', () => moduleFactories.localBuildFeedServer())
 
@@ -127,6 +131,10 @@ describe('updater', () => {
           state: 'error',
           message: expect.stringContaining('Download the installer'),
           userInitiated: true
+        })
+        expect(autoUpdaterMock.setFeedURL).toHaveBeenLastCalledWith({
+          provider: 'generic',
+          url: `https://updates.example.test/releases/download/${targetTag}`
         })
         expect(autoUpdaterMock.allowDowngrade).toBe(true)
       } finally {
