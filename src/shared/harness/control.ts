@@ -11,7 +11,7 @@ const action = z.enum(['start', 'resume', 'pause'])
 const task = z.strictObject({
   id: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,47}$/),
   taskId: z.string().regex(/^task_[\w-]{1,128}$/),
-  state: z.enum(['queued', 'starting', 'running', 'succeeded']),
+  state: z.enum(['queued', 'starting', 'running', 'succeeded', 'unverifiable']),
   dispatchId: z
     .string()
     .regex(/^ctx_[\w-]{1,128}$/)
@@ -25,7 +25,18 @@ export const harnessPulseSchema = z
     seq: z.number().int().positive(),
     generation: z.number().int().nonnegative(),
     target,
-    phase: z.enum(['ready', 'running', 'resumable', 'completed', 'blocked']),
+    phase: z.enum(['ready', 'running', 'resumable', 'completed', 'blocked', 'unverifiable']),
+    gap: z
+      .enum([
+        'identity',
+        'terminal',
+        'outcome',
+        'missing_status',
+        'stale_status',
+        'liveness',
+        'attention'
+      ])
+      .optional(),
     executionDigest: digest,
     resumeDigest: digest.optional(),
     tasks: z.array(task).max(12),
@@ -46,6 +57,11 @@ export const harnessPulseSchema = z
     totalEstimatedUsdCents: z.number().int().nonnegative().optional()
   })
   .refine((p) => (p.phase === 'resumable') === (p.resumeDigest !== undefined))
+  .refine(
+    (p) =>
+      (p.phase === 'unverifiable') === (p.gap !== undefined) &&
+      (p.gap !== undefined || !p.tasks.some((t) => t.state === 'unverifiable'))
+  )
 export const harnessRequestSchema = z.union([
   z.strictObject({ type: z.literal('status'), target }),
   z.strictObject({ type: action, target, sessionId: z.uuid(), revision: z.uuid() })

@@ -15021,6 +15021,8 @@
     }
   },
   "harness": {
+    "liveUnverifiable": "无法核实 Worker 状态 · 已停止调度",
+    "inspectWorker": "请先检查 Run 和 Worker，再重新连接。任务可能仍在运行。",
     "liveCost": " · 每次额度 {{limit}} 美分 · 累计估算 {{total}} 美分",
     "manualCommands": "手动命令与回执",
     "copyConnect": "复制连接命令",

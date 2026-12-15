@@ -22,6 +22,7 @@ import {
   type Attempt,
   type Observation,
   Pause,
+  UnverifiableWorker,
   requireProof,
   checkObservation,
   confirmLaunch,
@@ -278,12 +279,17 @@ export async function supervise(
         ? data.orchestrationRequestId
         : undefined
     const reason = error instanceof Pause ? error.message : 'runtime_unverified'
+    const gap = error instanceof UnverifiableWorker ? error.gap : undefined
+    if (gap && control) {
+      await control.unverifiable(report(), gap).catch(() => undefined)
+    }
     throw new RuntimeClientError(
       'harness_supervision_paused',
       `Supervision stopped (${reason}). Inspect Run ${run} before recovery. Active workers may continue.`,
       {
         ...report(),
         reason,
+        ...(gap ? { gap } : {}),
         ...(isOrchestrationRetryRequestId(requestId) ? { requestId } : {})
       }
     )

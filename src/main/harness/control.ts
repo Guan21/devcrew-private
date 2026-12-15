@@ -60,7 +60,7 @@ export class HarnessControl {
     if (
       !entry ||
       !isDeepStrictEqual(target, entry.pulse.target) ||
-      (entry.pulse.phase === 'completed'
+      (entry.pulse.phase === 'completed' || entry.pulse.phase === 'unverifiable'
         ? this.now() - entry.seen >= retainedMs
         : !this.live(entry))
     ) {
@@ -80,6 +80,7 @@ export class HarnessControl {
     return structuredClone({
       target,
       phase,
+      gap: entry.pulse.gap,
       sessionId,
       executionDigest,
       tasks,
@@ -166,6 +167,7 @@ export class HarnessControl {
     if (
       command === 'pause' ||
       phase === 'completed' ||
+      phase === 'unverifiable' ||
       phase === 'blocked' ||
       (phase === 'resumable' && command !== 'resume')
     ) {

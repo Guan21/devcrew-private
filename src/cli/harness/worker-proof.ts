@@ -1,3 +1,5 @@
+import type { HarnessPulse } from '../../shared/harness/control'
+
 export type Attempt = {
   id: string
   taskId: string
@@ -21,12 +23,17 @@ export type Observation = {
     dispatchId: string
     runId: string
     taskId: string
-    liveness: { verdict: string }
+    liveness: { verdict: string; reason?: string }
     attention: { requiresAction: boolean; categories: string[] }
   }
 }
 
 export class Pause extends Error {}
+export class UnverifiableWorker extends Pause {
+  constructor(readonly gap: NonNullable<HarnessPulse['gap']>) {
+    super('worker_unverifiable')
+  }
+}
 export function requireProof(value: unknown, reason: string): asserts value {
   if (!value) {
     throw new Pause(reason)
@@ -77,15 +84,24 @@ export function checkObservation(
     return true
   }
   requireProof(worker.state === 'ready' && dispatch.status === 'dispatched', 'worker_not_running')
-  requireProof(
-    observation?.exactWorker === true &&
-      observation.status === 'live' &&
-      projection.outcome === 'in_progress' &&
-      categories.length === 0 &&
-      projection.liveness?.verdict === 'live' &&
-      projection.attention.requiresAction === false,
-    'worker_unverifiable'
-  )
+  if (observation?.exactWorker !== true) {
+    throw new UnverifiableWorker('identity')
+  }
+  if (observation.status !== 'live') {
+    throw new UnverifiableWorker('terminal')
+  }
+  if (projection.outcome !== 'in_progress') {
+    throw new UnverifiableWorker('outcome')
+  }
+  if (projection.liveness?.verdict !== 'live') {
+    const reason = projection.liveness?.reason
+    throw new UnverifiableWorker(
+      reason === 'missing_status' || reason === 'stale_status' ? reason : 'liveness'
+    )
+  }
+  if (categories.length || projection.attention.requiresAction !== false) {
+    throw new UnverifiableWorker('attention')
+  }
   return false
 }
 

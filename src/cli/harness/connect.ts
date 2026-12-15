@@ -20,6 +20,7 @@ type Report = Progress & { status: string; resumeDigest?: string }
 export type DesktopControl = {
   verify: (runtimeId: string | undefined, pinned: { workspace: string; generation: number }) => void
   pause: (report: Progress) => Promise<boolean>
+  unverifiable: (report: Progress, gap: NonNullable<HarnessPulse['gap']>) => Promise<void>
 }
 type Execute = (
   flags: HandlerContext['flags'],
@@ -65,7 +66,8 @@ export async function connectDesktop(
   async function pulse(
     phase: HarnessPulse['phase'],
     report: Progress = { tasks: [] },
-    resumeDigest?: string
+    resumeDigest?: string,
+    gap?: HarnessPulse['gap']
   ) {
     const params: HarnessPulse = {
       protocol: 1,
@@ -77,7 +79,12 @@ export async function connectDesktop(
       executionDigest,
       phase,
       resumeDigest,
-      tasks: report.tasks,
+      gap,
+      tasks: gap
+        ? report.tasks.map((task) =>
+            task.state === 'running' ? { ...task, state: 'unverifiable' } : task
+          )
+        : report.tasks,
       reviews: report.reviews,
       maxStarts: limit.maxStarts,
       maxMinutes: limit.maxMinutes,
@@ -93,6 +100,9 @@ export async function connectDesktop(
     return reply.data.command
   }
   const control: DesktopControl = {
+    async unverifiable(report, gap) {
+      await pulse('unverifiable', report, undefined, gap)
+    },
     verify(runtimeId, pinned) {
       if (
         runtimeId !== binding.runtimeId ||

@@ -14882,6 +14882,8 @@
     }
   },
   "harness": {
+    "liveUnverifiable": "Estado del agente sin verificar · programación detenida",
+    "inspectWorker": "Comprueba el Run y el agente antes de volver a conectarte. El trabajo podría seguir en curso.",
     "liveCost": " · {{limit}}¢ por autorización · {{total}}¢ de coste estimado acumulado",
     "manualCommands": "Comandos manuales y resultados",
     "copyConnect": "Copiar comando de conexión",

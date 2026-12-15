@@ -318,6 +318,27 @@ it('checks for file drift after approval and before task creation', async () => 
   })
   expect(f.rows).toEqual([])
 })
+it('publishes an inspection-only receipt when worker evidence disappears', async () => {
+  const records: HarnessPulse[] = []
+  const f = fixture((p) => {
+    records.push(structuredClone(p))
+    return p.phase === 'ready' ? 'start' : 'wait'
+  })
+  f.opts.settle = false
+  f.opts.invalidObservation = true
+  const flags = { ...target, checkpoint: checkpointFlags().checkpoint }
+  const { digest } = await cli('plan', flags, f)
+  await expect(cli('connect', { ...flags, digest }, f)).rejects.toMatchObject({
+    data: { reason: 'worker_unverifiable' }
+  })
+  expect(records.at(-1)).toMatchObject({ phase: 'unverifiable', gap: 'identity' })
+  expect(records.at(-1)?.tasks[0]).toMatchObject({
+    taskId: 'task_0',
+    dispatchId: 'ctx_task_0',
+    state: 'unverifiable'
+  })
+  expect(f.launches).toEqual(['task_0'])
+})
 it('refuses stale, malformed or dropped desktop control before launching a worker', async () => {
   for (const fault of ['bad', 'lost', 'stale', 'wrongAction']) {
     const f = fixture((p) => {

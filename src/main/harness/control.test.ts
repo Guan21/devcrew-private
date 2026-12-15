@@ -173,3 +173,14 @@ it('retains a completed snapshot for evidence without granting control', () => {
   expect(hub.snapshot(target)?.phase).toBe('completed')
   expect(hub.queue(approve, () => true)).toBeNull()
 })
+it('retains an unverifiable report without allowing start, resume or pause', () => {
+  const { hub, pulse, target, approve, advance } = setup()
+  pulse({ seq: 2, phase: 'unverifiable', gap: 'missing_status' })
+  const view = hub.snapshot(target)!
+  expect(view.gap).toBe('missing_status')
+  for (const type of ['start', 'resume', 'pause'] as const) {
+    expect(hub.queue({ ...approve, revision: view.revision, type }, () => true)).toBeNull()
+  }
+  advance()
+  expect(hub.snapshot(target)?.phase).toBe('unverifiable')
+})

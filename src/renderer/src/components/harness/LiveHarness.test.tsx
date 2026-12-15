@@ -94,6 +94,13 @@ it('never accepts a different run', async () => {
   await render()
   expect(action()).toBeNull()
 })
+it('keeps an unverifiable worker distinct from success or a resumable pause', async () => {
+  request.mockResolvedValue({ ...view, phase: 'unverifiable', gap: 'missing_status' })
+  await render()
+  expect(container.textContent).toContain('Worker status unverified')
+  expect(container.textContent).toContain('missing_status')
+  expect(action()).toBeNull()
+})
 it('separates the next allowance from the total estimate and shows receipt references', async () => {
   request.mockResolvedValue({
     ...view,

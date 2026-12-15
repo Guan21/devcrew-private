@@ -18186,6 +18186,8 @@
     }
   },
   "harness": {
+    "liveUnverifiable": "Worker status unverified · scheduling stopped",
+    "inspectWorker": "Inspect the Run and worker before reconnecting. Work may still be running.",
     "liveCost": " · {{limit}}¢ per approval · {{total}}¢ cumulative estimate",
     "manualCommands": "Manual commands and receipts",
     "copyConnect": "Copy connection command",

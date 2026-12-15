@@ -16546,6 +16546,8 @@
     "moreMatchesAvailable": "D'autres correspondances sont peut-être disponibles. Affinez votre recherche pour réduire les résultats."
   },
   "harness": {
+    "liveUnverifiable": "État du worker non vérifié · planification arrêtée",
+    "inspectWorker": "Vérifiez le Run et le worker avant de vous reconnecter. Le travail peut se poursuivre.",
     "liveCost": " · {{limit}}¢ par autorisation · estimation cumulée de {{total}}¢",
     "manualCommands": "Commandes manuelles et résultats",
     "copyConnect": "Copier la commande de connexion",

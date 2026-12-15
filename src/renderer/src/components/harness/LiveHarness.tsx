@@ -93,6 +93,10 @@ export function LiveHarness({ target }: { target: HarnessTarget }) {
     }
   }
   const phases = {
+    unverifiable: translate(
+      'harness.liveUnverifiable',
+      'Worker status unverified · scheduling stopped'
+    ),
     ready: translate('harness.liveReady', 'Waiting for approval'),
     running: translate('harness.liveRunning', 'Supervising workers'),
     blocked: translate('harness.liveBlocked', 'Waiting for active workers'),
@@ -155,6 +159,15 @@ export function LiveHarness({ target }: { target: HarnessTarget }) {
       )}
       {current && (
         <>
+          {current.gap && (
+            <p role="alert" className="text-xs text-destructive">
+              {translate(
+                'harness.inspectWorker',
+                'Inspect the Run and worker before reconnecting. Work may still be running.'
+              )}{' '}
+              <code>{current.gap}</code>
+            </p>
+          )}
           <p className="text-xs text-muted-foreground">
             {translate('harness.window', 'Per approval · {{starts}} starts · {{minutes}} min', {
               starts: current.maxStarts,
