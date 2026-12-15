@@ -250,7 +250,25 @@ async function main() {
         env: { ...process.env, ORCA_BACKGROUND_LAUNCH: '1' },
         timeoutMs: argv[1] === 'connect' ? 480000 : 60000
       })
-      requireValid(result.exitCode === 0)
+      if (result.exitCode !== 0) {
+        for (const output of [result.stderr, result.stdout]) {
+          try {
+            const failure = JSON.parse(output.trim()).error
+            const reason = failure.data?.reason ?? failure.code
+            if (
+              typeof reason === 'string' &&
+              /^(?:runtime_unverified|run_changed|worker_unverifiable|worker_identity|worker_not_running|worker_not_ready|launch_unconfirmed|human_input|invalid_argument|consumer_fenced|timeout|task_blocked_or_failed|completion_unverified|worker_not_found|review_\w{1,18}|checkpoint_changed|harness_control_unavailable|harness_staging_incomplete)$/.test(
+                reason
+              )
+            ) {
+              writeFileSync(join(root, 'error-kind.txt'), reason, { flag: 'wx' })
+            }
+          } catch {
+            /* Do not retain command output. */
+          }
+        }
+        requireValid(false)
+      }
       const body = JSON.parse(result.stdout.trim().replace(/^\uFEFF/, ''))
       requireValid(body.ok && body.result)
       return body.result

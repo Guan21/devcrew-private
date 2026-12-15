@@ -62,19 +62,34 @@ $items=$root.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automa
 if($items.Count -gt 100){exit 1}
 $names=@(foreach($item in $items){
  if($item.Current.ProcessId -ne [int]$env:QA_PID){exit 1}
- if($item.Current.ControlType -eq [Windows.Automation.ControlType]::Text){$item.Current.Name}
+ if($item.Current.ControlType.ProgrammaticName -eq 'ControlType.Text'){$item.Current.Name}
 })
 ConvertTo-Json -InputObject $names -Compress
 `
 
+export function readerEnvironment(env) {
+  return Object.fromEntries(
+    Object.entries(env).filter(
+      ([key]) =>
+        !/^(?:GITHUB_|ACTIONS_|GH_|ORCA_|ELECTRON_|NODE_|NPM_)|TOKEN|SECRET|CREDENTIAL|PASSWORD|AUTH|KEY/i.test(
+          key
+        )
+    )
+  )
+}
 async function readBody(pid, hwnd, timeoutMs) {
   const { runProcess } = await import('./run-process.mjs')
-  const { SystemRoot, TEMP, TMP } = process.env
+  const { SystemRoot } = process.env
   const result = await runProcess(
     join(SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-    ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-Command', readDialog],
+    ['-NoLogo', '-NoProfile', '-NonInteractive', '-MTA', '-Command', readDialog],
     {
-      env: { SystemRoot, TEMP, TMP, QA_PID: String(pid), QA_HWND: String(hwnd) },
+      env: {
+        ...readerEnvironment(process.env),
+        ORCA_BACKGROUND_LAUNCH: '1',
+        QA_PID: String(pid),
+        QA_HWND: String(hwnd)
+      },
       cwd: process.env.RUNNER_TEMP,
       timeoutMs
     }

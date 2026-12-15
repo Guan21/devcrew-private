@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { inspectDialog, checkText, respond } from './harness-dialog.mjs'
+import { inspectDialog, checkText, respond, readerEnvironment } from './harness-dialog.mjs'
 
 const scope = {
   run: 'run_case',
@@ -21,6 +21,23 @@ const cancel = { ...base, hwnd: 41, class: 'Button', text: '&Cancel' }
 const start = { ...cancel, hwnd: 42, text: 'Start' }
 const resume = { ...start, text: 'Resume' }
 const rows = [root, cancel, start]
+test('retains desktop initialization variables but never passes agent or automation credentials', () => {
+  const env = readerEnvironment({
+    USERPROFILE: 'test',
+    TEMP: 'temp',
+    SystemRoot: 'windows',
+    PATH: 'path',
+    GITHUB_TOKEN: 'private',
+    GH_TOKEN: 'private',
+    ACTIONS_RUNTIME_TOKEN: 'private',
+    ORCA_AGENT_LAUNCH_TOKEN: 'private',
+    NODE_OPTIONS: 'private',
+    MY_SECRET: 'private'
+  })
+  assert.equal(env.USERPROFILE, 'test')
+  assert.equal(env.PATH, 'path')
+  assert(!Object.values(env).includes('private'))
+})
 
 test('requires one exact owned visible dialog and two unique enabled buttons', () => {
   assert.equal(inspectDialog([], 23, 'Start'), null)

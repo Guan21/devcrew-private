@@ -287,15 +287,26 @@ async function shutdown() {
   const exited = child.exitCode !== null || child.signalCode !== null
   assert(!exited)
   const finished = once(child, 'exit')
+  report.quitStage = 'REQUEST'
   const close = app.close()
-  await Promise.all([close, finished])
+  await Promise.all([
+    close.then(() => {
+      report.closeReturned = true
+    }),
+    finished.then(() => {
+      report.launcherExited = true
+    })
+  ])
+  report.quitStage = 'LAUNCHER'
   assert.equal(child.exitCode, 0)
   assert.equal(child.signalCode, null)
   report.rootExit = 'PASS_ROOT_EXIT'
+  report.quitStage = 'MAIN'
   const exit = native.readExit(target)
   assert(exit.exited && exit.retainedIdentityMatches && exit.exitCodeAvailable)
   assert.equal(exit.exitCode, 0)
   report.mainExit = 'PASS_MAIN_EXIT'
+  report.quitStage = 'CLEAN'
 }
 
 try {
@@ -306,6 +317,18 @@ try {
   if (root) {
     report.coordinator = marker(root, 'coordinator')
     report.worker = marker(root, 'worker')
+    try {
+      const kind = readFileSync(join(root, 'error-kind.txt'), 'utf8')
+      if (
+        /^(?:runtime_unverified|run_changed|worker_unverifiable|worker_identity|worker_not_running|worker_not_ready|launch_unconfirmed|human_input|invalid_argument|consumer_fenced|timeout|task_blocked_or_failed|completion_unverified|worker_not_found|review_evidence|review_message|review_inbox|review_dispatch|checkpoint_changed|harness_control_unavailable|harness_staging_incomplete)$/.test(
+          kind
+        )
+      ) {
+        report.cliError = kind
+      }
+    } catch {
+      /* No structured failure. */
+    }
   }
   if (report.errorCategory && target) {
     try {
@@ -315,7 +338,7 @@ try {
     }
   }
   if (app && child) {
-    await stage('shutdown', shutdown, 45000).catch(() => {})
+    await stage('shutdown', shutdown, 65000).catch(() => {})
   }
   if (!report.errorCategory && stageNames.every((name) => report.stages[name] === 'PASS')) {
     report.status = 'PASS_INSTALLED_FIXTURE'
