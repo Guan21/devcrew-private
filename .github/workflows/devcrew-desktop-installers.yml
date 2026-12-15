@@ -22,8 +22,8 @@ jobs:
       ORCA_BACKGROUND_LAUNCH: '1'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       ORCA_POWERSHELL_BIN: pwsh
-      ORCA_BUILD_COMMIT: 'a7480b17daf065829fca0f1f3aba001416903e97'
-      PRODUCT_TREE: '569a015b19f65d99f0070d49eb20337f8261bfec'
+      ORCA_BUILD_COMMIT: 'c2ca9561d35617c75f081d5b324f9f7938bb431d'
+      PRODUCT_TREE: 'de2ec1af05f37197f6ed7c3280a1c6259f8afa5f'
       TARGET: ${{ inputs.target }}
     defaults:
       run:
