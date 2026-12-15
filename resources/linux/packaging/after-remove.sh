@@ -1,7 +1,4 @@
 #!/bin/bash
-# Why: remove the PATH symlink that after-install.sh created, but only if it
-# still points into an Orca install dir — never delete an unrelated
-# /usr/bin/orca-ide a user or other package may own.
 set -e
 
 # RPM passes an instance count; dpkg passes the package lifecycle action.
@@ -11,11 +8,10 @@ case "${1-}" in
 esac
 
 link="/usr/bin/orca-ide"
-
 if [ -L "$link" ]; then
-  target="$(readlink "$link" || true)"
+  target="$(readlink -- "$link" || true)"
   case "$target" in
-    /opt/Orca/*|/opt/orca-ide/*|/opt/orca/*)
+    /opt/DevCrew/resources/bin/orca-ide|/opt/Orca/resources/bin/orca-ide|/opt/orca-ide/resources/bin/orca-ide|/opt/orca/resources/bin/orca-ide)
       rm -f "$link"
       ;;
   esac
