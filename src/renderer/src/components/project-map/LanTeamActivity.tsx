@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { ReviewEvidence } from './LanTaskHistory'
 import { toast } from 'sonner'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
@@ -100,6 +101,7 @@ export function LanTeamActivity({ state, send }: Controls) {
                   <span className="break-all">
                     {review.taskId} · <code>{review.reviewId}</code>
                   </span>
+                  <ReviewEvidence state={state} taskId={review.taskId} />
                   <Button
                     size="sm"
                     onClick={() =>

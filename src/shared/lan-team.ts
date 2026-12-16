@@ -26,6 +26,16 @@ export type LanCommand =
       action: 'task.started' | 'task.completed' | 'review.requested' | 'review.completed'
       reviewId?: string
     }
+export const MAX_LAN_RECENT_EVENTS = 48
+export type LanTaskEvent = {
+  projectId: string
+  taskId: string
+  eventId: string
+  deviceId: string
+  action: Extract<LanCommand, { type: 'publish' }>['action']
+  occurredAt: string
+  reviewId?: string
+}
 export type LanState = {
   mode: 'idle' | 'hosting' | 'joining' | 'connected' | 'reconnecting' | 'disconnected'
   addresses: string[]
@@ -43,6 +53,7 @@ export type LanState = {
   pending?: { id: string; name: string }[]
   members?: LanMember[]
   snapshot?: ProjectStateSnapshot
+  recentEvents?: LanTaskEvent[]
   reviews?: { taskId: string; reviewId: string }[]
   error?:
     | 'unavailable'

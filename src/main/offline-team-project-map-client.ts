@@ -98,6 +98,7 @@ export function replayTeamBatch(
   ) {
     throw new Error('Invalid Team event batch')
   }
+  const events: ReturnType<typeof validateTeamEvent>[] = []
   let { graph, cursor, eventId } = previous
   for (const row of batch.entries) {
     if (row.sequence !== cursor + 1) {
@@ -105,13 +106,14 @@ export function replayTeamBatch(
     }
     const event = validateTeamEvent(row.event, projectId)
     graph = applyTeamEvent(graph, event, projectId)
+    events.push(event)
     cursor = row.sequence
     eventId = event.eventId
   }
   if (cursor !== batch.cursor) {
     throw new Error('Team cursor mismatch')
   }
-  return { graph, cursor, eventId, hasMore: batch.hasMore }
+  return { graph, cursor, eventId, hasMore: batch.hasMore, events }
 }
 
 type Watch = NonNullable<OfflineContextHandoffApproval['watchTeamMap']>

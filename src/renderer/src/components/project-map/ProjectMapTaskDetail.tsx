@@ -1,4 +1,6 @@
 import type React from 'react'
+import type { LanTaskEvent } from '../../../../shared/lan-team'
+import { LanTaskHistory, taskUpdates } from './LanTaskHistory'
 import { translate } from '@/i18n/i18n'
 import type { ProjectTaskState } from '../../../../shared/project-state/project-state'
 
@@ -13,12 +15,22 @@ export function lifecycleLabel(lifecycle: ProjectTaskState['lifecycle']): string
   }
 }
 
-export function ProjectMapTaskDetail({ task }: { task: ProjectTaskState }): React.JSX.Element {
+export function ProjectMapTaskDetail({
+  task,
+  recentEvents
+}: {
+  task: ProjectTaskState
+  recentEvents?: readonly LanTaskEvent[]
+}): React.JSX.Element {
+  const updates = taskUpdates(task, recentEvents)
+  const shown = new Set(updates.map((row) => row.eventId))
+  const remaining = task.evidenceRefs.filter((id) => !shown.has(id))
   const tests = task.testResults
   const reviews = task.reviews
   return (
     <div className="space-y-4 break-words text-sm">
       <h2 className="font-semibold">{task.taskId}</h2>
+      {updates.length > 0 && <LanTaskHistory events={updates} />}
       <p>
         {translate('auto.components.projectMap.lifecycle', 'Task lifecycle')}:{' '}
         {lifecycleLabel(task.lifecycle)}
@@ -125,7 +137,7 @@ export function ProjectMapTaskDetail({ task }: { task: ProjectTaskState }): Reac
           </p>
         )}
       </section>
-      <Evidence ids={task.evidenceRefs} />
+      {(!updates.length || remaining.length > 0) && <Evidence ids={remaining} />}
     </div>
   )
 }

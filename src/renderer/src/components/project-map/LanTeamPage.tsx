@@ -137,7 +137,7 @@ function useLanTeam(api: LanTeamApi) {
   }
 }
 
-function TeamMap({ snapshot }: Pick<LanState, 'snapshot'>) {
+function TeamMap({ snapshot, recentEvents }: Pick<LanState, 'snapshot' | 'recentEvents'>) {
   const [choice, remember] = useState<{ projectId: string; view: TeamView }>()
   // Unmount all evidence and drafts during replay. Only the tab preference survives.
   if (!snapshot) {
@@ -152,6 +152,7 @@ function TeamMap({ snapshot }: Pick<LanState, 'snapshot'>) {
       <ProjectMapViews
         key={projectId}
         snapshot={snapshot}
+        recentEvents={recentEvents}
         initialTeamView={choice?.projectId === projectId ? choice.view : undefined}
         onTeamViewChange={(view) => remember({ projectId, view })}
       />
@@ -331,7 +332,11 @@ export function LanTeamPage({ api }: { api: LanTeamApi }) {
         (mode === 'reconnecting' &&
           state.teamId &&
           (!error || error === 'network' || error === 'outcome_unknown'))) && (
-        <TeamMap key={state.teamId} snapshot={active ? snapshot : undefined} />
+        <TeamMap
+          key={state.teamId}
+          snapshot={active ? snapshot : undefined}
+          recentEvents={active ? state.recentEvents : undefined}
+        />
       )}
     </>
   )

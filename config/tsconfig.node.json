@@ -15,6 +15,7 @@
     "../src/renderer/src/components/project-map/SessionNativeExecutionPanel.tsx",
     "../src/renderer/src/components/project-map/SessionNativeTaskField.tsx",
     "../src/renderer/src/components/project-map/LanTeamControls.tsx",
+    "../src/renderer/src/components/project-map/LanTaskHistory.tsx",
     "../src/renderer/src/components/project-map/SessionNativeWorkspaceField.tsx",
     "../src/renderer/src/components/project-map/SessionNativeAttemptResultPanel.tsx",
     "../src/renderer/src/components/project-map/TaskCreateReceiptControls.tsx",

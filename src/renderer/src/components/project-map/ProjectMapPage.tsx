@@ -23,8 +23,10 @@ import type {
 } from '../../../../shared/project-state/project-state'
 import type { OfflineContextHandoffApi } from '../../../../shared/shared-project-context/manual-handoff-ipc'
 import type { ChangeImpactSignal } from '../../../../shared/change-impact/change-impact'
+import type { LanTaskEvent } from '../../../../shared/lan-team'
 
 type ProjectMapPageProps = {
+  recentEvents?: readonly LanTaskEvent[]
   initialTaskId?: string
   projectId?: string
   snapshot?: ProjectStateSnapshot
@@ -56,6 +58,7 @@ function Metric({ label, count }: { label: string; count: number }): React.JSX.E
 
 export function ProjectMapPage({
   initialTaskId,
+  recentEvents,
   snapshot: suppliedSnapshot,
   projectId = suppliedSnapshot?.projectId,
   impactSignals = EMPTY_SIGNALS,
@@ -268,7 +271,7 @@ export function ProjectMapPage({
             >
               {selected && snapshot ? (
                 <div className="space-y-6">
-                  <ProjectMapTaskDetail task={selected} />
+                  <ProjectMapTaskDetail task={selected} recentEvents={recentEvents} />
                   {contextHandoffExport ? (
                     <ContextHandoffExport
                       binding={contextHandoffExport}

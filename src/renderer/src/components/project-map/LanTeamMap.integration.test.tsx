@@ -104,6 +104,13 @@ it('reflects host and member updates across the live Team map and preserves jour
     const evidence = within(screen.getByRole('tabpanel', { name: 'Task evidence' }))
     expect(evidence.getByRole('heading', { name: taskId })).toBeTruthy()
     expect(evidence.getByText('Task lifecycle: Completed (observed)')).toBeTruthy()
+    const history = within(evidence.getByRole('region', { name: 'Recent team activity' }))
+    const entries = history.getAllByRole('listitem')
+    expect(entries).toHaveLength(2)
+    expect(within(entries[0]).getByText('Task completed')).toBeTruthy()
+    expect(within(entries[0]).getByText(pending.deviceId!)).toBeTruthy()
+    expect(within(entries[1]).getByText('Task started')).toBeTruthy()
+    expect(within(entries[1]).getByText(team.deviceId!)).toBeTruthy()
     for (const ref of refs) {
       expect(evidence.getByText(ref)).toBeTruthy()
     }
@@ -166,17 +173,18 @@ it('keeps Team selected through A/B/A recovery and clears the map when the host 
       async () => expect((await member.command({ type: 'status' })).reviews).toHaveLength(1),
       timeout
     )
-    expect(
-      (
-        await member.command({
-          type: 'publish',
-          taskId: 'one',
-          action: 'review.completed',
-          reviewId: request.reviews![0].reviewId
-        })
-      ).error
-    ).toBeUndefined()
     openTeam()
+    const view = await screen.findByRole('button', { name: 'View evidence for one' }, timeout)
+    fireEvent.click(view)
+    const preview = within(screen.getByRole('region', { name: 'Evidence for one' }))
+    expect(preview.getByText('Review requested')).toBeTruthy()
+    expect(preview.getByText(request.reviews![0].reviewId)).toBeTruthy()
+    const unrelated = request.snapshot!.tasks.find((t) => t.taskId === 'two')!.evidenceRefs[0]
+    expect(preview.queryByText(unrelated)).toBeNull()
+    expect((await host.command({ type: 'status' })).reviews).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Complete review' }))
+    await screen.findByText('No pending reviews', {}, timeout)
+    expect(screen.queryByRole('region', { name: 'Evidence for one' })).toBeNull()
     await screen.findByRole('tab', { name: 'Progress' }, timeout)
     tab('Progress')
     await screen.findByText('0 / 2', {}, timeout)
@@ -221,6 +229,7 @@ it('keeps Team selected through A/B/A recovery and clears the map when the host 
     await host.command({ type: 'remove', id: who.deviceId! })
     await panel.findByRole('button', { name: 'Reconnect' }, timeout)
     expect(panel.queryByRole('tab', { name: 'Progress' })).toBeNull()
+    expect(panel.queryByRole('region', { name: 'Recent team activity' })).toBeNull()
     expect(
       (await member.command({ type: 'publish', taskId: 'blocked', action: 'task.started' })).error
     ).toBe('denied')
