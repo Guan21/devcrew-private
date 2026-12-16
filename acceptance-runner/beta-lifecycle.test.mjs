@@ -178,6 +178,10 @@ test('an uninstaller exit alone cannot establish removal', async (t) => {
   const result = await f.run(() => ({ exitCode: 0 }))
   assert.equal(f.calls.length, 2)
   assert.equal(result.stages.removal, 'FAIL')
+  assert.equal(result.stages.retained, 'PASS')
+  assert.equal(result.residual.executable, true)
+  assert.equal(result.residual.uninstaller, true)
+  assert.equal(result.residual.archive, true)
   assert.equal(result.status, 'FAIL')
 })
 
@@ -216,4 +220,26 @@ test('requires a rejected installer exit to leave the candidate alone', async (t
   assert.equal(result.status, 'FAIL')
   assert.equal(result.stages.reinstall, 'FAIL')
   assert.equal(f.calls.length, 1)
+})
+
+test('reports only fixed residual categories even if the profile marker was also lost', async (t) => {
+  const f = fixture(t)
+  const r = await f.run((count) => {
+    if (count === 2) {
+      renameSync(f.installed, join(f.temp, 'gone'))
+      mkdirSync(f.installed)
+      writeFileSync(join(f.installed, 'example-private-name.txt'), 'private text')
+      writeFileSync(join(f.profile, readdirSync(f.profile)[0]), 'changed')
+    }
+    return { exitCode: 0 }
+  })
+  assert.equal(r.errorCategory, 'removal')
+  assert.equal(r.stages.retained, 'FAIL')
+  assert.deepEqual(r.residual, {
+    executable: false,
+    uninstaller: false,
+    archive: false,
+    other: true
+  })
+  assert(!JSON.stringify(r).includes('private'))
 })

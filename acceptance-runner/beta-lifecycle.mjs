@@ -91,6 +91,23 @@ function removed(installed) {
   return readdirSync(installed).length === 0
 }
 
+function residual(installPath) {
+  const names = new Set(readdirSync(directory(installPath)))
+  const resources = join(installPath, 'resources')
+  let archive = false
+  if (names.has('resources') && lstatSync(resources).isDirectory()) {
+    archive = readdirSync(directory(resources)).includes('app.asar')
+  }
+  return {
+    executable: names.has(exe),
+    uninstaller: names.has(uninstaller),
+    archive,
+    other: [...names].some(
+      (name) => name !== exe && name !== uninstaller && (name !== 'resources' || !archive)
+    )
+  }
+}
+
 export async function exerciseLifecycle(env, execute, timeoutMs = 60000) {
   const report = {
     schemaVersion: 1,
@@ -170,17 +187,28 @@ export async function exerciseLifecycle(env, execute, timeoutMs = 60000) {
     passAndAdvance('removal')
     // NSIS can relaunch the uninstaller from a temporary copy.
     const deadline = Date.now() + timeoutMs
-    while (!removed(installed)) {
-      assert(Date.now() < deadline)
-      await delay(500)
+    try {
+      while (!removed(installed)) {
+        if (Date.now() >= deadline) {
+          report.residual = residual(installed)
+          throw new Error('Install tree still present')
+        }
+        await delay(500)
+      }
+      report.stages.removal = 'PASS'
+    } catch {
+      report.stages.removal = 'FAIL'
+      report.errorCategory = 'removal'
     }
-    passAndAdvance('retained')
+    step = 'retained'
     retained()
     report.stages.retained = 'PASS'
-    report.status = 'PASS'
+    if (!report.errorCategory) {
+      report.status = 'PASS'
+    }
   } catch {
     report.stages[step] = 'FAIL'
-    report.errorCategory = step
+    report.errorCategory ??= step
   }
   return report
 }
