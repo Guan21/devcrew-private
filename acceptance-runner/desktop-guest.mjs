@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { confirmCommand } from './native-confirmation.mjs'
 import { observeTeamPanel, checkProgress, checkSuspended, readTeamStatus } from './team-panel-observation.mjs'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
@@ -15,19 +16,6 @@ const profile = '/home/qa/devcrew-vm-profile'
 const socketPath = '/tmp/devcrew-confirm.sock'
 const hostAddress = '192.168.93.1'
 const clientAddress = '192.168.93.2'
-const confirmationErrors = new Set(
-  [
-    'BAD_REQUEST PEER PROCESS TREE_LIMIT',
-    'TREE_PENDING REGISTRY_COUNT_FAILED WINDOW_COUNT_FAILED TREE_COUNT_FAILED',
-    'REGISTRY_NULL_CHILD WINDOW_NULL_CHILD TREE_NULL_CHILD WINDOW_LIMIT',
-    'DEPTH_LIMIT COUNT_LIMIT REGISTRY_LIMIT WINDOW_COUNT',
-    'DUPLICATE UNEXPECTED_CONTROL EMPTY_CONTROL OTHER_ROLE',
-    'BUTTON_ACTION NATIVE_UNREADABLE NATIVE_NOT_FOUND EXECUTABLE',
-    'PARENT WINDOW_OWNER NODE_OWNER TITLE',
-    'LABELS BUTTON PROFILE ACTION',
-    'AMBIGUOUS MISMATCH UNAVAILABLE TIMEOUT REJECTED'
-  ].join(' ').split(' ')
-)
 let app, child, page, expect, electron
 let stage = 'ENVIRONMENT'
 let observation
@@ -482,26 +470,6 @@ function permitted(action) {
   )
 }
 
-async function waitForConfirmation(socket, action) {
-  assert(child.exitCode === null && child.signalCode === null)
-  socket.write(`${JSON.stringify({ pid: child.pid, action, exe, launch: child.spawnargs })}\n`)
-  let message = ''
-  for await (const bytes of socket) {
-    message += bytes.toString('utf8')
-    assert(message.length < 1024)
-    if (message.includes('\n')) {
-      const answer = JSON.parse(message)
-      if (answer.ok === true && answer.reason === 'CONFIRMED') {
-        return
-      }
-      stage = confirmationErrors.has(answer.reason) ? `DIALOG_${answer.reason}` : 'DIALOG_FAILED'
-      observation = answer.live
-      throw new Error('Confirmation failed')
-    }
-  }
-  throw new Error('Confirmation unavailable')
-}
-
 async function command(action) {
   if (action.type === 'mapSuspended') {
     assert.equal(env.VMNODE, '2')
@@ -529,31 +497,19 @@ async function command(action) {
   stage = 'COMMAND'
   assert(permitted(action))
   await hidden('BEFORE_NATIVE_WINDOW')
+  if (action.type === 'discover') {
+    stage = 'DISCOVERY_READY'
+    await expect(role(panel(), 'heading', 'Join a team')).toBeVisible({ timeout: 15000 })
+  }
   stage = 'DIALOG_SOCKET'
   checkSocket()
   const socket = createConnection(socketPath)
   try {
     await once(socket, 'connect')
-    socket.setTimeout(31000, () => socket.destroy())
-    const [ready] = await once(socket, 'data')
-    assert.equal(ready.toString('ascii'), 'READY\n')
-    stage = 'DIALOG'
-    let confirmed = false
-    const approval = waitForConfirmation(socket, action).then(() => {
-      confirmed = true
+    const state = await confirmCommand(socket, child, exe, action, invoke, (phase, live) => {
+      stage = phase
+      observation = live
     })
-    const request = invoke(action).then((result) => {
-      if (
-        !confirmed &&
-        result.mode === 'idle' &&
-        ['busy', 'invalid', 'denied', 'unavailable'].includes(result.error)
-      ) {
-        stage = `EARLY_${result.error.toUpperCase()}`
-        throw new Error('Command returned before native confirmation')
-      }
-      return result
-    })
-    const [, state] = await Promise.all([approval, request])
     stage = 'ACTION'
     await hidden('AFTER_NATIVE_WINDOW')
     return state
@@ -604,6 +560,11 @@ try {
     const cause = error?.message === 'Deadline' ? 'TIMEOUT' : error?.message === 'Busy' ? 'BUSY'
       : page?.isClosed() ? 'CLOSED' : 'CALL'
     stage = `STATUS_${env.VMNODE === '1' ? 'HOST' : 'CLIENT'}_${cause}`
+  }
+  if (stage.startsWith('DIALOG_') && (child?.exitCode != null || child?.signalCode != null)) {
+    stage = 'APP_EXITED'
+  } else if (stage === 'DIALOG_IPC' && page?.isClosed()) {
+    stage = 'DIALOG_CLOSED'
   }
   const blocked = stage
   if (blocked === 'TASK_CLIENT_PANEL' || blocked === 'TASK_HOST_PANEL') {

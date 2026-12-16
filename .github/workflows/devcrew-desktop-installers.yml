@@ -43,8 +43,8 @@ jobs:
     timeout-minutes: 40
     env:
       ORCA_BACKGROUND_LAUNCH: '1'
-      PRODUCT_SHA: '409ee26c33bf279413e108e299ecdc6347364439'
-      PRODUCT_TREE: '4f09f47cc61e72867ca751c365f57091c430fd82'
+      PRODUCT_SHA: '8bf1d1336172e4db37f746ba7c10e61a94d84dc1'
+      PRODUCT_TREE: '73e6356f409e1e4c15415e6b6b1c6a147a9d02c2'
       VM_MODE: ${{ inputs.target == 'lan-desktop-vm' && 'desktop' || 'controller' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -112,7 +112,7 @@ jobs:
           dest="$RUNNER_TEMP/probe"
           mkdir -p "$dest/node_modules/@playwright"
           cp "$(command -v node)" "$dest/node"
-          cp ../v/acceptance-runner/{confirm.py,desktop-guest.mjs,team-panel-observation.mjs} "$dest/"
+          cp ../v/acceptance-runner/{confirm.py,desktop-guest.mjs,team-panel-observation.mjs,native-confirmation.mjs} "$dest/"
           for pkg in playwright playwright-core @playwright/test; do
             directory="$(node -p "require('path').dirname(require.resolve('$pkg/package.json'))")"
             cp -r "$directory" "$dest/node_modules/$pkg"
