@@ -58,13 +58,19 @@ it.each(roles)('requires both membership layers and binds %s to its exact princi
   }
   let current = false
   const clock = vi.spyOn(Date, 'now').mockReturnValue(1234567890123)
-  const session = access.bind(projectId, who, () => current)!
-  expect(session(projectId)).toBeUndefined()
+  expect(access.bind(projectId, who, () => current)).toBeNull()
+  expect(access.describe(projectId, who)?.lastSeenAt).toBeNull()
   current = true
+  const session = access.bind(projectId, who, () => current)!
   expect(session(projectId)).toEqual({ ...scope, ...who, role, canPublish: true })
   expect(session('other')).toBeUndefined()
   expect(access.describe(projectId, who)?.lastSeenAt).toBe(1234567890123)
   clock.mockReturnValue(1234567890124)
+  current = false
+  expect(session(projectId)).toBeUndefined()
+  expect(access.bind(projectId, who, () => current)).toBeNull()
+  expect(access.describe(projectId, who)?.lastSeenAt).toBe(1234567890123)
+  current = true
   expect(access.bind(projectId, who)).not.toBeNull()
   expect(access.describe(projectId, who)?.lastSeenAt).toBe(1234567890124)
   access.lifetime.abort()

@@ -31,6 +31,7 @@ export function createRoster(
   const online = new Map<string, TeamChannel>()
   const pending = new Map<string, { peer: Hello; decide: (role?: LanRole) => void }>()
   const unbind = new Map<string, () => void>()
+  let accessHistory: ReturnType<Journal['readLanAccessHistory']>
   const idOf = (member: { publicKey: string }) => principal(member.publicKey).clientId
 
   function sync() {
@@ -39,6 +40,7 @@ export function createRoster(
       owner,
       members.map((m) => ({ ...principal(m.publicKey), role: m.role }))
     )
+    accessHistory = journal.readLanAccessHistory(scope, owner)
   }
 
   function enroll(member: Member) {
@@ -57,6 +59,9 @@ export function createRoster(
     const waiting = pending.get(id)
     const source = known ?? waiting?.peer
     if (!source || (!known && (!role || members.length >= 32))) {
+      return false
+    }
+    if (role && journal.isProjectRoleManaged(scope, principal(source.publicKey))) {
       return false
     }
     const next = members.filter((m) => idOf(m) !== id)
@@ -84,7 +89,8 @@ export function createRoster(
     }
     const known = members.find((m) => m.publicKey === peer.publicKey)
     if (known) {
-      return known.role
+      const membership = journal.describeMembership(scope.projectId, principal(known.publicKey))
+      return membership?.active && membership.role !== 'admin' ? membership.role : null
     }
     const invite = ticket
     const id = idOf(peer)
@@ -143,12 +149,23 @@ export function createRoster(
     },
     state() {
       return {
-        members: members.map((m): LanMember => ({
-          id: idOf(m),
-          name: m.name,
-          role: m.role,
-          online: online.has(idOf(m))
-        })),
+        accessHistory: structuredClone(accessHistory),
+        members: members.map((m): LanMember => {
+          const user = principal(m.publicKey)
+          const id = user.clientId
+          const current = journal.describeMembership(scope.projectId, user)
+          if (!current?.active || current.role === 'admin') {
+            return { id, name: m.name, role: m.role, online: false, projectRestricted: true }
+          }
+          return {
+            id,
+            name: m.name,
+            role: current.role,
+            ...(journal.isProjectRoleManaged(scope, user) ? { roleManaged: true } : {}),
+            online: online.has(id),
+            lastSeenAt: current.lastSeenAt
+          }
+        }),
         pending: Array.from(pending, ([id, { peer }]) => ({ id, name: peer.name }))
       }
     },

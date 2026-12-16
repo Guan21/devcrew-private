@@ -51,7 +51,13 @@ export async function serve(
     () => !channel.signal.aborted
   )
   const stream = session?.client.subscribe(projectId, 0, channel.signal)
-  if (!session || !stream || typeof stream === 'string' || !stream.isCurrent()) {
+  if (
+    !session ||
+    !stream ||
+    typeof stream === 'string' ||
+    !stream.isCurrent() ||
+    journal.describeMembership(projectId, who)?.role !== role
+  ) {
     channel.send({ type: 'denied' })
     return
   }

@@ -49,6 +49,19 @@ export async function startOfflineTeamProjectSessionHost(
     return session.projectId === projectId ? session.client : null
   })
 
+  function beginSession(projectId: string) {
+    const token = randomBytes(32).toString('base64url')
+    let pending = true
+    return {
+      // The binding check precedes registration. A closed host cannot finish a pending login.
+      current: () => !closed && (pending || !!activeSession(token)),
+      finish(client: OfflineTeamProjectClient | null, device?: AbortSignal) {
+        pending = false
+        return issue(projectId, token, client, device)
+      }
+    }
+  }
+
   function issue(
     projectId: string,
     token: string,
@@ -124,12 +137,8 @@ export async function startOfflineTeamProjectSessionHost(
       if (closed) {
         return null
       }
-      const token = randomBytes(32).toString('base64url')
-      return issue(
-        projectId,
-        token,
-        journal.connectMember(projectId, principal, () => !!activeSession(token))
-      )
+      const login = beginSession(projectId)
+      return login.finish(journal.connectMember(projectId, principal, login.current))
     },
     async authenticate(
       projectId: string,
@@ -139,14 +148,14 @@ export async function startOfflineTeamProjectSessionHost(
       if (closed) {
         return null
       }
-      const token = randomBytes(32).toString('base64url')
+      const login = beginSession(projectId)
       const verified = await journal.authenticateMember(
         projectId,
         { actorId, clientId },
         sign,
-        () => !!activeSession(token)
+        login.current
       )
-      return verified && issue(projectId, token, verified.client, verified.device)
+      return verified && login.finish(verified.client, verified.device)
     },
     close(): Promise<void> {
       closed = true

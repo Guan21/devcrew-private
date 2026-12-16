@@ -34,6 +34,41 @@ function event(id: string, actorId: string, type: string, taskId = 'task') {
   }
 }
 
+it.each(['retired', 'closed'])('does not record a login %s while signing', async (reason) => {
+  const dir = mkdtempSync(join(tmpdir(), 'team-signing-'))
+  const journal = openOfflineTeamProjectJournal(join(dir, 'journal.db'))
+  const host = await startOfflineTeamProjectSessionHost(journal)
+  try {
+    const user = identity('member')
+    journal.setTeamMember(scope, user.who, true)
+    journal.setProjectRole(scope, user.who, 'member')
+    host.registerDevice(user.who, user.publicKey)
+    const signing = Promise.withResolvers<Uint8Array>()
+    const response = Promise.withResolvers<Uint8Array>()
+    const signLater = (bytes: Uint8Array) => {
+      signing.resolve(bytes)
+      return response.promise
+    }
+    let current = true
+    const result =
+      reason === 'closed'
+        ? host.authenticate(projectId, user.who, signLater)
+        : journal.authenticateMember(projectId, user.who, signLater, () => current)
+    const challenge = await signing.promise
+    current = false
+    if (reason === 'closed') {
+      await host.close()
+    }
+    response.resolve(await user.sign(challenge))
+    expect(await result).toBeNull()
+    expect(journal.describeMembership(projectId, user.who)?.lastSeenAt).toBeNull()
+  } finally {
+    await host.close()
+    journal.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 it('rejects a stale login and commits the event, review and audit together', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'team-atomic-'))
   const file = join(dir, 'db')

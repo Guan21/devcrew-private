@@ -241,6 +241,8 @@ export function openOfflineTeamProjectJournal(filePath: string) {
       setTeamMember: access.setTeamMember,
       setProjectRole: access.setProjectRole,
       syncLanMembers: access.syncLanMembers,
+      readLanAccessHistory: access.readLanAccessHistory,
+      isProjectRoleManaged: access.isProjectRoleManaged,
       describeMembership: memberships.describe,
       registerDevice: devices.register,
       async authenticateMember(

@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import { expect, it, vi, afterEach } from 'vitest'
 import { createLanController } from './controller'
-import { readLanInvite } from './protocol'
+import { readLanInvite, teamScope } from './protocol'
+import { openOfflineTeamProjectJournal } from '../offline-team-project-journal'
 import { parseLanCommand, type LanState } from '../../shared/lan-team'
 
 const network = vi.hoisted(() => ({ available: true }))
@@ -191,13 +192,42 @@ it('records the approving host and role changes once, retaining history across h
     invite: invitation
   })
   await until(host.service, (s) => s.pending?.[0]?.id === id)
-  await host.service.command({ type: 'approve', id: id!, role: 'member' })
-  await until(member.service, (s) => s.mode === 'connected')
+  const approved = await host.service.command({ type: 'approve', id: id!, role: 'member' })
+  expect(approved.members?.[0].lastSeenAt).toBeNull()
+  const connected = await until(member.service, (s) => s.mode === 'connected')
+  expect(connected).not.toHaveProperty('accessHistory')
+  const seen = await until(host.service, (s) => s.members?.[0]?.online === true)
+  expect(seen.members![0].lastSeenAt).toBeGreaterThan(0)
   await host.service.command({ type: 'role', id: id!, role: 'reviewer' })
   await until(member.service, (s) => s.role === 'reviewer')
+  const prior = await host.service.command({ type: 'status' })
+  expect(prior.accessHistory?.entries.map((e) => e.role)).toEqual(['reviewer', 'member'])
   await host.restart()
-  await until(member.service, (s) => s.role === 'reviewer' && s.mode === 'connected')
-  await host.service.command({ type: 'remove', id: id! })
+  const reviewer = await until(
+    member.service,
+    (s) => s.role === 'reviewer' && s.mode === 'connected'
+  )
+  expect(reviewer).not.toHaveProperty('accessHistory')
+  const back = await host.service.command({ type: 'status' })
+  expect(back.accessHistory).toEqual(prior.accessHistory)
+  expect(back.members![0].lastSeenAt).toBeGreaterThanOrEqual(seen.members![0].lastSeenAt!)
+  const removed = await host.service.command({ type: 'remove', id: id! })
+  expect(removed.accessHistory).toEqual({
+    projectId: opened.snapshot!.projectId,
+    hasMore: false,
+    entries: [null, 'reviewer', 'member'].map((role) => ({
+      deviceId: id,
+      operatorId: opened.deviceId,
+      role,
+      sequence: expect.any(Number),
+      recordedAt: expect.any(Number)
+    }))
+  })
+  const paused = await host.service.command({ type: 'stop' })
+  expect(paused).not.toHaveProperty('accessHistory')
+  expect((await host.service.command({ type: 'resume' })).accessHistory).toEqual(
+    removed.accessHistory
+  )
   const db = new DatabaseSync(join(host.dir, `${readLanInvite(invitation)!.offer.teamId}.sqlite`), {
     readOnly: true
   })
@@ -391,3 +421,86 @@ it('reconciles a removed device after the roster was saved but the audit transac
     db.close()
   }
 })
+
+it.each(['disabled', 'demoted', 'revoked'] as const)(
+  'cannot restore a %s host from the pairing alone',
+  async (mode) => {
+    const host = profile()
+    const opened = await host.service.command(hostRequest)
+    const invite = await host.service.command({ type: 'invite' })
+    const { offer } = readLanInvite(invite.invitation!)!
+    const scope = teamScope(offer)
+    const who = { actorId: `node-${opened.deviceId}`, clientId: opened.deviceId! }
+    await host.service.close()
+    const other = openOfflineTeamProjectJournal(join(host.dir, `${offer.teamId}.sqlite`))
+    try {
+      if (mode === 'disabled') {
+        other.setTeamMember(scope, who, false)
+      } else {
+        other.setProjectRole(scope, who, mode === 'demoted' ? 'member' : null)
+      }
+      const prior = other.describeMembership(scope.projectId, who)
+      await host.restart()
+      const state = await host.service.command({ type: 'status' })
+      expect(state.mode).toBe('disconnected')
+      expect(state.accessHistory).toBeUndefined()
+      expect(other.describeMembership(scope.projectId, who)).toEqual(prior)
+      other.setTeamMember(scope, who, true)
+      other.setProjectRole(scope, who, 'tech-lead')
+      expect((await host.service.command({ type: 'resume' })).mode).toBe('hosting')
+    } finally {
+      other.close()
+    }
+  }
+)
+
+it('enforces externally restricted project roles when a paired device reconnects', async () => {
+  const host = profile(),
+    client = profile()
+  await host.service.command(hostRequest)
+  const invite = (await host.service.command({ type: 'invite' })).invitation!
+  const { offer } = readLanInvite(invite)!
+  const scope = teamScope(offer)
+  const joined = await client.service.command({ type: 'join', deviceName: 'Paired', invite })
+  const id = joined.deviceId!
+  const subject = { actorId: `node-${id}`, clientId: id }
+  await until(host.service, (s) => s.pending?.[0]?.id === id)
+  await host.service.command({ type: 'approve', id, role: 'member' })
+  await until(client.service, (s) => s.role === 'member')
+  const policy = openOfflineTeamProjectJournal(join(host.dir, `${offer.teamId}.sqlite`))
+  try {
+    policy.setProjectRole(scope, subject, 'reviewer')
+    await host.restart()
+    await until(client.service, (s) => s.role === 'reviewer' && s.mode === 'connected')
+    expect(
+      (
+        await client.service.command({
+          type: 'publish',
+          taskId: 'forbidden',
+          action: 'task.started'
+        })
+      ).error
+    ).toBe('denied')
+    const state = await host.service.command({ type: 'status' })
+    expect(state.members?.[0]).toMatchObject({ role: 'reviewer', roleManaged: true })
+    expect((await host.service.command({ type: 'role', id, role: 'tech-lead' })).error).toBe(
+      'denied'
+    )
+    policy.setProjectRole(scope, subject, null)
+    await until(
+      client.service,
+      (s) => s.error === 'denied' && s.mode === 'disconnected' && !s.snapshot
+    )
+    await host.restart()
+    const restored = await host.service.command({ type: 'status' })
+    expect(restored.mode).toBe('hosting')
+    expect(restored.members?.[0]).toMatchObject({ projectRestricted: true, online: false })
+    expect(restored.snapshot?.tasks).toEqual([])
+    expect(restored.accessHistory).toEqual(state.accessHistory)
+    expect((await host.service.command({ type: 'role', id, role: 'member' })).error).toBe('denied')
+    expect(policy.describeMembership(scope.projectId, subject)).toBeNull()
+    expect((await host.service.command({ type: 'remove', id })).members).toEqual([])
+  } finally {
+    policy.close()
+  }
+}, 30000)

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { AccessTime, LanAccessHistory } from './LanAccessHistory'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
@@ -221,14 +222,20 @@ function Device({
 }) {
   const text = useLanText()
   const roles = useRoleNames()
-  const current = 'role' in device ? device.role : undefined
+  const enrolled = 'role' in device
+  const restricted = enrolled && device.projectRestricted
+  const managed = enrolled && device.roleManaged
+  const current = enrolled ? device.role : undefined
   const [role, setRole] = useState<LanRole>(current ?? 'member')
   const { id, name } = device
   return (
-    <li className="flex flex-wrap items-center gap-2 border-t py-2">
-      <span className="min-w-0 flex-1 break-all">
+    <li
+      data-lan-member={enrolled ? id : undefined}
+      className="flex flex-wrap items-center gap-2 border-t py-2"
+    >
+      <span className="min-w-0 flex-1 basis-48 break-all">
         {name}
-        {'online' in device && (
+        {enrolled && !restricted && (
           <>
             {' '}
             · {device.online ? text('Online', '在线') : text('Offline', '离线')} ·{' '}
@@ -236,20 +243,44 @@ function Device({
           </>
         )}
         <code className="block select-text text-xs text-muted-foreground">{id}</code>
+        {restricted && (
+          <span className="block text-xs font-medium">
+            {text('Project access blocked', '项目访问权限已停用')}
+          </span>
+        )}
+        {enrolled && !restricted && (
+          <span className="block text-xs text-muted-foreground">
+            {text('Last authenticated', '最近认证')} ·{' '}
+            <AccessTime
+              authentication
+              value={device.lastSeenAt}
+              fallback={text('Unavailable', '暂无记录')}
+            />
+          </span>
+        )}
       </span>
-      <Choice
-        title={text('Role for ', '角色 ') + id}
-        value={role}
-        options={roles}
-        change={(value) => setRole(value as LanRole)}
-      />
-      <Button
-        size="sm"
-        disabled={current === role}
-        onClick={() => send({ type: current ? 'role' : 'approve', id, role })}
-      >
-        {current ? text('Change role', '更改角色') : text('Approve', '批准')}
-      </Button>
+      {managed && !restricted && (
+        <span className="text-xs text-muted-foreground">
+          {text('Project-managed role', '由项目管理的角色')}
+        </span>
+      )}
+      {!restricted && !managed && (
+        <>
+          <Choice
+            title={text('Role for ', '角色 ') + id}
+            value={role}
+            options={roles}
+            change={(value) => setRole(value as LanRole)}
+          />
+          <Button
+            size="sm"
+            disabled={current === role}
+            onClick={() => send({ type: current ? 'role' : 'approve', id, role })}
+          >
+            {current ? text('Change role', '更改角色') : text('Approve', '批准')}
+          </Button>
+        </>
+      )}
       <Button
         size="sm"
         variant="outline"
@@ -263,6 +294,11 @@ function Device({
 
 export function LanTeamDevices({ state, send }: Controls) {
   const text = useLanText()
+  const roles = useRoleNames()
+  if (state.mode !== 'hosting' || state.role !== 'host' || state.error) {
+    return null
+  }
+  const history = state.accessHistory
   return (
     <>
       {!!state.pending?.length && (
@@ -281,16 +317,23 @@ export function LanTeamDevices({ state, send }: Controls) {
         </section>
       )}
       {!!state.members?.length && (
-        <details>
+        <details data-lan-members>
           <summary className="cursor-pointer">
             {text('Members', '成员')} ({state.members.length})
           </summary>
           <ul>
             {state.members.map((device) => (
-              <Device key={device.id + device.role} device={device} send={send} />
+              <Device
+                key={device.id + (device.projectRestricted ? 'blocked' : device.role)}
+                device={device}
+                send={send}
+              />
             ))}
           </ul>
         </details>
+      )}
+      {history?.projectId && history.projectId === state.snapshot?.projectId && (
+        <LanAccessHistory key={history.projectId} history={history} text={text} roles={roles} />
       )}
     </>
   )

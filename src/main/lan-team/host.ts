@@ -100,8 +100,21 @@ export async function startLanHost(
     const scope = teamScope({ teamId, hostKey })
     const { projectId } = scope
     const owner = principal(identity.publicKey)
-    journal.setTeamMember(scope, owner, true)
-    journal.setProjectRole(scope, owner, 'tech-lead')
+    // Only a new team requests an ephemeral port. Pairing alone cannot restore a withdrawn grant.
+    if (config.port === 0) {
+      journal.setTeamMember(scope, owner, true)
+      journal.setProjectRole(scope, owner, 'tech-lead')
+    } else {
+      const existing = journal.describeMembership(projectId, owner)
+      if (
+        !existing?.active ||
+        existing.role !== 'tech-lead' ||
+        existing.teamId !== teamId ||
+        existing.organizationId !== scope.organizationId
+      ) {
+        throw new Error('Host access unavailable')
+      }
+    }
     journal.registerDevice(owner, devicePublicKey(identity.publicKey))
     const session = await journal.authenticateMember(
       projectId,

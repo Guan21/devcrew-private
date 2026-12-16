@@ -7,6 +7,7 @@ import type {
   TeamRole,
   TeamScope
 } from './offline-team-project-membership'
+import { isLanDevice, prepareLanAccessHistory } from './lan-team/access-history'
 
 type Authority = ReturnType<typeof prepareOfflineTeamMembership>
 
@@ -16,8 +17,41 @@ export function prepareTeamAccessAudit(db: DatabaseSync, grants: Authority) {
       sequence INTEGER PRIMARY KEY, org_id TEXT NOT NULL, team_id TEXT NOT NULL, project_id TEXT,
       actor_id TEXT, client_id TEXT, subject_actor TEXT NOT NULL, subject_client TEXT NOT NULL,
       action TEXT NOT NULL, granted_role TEXT, recorded_at INTEGER NOT NULL
-    ) STRICT
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS team_access_subject ON team_access_audit
+      (org_id,team_id,project_id,subject_actor,subject_client,sequence);
+    CREATE INDEX IF NOT EXISTS team_access_host ON team_access_audit
+      (org_id,team_id,project_id,actor_id,client_id,sequence);
   `)
+  const decision = db.prepare(`
+    SELECT action,granted_role AS role FROM team_access_audit
+    WHERE org_id=? AND team_id=? AND project_id=? AND subject_actor=? AND subject_client=?
+    ORDER BY sequence DESC LIMIT 1
+  `)
+  function managed(scope: TeamProjectScope, subject: ProjectPrincipal, removing = false) {
+    const last = decision.get(
+      scope.organizationId,
+      scope.teamId,
+      scope.projectId,
+      subject.actorId,
+      subject.clientId
+    )
+    return (
+      last?.action === 'admin_role' ||
+      (last?.action === 'operator_role' && (!removing || last.role === null))
+    )
+  }
+  function isOwner(scope: TeamProjectScope, host: ProjectPrincipal) {
+    const owner = grants.describe(scope.projectId, host)
+    return (
+      isLanDevice(host.actorId, host.clientId) &&
+      owner?.active &&
+      owner.role === 'tech-lead' &&
+      owner.organizationId === scope.organizationId &&
+      owner.teamId === scope.teamId &&
+      scope.projectId === `lan-${scope.organizationId}-${scope.teamId}`
+    )
+  }
   const write = db.prepare(`
     INSERT INTO team_access_audit (org_id,team_id,project_id,actor_id,client_id,subject_actor,subject_client,action,granted_role,recorded_at)
     VALUES (?,?,?,?,?,?,?,?,?,?)
@@ -100,6 +134,8 @@ export function prepareTeamAccessAudit(db: DatabaseSync, grants: Authority) {
     setProjectRole(scope: TeamProjectScope, subject: ProjectPrincipal, role: TeamRole | null) {
       transaction(() => assign(scope, subject, role))
     },
+    isProjectRoleManaged: managed,
+    readLanAccessHistory: prepareLanAccessHistory(db, isOwner),
     // Only the local host operator uses this path. Member sessions cannot assign LAN roles.
     syncLanMembers(
       scope: TeamProjectScope,
@@ -107,23 +143,12 @@ export function prepareTeamAccessAudit(db: DatabaseSync, grants: Authority) {
       members: readonly (ProjectPrincipal & { role: Exclude<TeamRole, 'admin'> })[]
     ) {
       transaction(() => {
-        const owner = grants.describe(scope.projectId, host)
-        if (
-          !isLanDevice(host.actorId, host.clientId) ||
-          !owner?.active ||
-          owner.role !== 'tech-lead' ||
-          owner.organizationId !== scope.organizationId ||
-          owner.teamId !== scope.teamId ||
-          scope.projectId !== `lan-${scope.organizationId}-${scope.teamId}`
-        ) {
+        if (!isOwner(scope, host)) {
           throw new Error('Invalid LAN host')
         }
         const wanted = new Map(members.map((member) => [member.clientId, member]))
         if (wanted.size !== members.length || wanted.has(host.clientId)) {
           throw new Error('Duplicate LAN member')
-        }
-        function isLanDevice(actorId: string, clientId: string) {
-          return actorId === `node-${clientId}` && /^[0-9a-f]{24}$/.test(clientId)
         }
         function hasOtherRole(subject: ProjectPrincipal) {
           return otherRole.get(
@@ -182,7 +207,10 @@ export function prepareTeamAccessAudit(db: DatabaseSync, grants: Authority) {
           }
           const member = wanted.get(row.clientId)
           if (!member || member.actorId !== row.actorId) {
-            apply({ actorId: row.actorId, clientId: row.clientId }, null)
+            const subject = { actorId: row.actorId, clientId: row.clientId }
+            if (!managed(scope, subject, true)) {
+              apply(subject, null)
+            }
           }
         }
         for (const member of members) {
@@ -195,7 +223,8 @@ export function prepareTeamAccessAudit(db: DatabaseSync, grants: Authority) {
           ) {
             throw new Error('Invalid LAN membership change')
           }
-          if (!current?.active || current.role !== member.role) {
+          // The pairing file can lag an administrator's project-level restriction.
+          if ((!current?.active || current.role !== member.role) && !managed(scope, member)) {
             apply(member, member.role)
           }
         }

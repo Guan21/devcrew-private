@@ -85,6 +85,27 @@ Incomplete sequences, inconsistent actors or duplicate committed event IDs
 are rejected. Preserve the journal if it cannot be opened. No automatic
 repair is attempted. There is no offline write queue.
 
+### Check device access on the host
+
+In **Team** on the hosting computer, open **Members** to see the current
+role and the last successful device authentication. This timestamp comes
+from the host clock. A status poll does not refresh it. **Online** indicates
+a current connection. A device can have an earlier authentication time
+while offline. A blocked project grant cannot be restored by editing another
+device or restarting a host with an old pairing.
+
+Expand **Access history** for the latest 20 LAN role assignments and removals
+issued by this host in the current team project. Entries include the affected
+device, host device and local time. Removing a device leaves its history in
+the host journal. Selecting a different team switches journals. Connected
+members do not receive this history or other devices' authentication times.
+
+These records cover LAN host decisions. Separate project administrator actions
+remain in the underlying access audit. A project-managed role can only be
+changed by its project authority. A saved host whose grant has been disabled,
+revoked or downgraded must regain active tech-lead access before resuming.
+The pairing file alone cannot recreate a missing host authorization.
+
 ## Share activity and check for overlap
 
 Both devices and the host need live collaboration support. Older clients

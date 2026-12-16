@@ -227,7 +227,11 @@ export function prepareOfflineTeamMembership(database: DatabaseSync, lifetime: A
       isSessionCurrent?: () => boolean,
       expected?: TeamMemberDescription | null
     ): ReadMembership | null {
-      if (lifetime.aborted || !valid(projectId, actorId, clientId)) {
+      if (
+        lifetime.aborted ||
+        !valid(projectId, actorId, clientId) ||
+        isSessionCurrent?.() === false
+      ) {
         return null
       }
       const principal = { actorId, clientId }

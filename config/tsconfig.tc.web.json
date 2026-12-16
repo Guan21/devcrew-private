@@ -25,6 +25,7 @@
     "../src/main/manual-context-handoff-ipc.ts",
     "../src/main/offline-project-context-approval.ts",
     "../src/main/offline-team-project-access-audit.ts",
+    "../src/main/lan-team/access-history.ts",
     "../src/main/offline-team-project-actions.ts",
     "../src/main/offline-team-project-desktop.ts",
     "../src/main/offline-team-project-device.ts",

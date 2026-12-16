@@ -15,7 +15,24 @@ export type LanOffer = {
   teamId: string
   hostKey: string
 }
-export type LanMember = { id: string; name: string; role: LanRole; online: boolean }
+export type LanMember = {
+  id: string
+  name: string
+  role: LanRole
+  online: boolean
+  lastSeenAt?: number | null
+  projectRestricted?: boolean
+  roleManaged?: boolean
+}
+export const MAX_LAN_ACCESS_ENTRIES = 20
+export type LanAccessEntry = {
+  sequence: number
+  deviceId: string
+  operatorId: string
+  role: LanRole | null
+  recordedAt: number
+}
+export type LanAccessHistory = { projectId: string; entries: LanAccessEntry[]; hasMore: boolean }
 export const MAX_LAN_PROJECTS = 4
 export type LanCommand =
   | LanCollaborationCommand
@@ -59,6 +76,7 @@ export type LanState = {
   discovered?: LanOffer[]
   pending?: { id: string; name: string }[]
   members?: LanMember[]
+  accessHistory?: LanAccessHistory
   snapshot?: ProjectStateSnapshot
   recentEvents?: LanTaskEvent[]
   reviews?: { taskId: string; reviewId: string }[]
