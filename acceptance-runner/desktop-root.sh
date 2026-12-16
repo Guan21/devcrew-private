@@ -23,7 +23,7 @@ probe="$RUNNER_TEMP/probe"
 image="$RUNNER_TEMP/guest.raw"
 [[ -f $deb && ! -L $deb && ! -e $image && ! -L $image ]]
 [[ $(dpkg-deb -f "$deb" Package) == orca-ide && $(dpkg-deb -f "$deb" Architecture) == amd64 ]]
-for entry in node confirm.py desktop-guest.mjs node_modules/{playwright,playwright-core,@playwright/test}/package.json; do
+for entry in node confirm.py desktop-guest.mjs team-panel-observation.mjs node_modules/{playwright,playwright-core,@playwright/test}/package.json; do
   [[ -f $probe/$entry ]]
 done
 root=$(mktemp -d "$RUNNER_TEMP/root.XXXXXXXX")
@@ -98,7 +98,7 @@ done
 [[ $(sha256sum "$root/tmp/desktop.deb" | cut -d' ' -f1) == $(sha256sum "$deb" | cut -d' ' -f1) ]]
 install -d "$root/opt/probe/node_modules/@playwright"
 install -m755 "$probe/node" "$root/opt/probe/node"
-install -m644 "$probe/confirm.py" "$probe/desktop-guest.mjs" "$root/opt/probe/"
+install -m644 "$probe/confirm.py" "$probe/desktop-guest.mjs" "$probe/team-panel-observation.mjs" "$root/opt/probe/"
 for package in playwright playwright-core @playwright/test; do
   module=$(realpath -e "$probe/node_modules/$package")
   [[ -z $(find "$module" ! -type d ! -type f -print -quit) ]]

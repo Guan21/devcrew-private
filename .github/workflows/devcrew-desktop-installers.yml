@@ -112,7 +112,7 @@ jobs:
           dest="$RUNNER_TEMP/probe"
           mkdir -p "$dest/node_modules/@playwright"
           cp "$(command -v node)" "$dest/node"
-          cp ../v/acceptance-runner/{confirm.py,desktop-guest.mjs} "$dest/"
+          cp ../v/acceptance-runner/{confirm.py,desktop-guest.mjs,team-panel-observation.mjs} "$dest/"
           for pkg in playwright playwright-core @playwright/test; do
             directory="$(node -p "require('path').dirname(require.resolve('$pkg/package.json'))")"
             cp -r "$directory" "$dest/node_modules/$pkg"

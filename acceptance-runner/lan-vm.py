@@ -181,6 +181,10 @@ def main():
         reason = error.args[0] if error.args and isinstance(error.args[0], str) else ""
         if len(error.args) == 2 and error.args[1] in ("NO_BUS", "NO_REGISTRY", "NO_MAIN", "MAIN_EMPTY", "MAIN_WINDOWS", "MAIN_DIALOG"):
             report["liveObservation"] = error.args[1]
+        if (reason in ("TASK_HOST_PANEL", "TASK_CLIENT_PANEL") and len(error.args) == 2
+                and error.args[1] in ("MAP_CLOSED", "MAP_DIALOG", "MAP_INACTIVE", "MAP_TAB_UNKNOWN",
+                                      "MAP_HIDDEN", "MAP_VISIBLE_LATE", "MAP_INSPECTION_FAILED")):
+            report["panelObservation"] = error.args[1]
         report["errorCategory"] = reason if reason in GUEST_ERRORS else stage
         report["errorClass"] = type(error).__name__ if type(error).__name__ in (
             "RuntimeError", "TimeoutError", "TimeoutExpired", "BrokenPipeError", "JSONDecodeError"

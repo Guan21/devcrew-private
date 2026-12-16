@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { observeTeamPanel } from './team-panel-observation.mjs'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { createReadStream, lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
@@ -598,6 +599,9 @@ try {
     stage = `STATUS_${env.VMNODE === '1' ? 'HOST' : 'CLIENT'}_${cause}`
   }
   const blocked = stage
+  if (blocked === 'TASK_CLIENT_PANEL' || blocked === 'TASK_HOST_PANEL') {
+    observation = await bounded(() => observeTeamPanel(page), 3000).catch(() => 'MAP_INSPECTION_FAILED')
+  }
   await output({ blocked, observation })
   if (app && child) {
     await bounded(closeApplication, 7000).catch(() => {})
