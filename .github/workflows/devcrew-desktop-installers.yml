@@ -138,8 +138,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          gh api repos/Guan21/devcrew-private/actions/artifacts/16996207086/zip > linux-qa.zip
-          echo 'dd6c1eaaa915a76436e28597e0845fff295370977542f28c5bf6864f86fe6a87  linux-qa.zip' | sha256sum -c -
+          gh api repos/Guan21/devcrew-private/actions/artifacts/17009222168/zip > linux-qa.zip
+          echo '84d659b9ed62e59710b4a26dbb9aaa557e45469c7403a103c5de76b3d07dddd3  linux-qa.zip' | sha256sum -c -
           unzip -q linux-qa.zip installer.bin envelope.json
           for attempt in {1..48}; do
             ref=$(gh api "repos/Guan21/devcrew-private/actions/artifacts?name=qa-reply-$GITHUB_RUN_ID" --jq ".artifacts[] | select(.workflow_run.head_sha == \"$GITHUB_SHA\" and .size_in_bytes < 4096) | .id")
