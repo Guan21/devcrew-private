@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, Profiler } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { LanState, LanTeamApi } from '../../../../shared/lan-team'
@@ -601,3 +601,75 @@ it('does not open the setup form during initial restore or expose an old map on 
   expect(element.textContent).not.toContain('shared-map')
   expect(button('Scan LAN')).toBeUndefined()
 })
+
+it('keeps polling without committing identical idle status and still refreshes saved teams', async () => {
+  const commits = vi.fn()
+  const saved = { name: 'Saved studio', teamId: 'team-a', hosting: false }
+  command.mockImplementation(async () => ({
+    ...idle,
+    addresses: [...idle.addresses],
+    interfaceNames: { [idle.addresses[0]]: 'Wi-Fi' },
+    projects: [{ ...saved }]
+  }))
+  await act(async () =>
+    root.render(
+      <Profiler id="team" onRender={commits}>
+        <LanTeamPage api={{ command }} />
+      </Profiler>
+    )
+  )
+  expect(button('Saved studio')).toBeDefined()
+  commits.mockClear()
+  for (let i = 0; i < 6; i++) {
+    await tick()
+  }
+  expect(command).toHaveBeenCalledTimes(7)
+  expect(commits).not.toHaveBeenCalled()
+  command.mockResolvedValueOnce({
+    ...idle,
+    interfaceNames: { [idle.addresses[0]]: 'Wi-Fi' },
+    projects: [{ ...saved, name: 'New studio' }]
+  })
+  await tick()
+  expect(button('Saved studio')).toBeUndefined()
+  expect(button('New studio')).toBeDefined()
+  await tick()
+  expect(button('Saved studio')).toBeDefined()
+  command.mockResolvedValueOnce(idle)
+  await tick()
+  expect(button('Saved studio')).toBeUndefined()
+})
+
+it.each(['address', 'name'])(
+  'retires discoveries if the local interface %s changes',
+  async (change) => {
+    const offer = {
+      name: 'Previous studio',
+      address: '192.168.1.9',
+      port: 4400,
+      teamId: 'team',
+      hostKey: 'key'
+    }
+    const ready = { ...idle, interfaceNames: { [idle.addresses[0]]: 'Wi-Fi' } }
+    command.mockResolvedValue(ready)
+    await mount()
+    command.mockResolvedValueOnce({ ...ready, discovered: [offer] })
+    await click('Scan LAN')
+    await click(offer.name)
+    await fill(1, 'Desk')
+    await fill(2, 'DCT1.invite')
+    await tick()
+    expect(button(offer.name)).toBeDefined()
+    const ip = change === 'address' ? '192.168.2.5' : idle.addresses[0]
+    command.mockResolvedValue({
+      ...idle,
+      addresses: [ip],
+      interfaceNames: { [ip]: change === 'name' ? 'Ethernet' : 'Wi-Fi' }
+    })
+    await tick()
+    expect(button(offer.name)).toBeUndefined()
+    expect(button('Request to join')?.disabled).toBe(true)
+    expect(element.textContent).toContain('Scan again')
+    expect(button('Scan LAN')).toBeDefined()
+  }
+)

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { shallow } from 'zustand/shallow'
 import {
   MAX_LAN_PROJECTS,
   type LanState,
@@ -44,7 +45,20 @@ function nextView(
     previous?.mode === next.mode
   ) {
     if (next.mode === 'idle') {
-      return { ...next, discovered: previous.discovered }
+      // A discovery belongs to the adapter set it was observed on.
+      const { addresses, interfaceNames, projects, discovered, ...prior } = previous
+      const { addresses: ips, interfaceNames: names, projects: saved, ...rest } = next
+      if (previous.error || !shallow(addresses, ips) || !shallow(interfaceNames, names)) {
+        return next
+      }
+      const sameProjects =
+        projects === saved ||
+        (projects?.length === saved?.length &&
+          projects?.every((entry, index) => shallow(entry, saved?.[index])))
+      if (sameProjects && shallow(prior, rest)) {
+        return previous
+      }
+      return { ...next, discovered }
     }
     if (
       next.mode === 'hosting' &&

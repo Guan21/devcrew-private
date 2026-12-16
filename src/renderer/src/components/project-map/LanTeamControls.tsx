@@ -131,6 +131,14 @@ export function LanTeamSetup({ state, send }: Controls) {
               {text('Scan LAN', '扫描局域网')}
             </Button>
           </div>
+          {choice && !found && (
+            <p role="status" className="text-xs text-muted-foreground">
+              {text(
+                'The selected team is no longer listed. Scan again before joining.',
+                '已选团队不在当前列表中。请重新扫描后再加入。'
+              )}
+            </p>
+          )}
           {state.discovered && (
             <div className="space-y-2 text-xs">
               {state.discovered.length
@@ -176,7 +184,7 @@ export function LanTeamSetup({ state, send }: Controls) {
           <Button
             size="sm"
             variant="outline"
-            disabled={!device.trim() || !invite.trim()}
+            disabled={!device.trim() || !invite.trim() || (!!choice && !found)}
             onClick={() => {
               send({
                 type: 'join',
