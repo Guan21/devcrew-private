@@ -246,6 +246,8 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
     if desktop_restart:
         require(stopped["pausedTeamId"] == offer["teamId"])
         switch_project(host, client, step, local, offer["teamId"], project)
+        step("mapSuspended")
+        require(command(client, "mapSuspended") == {"cleared": True})
         step("reconnect")
     resumed = act(host, "resume")
     require(resumed["mode"] == "hosting" and resumed["deviceId"] == initial["deviceId"])

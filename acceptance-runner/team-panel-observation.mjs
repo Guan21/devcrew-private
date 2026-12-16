@@ -21,3 +21,29 @@ export async function observeTeamPanel(page) {
     return 'MAP_INSPECTION_FAILED'
   }
 }
+
+export async function checkProgress(panel, expect, ratio) {
+  const tab = panel.getByRole('tab', { name: 'Progress', exact: true })
+  await expect(tab).toHaveAttribute('aria-selected', 'true', { timeout: 15000 })
+  const progress = panel.getByRole('tabpanel', { name: 'Progress', exact: true })
+  await expect(progress.getByText(ratio, { exact: true })).toBeVisible({ timeout: 20000 })
+}
+
+export async function checkSuspended(panel, expect) {
+  const heading = panel.getByRole('heading', { name: 'Reconnecting\u2026', exact: true })
+  await expect(heading).toBeVisible({ timeout: 15000 })
+  await expect(panel.locator('[role="tablist"], [aria-label="Project tasks"]')).toHaveCount(0)
+}
+
+export async function readTeamStatus(invoke, delay) {
+  // The visible Team tab also polls. Retry only an explicit busy status within a fixed window.
+  const deadline = performance.now() + 8000
+  do {
+    const state = await invoke({ type: 'status' })
+    if (state.error !== 'busy') {
+      return state
+    }
+    await delay(150)
+  } while (performance.now() < deadline)
+  throw new Error('Busy')
+}

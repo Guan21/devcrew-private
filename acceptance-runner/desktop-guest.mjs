@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { observeTeamPanel } from './team-panel-observation.mjs'
+import { observeTeamPanel, checkProgress, checkSuspended, readTeamStatus } from './team-panel-observation.mjs'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { createReadStream, lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
@@ -150,18 +150,7 @@ const role = (owner, kind, name) => owner.getByRole(kind, { name, exact: true })
 const panel = () => role(page, 'tabpanel', 'Team')
 const invoke = (action) =>
   page.evaluate((input) => window.api.projectSource.lanTeam.command(input), action)
-async function status() {
-  // The visible Team tab also polls. Retry only an explicit busy status within a fixed window.
-  const deadline = performance.now() + 8000
-  do {
-    const state = await invoke({ type: 'status' })
-    if (state.error !== 'busy') {
-      return state
-    }
-    await delay(150)
-  } while (performance.now() < deadline)
-  throw new Error('Busy')
-}
+const status = () => readTeamStatus(invoke, delay)
 
 async function launch(fresh) {
   stage = 'LAUNCH'
@@ -326,7 +315,7 @@ async function adapterTransition() {
   return { selected: true }
 }
 
-async function visibleTasks() {
+async function visibleTasks(recovered = false) {
   const side = env.VMNODE === '1' ? 'HOST' : 'CLIENT'
   stage = `TASK_${side}_STATE`
   const state = await status()
@@ -334,6 +323,11 @@ async function visibleTasks() {
   assert.deepEqual(state.snapshot.tasks.map((task) => task.taskId).sort(), ['one', 'two'])
   stage = `TASK_${side}_PANEL`
   await expect(panel()).toBeVisible({ timeout: 5000 })
+  if (recovered && side === 'CLIENT') {
+    stage = 'MAP_RESUMED'
+    await checkProgress(panel(), expect, '1 / 2')
+    await role(panel(), 'tab', 'Task evidence').click()
+  }
   const tasks = panel().locator('[aria-label="Project tasks"]')
   stage = `TASK_${side}_LIST`
   await expect(tasks).toBeVisible({ timeout: 20000 })
@@ -346,7 +340,7 @@ async function visibleTasks() {
 }
 
 async function checkTeamViews(completed) {
-  await visibleTasks()
+  await visibleTasks(completed)
   const tabs = role(panel(), 'tablist', 'Project views')
   await expect(role(tabs, 'tab', 'Architecture')).toHaveCount(0)
   await expect(panel().locator('[data-harness-map]')).toHaveCount(0)
@@ -434,6 +428,10 @@ async function restart() {
     )
     .toBe(true)
   await visibleTasks()
+  stage = 'MAP_BEFORE_PAUSE'
+  await role(panel(), 'tab', 'Progress').click()
+  await checkProgress(panel(), expect, '0 / 2')
+  await hidden()
   return { restarted: true }
 }
 
@@ -505,6 +503,15 @@ async function waitForConfirmation(socket, action) {
 }
 
 async function command(action) {
+  if (action.type === 'mapSuspended') {
+    assert.equal(env.VMNODE, '2')
+    stage = 'TASK_CLIENT_PANEL'
+    await expect(panel()).toBeVisible({ timeout: 5000 })
+    stage = 'MAP_SUSPENDED'
+    await checkSuspended(panel(), expect)
+    await hidden()
+    return { cleared: true }
+  }
   if (action.type === 'modeReturn') {
     return modeReturn()
   }

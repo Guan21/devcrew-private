@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { observeTeamPanel } from './team-panel-observation.mjs'
+import { observeTeamPanel, readTeamStatus } from './team-panel-observation.mjs'
 
 function fixture({
   closed = false,
@@ -41,4 +41,17 @@ test('reports only fixed causes without clicking or changing tabs', async () => 
   ]) {
     assert.equal(await observeTeamPanel(fixture(state)), expected)
   }
+})
+
+test('only polls again for an explicit busy status', async () => {
+  const replies = [{ error: 'busy' }, { error: 'denied' }, { mode: 'connected' }]
+  const delays = []
+  const invoke = async (command) => {
+    assert.deepEqual(command, { type: 'status' })
+    return replies.shift()
+  }
+  const state = await readTeamStatus(invoke, async (ms) => delays.push(ms))
+  assert.deepEqual(state, { error: 'denied' })
+  assert.deepEqual(delays, [150])
+  assert.equal(replies.length, 1)
 })
