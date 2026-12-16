@@ -7,6 +7,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { expect, it, vi } from 'vitest'
 import type { safeStorage } from 'electron'
 import type { LanTeamApi } from '../../../../shared/lan-team'
+import ProjectMapDesktopPage from '../../app-shell/ProjectMapDesktopPage'
 import { LanTeamPage } from './LanTeamPage'
 
 vi.mock('../../../../main/lan-team/network', () => ({
@@ -23,13 +24,15 @@ vi.mock('../../../../shared/remote-pairing-address', () => ({
 vi.mock('./WorkspaceObservations', () => ({ WorkspaceObservations: () => null }))
 
 type Storage = Pick<typeof safeStorage, 'encryptString' | 'decryptString' | 'isEncryptionAvailable'>
-async function profile(directory: string) {
+async function profile(directory: string, secrets = new Map<string, string>()) {
   // Keep Node-only modules outside the renderer TypeScript project.
   const { createLanController } = await vi.importActual<{
-    createLanController: (path: string, storage: Storage) => LanTeamApi & { close(): Promise<void> }
+    createLanController: (
+      path: string,
+      storage: Storage
+    ) => LanTeamApi & { close(): Promise<void>; restore(): Promise<void> }
   }>('../../../../main/lan-team/controller')
   // Only opaque handles reach disk in place of Electron safeStorage.
-  const secrets = new Map<string, string>()
   return createLanController(directory, {
     isEncryptionAvailable: () => true,
     encryptString(plain) {
@@ -111,3 +114,129 @@ it('reflects host and member updates across the live Team map and preserves jour
     await rm(root, { recursive: true, force: true })
   }
 })
+
+it('keeps Team selected through A/B/A recovery and clears the map when the host revokes membership', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'team-switch-map-'))
+  const secrets = new Map<string, string>()
+  const host = await profile(join(root, 'host'))
+  const memberDir = join(root, 'reviewer')
+  let member = await profile(memberDir, secrets)
+  const timeout = { timeout: 14000 }
+  const openTeam = () => {
+    vi.stubGlobal('api', { projectSource: { lanTeam: member } })
+    render(<ProjectMapDesktopPage />)
+    expect(screen.getByRole('tab', { name: 'Personal' }).getAttribute('aria-selected')).toBe('true')
+    tab('Team')
+  }
+  const waitRole = () =>
+    vi.waitFor(async () => {
+      expect(await member.command({ type: 'status' })).toMatchObject({
+        mode: 'connected',
+        role: 'reviewer'
+      })
+    }, timeout)
+  try {
+    const create = { type: 'host', address: '127.0.0.1', name: 'Team A' } as const
+    const a = await host.command(create)
+    const invite = await host.command({ type: 'invite' })
+    const who = await member.command({
+      type: 'join',
+      deviceName: 'Reviewer',
+      invite: invite.invitation!
+    })
+    expect(who.deviceId).toBeDefined()
+    await vi.waitFor(
+      async () =>
+        expect((await host.command({ type: 'status' })).pending?.[0].id).toBe(who.deviceId),
+      timeout
+    )
+    await host.command({ type: 'approve', id: who.deviceId!, role: 'reviewer' })
+    await waitRole()
+    for (const taskId of ['one', 'two']) {
+      expect(
+        (await host.command({ type: 'publish', taskId, action: 'task.started' })).error
+      ).toBeUndefined()
+    }
+    const request = await host.command({
+      type: 'publish',
+      taskId: 'one',
+      action: 'review.requested'
+    })
+    await vi.waitFor(
+      async () => expect((await member.command({ type: 'status' })).reviews).toHaveLength(1),
+      timeout
+    )
+    expect(
+      (
+        await member.command({
+          type: 'publish',
+          taskId: 'one',
+          action: 'review.completed',
+          reviewId: request.reviews![0].reviewId
+        })
+      ).error
+    ).toBeUndefined()
+    openTeam()
+    await screen.findByRole('tab', { name: 'Progress' }, timeout)
+    tab('Progress')
+    await screen.findByText('0 / 2', {}, timeout)
+    cleanup()
+    await member.close()
+    member = await profile(memberDir, secrets)
+    await member.restore()
+    await waitRole()
+    openTeam()
+    await screen.findByRole('tab', { name: 'Activity' }, timeout)
+    await host.command({ type: 'stop', teamId: a.teamId })
+    await screen.findByText('Reconnecting…', {}, timeout)
+    expect(screen.queryByRole('tab', { name: 'Activity' })).toBeNull()
+    await host.command({ type: 'park', teamId: a.teamId! })
+    const b = await host.command({ ...create, name: 'Team B' })
+    expect(b.members).toEqual([])
+    expect(b.snapshot?.tasks).toEqual([])
+    await host.command({ type: 'stop', teamId: b.teamId })
+    await host.command({ type: 'park', teamId: b.teamId! })
+    const selected = await host.command({ type: 'select', teamId: a.teamId! })
+    expect(selected.snapshot).toBeUndefined()
+    expect((await member.command({ type: 'status' })).snapshot).toBeUndefined()
+    await host.command({ type: 'resume', teamId: a.teamId })
+    await waitRole()
+    const completed = await host.command({
+      type: 'publish',
+      taskId: 'two',
+      action: 'task.completed'
+    })
+    await screen.findByRole('tab', { name: 'Progress' }, timeout)
+    const panel = within(screen.getByRole('tabpanel', { name: 'Team' }))
+    tab('Progress')
+    await panel.findByText('1 / 2', {}, timeout)
+    fireEvent.click(panel.getByRole('button', { name: 'two' }))
+    const refs = completed.snapshot!.tasks.find((row) => row.taskId === 'two')!.evidenceRefs
+    expect(refs).toHaveLength(2)
+    for (const ref of refs) {
+      expect(panel.getByText(ref)).toBeTruthy()
+    }
+    await host.command({ type: 'remove', id: who.deviceId! })
+    await panel.findByRole('button', { name: 'Reconnect' }, timeout)
+    expect(panel.queryByRole('tab', { name: 'Progress' })).toBeNull()
+    expect(
+      (await member.command({ type: 'publish', taskId: 'blocked', action: 'task.started' })).error
+    ).toBe('denied')
+    await member.command({ type: 'resume', teamId: a.teamId })
+    await vi.waitFor(
+      async () =>
+        expect(await member.command({ type: 'status' })).toMatchObject({
+          mode: 'disconnected',
+          error: 'denied'
+        }),
+      timeout
+    )
+    expect((await host.command({ type: 'status' })).snapshot).toEqual(completed.snapshot)
+  } finally {
+    cleanup()
+    vi.unstubAllGlobals()
+    await member.close()
+    await host.close()
+    await rm(root, { recursive: true, force: true })
+  }
+}, 60000)
