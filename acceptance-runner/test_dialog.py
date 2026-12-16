@@ -24,6 +24,42 @@ def guard(real_prompt=False):
 
 
 class DialogChecks(unittest.TestCase):
+    def test_handoff_is_bound_to_resumed_team_and_approved_recipient_once(self):
+        g = guard(True)
+        team = "37acfea3-2922-492c-8067-d72cf5a22aac"
+        session = "c6121aea-1cdf-4e3b-baea-5565336c760d"
+        device = "a" * 24
+        request = dict(type="handoff", teamId=team, sessionId=session, recipientId=device,
+                       taskId="two", targetAgent="codex", intent="test")
+        title = "Send a task handoff through the LAN host?"
+        details = (f"Team ID: {team}\nRecipient device: {device}\nTask: two\nTarget: codex \u00b7 test\n"
+                   "Include up to 4 team evidence IDs. No files or conversation will be sent. "
+                   "This cannot start an agent.")
+        self.assertEqual(g["prompt"]("1", request, device), ("handoff", (title, details)))
+        for side, member, change in (
+            ("2", device, {}), ("1", None, {}), ("1", device, {"extra": True}),
+            ("1", device, {"recipientId": "b" * 24}), ("1", device, {"intent": "review"}),
+            ("1", device, {"targetAgent": "claude"}), ("1", device, {"taskId": "one"}),
+            ("1", device, {"teamId": "invalid"}), ("1", device, {"sessionId": ""})
+        ):
+            with self.assertRaises(g["Denied"]):
+                g["prompt"](side, dict(request, **change), member)
+        click = Mock()
+        g["exact_button"] = Mock(return_value=click)
+        used = {"approve", "role", "select", "resume", "task.completed", ("firstTeam", team)}
+
+        def confirm(keys):
+            return g["confirm_owned"](None, "1", keys, device, 1, 2, request, None)
+
+        for invalid in [used - {k} for k in used] + [used | {"remove"}]:
+            with self.assertRaises(g["Denied"]):
+                confirm(invalid)
+        click.do_action.assert_not_called()
+        self.assertEqual(confirm(used), device)
+        with self.assertRaises(g["Denied"]):
+            confirm(used)
+        click.do_action.assert_called_once_with(0)
+
     def test_switch_prompts_are_host_only_and_exact(self):
         g = guard(True)
         team = "37acfea3-2922-492c-8067-d72cf5a22aac"

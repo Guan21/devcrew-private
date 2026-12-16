@@ -44,8 +44,8 @@ jobs:
     timeout-minutes: 40
     env:
       ORCA_BACKGROUND_LAUNCH: '1'
-      PRODUCT_SHA: 'c44e7c47533f42d2ddf1fd3d475bccb0b229978c'
-      PRODUCT_TREE: '64b36d915bb10f0779b752d9880273aa6cb7f08d'
+      PRODUCT_SHA: 'ef6e7e0f2e3bf3ae2de5e2414f3909e2952860fe'
+      PRODUCT_TREE: 'abd5ad6a6bfdbb615142cd8df0b11f1d7c383824'
       VM_MODE: ${{ inputs.target == 'lan-desktop-vm' && 'desktop' || 'collaboration' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803

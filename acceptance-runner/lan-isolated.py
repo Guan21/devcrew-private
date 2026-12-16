@@ -13,11 +13,13 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from uuid import uuid4
 
 STEPS = ("isolation", "hosting", "discovery", "approval", "liveTasks", "roleDenial",
          "review", "reconnect", "revocation", "shutdown", "cleanup")
 DOCKER = ("/usr/bin/docker", "--host=unix:///var/run/docker.sock")
 PRIVATE = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
+SHARING_STEPS = ("sharedActivity", "activitySync", "targetedHandoff", "withdrawActivity")
 TEAM = "Isolated team"
 SECOND = "Second team"
 DEVICE = "Test client"
@@ -99,7 +101,8 @@ def address(proc):
 
 
 def cleared(state):
-    return not any(k in state for k in ("snapshot", "role", "reviews", "members", "pending", "recentEvents"))
+    return not any(k in state for k in (
+        "snapshot", "role", "reviews", "members", "pending", "recentEvents", "collaboration"))
 
 
 def tasks(state):
@@ -155,12 +158,88 @@ def switch_project(host, client, step, address, team_id, project):
     require(waiting["mode"] == "reconnecting" and cleared(waiting))
 
 
-def queue_pair(host, client, step, agree, observation):
+def pair_sessions(host, client, team, owner, member):
+    def scope(proc, device, peer):
+        state = until(proc, lambda s: s.get("collaboration", {}).get("peers") == [peer])
+        require(state["teamId"] == team and state["deviceId"] == device)
+        session = state["collaboration"]["sessionId"]
+        require(isinstance(session, str) and session)
+        return {"teamId": team, "sessionId": session}
+
+    return scope(host, owner, member), scope(client, member, owner)
+
+
+def received_handoff(proc, sender, refs, task_id="B-CLIENT"):
+    state = until(proc, lambda s: bool(s.get("collaboration", {}).get("inbox")))
+    inbox = state["collaboration"]["inbox"]
+    require(len(inbox) == 1)
+    item = inbox[0]
+    require(item["deviceId"] == sender and item["taskId"] == task_id)
+    require(item["targetAgent"] == "codex" and item["intent"] == "test")
+    require(refs and item["refs"] == refs and item["createdAt"] > 0 and item["id"])
+    return item["id"]
+
+
+def share_updates(host, client, step, team, owner, member, refs):
+    step("sharedActivity")
+    left, right = pair_sessions(host, client, team, owner, member)
+    first = dict(left, shareId=str(uuid4()))
+    second = dict(right, shareId=str(uuid4()))
+    a = dict(taskId="A-API", agent="codex", phase="running", paths=["src/queue.ts"])
+    b = dict(taskId="B-CLIENT", agent="claude", phase="running", paths=["src/queue.ts"])
+
+    def visible(*expected):
+        def matches(state):
+            rows = state.get("collaboration", {}).get("activity")
+            return rows is not None and len(rows) == len(expected) and all(row in rows for row in expected)
+        for proc in (host, client):
+            until(proc, matches)
+
+    visible()
+    act(host, "share", **first, **a)
+    act(client, "share", **second, **b)
+    visible(dict(a, deviceId=owner), dict(b, deviceId=member))
+    step("activitySync")
+    b["phase"] = "succeeded"
+    act(client, "sync", **second, **b)
+    visible(dict(a, deviceId=owner), dict(b, deviceId=member))
+    step("targetedHandoff")
+    act(client, "handoff", **right, taskId="B-CLIENT", recipientId=owner, targetAgent="codex", intent="test")
+    handoff_id = received_handoff(host, member, refs)
+    require(act(client, "status")["collaboration"]["inbox"] == [])
+    act(host, "dismissHandoff", **left, handoffId=handoff_id)
+    until(host, lambda s: s.get("collaboration", {}).get("inbox") == [])
+    step("withdrawActivity")
+    act(client, "unshare", **second)
+    visible(dict(a, deviceId=owner))
+    act(host, "unshare", **first)
+    visible()
+
+
+def check_stale_sessions(host, client, team, owner, member, previous, refs):
+    left, right = pair_sessions(host, client, team, owner, member)
+    require(previous[0] != left and previous[1] != right)
+    for proc in (host, client):
+        view = act(proc, "status")["collaboration"]
+        require(view["inbox"] == view["activity"] == [])
+    packet = dict(taskId="B-CLIENT", recipientId=member, targetAgent="codex", intent="test")
+    require(command(host, "handoff", **previous[0], **packet).get("error") == "denied")
+    require(act(client, "status")["collaboration"]["inbox"] == [])
+    act(host, "handoff", **left, **packet)
+    handoff_id = received_handoff(client, owner, refs)
+    stale = command(client, "dismissHandoff", **previous[1], handoffId=handoff_id)
+    require(stale.get("error") == "denied" and received_handoff(client, owner, refs) == handoff_id)
+    act(client, "dismissHandoff", **right, handoffId=handoff_id)
+    until(client, lambda s: s.get("collaboration", {}).get("inbox") == [])
+
+
+def queue_pair(host, client, step, agree, observation, team, owner, member):
     step("fourTasks")
     act(host, "publish", action="task.started", taskId="A-UNIT")
     act(client, "publish", action="task.started", taskId="B-INTEGRATION")
     four = agree(lambda s: set(tasks(s)) == {"A-API", "A-UNIT", "B-CLIENT", "B-INTEGRATION"})
     require(all(not t["runs"] and not t["changedFiles"] for t in tasks(four).values()))
+    share_updates(host, client, step, team, owner, member, tasks(four)["B-CLIENT"]["evidenceRefs"])
     step("crossGuestApi")
     require(command(host, "queue", step="serve") == {"listening": True})
     require(command(client, "queue", step="fetch") ==
@@ -260,7 +339,7 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
     agree(lambda s: set(tasks(s)) == {primary, secondary}
           and tasks(s)[secondary]["lifecycle"] == "started")
     if collaboration:
-        queue_pair(host, client, step, agree, collaboration)
+        queue_pair(host, client, step, agree, collaboration, offer["teamId"], initial["deviceId"], device)
     step("roleDenial")
     denied = command(client, "publish", action="review.requested", taskId=primary)
     require(denied.get("error") == "denied" and denied["mode"] == "connected")
@@ -288,6 +367,8 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
         return not s["reviews"] and tasks(s).get(primary, {}).get("reviews", {}).get("completed") == 1
 
     before = agree(completed)["snapshot"]
+    if collaboration:
+        previous = pair_sessions(host, client, offer["teamId"], initial["deviceId"], device)
     if desktop_restart:
         desktop_restart(host, client)
         connected("reviewer")
@@ -305,7 +386,12 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
     resumed = act(host, "resume")
     require(resumed["mode"] == "hosting" and resumed["deviceId"] == initial["deviceId"])
     connected("reviewer")
-    require(agree(completed)["snapshot"] == before)
+    final_replay = agree(completed)
+    require(final_replay["snapshot"] == before)
+    if collaboration:
+        step("staleSessions")
+        check_stale_sessions(host, client, offer["teamId"], initial["deviceId"], device,
+                             previous, tasks(final_replay)[secondary]["evidenceRefs"])
     act(host, "publish", action="task.completed", taskId=secondary)
     final = agree(lambda s: tasks(s).get(secondary, {}).get("lifecycle") == "completed")
     if collaboration:
@@ -323,6 +409,15 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
         step("mapAfterReconnect")
         for proc in (host, client):
             require(command(proc, "map", completed=True) == {"visible": True})
+        step("desktopHandoff")
+        sender, _ = pair_sessions(host, client, offer["teamId"], initial["deviceId"], device)
+        refs = tasks(final)["two"]["evidenceRefs"]
+        require(len(refs) == 2 and len(set(refs)) == 2)
+        act(host, "handoff", **sender, recipientId=device, taskId="two", targetAgent="codex", intent="test")
+        received_handoff(client, initial["deviceId"], refs, "two")
+        require(act(host, "status")["collaboration"]["inbox"] == [])
+        step("handoffDisplay")
+        require(command(client, "showHandoff", refs=refs) == {"visible": True})
     step("revocation")
     removed = act(host, "remove", id=device)
     require(removed["members"] == [] and removed["pending"] == [])
@@ -331,6 +426,9 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
     require(rejected.get("error") == "denied" and cleared(rejected))
     current = act(host, "status")
     require(current["snapshot"] == final["snapshot"] and current["members"] == [])
+    if desktop_restart:
+        step("handoffCleared")
+        require(command(client, "handoffCleared", refs=refs) == {"visible": False})
     if extended:
         step("revokedResume")
         retry = act(client, "resume")

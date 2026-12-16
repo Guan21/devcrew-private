@@ -102,3 +102,40 @@ export async function previewReview(panel, expect) {
   await preview.click()
   await expect(region).toHaveCount(0)
 }
+
+export function canSendHandoff(action, state) {
+  return (
+    action.type === 'handoff' &&
+    Object.keys(action).length === 7 &&
+    action.taskId === 'two' &&
+    action.intent === 'test' &&
+    action.targetAgent === 'codex' &&
+    !state.error &&
+    state.mode === 'hosting' &&
+    state.role === 'host' &&
+    state.teamId === action.teamId &&
+    state.collaboration?.sessionId === action.sessionId &&
+    state.collaboration?.peers.includes(action.recipientId) &&
+    state.members?.some((m) => m.id === action.recipientId && m.online && m.role === 'reviewer')
+  )
+}
+
+export async function checkIncomingHandoff(panel, expect, refs, cleared = false) {
+  const region = panel.getByRole('region', { name: 'Task handoffs', exact: true })
+  if (cleared) {
+    await expect(panel.getByRole('button', { name: 'Reconnect', exact: true })).toBeVisible({
+      timeout: 15000
+    })
+    await expect(region).toHaveCount(0)
+    for (const ref of refs) {
+      await expect(panel.getByText(ref, { exact: true })).toHaveCount(0)
+    }
+    return
+  }
+  await expect(region.getByRole('button', { name: 'Copy for Codex', exact: true })).toBeVisible({
+    timeout: 15000
+  })
+  for (const ref of refs) {
+    await expect(region.getByText(ref, { exact: true })).toBeVisible()
+  }
+}

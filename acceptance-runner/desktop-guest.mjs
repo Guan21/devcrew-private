@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { confirmCommand } from './native-confirmation.mjs'
-import { observeTeamPanel, checkProgress, checkSuspended, readTeamStatus, watchRenderer, checkRecentActivity, previewReview } from './team-panel-observation.mjs'
+import { observeTeamPanel, checkProgress, checkSuspended, readTeamStatus, watchRenderer, checkRecentActivity, previewReview, canSendHandoff, checkIncomingHandoff } from './team-panel-observation.mjs'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { createReadStream, lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
@@ -481,6 +481,14 @@ function permitted(action) {
 }
 
 async function command(action) {
+  if (action.type === 'showHandoff' || action.type === 'handoffCleared') {
+    stage = 'MAP_HANDOFF'
+    assert(env.VMNODE === '2' && Array.isArray(action.refs) && action.refs.length === 2)
+    const cleared = action.type === 'handoffCleared'
+    await checkIncomingHandoff(panel(), expect, action.refs, cleared)
+    await hidden()
+    return { visible: !cleared }
+  }
   if (action.type === 'previewReview') {
     assert.equal(env.VMNODE, '2')
     stage = 'MAP_PREVIEW'
@@ -512,7 +520,11 @@ async function command(action) {
     return { visible: true }
   }
   stage = 'COMMAND'
-  assert(permitted(action))
+  if (action.type === 'handoff') {
+    assert(env.VMNODE === '1' && canSendHandoff(action, await status()))
+  } else {
+    assert(permitted(action))
+  }
   await hidden('BEFORE_NATIVE_WINDOW')
   if (action.type === 'discover') {
     stage = 'DISCOVERY_READY'

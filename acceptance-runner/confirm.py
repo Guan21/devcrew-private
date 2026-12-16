@@ -35,7 +35,7 @@ UID = 1000
 UUID4 = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 ACTIONS = {
     "1": ("host", "invite", "approve", "task.started", "role", "review.requested",
-          "stop", "park", "secondHost", "select", "resume", "task.completed", "remove"),
+          "stop", "park", "secondHost", "select", "resume", "task.completed", "handoff", "remove"),
     "2": ("discover", "join", "task.started", "review.requested", "review.completed",
           "forbidden", "blocked", "resume"),
 }
@@ -220,6 +220,17 @@ def prompt(side, action, member):
         else:
             text = ("Select this saved team?",
                     prefix + "Networking will stay paused until you reconnect.")
+    elif kind == "handoff":
+        check(set(action) == {"type", "teamId", "sessionId", "recipientId", "taskId", "targetAgent", "intent"}
+              and side == "1" and isinstance(member, str) and re.fullmatch("[0-9a-f]{24}", member)
+              and action["recipientId"] == member and action["taskId"] == "two"
+              and action["targetAgent"] == "codex" and action["intent"] == "test"
+              and all(isinstance(action[k], str) and re.fullmatch(UUID4, action[k])
+                      for k in ("teamId", "sessionId")), "ACTION")
+        text = ("Send a task handoff through the LAN host?",
+                f"Team ID: {action['teamId']}\nRecipient device: {member}\nTask: two\nTarget: codex \u00b7 test\n"
+                "Include up to 4 team evidence IDs. No files or conversation will be sent. "
+                "This cannot start an agent.")
     elif kind == "join":
         text = join_prompt(action)
     elif kind in ("approve", "role", "remove"):
@@ -422,6 +433,9 @@ def confirm_owned(conn, side, used, member, pid, peer, action, handle, events=()
         check("secondPark" in used and ("firstTeam", action["teamId"]) in used, "ACTION")
     elif key == "resume" and side == "1":
         check("select" in used, "ACTION")
+    elif key == "handoff":
+        check({"approve", "role", "select", "resume", "task.completed", ("firstTeam", action["teamId"])}
+              <= used and "remove" not in used, "ACTION")
     check(key not in used, "ACTION")
     deadline = time.monotonic() + 24
     while time.monotonic() < deadline:

@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { EventEmitter } from 'node:events'
-import { observeTeamPanel, readTeamStatus, watchRenderer } from './team-panel-observation.mjs'
+import {
+  observeTeamPanel,
+  readTeamStatus,
+  watchRenderer,
+  canSendHandoff,
+  checkIncomingHandoff
+} from './team-panel-observation.mjs'
 
 function fixture({
   closed = false,
@@ -76,4 +82,64 @@ test('separates guest renderer loss from status failure without exposing app err
   function expectCode(code, message) {
     assert.equal(observed(new Error(message)), code)
   }
+})
+
+test('handoff requires the current recipient and session, without extra fields', () => {
+  const recipientId = 'a'.repeat(24)
+  const action = {
+    type: 'handoff',
+    teamId: 'team',
+    sessionId: 'current',
+    recipientId,
+    taskId: 'two',
+    targetAgent: 'codex',
+    intent: 'test'
+  }
+  const state = {
+    mode: 'hosting',
+    role: 'host',
+    teamId: 'team',
+    collaboration: { sessionId: 'current', peers: [recipientId] },
+    members: [{ id: recipientId, role: 'reviewer', online: true }]
+  }
+  assert(canSendHandoff(action, state))
+  for (const change of [
+    { extra: 1 },
+    { recipientId: 'b'.repeat(24) },
+    { teamId: 'other' },
+    { sessionId: 'stale' },
+    { targetAgent: 'claude' },
+    { intent: 'review' },
+    { taskId: 'one' }
+  ]) {
+    assert(!canSendHandoff({ ...action, ...change }, state))
+  }
+  assert(!canSendHandoff(action, { ...state, error: 'busy' }))
+  assert(!canSendHandoff(action, { ...state, role: 'member' }))
+  assert(!canSendHandoff(action, { ...state, members: [] }))
+})
+
+test('checks both handoff references and the copy button without clicking', async () => {
+  const seen = []
+  const region = { getByRole: (role, options) => [role, options.name], getByText: (value) => value }
+  const panel = {
+    getByRole: (role, options) => {
+      assert.deepEqual([role, options.name], ['region', 'Task handoffs'])
+      return region
+    }
+  }
+  const expect = (target) => ({ toBeVisible: async () => seen.push(target) })
+  await checkIncomingHandoff(panel, expect, ['ref-one', 'ref-two'])
+  assert.deepEqual(seen, [['button', 'Copy for Codex'], 'ref-one', 'ref-two'])
+})
+
+test('waits for disconnect before certifying handoff removal', async () => {
+  const seen = []
+  const panel = { getByRole: (role, options) => options.name, getByText: (value) => value }
+  const expect = (target) => ({
+    toBeVisible: async () => seen.push(target),
+    toHaveCount: async (n) => seen.push([target, n])
+  })
+  await checkIncomingHandoff(panel, expect, ['one', 'two'], true)
+  assert.deepEqual(seen, ['Reconnect', ['Task handoffs', 0], ['one', 0], ['two', 0]])
 })
