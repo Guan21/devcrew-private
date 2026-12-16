@@ -48,6 +48,12 @@ seen after completion has only a completion event. A gap in contact does
 not create a failure. A completed worker does not complete the project task
 or certify its tests.
 
+For a workflow with repair rounds, a validated reviewer message adds a
+`review.completed` event. The event shows the verdict (**Repair requested**
+or **Review passed**) and the message ID alongside the task and dispatch.
+An initial repair request and a later pass remain separate. Finishing a
+review step without a recorded verdict adds no review event.
+
 The window retains up to 48 of these DevelopmentEvent v1 records for the
 current execution on each retained target. Repeated polls and reconnection
 to the same dispatch reuse its recorded observations. Changing the run,

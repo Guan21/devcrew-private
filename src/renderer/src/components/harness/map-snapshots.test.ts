@@ -7,7 +7,8 @@ import { projectDevelopmentEventToGraphUpdates } from '../../../../shared/activi
 import { projectActivityGraphState } from '../../../../shared/project-state/project-state'
 import { afterEach, expect, it } from 'vitest'
 import { rememberHarnessSnapshot, useHarnessSnapshots } from './map-snapshots'
-import type { ExecutionReport } from '../../../../shared/harness/report'
+import { buildHarness } from '../../../../shared/harness/builder'
+import { reportFromView, type ExecutionReport } from '../../../../shared/harness/report'
 
 function report(seq: number, agent: 'claude' | 'codex' = 'codex'): ExecutionReport {
   return {
@@ -172,4 +173,104 @@ it('rejects a dispatch reassigned to a different task or provider and resolves e
   expect(projectActivityGraphState(graph, agentEvents[0].projectId).tasks[0].runs[0].status).toBe(
     'completed'
   )
+})
+
+it('keeps repair and pass receipts distinct on replay without counting tests or accepted tasks', () => {
+  const manifest = buildHarness({
+    goal: 'private-goal',
+    agent: 'codex',
+    reviewer: 'claude',
+    acceptance: 'private-check'
+  })
+  const plan = {
+    digest: 'a'.repeat(64),
+    manifest: {
+      ...manifest,
+      repair: { maxRounds: 1 as const, spec: 'private-fix', retest: 'private-test' }
+    }
+  }
+  const tasks = [
+    'implement',
+    'test',
+    'review',
+    'repair_1_fix',
+    'repair_1_test',
+    'repair_1_review'
+  ].map((id, i) => ({
+    id,
+    taskId: `task_${i}`,
+    dispatchId: `ctx_${i}`,
+    state: 'succeeded' as const
+  }))
+  const reviews = ([2, 5] as const).map((i) => ({
+    taskId: tasks[i].taskId,
+    dispatchId: tasks[i].dispatchId,
+    messageId: `msg_${i}`,
+    verdict: i === 2 ? ('repair' as const) : ('pass' as const)
+  }))
+  const view = {
+    target: {
+      run: 'run_qa',
+      worktree: 'identity:wt2:local:one',
+      maxParallel: 1,
+      digest: plan.digest
+    },
+    executionDigest: 'e'.repeat(64),
+    sessionId: 'private-session',
+    revision: 'private-revision',
+    queued: null,
+    history: [],
+    maxStarts: 6,
+    maxMinutes: 15,
+    tasks,
+    reviews,
+    phase: 'completed' as const
+  }
+  const done = reportFromView(plan, view)
+  expect(() =>
+    reportFromView(plan, {
+      ...view,
+      reviews: [reviews[0], { ...reviews[1], dispatchId: 'ctx_wrong' }]
+    })
+  ).toThrow()
+  rememberHarnessSnapshot({ ...done, source: 'imported_receipt' })
+  expect(useHarnessSnapshots.getState()).toHaveLength(0)
+  rememberHarnessSnapshot(
+    reportFromView(plan, {
+      ...view,
+      phase: 'resumable',
+      tasks: tasks.slice(0, 3),
+      reviews: reviews.slice(0, 1)
+    })
+  )
+  rememberHarnessSnapshot(done)
+  rememberHarnessSnapshot(reportFromView(plan, view))
+  const { agentEvents } = useHarnessSnapshots.getState()[0]
+  const records = agentEvents.filter((e) => e.eventType === 'review.completed')
+  expect(records).toMatchObject(
+    reviews.map((r) => ({
+      actor: { provider: 'claude' },
+      taskId: r.taskId,
+      sessionId: r.dispatchId,
+      payload: {
+        provider: 'claude',
+        reviewId: r.messageId,
+        status: 'completed',
+        metadata: { verdict: r.verdict }
+      }
+    }))
+  )
+  expect(new Set(agentEvents.map((e) => e.eventId)).size).toBe(8)
+  expect(agentEvents).toHaveLength(8)
+  expect(JSON.stringify(agentEvents)).not.toMatch(/private-|test\.completed|task\.completed/)
+  const graph = [...agentEvents, ...agentEvents].reduce(
+    (g, e) => applyActivityGraphUpdate(g, projectDevelopmentEventToGraphUpdates(e)!),
+    createActivityGraph()
+  )
+  const snapshot = projectActivityGraphState(graph, records[0].projectId)
+  expect(snapshot.summary.completed).toBe(0)
+  expect(snapshot.tasks.filter((t) => t.reviews.completed === 1).map((t) => t.taskId)).toEqual([
+    'task_2',
+    'task_5'
+  ])
 })

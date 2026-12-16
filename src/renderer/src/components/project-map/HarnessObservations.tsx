@@ -96,8 +96,8 @@ export function HarnessObservations({ view, report, onEvidence }: Props) {
           </summary>
           <p className="my-2 text-muted-foreground">
             {text(
-              'First observed running or finished per dispatch. Times are local observations. Up to 48 events in this window.',
-              '每次派发首次观察到运行或完成的时间。当前窗口最多保留 48 条事件。'
+              'First observed activity, completion and recorded reviews. Times are local observations. Up to 48 events in this window.',
+              '显示首次观察到的运行、完成和复核结果。时间为本地观察时间，当前窗口最多保留 48 条。'
             )}
           </p>
           <ol className="divide-y">
@@ -108,6 +108,15 @@ export function HarnessObservations({ view, report, onEvidence }: Props) {
                 </time>
                 <span>{event.actor.provider}</span>
                 <code>{event.eventType}</code>
+                {event.eventType === 'review.completed' && (
+                  <>
+                    {event.payload.metadata?.verdict === 'repair' && (
+                      <strong>{states.repair}</strong>
+                    )}
+                    {event.payload.metadata?.verdict === 'pass' && <strong>{states.pass}</strong>}
+                    <code className="select-text">{event.payload.reviewId}</code>
+                  </>
+                )}
                 <code className="select-text text-muted-foreground">
                   {event.taskId} · {event.sessionId}
                 </code>

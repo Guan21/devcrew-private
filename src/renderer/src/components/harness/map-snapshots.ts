@@ -44,25 +44,47 @@ function observeAgent(events: DevelopmentEvent[], report: ExecutionReport, task:
     ':'
   )
   const agentId = `${agent}:${dispatchId}`
+  const observation = {
+    version: 1,
+    source: 'desktop-harness',
+    projectId,
+    taskId,
+    sessionId: dispatchId,
+    occurredAt: report.generatedAt,
+    actor: { type: 'agent', id: agentId, provider: agent }
+  }
+  const metadata = { run, step: task.id, role: task.role, observedState: state }
+  const id = [projectId, taskId, agentId].join(':')
   events.push(
     assertDevelopmentEvent({
-      version: 1,
-      source: 'desktop-harness',
-      projectId,
-      taskId,
-      sessionId: dispatchId,
+      ...observation,
       // The graph orders equal timestamps by event ID.
-      eventId: [projectId, taskId, agentId, completed ? 2 : 1].join(':'),
-      occurredAt: report.generatedAt,
+      eventId: `${id}:${completed ? 2 : 1}`,
       eventType,
-      actor: { type: 'agent', id: agentId, provider: agent },
-      payload: {
-        agentId,
-        status: completed ? 'completed' : 'started',
-        metadata: { run, step: task.id, role: task.role, observedState: state }
-      }
+      payload: { agentId, status: completed ? 'completed' : 'started', metadata }
     })
   )
+  const review = task.review
+  if (
+    completed &&
+    task.role === 'review' &&
+    review?.dispatchId === dispatchId &&
+    review.taskId === taskId
+  ) {
+    events.push(
+      assertDevelopmentEvent({
+        ...observation,
+        eventId: `${id}:review:${review.messageId}`,
+        eventType: 'review.completed',
+        payload: {
+          provider: agent,
+          reviewId: review.messageId,
+          status: 'completed',
+          metadata: { ...metadata, verdict: review.verdict }
+        }
+      })
+    )
+  }
 }
 
 // Polls record observations only. Never infer an unobserved start, test or acceptance.
