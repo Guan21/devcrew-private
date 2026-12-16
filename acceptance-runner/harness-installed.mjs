@@ -83,18 +83,23 @@ async function stage(name, work, timeout = 60000) {
     report.stages[name] = 'PASS'
   } catch (error) {
     if (name.startsWith('map') && page && !page.isClosed()) {
-      report.mapState = await limit(() => page.evaluate(() => {
-        const workModes = document.querySelector('[role="tablist"][aria-label="Work mode"]')
-        return {
-          route: !!document.querySelector('button[aria-current="page"]'),
-          dialog: !!document.querySelector('[role="dialog"]'),
-          modes: !!workModes,
-          hidden: !!workModes?.closest('[aria-hidden="true"]'),
-          firstSelected: workModes?.querySelector('[role="tab"]')?.getAttribute('aria-selected') === 'true',
-          views: !!document.querySelector('[role="tablist"][aria-label="Project views"]'),
-          snapshot: !!document.querySelector('[data-harness-map]')
-        }
-      }), 3000).catch(() => null)
+      report.mapState = await limit(
+        () =>
+          page.evaluate(() => {
+            const workModes = document.querySelector('[role="tablist"][aria-label="Work mode"]')
+            return {
+              route: !!document.querySelector('button[aria-current="page"]'),
+              dialog: !!document.querySelector('[role="dialog"]'),
+              modes: !!workModes,
+              hidden: !!workModes?.closest('[aria-hidden="true"]'),
+              firstSelected:
+                workModes?.querySelector('[role="tab"]')?.getAttribute('aria-selected') === 'true',
+              views: !!document.querySelector('[role="tablist"][aria-label="Project views"]'),
+              snapshot: !!document.querySelector('[data-harness-map]')
+            }
+          }),
+        3000
+      ).catch(() => null)
     }
     report.fault ??= publicCode(error?.code)
     report.stages[name] = 'FAIL'
@@ -108,6 +113,7 @@ async function checkHidden() {
     const windows = BrowserWindow.getAllWindows()
     return {
       packaged: app.isPackaged,
+      version: app.getVersion(),
       pid: process.pid,
       exe: app.getPath('exe'),
       data: app.getPath('userData'),
@@ -125,6 +131,7 @@ async function checkHidden() {
     }
   })
   assert(current.packaged && current.safe)
+  assert.equal(current.version, '1.4.197-beta.1')
   // Playwright can retain a Windows command wrapper while CDP observes its Electron child.
   target ??= native.bind(child.pid, current.pid, realpathSync.native(executable))
   const observed = native.identity(target)
@@ -197,7 +204,7 @@ async function run() {
     assert.equal(identity.appAsarSha256, digest.digest('hex'))
     report.appAsarSha256 = identity.appAsarSha256
     const entries = readdirSync(installation, { withFileTypes: true }).filter(
-      (file) => file.isFile() && file.name.toLowerCase() === 'devcrew.exe'
+      (file) => file.isFile() && file.name.toLowerCase() === 'devcrew beta.exe'
     )
     assert.equal(entries.length, 1)
     executable = join(installation, entries[0].name)
