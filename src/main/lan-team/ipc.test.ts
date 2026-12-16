@@ -315,3 +315,81 @@ it.each(['profile', 'destroyed', 'closed', 'render-process-gone', 'dispose'])(
     expect(f.second.restore).not.toHaveBeenCalled()
   }
 )
+
+const share = {
+  type: 'share',
+  teamId: offer.teamId,
+  sessionId: '54a096f8-cc1f-4fe0-8081-f573eb791428',
+  shareId: 'caeb8dcf-2c64-4d69-9220-afa61d5fd435',
+  taskId: 'Team-42',
+  agent: 'codex',
+  phase: 'running',
+  paths: ['src/a.ts']
+}
+const sync = { ...share, type: 'sync', phase: 'succeeded' }
+const unshare = {
+  type: 'unshare',
+  teamId: share.teamId,
+  sessionId: share.sessionId,
+  shareId: share.shareId
+}
+
+it('limits silent updates to the approved paths, task, connection, duration and agent', async () => {
+  const f = fixture()
+  await f.finish()
+  electron.confirm.mockResolvedValue({ response: 1 })
+  expect((await f.invoke(sync)).error).toBe('denied')
+  expect((await f.invoke(share)).error).toBeUndefined()
+  const prompt = electron.confirm.mock.calls[0][1]
+  expect(prompt.detail).toContain('src/a.ts')
+  expect(prompt.detail).toContain('Team-42')
+  expect(prompt.detail).toContain(share.teamId)
+  expect((await f.invoke(sync)).error).toBeUndefined()
+  for (const patch of [
+    { paths: ['src/other.ts'] },
+    { teamId: share.shareId },
+    { taskId: 'Team-99' },
+    { agent: 'claude' },
+    { sessionId: share.shareId },
+    { shareId: share.teamId }
+  ]) {
+    expect((await f.invoke({ ...sync, ...patch })).error).toBe('denied')
+  }
+  expect(f.first.command).toHaveBeenCalledTimes(2)
+  expect((await f.invoke(unshare)).error).toBeUndefined()
+  expect((await f.invoke(sync)).error).toBe('denied')
+  expect(electron.confirm).toHaveBeenCalledOnce()
+})
+
+it('withdraws a pending approval if the user leaves the tab before confirming', async () => {
+  const f = fixture()
+  await f.finish()
+  const response = Promise.withResolvers<{ response: number }>()
+  electron.confirm.mockReturnValue(response.promise)
+  const pending = f.invoke(share)
+  await f.invoke(unshare)
+  response.resolve({ response: 1 })
+  expect((await pending).error).toBe('denied')
+  expect(f.first.command).not.toHaveBeenCalledWith(share)
+  expect((await f.invoke(sync)).error).toBe('denied')
+})
+
+it('never sends a directed handoff without showing the device, agent, intent and task', async () => {
+  const f = fixture()
+  await f.finish()
+  const input = {
+    type: 'handoff',
+    teamId: share.teamId,
+    sessionId: share.sessionId,
+    recipientId: id,
+    targetAgent: 'claude',
+    intent: 'test',
+    taskId: share.taskId
+  }
+  electron.confirm.mockResolvedValue({ response: 0 })
+  expect((await f.invoke(input)).error).toBe('denied')
+  for (const field of [share.teamId, id, 'claude', 'test', share.taskId]) {
+    expect(electron.confirm.mock.calls[0][1].detail).toContain(field)
+  }
+  expect(f.first.command).not.toHaveBeenCalled()
+})

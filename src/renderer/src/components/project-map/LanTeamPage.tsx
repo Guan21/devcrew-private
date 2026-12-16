@@ -10,6 +10,9 @@ import { Button } from '../ui/button'
 import { LanTeamSetup, LanTeamDevices, useLanText, useRoleNames } from './LanTeamControls'
 import { LanTeamActivity, LanTeamInvite } from './LanTeamActivity'
 import { ProjectMapViews, type TeamView } from './ProjectMapViews'
+import type { MapWorkspace } from './map-workspace'
+import { LanCollaboration } from './LanCollaboration'
+import { LanHandoffs } from './LanHandoffs'
 
 function nextView(previous: LanState | undefined, next: LanState, action: LanCommand['type']) {
   if (next.error) {
@@ -21,7 +24,14 @@ function nextView(previous: LanState | undefined, next: LanState, action: LanCom
       pausedTeamId: next.pausedTeamId
     }
   }
-  if (action === 'status' && previous?.mode === next.mode) {
+  if (
+    (action === 'status' ||
+      action === 'sync' ||
+      action === 'share' ||
+      action === 'handoff' ||
+      action === 'dismissHandoff') &&
+    previous?.mode === next.mode
+  ) {
     if (next.mode === 'idle') {
       return { ...next, discovered: previous.discovered }
     }
@@ -43,13 +53,37 @@ function useLanTeam(api: LanTeamApi) {
   const [busy, setBusy] = useState(false)
   const [uncertainProject, setUncertainProject] = useState<string>()
   const inFlight = useRef<LanCommand | undefined>(undefined)
+  const withdrawal = useRef<Extract<LanCommand, { type: 'unshare' }> | undefined>(undefined)
+  const text = useLanText()
+  const handoffMessage = text('Handoff accepted by the team host', '团队主机已接收交接')
+  const handoffUnknown = text(
+    'Handoff delivery is uncertain. Check with the recipient before resending.',
+    '交接结果未知，请先与接收方核对再重新发送。'
+  )
+  const withdraw = useCallback(() => {
+    const command = withdrawal.current
+    withdrawal.current = undefined
+    if (command) {
+      void api.command(command).catch(() => {})
+    }
+  }, [api])
   const send = useCallback(
     async (command: LanCommand, projectId?: string) => {
+      if (command.type === 'unshare') {
+        if (withdrawal.current?.shareId === command.shareId) {
+          withdraw()
+        }
+        return
+      }
       if (inFlight.current && (command.type === 'status' || inFlight.current.type !== 'status')) {
         return
       }
       // A user operation supersedes any outstanding status read.
       inFlight.current = command
+      if (command.type === 'share') {
+        const { teamId, sessionId, shareId } = command
+        withdrawal.current = { type: 'unshare', teamId, sessionId, shareId }
+      }
       const timeout =
         command.type === 'status'
           ? setTimeout(() => {
@@ -83,6 +117,13 @@ function useLanTeam(api: LanTeamApi) {
             previous === next.snapshot?.projectId ? previous : undefined
           )
         }
+        if (command.type === 'handoff') {
+          if (!next.error) {
+            toast.success(handoffMessage)
+          } else if (next.error === 'outcome_unknown' || next.error === 'unavailable') {
+            toast.warning(handoffUnknown)
+          }
+        }
         if (command.type === 'publish' && !next.error) {
           toast.success(`✓ ${command.taskId}`)
         }
@@ -90,6 +131,8 @@ function useLanTeam(api: LanTeamApi) {
         if (inFlight.current === command) {
           if (command.type === 'publish') {
             setUncertainProject(projectId)
+          } else if (command.type === 'handoff') {
+            toast.warning(handoffUnknown)
           }
           setState({ mode: 'idle', addresses: [], error: 'unavailable' })
         }
@@ -101,7 +144,7 @@ function useLanTeam(api: LanTeamApi) {
         }
       }
     },
-    [api]
+    [api, withdraw, handoffMessage, handoffUnknown]
   )
   useEffect(() => {
     void send({ type: 'status' })
@@ -133,6 +176,7 @@ function useLanTeam(api: LanTeamApi) {
     busy,
     send: (command: LanCommand) => send(command, state?.snapshot?.projectId),
     uncertainProject,
+    withdraw,
     dismissWarning: () => setUncertainProject(undefined)
   }
 }
@@ -160,8 +204,18 @@ function TeamMap({ snapshot, recentEvents }: Pick<LanState, 'snapshot' | 'recent
   )
 }
 
-export function LanTeamPage({ api }: { api: LanTeamApi }) {
-  const { state, send, busy, uncertainProject, dismissWarning } = useLanTeam(api)
+export function LanTeamPage({ api, workspace }: { api: LanTeamApi; workspace?: MapWorkspace }) {
+  const { state, send, busy, uncertainProject, dismissWarning, withdraw } = useLanTeam(api)
+  const binding = JSON.stringify([
+    state?.teamId,
+    state?.collaboration?.sessionId,
+    state?.snapshot?.projectId,
+    workspace?.workspaceId,
+    workspace?.root,
+    workspace?.instanceId,
+    workspace?.harnessTarget
+  ])
+  useEffect(() => withdraw, [binding, withdraw])
   const text = useLanText()
   const roles = useRoleNames()
   if (!state) {
@@ -328,6 +382,12 @@ export function LanTeamPage({ api }: { api: LanTeamApi }) {
         )}
         {active && <LanTeamActivity key={snapshot?.projectId} state={state} send={send} />}
       </fieldset>
+      {active && snapshot && state.collaboration && (
+        <div key={binding}>
+          <LanCollaboration state={state} workspace={workspace} busy={busy} send={send} />
+          <LanHandoffs state={state} busy={busy} send={send} />
+        </div>
+      )}
       {((active && snapshot) ||
         (mode === 'reconnecting' &&
           state.teamId &&

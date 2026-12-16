@@ -1,5 +1,10 @@
 import type { ProjectStateSnapshot } from './project-state/project-state'
 import { z } from 'zod'
+import {
+  collaborationCommands,
+  type LanCollaboration,
+  type LanCollaborationCommand
+} from './lan-collaboration'
 
 export const LAN_TEAM_CHANNEL = 'devCrew:lanTeam:command'
 export type LanRole = 'member' | 'reviewer' | 'tech-lead'
@@ -13,6 +18,7 @@ export type LanOffer = {
 export type LanMember = { id: string; name: string; role: LanRole; online: boolean }
 export const MAX_LAN_PROJECTS = 4
 export type LanCommand =
+  | LanCollaborationCommand
   | { type: 'park' | 'select'; teamId: string }
   | { type: 'status' | 'discover' | 'invite' }
   | { type: 'stop' | 'resume' | 'leave'; teamId?: string }
@@ -37,6 +43,7 @@ export type LanTaskEvent = {
   reviewId?: string
 }
 export type LanState = {
+  collaboration?: LanCollaboration
   mode: 'idle' | 'hosting' | 'joining' | 'connected' | 'reconnecting' | 'disconnected'
   addresses: string[]
   teamId?: string
@@ -86,6 +93,7 @@ export const lanOffer = z.strictObject({
   hostKey: z.string().regex(/^[a-zA-Z0-9+/]{43}=$/)
 })
 const commands = z.discriminatedUnion('type', [
+  ...collaborationCommands,
   z.strictObject({ type: z.enum(['park', 'select']), teamId: z.uuid() }),
   z.strictObject({ type: z.enum(['status', 'discover', 'invite']) }),
   z.strictObject({ type: z.enum(['stop', 'resume', 'leave']), teamId: z.uuid().optional() }),

@@ -66,8 +66,8 @@ before changing versions.
 
 The host stores one team-specific journal. All approved devices can read that
 team's manual task and review observations, including earlier history.
-Use short, non-sensitive task IDs. Files, chats, repository contents,
-credentials and terminal access are outside this channel. A manual report
+Use short, non-sensitive task IDs. File contents, chats, credentials and
+terminal access stay outside this channel. A manual report
 does not establish that an agent ran a command or completed a task.
 
 The host records the local host device, affected device, project, role and
@@ -84,6 +84,52 @@ reconnecting client waits for all pending pages before showing the Map.
 Incomplete sequences, inconsistent actors or duplicate committed event IDs
 are rejected. Preserve the journal if it cannot be opened. No automatic
 repair is attempted. There is no offline write queue.
+
+## Share activity and check for overlap
+
+Both devices and the host need live collaboration support. Older clients
+can still use the existing journal and review operations. A host, tech lead
+or member can share. Reviewers can see live updates and receive handoffs.
+
+1. Start or select an existing LAN task. To share a local agent's state,
+   open the local worktree's Harness report first. The step must have a
+   dispatch and a matching live coordinator session. Imported receipts
+   and plain terminal sessions cannot supply the status.
+2. In **Team**, choose **Share activity**, a team task and a progress source.
+   Manual mode needs at least one explicitly selected changed file. A live
+   Codex or Claude step can share its status without paths. Folder and
+   remote workspaces cannot publish local Git or Harness observations.
+3. Choose up to eight eligible relative paths from the local Git cache.
+   Check the exact paths, team ID and task in the native prompt. Names
+   themselves can reveal private information. No file contents are sent.
+4. Leave Team open. A device shares one task at a time. The renderer reads
+   the chosen step and renews its observation every 15 seconds. An unchanged
+   renewal does not trigger a team broadcast. Changes are device reports,
+   never proof that code ran, tests passed or the shared task is complete.
+5. **Potential file overlap** appears when different devices share the
+   same exact relative path. Compare your repository and branches before
+   merging. This check cannot detect line conflicts or track unselected files.
+
+Select **Stop sharing** or leave Team to withdraw. A missing source, changed
+workspace or lost grant stops renewal. The host expires missing renewals after
+45 seconds and caps a grant at 30 minutes. Reconnecting requires a new grant.
+Pausing the network or disconnecting clears temporary updates. Existing
+enrollment and journal records have independent lifetimes.
+
+## Hand off an existing task
+
+Choose **New handoff**, the task, an online device, Codex or Claude Code and
+a request to review, test or continue. Compare the device ID with the intended
+recipient and check the native prompt. The host reads up to four existing
+evidence IDs for the task. It forwards a temporary card to that device only.
+The host can read the card. There is no offline delivery queue or read receipt.
+
+The recipient can dismiss the card or **Copy for** the selected agent. Inspect
+the data before pasting it. Copying never launches an agent or grants tool
+access. Compatible IDs produce a manual Context v1 document. Other labels,
+including spaces or non-ASCII task names, use a plain JSON summary. Each inbox
+is limited to eight cards. A card expires after 15 minutes or when either
+device disconnects. Clipboard copies can outlive the card.
 
 ## Lifecycle and network limits
 

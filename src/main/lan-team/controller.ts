@@ -136,11 +136,13 @@ export function createLanController(
     if (initialError) {
       return failure(initialError)
     }
-    if (
-      (input.type === 'leave' || input.type === 'stop' || input.type === 'resume') &&
-      input.teamId &&
-      input.teamId !== selectedId()
-    ) {
+    if (input.type === 'park' || input.type === 'select') {
+      if (host || client || !identity || !switchLanProject(identity, input.type, input.teamId)) {
+        return failure('denied')
+      }
+      return state()
+    }
+    if ('teamId' in input && input.teamId && input.teamId !== selectedId()) {
       return failure('denied')
     }
     if (input.type === 'leave' || input.type === 'stop') {
@@ -148,12 +150,6 @@ export function createLanController(
       await disconnect()
       if (!closed && owner) {
         owner.save(input.type === 'stop' ? { ...owner.saved(), paused: true } : {})
-      }
-      return state()
-    }
-    if (input.type === 'park' || input.type === 'select') {
-      if (host || client || !identity || !switchLanProject(identity, input.type, input.teamId)) {
-        return failure('denied')
       }
       return state()
     }
@@ -226,8 +222,9 @@ export function createLanController(
       }
       return state()
     }
-    if (input.type === 'publish') {
-      const result = host?.publish(input) ?? (await client?.publish(input)) ?? 'denied'
+    if (input.type === 'publish' || 'sessionId' in input) {
+      const local = input.type === 'publish' ? host?.publish(input) : host?.collaborate(input)
+      const result = local ?? (await client?.publish(input)) ?? 'denied'
       return result === 'ok' ? state() : { ...state(), error: result }
     }
     if (!host || state().mode !== 'hosting') {

@@ -120,7 +120,10 @@ export function enrollmentBytes(
     ])
   )
 }
+export const BASE_PROTOCOL = 'devcrew.team.v1'
+export const LIVE_PROTOCOL = 'devcrew.team.live.v1'
 export const hello = z.strictObject({
+  live: z.literal(true).optional(),
   enrollment: z.string().length(88).optional(),
   type: z.literal('hello'),
   teamId: z.uuid(),

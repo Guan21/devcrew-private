@@ -1,0 +1,83 @@
+import { isDeepStrictEqual } from 'node:util'
+import type { LanCommand } from '../../shared/lan-team'
+import { readLanInvite } from './protocol'
+
+export function confirmation(input: LanCommand): [string, string] | null {
+  const target = 'teamId' in input && input.teamId ? `Team ID: ${input.teamId}\n` : ''
+  switch (input.type) {
+    case 'host':
+      return [
+        'Host a LAN team?',
+        `Team: ${input.name}\nListen on ${input.address}. Save this team in this profile and resume it on startup.`
+      ]
+    case 'join': {
+      const offer = readLanInvite(input.invite)?.offer
+      if (!offer || (input.found && !isDeepStrictEqual(input.found, offer))) {
+        return null
+      }
+      return [
+        'Join this LAN team?',
+        `Team: ${offer.name}\nHost: ${offer.address}:${offer.port}\nHost key prefix: ${offer.hostKey.slice(0, 12)}\nSave this connection in this profile and reconnect on startup.`
+      ]
+    }
+    case 'discover':
+      return ['Find LAN teams?', 'Send a discovery request on the local network.']
+    case 'invite':
+      return [
+        'Create an invitation?',
+        'Show a private invitation that allows another device to request access.'
+      ]
+    case 'approve':
+      return ['Approve this device?', `Device: ${input.id}\nRole: ${input.role}`]
+    case 'role':
+      return ['Change this team role?', `Device: ${input.id}\nNew role: ${input.role}`]
+    case 'reject':
+      return ['Reject this request?', `Device: ${input.id}`]
+    case 'remove':
+      return ['Remove this team member?', `Device: ${input.id}`]
+    case 'stop':
+      return ['Pause LAN networking?', `${target}Keep the saved team connection in this profile.`]
+    case 'park':
+      return [
+        'Save this paused team for later?',
+        `Team ID: ${input.teamId}\nKeep the pairing on this device. No team will be active.`
+      ]
+    case 'select':
+      return [
+        'Select this saved team?',
+        `Team ID: ${input.teamId}\nNetworking will stay paused until you reconnect.`
+      ]
+    case 'resume':
+      return ['Resume LAN networking?', `${target}Reconnect to the team saved in this profile.`]
+    case 'leave':
+      return [
+        'Forget this LAN team permanently?',
+        `${target}Stop networking and remove this profile’s team link. If you host the team, its history stays on disk but the old team will no longer be available.`
+      ]
+    case 'publish':
+      return [
+        'Share this manual task update?',
+        `Task: ${input.taskId}\nAction: ${input.action}${input.reviewId ? `\nReview: ${input.reviewId}` : ''}\nNo files will be shared.`
+      ]
+    case 'share':
+      return [
+        'Share this activity with the LAN team?',
+        `${target}Task: ${input.taskId}\nSource: ${input.agent} · ${input.phase}\n` +
+          `Share status changes and only the paths listed below for up to 30 minutes. All compatible members can see these details. No file contents.\n${input.paths.join('\n') || '(no paths)'}`
+      ]
+    case 'handoff':
+      return [
+        'Send a task handoff through the LAN host?',
+        `${target}Recipient device: ${input.recipientId}\nTask: ${input.taskId}\nTarget: ${input.targetAgent} · ${input.intent}\nInclude up to 4 team evidence IDs. No files or conversation will be sent. This cannot start an agent.`
+      ]
+    case 'dismissHandoff':
+      return [
+        'Dismiss this handoff?',
+        `${target}Remove handoff ${input.handoffId} from this session.`
+      ]
+    case 'unshare':
+    case 'sync':
+    case 'status':
+      return null
+  }
+}

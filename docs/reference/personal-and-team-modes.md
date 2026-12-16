@@ -17,7 +17,7 @@ under their existing controls.
 |---|---|---|
 | Primary user | One engineer working with their agents | Several engineers, each responsible for their own agents |
 | First action | Add a project or open the active workspace | Create a team or request membership with an invite |
-| Work shown | Local project map, available run records and individually authorized actions | Shared manual task updates and reviews for the approved team |
+| Work shown | Local project map, available run records and individually authorized actions | Team journal, optional live activity and directed task handoffs |
 | Who makes decisions | The engineer approves local work and evaluates results | The host manages device roles. Each engineer approves their own publications |
 | When the host is unavailable | Personal work remains available subject to its own requirements | The shared view clears. An approved device can reconnect to its pinned host |
 
@@ -48,8 +48,9 @@ observation.
 
 The map does not start work, verify tests, infer who edited a file or mark
 the project accepted. File-filtered views omit Harness snapshots. Team
-shows updates explicitly shared through the LAN journal. It receives no
-personal Harness snapshots, source files or execution controls.
+can share an approved step's status and explicitly selected relative paths
+while the Team page is open. Full Harness snapshots, source files and
+execution controls stay local. See [sharing and handoffs](lan-team.md#share-activity-and-check-for-overlap).
 
 ## Two workflows
 

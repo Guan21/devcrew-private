@@ -15,7 +15,7 @@ export type Controls = {
   send: (input: LanCommand) => void
 }
 
-function Choice({
+export function Choice({
   title,
   value,
   change,

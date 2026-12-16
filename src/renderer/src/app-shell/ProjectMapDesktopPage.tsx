@@ -1,6 +1,7 @@
 import { FolderPlus, PanelsTopLeft, UserRound, UsersRound } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import {
+  type MapWorkspace,
   nestedWorkspacePaths,
   selectedLocalWorkspace
 } from '../components/project-map/map-workspace'
@@ -73,6 +74,7 @@ export default function ProjectMapDesktopPage(): React.JSX.Element {
   return (
     <WorkModes
       key={modeKey}
+      workspace={workspace}
       personal={local}
       lan={lan}
       nativePanel={Boolean(projectId && hostId === 'local' && window.api?.sessionNativeExecution)}
@@ -81,10 +83,12 @@ export default function ProjectMapDesktopPage(): React.JSX.Element {
 }
 
 function WorkModes({
+  workspace,
   personal,
   lan,
   nativePanel
 }: {
+  workspace?: MapWorkspace
   personal: React.JSX.Element
   lan: LanTeamApi
   nativePanel: boolean
@@ -148,7 +152,7 @@ function WorkModes({
         <div className="min-h-0 flex-1">{personal}</div>
       </TabsContent>
       <TabsContent value="team" className="min-h-0 overflow-auto scrollbar-sleek">
-        <LanTeamPage api={lan} />
+        <LanTeamPage api={lan} workspace={workspace} />
       </TabsContent>
     </Tabs>
   )

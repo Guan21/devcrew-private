@@ -5,7 +5,14 @@ import { WebSocket } from 'ws'
 import { z } from 'zod'
 import { publicKeyFromBase64, publicKeyToBase64 } from '../../shared/e2ee-crypto'
 import { lanLabel, lanOffer, parseLanCommand, type LanState } from '../../shared/lan-team'
+import {
+  collaborationView,
+  type LanCollaboration,
+  type LanCollaborationCommand
+} from '../../shared/lan-collaboration'
 import type { LanIdentity, LanSaved } from './identity'
+import { Rejected, challengeBytes, signWithin } from './client-proof'
+import { visibleCollaboration } from './collaboration'
 import { isOnLan, listLanAddresses } from './network'
 import { createLanProjection } from './projection'
 import * as protocol from './protocol'
@@ -16,48 +23,12 @@ import { connectTeamChannel, TEAM_SOCKET_MAX_PAYLOAD, type TeamChannel } from '.
 type PublicationOutcome = PublishResult | 'outcome_unknown'
 type Joined = NonNullable<LanSaved['joined']>
 const target = lanOffer.extend({ deviceName: lanLabel(48) })
+const liveFrame = z.strictObject({ type: z.literal('team.live'), view: collaborationView })
 const denied = z.strictObject({ type: z.literal('denied') })
 const result = z.strictObject({
   type: z.literal('result'),
   result: z.enum(['ok', 'denied', 'invalid', 'conflict'])
 })
-
-class Rejected extends Error {
-  constructor(readonly reason: Failure) {
-    super('Team connection unavailable')
-  }
-}
-
-type Device = ReturnType<typeof protocol.principal>
-function challengeBytes(frame: unknown, projectId: string, device: Device) {
-  const { bytes } = protocol.challenge.parse(frame)
-  const raw = Buffer.from(bytes, 'base64')
-  const proof = protocol.proofBody.parse(JSON.parse(raw.toString('utf8')))
-  if (
-    raw.toString('base64') !== bytes ||
-    !raw.equals(Buffer.from(JSON.stringify(proof))) ||
-    proof.projectId !== projectId ||
-    proof.clientId !== device.clientId ||
-    proof.actorId !== device.actorId
-  ) {
-    throw new Rejected('invalid')
-  }
-  return raw
-}
-
-async function signWithin(identity: LanIdentity, channel: TeamChannel, bytes: Uint8Array) {
-  const stopped = Promise.withResolvers<never>()
-  const stop = () => stopped.reject(new Rejected('network'))
-  const timer = setTimeout(stop, 5000)
-  channel.signal.addEventListener('abort', stop, { once: true })
-  try {
-    const signed = await Promise.race([identity.sign(bytes), stopped.promise])
-    return Buffer.from(signed).toString('base64')
-  } finally {
-    clearTimeout(timer)
-    channel.signal.removeEventListener('abort', stop)
-  }
-}
 
 export function startLanClient(
   identity: LanIdentity,
@@ -112,7 +83,8 @@ export function startLanClient(
       throw new Rejected('invalid')
     }
     const url = `ws://${team.address}:${team.port}/devcrew-team/v1`
-    const ws = new WebSocket(url, {
+    // Older ws hosts select the first offered protocol. Only opt in over the encrypted channel on explicit selection.
+    const ws = new WebSocket(url, [protocol.BASE_PROTOCOL, protocol.LIVE_PROTOCOL], {
       localAddress,
       agent: false,
       followRedirects: false,
@@ -165,6 +137,7 @@ export function startLanClient(
       link.send(
         protocol.hello.parse({
           type: 'hello',
+          ...(ws.protocol === protocol.LIVE_PROTOCOL ? { live: true } : {}),
           teamId: team.teamId,
           name: team.deviceName,
           publicKey: identity.publicKey,
@@ -191,17 +164,20 @@ export function startLanClient(
         paired = true
       }
       const projection = createLanProjection(projectId)
+      let live: LanCollaboration | undefined
       function show() {
         check()
         retries = 0
+        const projected = projection.view()
         state = {
           mode: 'connected',
+          ...(live ? { collaboration: visibleCollaboration(live, projected.snapshot) } : {}),
           name: team.name,
           address: team.address,
           deviceId: device.clientId,
           role,
           addresses: [],
-          ...projection.view()
+          ...projected
         }
       }
       if (head === 0) {
@@ -210,6 +186,20 @@ export function startLanClient(
       let catchingUp = head > 0
       while (!signal.aborted) {
         const frame = await read(catchingUp ? 15000 : undefined)
+        if (
+          ws.protocol === protocol.LIVE_PROTOCOL &&
+          (frame as { type?: string } | null)?.type === 'team.live'
+        ) {
+          const next = liveFrame.parse(frame).view
+          if (live && live.sessionId !== next.sessionId) {
+            throw new Rejected('invalid')
+          }
+          live = next
+          if (!catchingUp) {
+            show()
+          }
+          continue
+        }
         const reply = result.safeParse(frame)
         if (reply.success) {
           if (!pending) {
@@ -279,7 +269,7 @@ export function startLanClient(
       }
       return structuredClone(state)
     },
-    async publish(input: Publish): Promise<PublicationOutcome> {
+    async publish(input: Publish | LanCollaborationCommand): Promise<PublicationOutcome> {
       if (signal.aborted || state.mode !== 'connected' || !channel || channel.signal.aborted) {
         return 'denied'
       }
@@ -291,8 +281,17 @@ export function startLanClient(
         return 'conflict'
       }
       const command = parseLanCommand(input)
-      if (command?.type !== 'publish') {
+      if (!command) {
         return 'invalid'
+      }
+      if (
+        command.type !== 'publish' &&
+        (!('sessionId' in command) ||
+          !state.collaboration ||
+          state.collaboration.sessionId !== command.sessionId ||
+          command.teamId !== joined.teamId)
+      ) {
+        return 'denied'
       }
       const request = Promise.withResolvers<PublicationOutcome>()
       pending = request

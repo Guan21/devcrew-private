@@ -1,4 +1,4 @@
-import { isDeepStrictEqual } from 'node:util'
+import { SHARE_DURATION_MS, type LanCollaborationCommand } from '../../shared/lan-collaboration'
 import {
   dialog,
   ipcMain,
@@ -6,22 +6,31 @@ import {
   type IpcMainInvokeEvent,
   type WebFrameMain
 } from 'electron'
-import {
-  LAN_TEAM_CHANNEL,
-  parseLanCommand,
-  type LanCommand,
-  type LanState
-} from '../../shared/lan-team'
+import { LAN_TEAM_CHANNEL, parseLanCommand, type LanState } from '../../shared/lan-team'
 import {
   verifyProjectSourceWindowDocument,
   type ProjectSourceWindowDocumentOptions
 } from '../github/project-source-window-document'
-import { readLanInvite } from './protocol'
+import { confirmation } from './confirmation'
 import type { createLanController } from './controller'
 
 type Controller = ReturnType<typeof createLanController>
 export type LanTeamApproval = Readonly<{ enabled(): boolean; create(): Controller }>
+type Share = Extract<LanCollaborationCommand, { type: 'share' | 'sync' }>
+type Withdraw = Extract<LanCollaborationCommand, { type: 'unshare' }>
+function matches(grant: Share | undefined, input: Share | Withdraw) {
+  return (
+    !!grant &&
+    grant.sessionId === input.sessionId &&
+    grant.teamId === input.teamId &&
+    grant.shareId === input.shareId
+  )
+}
+
 type LanDocument = {
+  grant?: { input: Share; until: number }
+  pendingShare?: Share
+  withdraw?: Withdraw
   frame: WebFrameMain
   abort: AbortController
   controller?: Controller
@@ -30,68 +39,6 @@ type LanDocument = {
 
 function failure(error: NonNullable<LanState['error']>): LanState {
   return { mode: 'idle', addresses: [], error }
-}
-
-function confirmation(input: LanCommand): [string, string] | null {
-  const target = 'teamId' in input && input.teamId ? `Team ID: ${input.teamId}\n` : ''
-  switch (input.type) {
-    case 'host':
-      return [
-        'Host a LAN team?',
-        `Team: ${input.name}\nListen on ${input.address}. Save this team in this profile and resume it on startup.`
-      ]
-    case 'join': {
-      const offer = readLanInvite(input.invite)?.offer
-      if (!offer || (input.found && !isDeepStrictEqual(input.found, offer))) {
-        return null
-      }
-      return [
-        'Join this LAN team?',
-        `Team: ${offer.name}\nHost: ${offer.address}:${offer.port}\nHost key prefix: ${offer.hostKey.slice(0, 12)}\nSave this connection in this profile and reconnect on startup.`
-      ]
-    }
-    case 'discover':
-      return ['Find LAN teams?', 'Send a discovery request on the local network.']
-    case 'invite':
-      return [
-        'Create an invitation?',
-        'Show a private invitation that allows another device to request access.'
-      ]
-    case 'approve':
-      return ['Approve this device?', `Device: ${input.id}\nRole: ${input.role}`]
-    case 'role':
-      return ['Change this team role?', `Device: ${input.id}\nNew role: ${input.role}`]
-    case 'reject':
-      return ['Reject this request?', `Device: ${input.id}`]
-    case 'remove':
-      return ['Remove this team member?', `Device: ${input.id}`]
-    case 'stop':
-      return ['Pause LAN networking?', `${target}Keep the saved team connection in this profile.`]
-    case 'park':
-      return [
-        'Save this paused team for later?',
-        `Team ID: ${input.teamId}\nKeep the pairing on this device. No team will be active.`
-      ]
-    case 'select':
-      return [
-        'Select this saved team?',
-        `Team ID: ${input.teamId}\nNetworking will stay paused until you reconnect.`
-      ]
-    case 'resume':
-      return ['Resume LAN networking?', `${target}Reconnect to the team saved in this profile.`]
-    case 'leave':
-      return [
-        'Forget this LAN team permanently?',
-        `${target}Stop networking and remove this profile’s team link. If you host the team, its history stays on disk but the old team will no longer be available.`
-      ]
-    case 'publish':
-      return [
-        'Share this manual task update?',
-        `Task: ${input.taskId}\nAction: ${input.action}${input.reviewId ? `\nReview: ${input.reviewId}` : ''}\nNo files will be shared.`
-      ]
-    case 'status':
-      return null
-  }
 }
 
 // A replacement window must wait for the previous listener and its profile writer to retire.
@@ -194,19 +141,46 @@ export function attachLanTeam(
     ) {
       return failure('denied')
     }
+    const input = args.length === 1 ? parseLanCommand(args[0]) : null
+    if (!input) {
+      return failure('invalid')
+    }
+    if (input.type === 'unshare') {
+      if (matches(owner.pendingShare, input)) {
+        owner.pendingShare = undefined
+      }
+      if (matches(owner.grant?.input, input)) {
+        owner.grant = undefined
+      }
+      if (owner.busy) {
+        owner.withdraw = input
+        return failure('busy')
+      }
+    }
     if (owner.busy) {
       return failure('busy')
     }
     owner.busy = true
     try {
-      const input = args.length === 1 ? parseLanCommand(args[0]) : null
-      if (!input) {
-        return failure('invalid')
-      }
       if (!current(owner) || !owner.controller) {
         return failure('unavailable')
       }
-      if (input.type !== 'status') {
+      if (input.type === 'sync') {
+        const grant = owner.grant
+        if (
+          !grant ||
+          performance.now() >= grant.until ||
+          !matches(grant.input, input) ||
+          input.taskId !== grant.input.taskId ||
+          input.agent !== grant.input.agent ||
+          input.paths.some((path) => !grant.input.paths.includes(path))
+        ) {
+          return failure('denied')
+        }
+      } else if (input.type !== 'status' && input.type !== 'unshare') {
+        if (input.type === 'share') {
+          owner.pendingShare = input
+        }
         const prompt = confirmation(input)
         if (!prompt) {
           return failure('invalid')
@@ -222,15 +196,36 @@ export function attachLanTeam(
           noLink: true,
           signal: owner.abort.signal
         })
-        if (response !== 1 || !current(owner)) {
+        if (
+          response !== 1 ||
+          !current(owner) ||
+          (input.type === 'share' && owner.pendingShare !== input)
+        ) {
           return failure('denied')
         }
       }
       const state = await owner.controller.command(input)
+      if (input.type === 'share' && owner.pendingShare === input && !state.error) {
+        owner.grant = { input, until: performance.now() + SHARE_DURATION_MS }
+      } else if (
+        input.type === 'stop' ||
+        input.type === 'leave' ||
+        (owner.grant &&
+          state.collaboration?.sessionId !== owner.grant.input.sessionId &&
+          input.type !== 'sync')
+      ) {
+        owner.grant = undefined
+      }
       return current(owner) ? state : failure('denied')
     } catch {
       return failure('unavailable')
     } finally {
+      owner.pendingShare = undefined
+      const withdrawal = owner.withdraw
+      owner.withdraw = undefined
+      if (withdrawal && current(owner)) {
+        await owner.controller?.command(withdrawal).catch(() => {})
+      }
       owner.busy = false
     }
   }

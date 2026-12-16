@@ -1,103 +1,43 @@
 import { once } from 'node:events'
 import { join } from 'node:path'
 import { WebSocketServer, type WebSocket } from 'ws'
-import { z } from 'zod'
+import { serve } from './host-session'
 import { publicKeyToBase64 } from '../../shared/e2ee-crypto'
-import { parseLanCommand, type LanOffer, type LanState } from '../../shared/lan-team'
+import type { LanOffer, LanState } from '../../shared/lan-team'
 import {
   openOfflineTeamProjectJournal,
   type OfflineTeamProjectClient
 } from '../offline-team-project-journal'
 import { advertiseTeam, isOnLan, listLanAddresses } from './network'
-import { acceptTeamChannel, TEAM_SOCKET_MAX_PAYLOAD, type TeamChannel } from './secure-socket'
+import { acceptTeamChannel, TEAM_SOCKET_MAX_PAYLOAD } from './secure-socket'
+import { createCollaboration } from './collaboration'
+import type { LanCollaborationCommand } from '../../shared/lan-collaboration'
 import { createRoster } from './roster'
 import { createLanProjection } from './projection'
 import {
-  answer,
+  BASE_PROTOCOL,
+  LIVE_PROTOCOL,
   devicePublicKey,
-  hello,
   principal,
   publishTask,
-  receiveWithin,
   teamScope,
   type Publish
 } from './protocol'
 import type { LanIdentity, LanSaved } from './identity'
 
-type Journal = ReturnType<typeof openOfflineTeamProjectJournal>
 type Hosting = NonNullable<LanSaved['hosting']>
 type Roster = ReturnType<typeof createRoster>
-const publication = z.looseObject({ requestId: z.uuid(), requestedAt: z.iso.datetime() })
-
-async function streamUpdates(
-  channel: TeamChannel,
-  stream: NonNullable<Exclude<ReturnType<OfflineTeamProjectClient['subscribe']>, string>>
-) {
-  for await (const batch of stream) {
-    if (batch.type === 'retired' || !stream.isCurrent()) {
-      return
-    }
-    channel.send(batch)
-  }
-}
-
-async function serve(channel: TeamChannel, journal: Journal, roster: Roster, projectId: string) {
-  const request = hello.parse(await receiveWithin(channel))
-  const role = await roster.authorize(request, channel)
-  if (!role || channel.signal.aborted) {
-    channel.send({ type: 'denied' })
-    return
-  }
-  const who = principal(request.publicKey)
-  const session = await journal.authenticateMember(
-    projectId,
-    who,
-    async (bytes) => {
-      channel.send({ type: 'challenge', bytes: Buffer.from(bytes).toString('base64') })
-      const response = answer.parse(await receiveWithin(channel, 5000))
-      return Buffer.from(response.signature, 'base64')
-    },
-    () => !channel.signal.aborted
-  )
-  const stream = session?.client.subscribe(projectId, 0, channel.signal)
-  if (!session || !stream || typeof stream === 'string' || !stream.isCurrent()) {
-    channel.send({ type: 'denied' })
-    return
-  }
-  roster.attach(who.clientId, channel)
-  channel.send({ type: 'approved', role, head: stream.cursor })
-  const writes = async () => {
-    let windowStart = performance.now(),
-      count = 0
-    while (!channel.signal.aborted) {
-      const { requestId, requestedAt, ...command } = publication.parse(await channel.receive())
-      const update = parseLanCommand(command)
-      if (performance.now() - windowStart >= 1000) {
-        windowStart = performance.now()
-        count = 0
-      }
-      if (++count > 8 || update?.type !== 'publish' || !stream.isCurrent()) {
-        return
-      }
-      const result = publishTask(
-        session.client,
-        projectId,
-        who.actorId,
-        update,
-        requestId,
-        requestedAt
-      )
-      channel.send({ type: 'result', result })
-    }
-  }
-  await Promise.race([streamUpdates(channel, stream), writes()])
-}
-
 function listen(address: string, port: number) {
   const server = new WebSocketServer({
     host: address,
     port,
     path: '/devcrew-team/v1',
+    handleProtocols: (protocols) =>
+      protocols.has(LIVE_PROTOCOL)
+        ? LIVE_PROTOCOL
+        : protocols.has(BASE_PROTOCOL)
+          ? BASE_PROTOCOL
+          : false,
     perMessageDeflate: false,
     maxPayload: TEAM_SOCKET_MAX_PAYLOAD,
     verifyClient: ({ origin, req }) =>
@@ -189,6 +129,16 @@ export async function startLanHost(
       }
     }
     refresh(session.client)
+    const board = createCollaboration(
+      config.teamId,
+      owner.clientId,
+      active,
+      () => session.client.canRead(projectId),
+      () => {
+        refresh(session.client)
+        return projection.view().snapshot!
+      }
+    )
     server = listen(address, config.port)
     const listening = once(server, 'listening', { signal: active })
     server.on('error', () => void close())
@@ -216,7 +166,13 @@ export async function startLanHost(
       void acceptTeamChannel(socket, identity.hostKeys)
         .then(async (channel) => {
           try {
-            await serve(channel, journal, members, projectId)
+            await serve(
+              channel,
+              journal,
+              members,
+              projectId,
+              socket.protocol === LIVE_PROTOCOL ? board : undefined
+            )
           } finally {
             channel.close()
           }
@@ -240,6 +196,8 @@ export async function startLanHost(
       close,
       invite: devices.invite,
       update: devices.update,
+      collaborate: (input: LanCollaborationCommand) =>
+        current() ? board.apply(owner.clientId, input) : ('denied' as const),
       publish: (input: Publish) =>
         current()
           ? publishTask(session.client, projectId, owner.actorId, input)
@@ -257,6 +215,7 @@ export async function startLanHost(
           deviceId: owner.clientId,
           address: `${address}:${offer.port}`,
           ...devices.state(),
+          collaboration: board.state(),
           ...projection.view()
         }
       }
