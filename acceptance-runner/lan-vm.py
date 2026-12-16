@@ -128,6 +128,7 @@ def main():
             report["rendererIsolation"] = "NOT_RUN"
             report["checks"]["map"] = report["checks"]["restart"] = "NOT_RUN"
             checks["adapterTransition"] = "NOT_RUN"
+            checks.update(dict.fromkeys(("projectPark", "projectIsolation", "projectSelect"), "NOT_RUN"))
             checks["modeReturn"] = checks["mapAfterReconnect"] = "NOT_RUN"
         report["kernelSha256"] = digest(root / "vmlinuz")
         report["ramfsSha256"] = digest(root / "ramfs.cpio")

@@ -14,45 +14,20 @@ const profile = '/home/qa/devcrew-vm-profile'
 const socketPath = '/tmp/devcrew-confirm.sock'
 const hostAddress = '192.168.93.1'
 const clientAddress = '192.168.93.2'
-const confirmationErrors = new Set([
-  'BAD_REQUEST',
-  'PEER',
-  'PROCESS',
-  'TREE_LIMIT',
-  'TREE_PENDING',
-  'REGISTRY_COUNT_FAILED',
-  'WINDOW_COUNT_FAILED',
-  'TREE_COUNT_FAILED',
-  'REGISTRY_NULL_CHILD',
-  'WINDOW_NULL_CHILD',
-  'TREE_NULL_CHILD',
-  'WINDOW_LIMIT',
-  'DEPTH_LIMIT',
-  'COUNT_LIMIT',
-  'REGISTRY_LIMIT',
-  'WINDOW_COUNT',
-  'DUPLICATE',
-  'UNEXPECTED_CONTROL',
-  'EMPTY_CONTROL',
-  'OTHER_ROLE',
-  'BUTTON_ACTION',
-  'NATIVE_UNREADABLE',
-  'NATIVE_NOT_FOUND',
-  'EXECUTABLE',
-  'PARENT',
-  'WINDOW_OWNER',
-  'NODE_OWNER',
-  'TITLE',
-  'LABELS',
-  'BUTTON',
-  'PROFILE',
-  'ACTION',
-  'AMBIGUOUS',
-  'MISMATCH',
-  'UNAVAILABLE',
-  'TIMEOUT',
-  'REJECTED'
-])
+const confirmationErrors = new Set(
+  [
+    'BAD_REQUEST PEER PROCESS TREE_LIMIT',
+    'TREE_PENDING REGISTRY_COUNT_FAILED WINDOW_COUNT_FAILED TREE_COUNT_FAILED',
+    'REGISTRY_NULL_CHILD WINDOW_NULL_CHILD TREE_NULL_CHILD WINDOW_LIMIT',
+    'DEPTH_LIMIT COUNT_LIMIT REGISTRY_LIMIT WINDOW_COUNT',
+    'DUPLICATE UNEXPECTED_CONTROL EMPTY_CONTROL OTHER_ROLE',
+    'BUTTON_ACTION NATIVE_UNREADABLE NATIVE_NOT_FOUND EXECUTABLE',
+    'PARENT WINDOW_OWNER NODE_OWNER TITLE',
+    'LABELS BUTTON PROFILE ACTION',
+    'AMBIGUOUS MISMATCH UNAVAILABLE TIMEOUT',
+    'REJECTED',
+  ].join(' ').split(' ')
+)
 let app, child, page, expect, electron
 let stage = 'ENVIRONMENT'
 let observation
@@ -463,7 +438,14 @@ async function restart() {
 function permitted(action) {
   if (env.VMNODE === '1') {
     if (action.type === 'host') {
-      return action.name === 'Isolated team' && action.address === hostAddress
+      return ['Isolated team', 'Second team'].includes(action.name) && action.address === hostAddress
+    }
+    if (action.type === 'park' || action.type === 'select') {
+      return (
+        Object.keys(action).length === 2 &&
+        typeof action.teamId === 'string' &&
+        /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(action.teamId)
+      )
     }
     if (['invite', 'stop', 'resume', 'remove'].includes(action.type)) {
       return true

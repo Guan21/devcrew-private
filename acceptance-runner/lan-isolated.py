@@ -18,6 +18,7 @@ STEPS = ("isolation", "hosting", "discovery", "approval", "liveTasks", "roleDeni
 DOCKER = ("/usr/bin/docker", "--host=unix:///var/run/docker.sock")
 PRIVATE = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 TEAM = "Isolated team"
+SECOND = "Second team"
 DEVICE = "Test client"
 
 
@@ -123,6 +124,33 @@ def reject_and_replay(host, client, device, code):
     require(retry["mode"] == "joining" and retry["deviceId"] == device and cleared(retry))
 
 
+def switch_project(host, client, step, address, team_id, project):
+    first = {"teamId": team_id, "name": TEAM, "hosting": True}
+    parked = act(host, "park", teamId=team_id)
+    require(parked["mode"] == "idle" and cleared(parked) and parked["projects"] == [first])
+    step("projectIsolation")
+    other = act(host, "host", name=SECOND, address=address)
+    require(other["mode"] == "hosting" and other["role"] == "host")
+    require(other["members"] == other["pending"] == other["reviews"] == [])
+    fresh = other["snapshot"]
+    prefix = project.removesuffix(team_id)
+    second_id = fresh["projectId"].removeprefix(prefix)
+    require(re.fullmatch(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}", second_id))
+    require(second_id != team_id and fresh["tasks"] == [])
+    paused = act(host, "stop")
+    require(paused["mode"] == "disconnected" and cleared(paused) and paused["pausedTeamId"] == second_id)
+    other_saved = act(host, "park", teamId=second_id)
+    second = {"teamId": second_id, "name": SECOND, "hosting": True}
+    require(other_saved["mode"] == "idle" and cleared(other_saved) and other_saved["projects"] == [first, second])
+    step("projectSelect")
+    selected = act(host, "select", teamId=team_id)
+    for state in (selected, act(host, "status")):
+        require(state["mode"] == "disconnected" and cleared(state) and state["name"] == TEAM)
+        require(state["pausedTeamId"] == team_id and "projects" not in state)
+    waiting = command(client, "status")
+    require(waiting["mode"] == "reconnecting" and cleared(waiting))
+
+
 def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, extended=False):
     local = address(host)
     require(local != address(client))
@@ -210,9 +238,14 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
         desktop_restart(host, client)
         connected("reviewer")
         require(agree(completed)["snapshot"] == before)
-    step("reconnect")
-    require(act(host, "stop")["mode"] == "disconnected")
+    step("projectPark" if desktop_restart else "reconnect")
+    stopped = act(host, "stop")
+    require(stopped["mode"] == "disconnected" and cleared(stopped))
     until(client, lambda s: s["mode"] == "reconnecting" and cleared(s))
+    if desktop_restart:
+        require(stopped["pausedTeamId"] == offer["teamId"])
+        switch_project(host, client, step, local, offer["teamId"], project)
+        step("reconnect")
     resumed = act(host, "resume")
     require(resumed["mode"] == "hosting" and resumed["deviceId"] == initial["deviceId"])
     connected("reviewer")

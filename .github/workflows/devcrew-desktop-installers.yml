@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   gtk-read:
-    if: github.ref == 'refs/heads/ci/harness-map-vm-20261215' && github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && inputs.target == 'lan-desktop-vm'
+    if: github.ref == 'refs/heads/ci/phase2-team-continuity-20261216' && github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && inputs.target == 'lan-desktop-vm'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -37,14 +37,14 @@ jobs:
   vm:
     needs: gtk-read
     if: >-
-      !cancelled() && github.ref == 'refs/heads/ci/harness-map-vm-20261215' && github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' &&
+      !cancelled() && github.ref == 'refs/heads/ci/phase2-team-continuity-20261216' && github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' &&
       inputs.target == 'lan-desktop-vm' && needs.gtk-read.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
       ORCA_BACKGROUND_LAUNCH: '1'
-      PRODUCT_SHA: 'cb993153e943552bd294f21b5e249430eb5308d4'
-      PRODUCT_TREE: 'e5c6017c25e02a26a2994192d019aa29493fcafb'
+      PRODUCT_SHA: '4fd40cb6525da7dfc7acaeb5055611074a7015dd'
+      PRODUCT_TREE: 'c8bd0c4be87996cd0d2ec2ef4c5fe2d90f20966b'
       VM_MODE: ${{ inputs.target == 'lan-desktop-vm' && 'desktop' || 'controller' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803

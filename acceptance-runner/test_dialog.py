@@ -1,5 +1,7 @@
 """Local transport-free tests. A missing child must never authorize a click."""
 import ast
+import re
+import runpy
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,12 +11,12 @@ from unittest.mock import Mock
 def guard(real_prompt=False):
     code = ast.parse(Path(__file__).with_name("confirm.py").read_text(encoding="utf8"))
     code.body = [node for node in code.body if isinstance(node, ast.ClassDef) or (
-        isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") in ("INCOMPLETE","ACTIONS")) or (
+        isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") in ("INCOMPLETE", "ACTIONS", "TEAM", "SECOND", "HOST", "UUID4")) or (
         real_prompt and isinstance(node, ast.FunctionDef) and node.name == "prompt") or (
         isinstance(node, ast.FunctionDef) and node.name in
         {"check", "children", "confirm_owned", "showing", "exact_button", "drain_events",
          "matches_title", "dialog_sources", "listen"})]
-    env = {"live_observation": lambda pid: "MAIN_DIALOG", "time": SimpleNamespace(monotonic=lambda: 1, sleep=lambda _: None),
+    env = {"re": re, "live_observation": lambda pid: "MAIN_DIALOG", "time": SimpleNamespace(monotonic=lambda: 1, sleep=lambda _: None),
            "select": SimpleNamespace(select=lambda *_: ([], [], [])),
            "verify": lambda *_: (1, 2), "prompt": lambda *_: ("host", ("message", "detail"))}
     exec(compile(code, "confirm.py", "exec"), env)
@@ -22,6 +24,93 @@ def guard(real_prompt=False):
 
 
 class DialogChecks(unittest.TestCase):
+    def test_switch_prompts_are_host_only_and_exact(self):
+        g = guard(True)
+        team = "37acfea3-2922-492c-8067-d72cf5a22aac"
+        for action, title, detail in (
+            ("park", "Save this paused team for later?",
+             "Keep the pairing on this device. No team will be active."),
+            ("select", "Select this saved team?",
+             "Networking will stay paused until you reconnect."),
+        ):
+            request = {"type": action, "teamId": team}
+            self.assertEqual(g["prompt"]("1", request, None),
+                             (action, (title, f"Team ID: {team}\n{detail}")))
+            for side, invalid in (("2", request), ("1", dict(request, extra=True)),
+                                  ("1", dict(request, teamId="other"))):
+                with self.assertRaises(g["Denied"]):
+                    g["prompt"](side, invalid, None)
+        second = {"type": "host", "name": "Second team", "address": g["HOST"]}
+        self.assertEqual(g["prompt"]("1", second, None)[0], "secondHost")
+        for invalid in (dict(second, name="third"), dict(second, address="127.0.0.1")):
+            with self.assertRaises(g["Denied"]):
+                g["prompt"]("1", invalid, None)
+
+    def test_switch_approvals_cannot_be_replayed_or_redirected(self):
+        g = guard(True)
+        a = "37acfea3-2922-492c-8067-d72cf5a22aac"
+        b = "c6121aea-1cdf-4e3b-baea-5565336c760d"
+        used = set()
+        click = Mock()
+        g["exact_button"] = Mock(return_value=click)
+
+        def approve(kind, **fields):
+            g["confirm_owned"](None, "1", used, None, 1, 2, {"type": kind, **fields}, None)
+
+        with self.assertRaises(g["Denied"]):
+            approve("park", teamId=a)
+        approve("host", name="Isolated team", address=g["HOST"])
+        approve("stop")
+        approve("park", teamId=a)
+        with self.assertRaises(g["Denied"]):
+            approve("park", teamId=a)
+        approve("host", name="Second team", address=g["HOST"])
+        approve("stop")
+        with self.assertRaises(g["Denied"]):
+            approve("park", teamId=a)
+        approve("park", teamId=b)
+        with self.assertRaises(g["Denied"]):
+            approve("select", teamId=b)
+        approve("select", teamId=a)
+        with self.assertRaises(g["Denied"]):
+            approve("select", teamId=a)
+        self.assertEqual(click.do_action.call_count, 7)
+
+    def test_second_project_requires_empty_new_state_and_paused_selection(self):
+        exercise = runpy.run_path(str(Path(__file__).with_name("lan-isolated.py")))["switch_project"]
+        a = "37acfea3-2922-492c-8067-d72cf5a22aac"
+        b = "c6121aea-1cdf-4e3b-baea-5565336c760d"
+        key = "lan-" + "1" * 24 + "-"
+        parked = {"teamId": a, "name": "Isolated team", "hosting": True}
+        other = {"teamId": b, "name": "Second team", "hosting": True}
+        responses = [
+            dict(mode="idle", projects=[parked]),
+            dict(mode="hosting", role="host", members=[], pending=[], reviews=[],
+                 snapshot={"projectId": key + b, "tasks": []}),
+            dict(mode="disconnected", pausedTeamId=b),
+            dict(mode="idle", projects=[parked, other]),
+            dict(mode="disconnected", pausedTeamId=a, name="Isolated team"),
+            dict(mode="disconnected", pausedTeamId=a, name="Isolated team"),
+            dict(mode="reconnecting"),
+        ]
+
+        def run(rows):
+            act = Mock(side_effect=rows)
+            exercise.__globals__["act"] = act
+            exercise.__globals__["command"] = act
+            exercise("host", "client", Mock(), "192.168.93.1", a, key + a)
+            self.assertEqual([call.args[1] for call in act.call_args_list],
+                             ["park", "host", "stop", "park", "select", "status", "status"])
+
+        run(responses)
+        for index, change in [(0, {"snapshot": {}}), (1, {"members": ["leaked"]}),
+                              (1, {"snapshot": {"projectId": key + a, "tasks": []}}),
+                              (5, {"mode": "hosting"}), (6, {"snapshot": {}})]:
+            changed = responses.copy()
+            changed[index] = {**changed[index], **change}
+            with self.assertRaises(RuntimeError):
+                run(changed)
+
     def test_reviewer_negative_case_cannot_approve_other_work(self):
         g = guard(True)
         action = {"type": "publish", "action": "task.started", "taskId": "forbidden"}

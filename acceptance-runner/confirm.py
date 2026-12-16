@@ -29,12 +29,13 @@ EXE = Path("/opt/DevCrew/orca-ide")
 PROFILE = Path("/home/qa/devcrew-vm-profile")
 BOOT = Path("/proc/sys/kernel/random/boot_id")
 TEAM = "Isolated team"
+SECOND = "Second team"
 HOST = "192.168.93.1"
 UID = 1000
 UUID4 = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 ACTIONS = {
     "1": ("host", "invite", "approve", "task.started", "role", "review.requested",
-          "stop", "resume", "task.completed", "remove"),
+          "stop", "park", "secondHost", "select", "resume", "task.completed", "remove"),
     "2": ("discover", "join", "task.started", "review.requested", "review.completed",
           "forbidden", "blocked", "resume"),
 }
@@ -183,7 +184,7 @@ def join_prompt(action):
 
 def prompt(side, action, member):
     kind = action["type"]
-    key = kind
+    key = "secondHost" if kind == "host" and action.get("name") == SECOND else kind
     if kind == "publish":
         key = action["action"]
         if action.get("taskId") in ("blocked", "forbidden") and key == "task.started":
@@ -205,9 +206,20 @@ def prompt(side, action, member):
             check(set(action) == {"type", "action", "taskId"}, "ACTION")
         text = ("Share this manual task update?", detail + "\nNo files will be shared.")
     elif kind == "host":
-        check(action == {"type": kind, "name": TEAM, "address": HOST}, "ACTION")
-        text = ("Host a LAN team?", f"Team: {TEAM}\nListen on {HOST}. "
+        name = SECOND if key == "secondHost" else TEAM
+        check(action == {"type": kind, "name": name, "address": HOST}, "ACTION")
+        text = ("Host a LAN team?", f"Team: {name}\nListen on {HOST}. "
                 "Save this team in this profile and resume it on startup.")
+    elif kind in ("park", "select"):
+        check(set(action) == {"type", "teamId"} and isinstance(action["teamId"], str)
+              and re.fullmatch(UUID4, action["teamId"]), "ACTION")
+        prefix = f"Team ID: {action['teamId']}\n"
+        if kind == "park":
+            text = ("Save this paused team for later?",
+                    prefix + "Keep the pairing on this device. No team will be active.")
+        else:
+            text = ("Select this saved team?",
+                    prefix + "Networking will stay paused until you reconnect.")
     elif kind == "join":
         text = join_prompt(action)
     elif kind in ("approve", "role", "remove"):
@@ -396,6 +408,20 @@ def serve_request(conn, side, used, member, events):
 def confirm_owned(conn, side, used, member, pid, peer, action, handle, events=()):
     pins = verify(pid, peer)
     key, text = prompt(side, action, member)
+    # Permit exactly A -> new B -> paused A. Never approve a repeat against another team.
+    if key == "secondHost":
+        check("park" in used, "ACTION")
+    elif key == "stop" and "secondHost" in used:
+        key = "secondStop"
+    elif key == "park":
+        check("stop" in used, "ACTION")
+        if "secondStop" in used:
+            check(("firstTeam", action["teamId"]) not in used, "ACTION")
+            key = "secondPark"
+    elif key == "select":
+        check("secondPark" in used and ("firstTeam", action["teamId"]) in used, "ACTION")
+    elif key == "resume" and side == "1":
+        check("select" in used, "ACTION")
     check(key not in used, "ACTION")
     deadline = time.monotonic() + 24
     while time.monotonic() < deadline:
@@ -419,6 +445,8 @@ def confirm_owned(conn, side, used, member, pid, peer, action, handle, events=()
             check(time.monotonic() < deadline, "TIMEOUT")
             used.add(key)
             check(button.do_action(0), "REJECTED")
+            if key == "park":
+                used.add(("firstTeam", action["teamId"]))
             return action.get("id", member)
         time.sleep(0.12)
     raise Denied("NATIVE_UNREADABLE" if native_title(pid) else "NATIVE_NOT_FOUND", live_observation(pid))
