@@ -136,6 +136,7 @@ def switch_project(host, client, step, address, team_id, project):
     prefix = project.removesuffix(team_id)
     second_id = fresh["projectId"].removeprefix(prefix)
     require(re.fullmatch(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}", second_id))
+    require(other["teamId"] == second_id)
     require(second_id != team_id and fresh["tasks"] == [])
     paused = act(host, "stop")
     require(paused["mode"] == "disconnected" and cleared(paused) and paused["pausedTeamId"] == second_id)
@@ -146,7 +147,7 @@ def switch_project(host, client, step, address, team_id, project):
     selected = act(host, "select", teamId=team_id)
     for state in (selected, act(host, "status")):
         require(state["mode"] == "disconnected" and cleared(state) and state["name"] == TEAM)
-        require(state["pausedTeamId"] == team_id and "projects" not in state)
+        require(state["teamId"] == state["pausedTeamId"] == team_id and "projects" not in state)
     waiting = command(client, "status")
     require(waiting["mode"] == "reconnecting" and cleared(waiting))
 

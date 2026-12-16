@@ -24,8 +24,7 @@ const confirmationErrors = new Set(
     'BUTTON_ACTION NATIVE_UNREADABLE NATIVE_NOT_FOUND EXECUTABLE',
     'PARENT WINDOW_OWNER NODE_OWNER TITLE',
     'LABELS BUTTON PROFILE ACTION',
-    'AMBIGUOUS MISMATCH UNAVAILABLE TIMEOUT',
-    'REJECTED',
+    'AMBIGUOUS MISMATCH UNAVAILABLE TIMEOUT REJECTED'
   ].join(' ').split(' ')
 )
 let app, child, page, expect, electron
@@ -151,13 +150,15 @@ const panel = () => role(page, 'tabpanel', 'Team')
 const invoke = (action) =>
   page.evaluate((input) => window.api.projectSource.lanTeam.command(input), action)
 async function status() {
-  for (let attempt = 0; attempt < 12; attempt++) {
+  // The visible Team tab also polls. Retry only an explicit busy status within a fixed window.
+  const deadline = performance.now() + 8000
+  do {
     const state = await invoke({ type: 'status' })
     if (state.error !== 'busy') {
       return state
     }
-    await delay(100)
-  }
+    await delay(150)
+  } while (performance.now() < deadline)
   throw new Error('Busy')
 }
 
@@ -590,6 +591,11 @@ try {
 } catch (error) {
   if (error?.message === 'Deadline' && ['OBSERVE_WINDOW', 'BEFORE_NATIVE_WINDOW', 'AFTER_NATIVE_WINDOW'].includes(stage)) {
     stage = 'WINDOW_DEADLINE'
+  }
+  if (stage === 'STATUS') {
+    const cause = error?.message === 'Deadline' ? 'TIMEOUT' : error?.message === 'Busy' ? 'BUSY'
+      : page?.isClosed() ? 'CLOSED' : 'CALL'
+    stage = `STATUS_${env.VMNODE === '1' ? 'HOST' : 'CLIENT'}_${cause}`
   }
   const blocked = stage
   await output({ blocked, observation })
