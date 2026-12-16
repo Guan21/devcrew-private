@@ -4,6 +4,7 @@
  */
 import type { GitHubFactSnapshot } from '../../../shared/github/project-facts-read-model'
 import {
+  SELECTED_PR_VIEW_MAX_AGE_MS,
   readSelectedPrViewFacts,
   type SelectedPrViewFacts
 } from '../../../shared/github/project-source-renderer-view-contract'
@@ -29,6 +30,7 @@ const validScope = (s: SelectedPrViewScope | null): s is SelectedPrViewScope =>
 export function createVolatileSelectedPrView(nowMs: () => number = Date.now) {
   let scope: SelectedPrViewScope | null = null
   let visible: GitHubFactSnapshot | null = null
+  let expiry: ReturnType<typeof setTimeout> | undefined
   let maxRevision = -1
   let disposed = false
   const observers = new Set<() => void>()
@@ -46,8 +48,18 @@ export function createVolatileSelectedPrView(nowMs: () => number = Date.now) {
     if (!visible) {
       return
     }
+    clearTimeout(expiry)
+    expiry = undefined
     visible = null
     notify()
+  }
+
+  const time = () => {
+    try {
+      return nowMs()
+    } catch {
+      return Number.NaN
+    }
   }
 
   return {
@@ -65,7 +77,12 @@ export function createVolatileSelectedPrView(nowMs: () => number = Date.now) {
       if (disposed || !validScope(scope)) {
         return false
       }
-      const input = readSelectedPrViewFacts(message, nowMs())
+      const selected = scope
+      const now = time()
+      const input = readSelectedPrViewFacts(message, now)
+      if (scope !== selected || disposed) {
+        return false
+      }
       if (!input || input.revision <= maxRevision) {
         clear()
         return false
@@ -83,7 +100,18 @@ export function createVolatileSelectedPrView(nowMs: () => number = Date.now) {
       // This monotonic local revision cannot attest sender incarnation across
       // Renderer restart; the production installed sender is still absent.
       maxRevision = input.revision
-      visible = structuredClone(packet.snapshot)
+      const next = structuredClone(packet.snapshot)
+      const age = now - Date.parse(next.fetchedAt)
+      clearTimeout(expiry)
+      visible = next
+      expiry = setTimeout(
+        () => {
+          if (visible === next) {
+            clear()
+          }
+        },
+        Math.floor(SELECTED_PR_VIEW_MAX_AGE_MS - age) + 1
+      )
       notify()
       return true
     },
@@ -93,7 +121,20 @@ export function createVolatileSelectedPrView(nowMs: () => number = Date.now) {
       clear()
     },
     snapshot(): GitHubFactSnapshot | null {
-      return visible ? structuredClone(visible) : null
+      if (!visible) {
+        return null
+      }
+      // Suspended renderers can resume before the expiry timer runs.
+      const current = visible
+      const age = time() - Date.parse(current.fetchedAt)
+      if (current !== visible) {
+        return null
+      }
+      if (!Number.isFinite(age) || age < 0 || age > SELECTED_PR_VIEW_MAX_AGE_MS) {
+        clear()
+        return null
+      }
+      return structuredClone(current)
     },
     subscribe(listener: () => void): () => void {
       if (disposed) {

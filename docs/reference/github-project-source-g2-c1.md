@@ -62,6 +62,17 @@ even if the outer IPC gate were changed. No reviewed scoped WebContents sender o
 stale-fact clearer is implemented. The existing `project-source-production-lifecycle.ts`
 bridge still exposes an empty lifecycle map, not thirteen authenticated producers.
 
+## Offline delivery regression coverage
+
+The Main sink pins the original frame and checks the selected PR receipt
+against the current window, contents, process and routing IDs. If revalidation
+fails it retires previously displayed facts on the original document. The
+renderer clears a selected snapshot after its five-minute freshness window,
+including on a read after the app resumes. The view accepts a normalized
+snapshot only with its original non-attestation and unknown execution markers,
+then rechecks the independent scope and head. These are offline contract tests.
+The installed source remains disabled and no new credential or query is enabled.
+
 ## Exact remaining live-source blockers
 
 1. Separate Owner/security acceptance at the exact activation SHA under #151's

@@ -1,3 +1,4 @@
+import { SELECTED_PR_VIEW_MAX_AGE_MS } from '../../../../shared/github/project-source-renderer-view-contract'
 import {
   projectGitHubFacts,
   type GitHubFact,
@@ -46,8 +47,37 @@ export type SelectedPrFactsView =
       fetchedAt: string
     }>
 
-const MAX_AGE_MS = 5 * 60_000
 const SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i
+
+// G1 accepts raw fields only. Unwrap normalized snapshots only with all three disclaimers.
+function rawFactInput(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return value
+  }
+  const fields = Object.getOwnPropertyDescriptors(value)
+  if (!fields.attestation && !fields.agentExecution && !fields.taskCompletion) {
+    return value
+  }
+  const prototype = Object.getPrototypeOf(value)
+  if (
+    (prototype !== Object.prototype && prototype !== null) ||
+    Reflect.ownKeys(fields).length !== 9 ||
+    !Object.values(fields).every((field) => Object.hasOwn(field, 'value')) ||
+    fields.attestation?.value !== 'not_verified_by_projection' ||
+    fields.agentExecution?.value !== 'unknown' ||
+    fields.taskCompletion?.value !== 'unknown'
+  ) {
+    return null
+  }
+  return {
+    version: fields.version?.value,
+    projectId: fields.projectId?.value,
+    bindingRevision: fields.bindingRevision?.value,
+    repository: fields.repository?.value,
+    fetchedAt: fields.fetchedAt?.value,
+    facts: fields.facts?.value
+  }
+}
 
 /**
  * Presentation-only projection. This function cannot establish provenance,
@@ -71,7 +101,17 @@ export function selectedPrFactsView(state: SelectedPrUiState): SelectedPrFactsVi
     return { status: 'unavailable' }
   }
 
-  const result = projectGitHubFacts(state.snapshot, expected.scope, state.nowMs, MAX_AGE_MS)
+  let result: ReturnType<typeof projectGitHubFacts>
+  try {
+    result = projectGitHubFacts(
+      rawFactInput(state.snapshot),
+      expected.scope,
+      state.nowMs,
+      SELECTED_PR_VIEW_MAX_AGE_MS
+    )
+  } catch {
+    return { status: 'unavailable' }
+  }
   if (result.status === 'stale') {
     return { status: 'stale' }
   }

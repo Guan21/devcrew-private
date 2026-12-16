@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readSelectedPrViewFacts } from '../../../shared/github/project-source-renderer-view-contract'
 import { createVolatileSelectedPrView } from './project-source-volatile-facts'
 
@@ -214,5 +214,82 @@ describe('G2-C3 volatile Renderer view — no persisted protected facts', () => 
     expect(model.receive(packet(1))).toBe(false)
     model.dispose()
     expect(model.receive(packet(2))).toBe(false)
+  })
+})
+
+describe('selected PR display lifetime', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('automatically hides idle facts after the inclusive five-minute boundary', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    const model = createVolatileSelectedPrView()
+    const observe = vi.fn()
+    model.subscribe(observe)
+    model.select(scope)
+    expect(model.receive(packet(2))).toBe(true)
+    vi.advanceTimersByTime(299000)
+    expect(model.snapshot()?.projectId).toBe('p')
+    vi.advanceTimersByTime(1)
+    expect(observe).toHaveBeenCalledTimes(2)
+    expect(model.snapshot()).toBeNull()
+    vi.setSystemTime(NOW)
+    expect(model.receive(packet(2))).toBe(false)
+    model.dispose()
+  })
+
+  it.each([NOW + 299001, NOW - 2000, Number.NaN])(
+    'rejects clock %s on read while timers are suspended',
+    (clock) => {
+      vi.useFakeTimers()
+      let time = NOW
+      const model = createVolatileSelectedPrView(() => time)
+      model.select(scope)
+      expect(model.receive(packet(1))).toBe(true)
+      time = clock
+      expect(model.snapshot()).toBeNull()
+      time = NOW
+      expect(model.snapshot()).toBeNull()
+      model.dispose()
+    }
+  )
+
+  it('refuses a delayed packet when the selection changes and returns during validation', () => {
+    const now = vi.fn(() => NOW)
+    const model = createVolatileSelectedPrView(now)
+    model.select(scope)
+    now.mockImplementationOnce(() => {
+      model.select(null)
+      model.select(scope)
+      return NOW
+    })
+    expect(model.receive(packet(1))).toBe(false)
+    expect(model.snapshot()).toBeNull()
+    model.dispose()
+  })
+
+  it('replaces timers on refresh and cancels them on retirement or disposal', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    const model = createVolatileSelectedPrView()
+    model.select(scope)
+    expect(model.receive(packet(1))).toBe(true)
+    vi.advanceTimersByTime(2000)
+    const fresh = packet(2)
+    const snapshot = { ...fresh.packet.snapshot, fetchedAt: new Date(NOW + 2000).toISOString() }
+    expect(model.receive({ ...fresh, packet: { ...fresh.packet, snapshot } })).toBe(true)
+    expect(vi.getTimerCount()).toBe(1)
+    vi.advanceTimersByTime(297001)
+    expect(model.snapshot()?.projectId).toBe('p')
+    model.retire()
+    expect(vi.getTimerCount()).toBe(0)
+    model.select(scope)
+    expect(model.receive({ ...fresh, revision: 3, packet: { ...fresh.packet, snapshot } })).toBe(
+      true
+    )
+    model.dispose()
+    expect(vi.getTimerCount()).toBe(0)
   })
 })

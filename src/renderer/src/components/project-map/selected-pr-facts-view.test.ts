@@ -1,6 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { selectedPrFactsView, type SelectedPrUiState } from './selected-pr-facts-view'
-import type { GitHubProjectFactScope } from '../../../../shared/github/project-facts-read-model'
+import {
+  projectGitHubFacts,
+  type GitHubProjectFactScope
+} from '../../../../shared/github/project-facts-read-model'
+import { createVolatileSelectedPrView } from '../../store/project-source-volatile-facts'
 
 const NOW = Date.parse('2026-10-21T12:01:00Z')
 const HEAD = 'a'.repeat(40)
@@ -203,5 +207,69 @@ describe('B5b selected PR presentation boundary', () => {
     if (result.status === 'ready') {
       expect(result.checks).toEqual([])
     }
+  })
+})
+
+describe('validated volatile projection to selected PR panel', () => {
+  it('uses the independently supplied repository, revision, PR, head and time', () => {
+    const model = createVolatileSelectedPrView(() => NOW)
+    model.select({ projectId: 'p', repositoryId: 1001, prNumber: 12, bindingRevision: 5 })
+    const projection = projectGitHubFacts(snapshot(), scope, NOW, 300000)
+    if (projection.status !== 'ready') {
+      throw new Error('expected a validated snapshot')
+    }
+    expect(
+      model.receive({
+        revision: 1,
+        packet: {
+          version: 1,
+          projectId: 'p',
+          prNumber: 12,
+          headSha: HEAD,
+          snapshot: projection.snapshot
+        }
+      })
+    ).toBe(true)
+    const current = model.snapshot()
+    model.dispose()
+    expect(selectedPrFactsView(delivered(current))).toEqual(
+      selectedPrFactsView(delivered(snapshot()))
+    )
+    expect(selectedPrFactsView(delivered(current, { nowMs: NOW + 300000 }))).toEqual({
+      status: 'stale'
+    })
+    for (const patch of [
+      { scope: { ...scope, projectId: 'q' } },
+      { scope: { ...scope, repository: { ...scope.repository, id: 1002 } } },
+      { scope: { ...scope, bindingRevision: 6 } },
+      { prNumber: 13 },
+      { headSha: OTHER_HEAD }
+    ]) {
+      expect(
+        selectedPrFactsView(
+          delivered(current, { expected: { scope, prNumber: 12, headSha: HEAD, ...patch } })
+        ).status
+      ).not.toBe('ready')
+    }
+  })
+  it('rejects partial or upgraded disclaimers, extra fields and accessor-backed snapshots', () => {
+    const normalized = {
+      ...(snapshot() as object),
+      attestation: 'not_verified_by_projection',
+      agentExecution: 'unknown',
+      taskCompletion: 'unknown'
+    }
+    const getter = vi.fn(() => 'unknown')
+    for (const candidate of [
+      { ...normalized, attestation: 'verified' },
+      { ...normalized, agentExecution: 'verified' },
+      { ...normalized, taskCompletion: 'completed' },
+      { ...normalized, extra: 'unexpected' },
+      { ...(snapshot() as object), agentExecution: 'unknown' },
+      Object.defineProperty({ ...normalized }, 'taskCompletion', { get: getter })
+    ]) {
+      expect(selectedPrFactsView(delivered(candidate))).toEqual({ status: 'unavailable' })
+    }
+    expect(getter).not.toHaveBeenCalled()
   })
 })

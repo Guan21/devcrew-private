@@ -13,7 +13,7 @@ export type SelectedPrViewFacts = Readonly<{
 }>
 export type SelectedPrViewClear = Readonly<{ revision: number }>
 
-const MAX_AGE_MS = 5 * 60_000
+export const SELECTED_PR_VIEW_MAX_AGE_MS = 5 * 60_000
 const hex = (x: unknown): x is string =>
   typeof x === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(x)
 const safeRevision = (x: unknown): x is number =>
@@ -102,7 +102,7 @@ export function readSelectedPrViewFacts(input: unknown, nowMs: number): Selected
         repository: s.repository as GitHubFactSnapshot['repository']
       },
       nowMs,
-      MAX_AGE_MS
+      SELECTED_PR_VIEW_MAX_AGE_MS
     )
     if (projected.status !== 'ready') {
       return null

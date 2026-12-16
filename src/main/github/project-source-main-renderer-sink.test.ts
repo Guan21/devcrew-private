@@ -205,6 +205,97 @@ describe('G2-C2 private Main -> Renderer sink (inert, offline)', () => {
     f.sink.dispose()
   })
 
+  it.each(['revocation', 'head', 'invalid payload', 'missing authority'])(
+    'clears earlier facts once when the next publish detects %s before a notification',
+    (loss) => {
+      const f = create()
+      expect(f.sink.publish(packet())).toBe(true)
+      if (loss === 'revocation') {
+        f.setAuthorized(false)
+      } else if (loss === 'head') {
+        f.setHead({ ...pinnedHead(), headSha: 'b'.repeat(40) })
+      } else if (loss === 'missing authority') {
+        f.setHead(null)
+      }
+      const update = loss === 'invalid payload' ? { ...packet(), prNumber: 9 } : packet()
+      expect(f.sink.publish(update)).toBe(false)
+      expect(f.sink.publish(update)).toBe(false)
+      expect(f.send.mock.calls.map(([channel, payload]) => [channel, payload.revision])).toEqual([
+        [PROJECT_SOURCE_FACT_CHANNEL, 1],
+        [PROJECT_SOURCE_CLEAR_CHANNEL, 2]
+      ])
+      f.sink.dispose()
+    }
+  )
+
+  it('does not deliver or clear into a replacement frame with the same URL and ids', () => {
+    const f = create()
+    expect(f.sink.publish(packet())).toBe(true)
+    f.contents.mainFrame = { ...f.frame }
+    expect(f.sink.publish(packet())).toBe(false)
+    f.change()
+    expect(f.send).toHaveBeenCalledTimes(1)
+    f.sink.dispose()
+  })
+
+  it.each(['windowId', 'webContentsId', 'frameProcessId', 'frameRoutingId'])(
+    'rejects a receipt for a different %s',
+    (field) => {
+      const f = create()
+      const head = pinnedHead()
+      f.setHead({ ...head, document: { ...head.document, [field]: 999 } })
+      expect(f.sink.publish(packet())).toBe(false)
+      expect(f.send).not.toHaveBeenCalled()
+      f.sink.dispose()
+    }
+  )
+
+  it('checks the packet age again after revalidation even while the head stays fresh', () => {
+    const f = create(false)
+    const nowMs = vi
+      .fn()
+      .mockReturnValueOnce(NOW)
+      .mockReturnValue(NOW + 1)
+    const sink = new MainSelectedPrRendererFactSink({ ...f.options, enabled: true, nowMs })
+    const update = packet()
+    expect(
+      sink.publish({
+        ...update,
+        snapshot: {
+          ...update.snapshot,
+          fetchedAt: new Date(NOW - 300000).toISOString(),
+          facts: [
+            {
+              kind: 'pull_request',
+              number: 42,
+              headSha: HEAD,
+              state: 'open',
+              updatedAt: new Date(NOW - 301000).toISOString()
+            },
+            { kind: 'commit', sha: HEAD }
+          ]
+        }
+      })
+    ).toBe(false)
+    expect(f.send).not.toHaveBeenCalled()
+    sink.dispose()
+  })
+
+  it('refuses a grant lost during the final time check', () => {
+    const f = create(false)
+    const nowMs = vi
+      .fn()
+      .mockReturnValueOnce(NOW)
+      .mockImplementation(() => {
+        f.setAuthorized(false)
+        return NOW
+      })
+    const sink = new MainSelectedPrRendererFactSink({ ...f.options, enabled: true, nowMs })
+    expect(sink.publish(packet())).toBe(false)
+    expect(f.send).not.toHaveBeenCalled()
+    sink.dispose()
+  })
+
   it('clears exactly once on known retirement and blocks an unauthorized old packet', () => {
     const f = create()
     expect(f.sink.publish(packet())).toBe(true)

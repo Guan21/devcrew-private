@@ -35,6 +35,7 @@ type Options = Readonly<{
 export class MainSelectedPrRendererFactSink {
   private readonly contents: WebContents
   private readonly session: WebContents['session']
+  private readonly frame: WebContents['mainFrame'] | null = null
   private readonly readCurrent: Options['readCurrent']
   private readonly isAuthorizedNow: Options['isAuthorizedNow']
   private readonly nowMs: () => number
@@ -58,6 +59,7 @@ export class MainSelectedPrRendererFactSink {
     let installing = true
     let interrupted = false
     try {
+      this.frame = this.contents.mainFrame
       const unsubscribe = options.subscribeRetirement(() => {
         if (installing) {
           interrupted = true
@@ -101,7 +103,7 @@ export class MainSelectedPrRendererFactSink {
         expectedDocumentUrl: this.options.expectedDocumentUrl
       },
       this.contents,
-      this.contents.mainFrame
+      this.frame
     )
   }
 
@@ -113,6 +115,7 @@ export class MainSelectedPrRendererFactSink {
       this.epoch === epoch &&
       this.validDocument() &&
       this.isAuthorizedNow() &&
+      this.frame === this.contents.mainFrame &&
       this.epoch === epoch
     )
   }
@@ -123,6 +126,7 @@ export class MainSelectedPrRendererFactSink {
       return false
     }
     this.sending = true
+    let delivered = false
     const epoch = this.epoch
     try {
       if (!this.current(epoch)) {
@@ -131,6 +135,15 @@ export class MainSelectedPrRendererFactSink {
       const head = structuredClone(this.readCurrent())
       const now = this.nowMs()
       if (!head || !validMainSelectedPrHead(head, now) || !this.current(epoch)) {
+        return false
+      }
+      const document = head.document
+      if (
+        document.windowId !== this.options.window.id ||
+        document.webContentsId !== this.contents.id ||
+        document.frameProcessId !== this.frame?.processId ||
+        document.frameRoutingId !== this.frame?.routingId
+      ) {
         return false
       }
       const copied = structuredClone(packet)
@@ -183,7 +196,16 @@ export class MainSelectedPrRendererFactSink {
         facts.some(
           (fact) => fact.kind === 'check_run' && fact.headSha !== head.headSha.toLowerCase()
         ) ||
-        !this.current(epoch) ||
+        !this.current(epoch)
+      ) {
+        return false
+      }
+      const checkedAt = this.nowMs()
+      const age = checkedAt - Date.parse(projection.snapshot.fetchedAt)
+      if (
+        !validMainSelectedPrHead(head, checkedAt) ||
+        age < 0 ||
+        age > MAX_SELECTED_PR_HEAD_AGE_MS ||
         JSON.stringify(this.readCurrent()) !== JSON.stringify(head) ||
         !this.current(epoch)
       ) {
@@ -208,12 +230,15 @@ export class MainSelectedPrRendererFactSink {
           snapshot: projection.snapshot
         }
       })
-      return this.epoch === revision
+      delivered = this.epoch === revision
+      return delivered
     } catch {
-      // If a transport partially sent, retire and try to clear the old view.
-      this.retire()
       return false
     } finally {
+      // A failed refresh can precede its retirement notice or a partially sent FACT.
+      if (!delivered && this.displayed) {
+        this.retire()
+      }
       this.sending = false
     }
   }
