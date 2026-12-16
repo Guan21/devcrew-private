@@ -33,13 +33,21 @@ export function createRoster(
   const unbind = new Map<string, () => void>()
   const idOf = (member: { publicKey: string }) => principal(member.publicKey).clientId
 
+  function sync() {
+    journal.syncLanMembers(
+      scope,
+      owner,
+      members.map((m) => ({ ...principal(m.publicKey), role: m.role }))
+    )
+  }
+
   function enroll(member: Member) {
     const user = principal(member.publicKey)
-    journal.setLanMember(scope, owner, user, member.role)
     const off = journal.registerDevice(user, devicePublicKey(member.publicKey))
     unbind.set(user.clientId, off)
   }
 
+  sync()
   for (const member of members) {
     enroll(member)
   }
@@ -62,11 +70,9 @@ export function createRoster(
     online.delete(id)
     unbind.get(id)?.()
     unbind.delete(id)
+    sync()
     if (updated) {
       enroll(updated)
-    } else {
-      const user = principal(source.publicKey)
-      journal.setLanMember(scope, owner, user, null)
     }
     waiting?.decide(role)
     return true

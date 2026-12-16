@@ -240,7 +240,7 @@ export function openOfflineTeamProjectJournal(filePath: string) {
       setMembership: memberships.set,
       setTeamMember: access.setTeamMember,
       setProjectRole: access.setProjectRole,
-      setLanMember: access.setLanMember,
+      syncLanMembers: access.syncLanMembers,
       describeMembership: memberships.describe,
       registerDevice: devices.register,
       async authenticateMember(

@@ -338,3 +338,56 @@ it('rechecks a client membership revoked while its project was saved', async () 
       .error
   ).toBe('denied')
 })
+
+it('reconciles a removed device after the roster was saved but the audit transaction failed', async () => {
+  const host = profile(),
+    member = profile()
+  const opened = await host.service.command(hostRequest)
+  const invite = (await host.service.command({ type: 'invite' })).invitation!
+  const { deviceId: id } = await member.service.command({
+    type: 'join',
+    deviceName: 'Old member',
+    invite
+  })
+  await until(host.service, (s) => s.pending?.[0]?.id === id)
+  await host.service.command({ type: 'approve', id: id!, role: 'member' })
+  await until(member.service, (s) => s.mode === 'connected')
+  const team = readLanInvite(invite)!.offer.teamId
+  const db = new DatabaseSync(join(host.dir, `${team}.sqlite`))
+  try {
+    const access = () =>
+      db
+        .prepare(`
+      SELECT m.active,r.role FROM team_members m JOIN team_project_roles r USING(actor_id,client_id)
+      WHERE m.team_id=? AND r.project_id=? AND m.client_id=?
+    `)
+        .get(team, opened.snapshot!.projectId, id!)
+    const revocations = () =>
+      db
+        .prepare(`
+      SELECT actor_id,client_id FROM team_access_audit
+      WHERE action='host_revoke' AND project_id=? AND subject_client=?
+    `)
+        .all(opened.snapshot!.projectId, id!)
+    db.exec(`CREATE TRIGGER fail_remove BEFORE INSERT ON team_access_audit
+      WHEN NEW.action='host_revoke' BEGIN SELECT RAISE(ABORT,'audit unavailable'); END;`)
+    expect((await host.service.command({ type: 'remove', id: id! })).error).toBe('storage')
+    expect(access()).toEqual({ active: 1, role: 'member' })
+    expect(revocations()).toEqual([])
+    await host.restart()
+    expect((await host.service.command({ type: 'status' })).mode).toBe('disconnected')
+    db.exec('DROP TRIGGER fail_remove')
+    await host.restart()
+    expect(await host.service.command({ type: 'status' })).toMatchObject({
+      mode: 'hosting',
+      members: []
+    })
+    expect(access()).toEqual({ active: 0, role: null })
+    await host.restart()
+    expect(revocations()).toEqual([
+      { actor_id: `node-${opened.deviceId}`, client_id: opened.deviceId }
+    ])
+  } finally {
+    db.close()
+  }
+})

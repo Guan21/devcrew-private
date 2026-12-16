@@ -28,6 +28,15 @@ export function prepareTeamAccessAudit(db: DatabaseSync, grants: Authority) {
       action,granted_role AS grantedRole,recorded_at AS recordedAt
     FROM team_access_audit WHERE org_id=? AND team_id=? AND project_id=? AND sequence>? ORDER BY sequence LIMIT 100
   `)
+  const assigned = db.prepare(`
+    SELECT actor_id AS actorId, client_id AS clientId, role
+    FROM team_project_roles WHERE project_id=? AND role IS NOT NULL
+  `)
+  const otherRole = db.prepare(`
+    SELECT 1 FROM team_project_roles r JOIN team_project_scopes s USING(project_id)
+    WHERE s.org_id=? AND s.team_id=? AND r.project_id<>? AND r.actor_id=? AND r.client_id=?
+      AND r.role IS NOT NULL LIMIT 1
+  `)
   function transaction<T>(apply: () => T) {
     db.exec('BEGIN IMMEDIATE')
     try {
@@ -83,49 +92,89 @@ export function prepareTeamAccessAudit(db: DatabaseSync, grants: Authority) {
       transaction(() => assign(scope, subject, role))
     },
     // Only the local host operator uses this path. Member sessions cannot assign LAN roles.
-    setLanMember(
+    syncLanMembers(
       scope: TeamProjectScope,
       host: ProjectPrincipal,
-      subject: ProjectPrincipal,
-      role: Exclude<TeamRole, 'admin'> | null
+      members: readonly (ProjectPrincipal & { role: Exclude<TeamRole, 'admin'> })[]
     ) {
       transaction(() => {
         const owner = grants.describe(scope.projectId, host)
-        const current = grants.describe(scope.projectId, subject)
         if (
+          !isLanDevice(host.actorId, host.clientId) ||
           !owner?.active ||
           owner.role !== 'tech-lead' ||
           owner.organizationId !== scope.organizationId ||
           owner.teamId !== scope.teamId ||
-          host.actorId === subject.actorId ||
-          host.clientId === subject.clientId ||
-          current?.role === 'admin' ||
-          (role !== null && role !== 'member' && role !== 'reviewer' && role !== 'tech-lead')
+          scope.projectId !== `lan-${scope.organizationId}-${scope.teamId}`
         ) {
-          throw new Error('Invalid LAN membership change')
+          throw new Error('Invalid LAN host')
         }
-        if (current?.active && current.role === role) {
-          return
+        const wanted = new Map(members.map((member) => [member.clientId, member]))
+        if (wanted.size !== members.length || wanted.has(host.clientId)) {
+          throw new Error('Duplicate LAN member')
         }
-        if (role !== null) {
-          grants.setTeamMember(scope, subject, true)
+        function isLanDevice(actorId: string, clientId: string) {
+          return actorId === `node-${clientId}` && /^[0-9a-f]{24}$/.test(clientId)
         }
-        grants.setProjectRole(scope, subject, role)
-        if (role === null) {
-          grants.setTeamMember(scope, subject, false)
+        function apply(subject: ProjectPrincipal, role: Exclude<TeamRole, 'admin'> | null) {
+          if (role !== null) {
+            grants.setTeamMember(scope, subject, true)
+          }
+          grants.setProjectRole(scope, subject, role)
+          if (
+            role === null &&
+            !otherRole.get(
+              scope.organizationId,
+              scope.teamId,
+              scope.projectId,
+              subject.actorId,
+              subject.clientId
+            )
+          ) {
+            grants.setTeamMember(scope, subject, false)
+          }
+          write.run(
+            scope.organizationId,
+            scope.teamId,
+            scope.projectId,
+            host.actorId,
+            host.clientId,
+            subject.actorId,
+            subject.clientId,
+            role === null ? 'host_revoke' : 'host_role',
+            role,
+            Date.now()
+          )
         }
-        write.run(
-          scope.organizationId,
-          scope.teamId,
-          scope.projectId,
-          host.actorId,
-          host.clientId,
-          subject.actorId,
-          subject.clientId,
-          role === null ? 'host_revoke' : 'host_role',
-          role,
-          Date.now()
-        )
+        // A crash can leave SQLite behind the already persisted local roster.
+        for (const row of assigned.all(scope.projectId)) {
+          if (row.actorId === host.actorId && row.clientId === host.clientId) {
+            continue
+          }
+          if (typeof row.actorId !== 'string' || typeof row.clientId !== 'string') {
+            throw new Error('Invalid LAN project role')
+          }
+          if (row.role === 'admin' || !isLanDevice(row.actorId, row.clientId)) {
+            continue
+          }
+          const member = wanted.get(row.clientId)
+          if (!member || member.actorId !== row.actorId) {
+            apply({ actorId: row.actorId, clientId: row.clientId }, null)
+          }
+        }
+        for (const member of members) {
+          const current = grants.describe(scope.projectId, member)
+          if (
+            current?.role === 'admin' ||
+            !isLanDevice(member.actorId, member.clientId) ||
+            (member.role !== 'member' && member.role !== 'reviewer' && member.role !== 'tech-lead')
+          ) {
+            throw new Error('Invalid LAN membership change')
+          }
+          if (!current?.active || current.role !== member.role) {
+            apply(member, member.role)
+          }
+        }
       })
     },
     setRole(
