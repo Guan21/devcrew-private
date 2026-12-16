@@ -98,6 +98,7 @@ def main():
     require(os.geteuid() != 0)
     root = Path(os.environ["RUNNER_TEMP"])
     desktop = os.getenv("VM_MODE") == "desktop"
+    collaboration = os.getenv("VM_MODE") == "collaboration"
     accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
     checks = dict.fromkeys(("boot", "ready", *suite["STEPS"]), "NOT_RUN")
     checks.update(dict.fromkeys(("roleChange", "revokedResume"), "NOT_RUN"))
@@ -108,6 +109,11 @@ def main():
               "scope": {"network": "QEMU_SOCKETPAIR", "component": "LAN_CONTROLLER",
                         "physicalLAN": "NOT_RUN", "windows": "NOT_RUN",
                         "installedDesktop": "NOT_RUN", "nativeKeyStore": "NOT_RUN"}}
+    if collaboration:
+        checks.update(dict.fromkeys(("fourTasks", "crossGuestApi", "offlineOverlap", "manualHandoff",
+                                     "taskCompletion", "replayedEvidence"), "NOT_RUN"))
+        report["scope"].update(agentExecution="EXTERNAL", fileChanges="OFFLINE_FIXTURE",
+                               handoff="TEST_CHANNEL", queueApi="GUEST_ETHERNET")
     stage = "boot"
     processes = []
 
@@ -180,7 +186,8 @@ def main():
             require(command(client, "restart") == {"restarted": True})
 
         suite["exercise"](*processes, step, guest_shutdown=shutdown,
-                          desktop_restart=restart if desktop else None, extended=True)
+                          desktop_restart=restart if desktop else None, extended=True,
+                          collaboration=collaboration)
         if desktop:
             report["scope"].update(installedDesktop="PASS_VM_PAIR", nativeKeyStore="PASS")
         checks[stage] = "PASS"

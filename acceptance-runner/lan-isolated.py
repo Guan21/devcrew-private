@@ -152,7 +152,31 @@ def switch_project(host, client, step, address, team_id, project):
     require(waiting["mode"] == "reconnecting" and cleared(waiting))
 
 
-def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, extended=False):
+def queue_pair(host, client, step, agree):
+    step("fourTasks")
+    act(host, "publish", action="task.started", taskId="A-UNIT")
+    act(client, "publish", action="task.started", taskId="B-INTEGRATION")
+    four = agree(lambda s: set(tasks(s)) == {"A-API", "A-UNIT", "B-CLIENT", "B-INTEGRATION"})
+    require(all(not t["runs"] and not t["changedFiles"] for t in tasks(four).values()))
+    step("crossGuestApi")
+    require(command(host, "queue", step="serve") == {"listening": True})
+    require(command(client, "queue", step="fetch") ==
+            {"summary": {"total": 4, "open": 4, "review": 0, "done": 0}})
+    step("offlineOverlap")
+    packet = command(host, "queue", step="export")
+    require(set(packet) == {"json", "pin"} and len(packet["json"]) < 4096)
+    require(hashlib.sha256(packet["json"].encode()).hexdigest() == packet["pin"]["sha256"])
+    # A separate lab channel simulates manual file transfer, never LAN auto-sharing.
+    step("manualHandoff")
+    require(command(client, "queue", step="import", **packet) == {"validated": True})
+    step("taskCompletion")
+    for proc, task in ((host, "A-API"), (host, "A-UNIT"), (client, "B-INTEGRATION")):
+        act(proc, "publish", action="task.completed", taskId=task)
+    agree(lambda s: s["snapshot"]["summary"]["completed"] == 3)
+
+
+def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, extended=False,
+             collaboration=False):
     local = address(host)
     require(local != address(client))
     step("hosting")
@@ -216,14 +240,17 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
         return right
 
     connected("member")
+    primary, secondary = ("A-API", "B-CLIENT") if collaboration else ("one", "two")
     step("liveTasks")
-    act(host, "publish", action="task.started", taskId="one")
-    agree(lambda s: tasks(s).get("one", {}).get("lifecycle") == "started")
-    act(client, "publish", action="task.started", taskId="two")
-    agree(lambda s: set(tasks(s)) == {"one", "two"}
-          and tasks(s)["two"]["lifecycle"] == "started")
+    act(host, "publish", action="task.started", taskId=primary)
+    agree(lambda s: tasks(s).get(primary, {}).get("lifecycle") == "started")
+    act(client, "publish", action="task.started", taskId=secondary)
+    agree(lambda s: set(tasks(s)) == {primary, secondary}
+          and tasks(s)[secondary]["lifecycle"] == "started")
+    if collaboration:
+        queue_pair(host, client, step, agree)
     step("roleDenial")
-    denied = command(client, "publish", action="review.requested", taskId="one")
+    denied = command(client, "publish", action="review.requested", taskId=primary)
     require(denied.get("error") == "denied" and denied["mode"] == "connected")
     require(act(host, "status")["reviews"] == [])
     step("roleChange" if extended else "review")
@@ -235,9 +262,9 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
         require(invalid.get("error") == "denied" and invalid["mode"] == "connected")
         require(act(host, "status")["snapshot"] == prior)
         step("review")
-    act(host, "publish", action="review.requested", taskId="one")
+    act(host, "publish", action="review.requested", taskId=primary)
     review = agree(lambda s: len(s["reviews"]) == 1)["reviews"][0]
-    require(review["taskId"] == "one")
+    require(review["taskId"] == primary)
     if desktop_restart:
         step("reviewPreview")
         require(command(client, "previewReview") == {"previewed": True})
@@ -246,7 +273,7 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
     act(client, "publish", action="review.completed", **review)
 
     def completed(s):
-        return not s["reviews"] and tasks(s).get("one", {}).get("reviews", {}).get("completed") == 1
+        return not s["reviews"] and tasks(s).get(primary, {}).get("reviews", {}).get("completed") == 1
 
     before = agree(completed)["snapshot"]
     if desktop_restart:
@@ -267,8 +294,19 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
     require(resumed["mode"] == "hosting" and resumed["deviceId"] == initial["deviceId"])
     connected("reviewer")
     require(agree(completed)["snapshot"] == before)
-    act(host, "publish", action="task.completed", taskId="two")
-    final = agree(lambda s: tasks(s).get("two", {}).get("lifecycle") == "completed")
+    act(host, "publish", action="task.completed", taskId=secondary)
+    final = agree(lambda s: tasks(s).get(secondary, {}).get("lifecycle") == "completed")
+    if collaboration:
+        step("replayedEvidence")
+        require(final["snapshot"]["summary"]["completed"] == 4)
+        require(len(final["recentEvents"]) == 10)
+        require(final["recentEvents"] == act(host, "status")["recentEvents"])
+        for row in final["recentEvents"]:
+            by_b = row["action"] == "review.completed" or (
+                row["taskId"].startswith("B-") and not (
+                    row["taskId"] == secondary and row["action"] == "task.completed"))
+            require(row["deviceId"] == (device if by_b else initial["deviceId"]))
+            require(row["eventId"] in tasks(final)[row["taskId"]]["evidenceRefs"])
     if desktop_restart:
         step("mapAfterReconnect")
         for proc in (host, client):

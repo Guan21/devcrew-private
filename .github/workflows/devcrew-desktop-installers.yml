@@ -8,7 +8,7 @@ on:
         type: choice
         default: lan-desktop-vm
         required: true
-        options: [lan-desktop-vm]
+        options: [lan-desktop-vm, lan-collaboration-vm]
 
 permissions:
   contents: read
@@ -38,14 +38,15 @@ jobs:
     needs: gtk-read
     if: >-
       !cancelled() && github.ref == 'refs/heads/ci/phase2-team-continuity-20261216' && github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' &&
-      inputs.target == 'lan-desktop-vm' && needs.gtk-read.result == 'success'
+      ((inputs.target == 'lan-desktop-vm' && needs.gtk-read.result == 'success') ||
+       (inputs.target == 'lan-collaboration-vm' && needs.gtk-read.result == 'skipped'))
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
       ORCA_BACKGROUND_LAUNCH: '1'
       PRODUCT_SHA: 'c44e7c47533f42d2ddf1fd3d475bccb0b229978c'
       PRODUCT_TREE: '64b36d915bb10f0779b752d9880273aa6cb7f08d'
-      VM_MODE: ${{ inputs.target == 'lan-desktop-vm' && 'desktop' || 'controller' }}
+      VM_MODE: ${{ inputs.target == 'lan-desktop-vm' && 'desktop' || 'collaboration' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -72,6 +73,13 @@ jobs:
           node "$RUNNER_TEMP/pm/node_modules/pnpm/install.js"
           "$RUNNER_TEMP/pm/node_modules/pnpm/pnpm" install --frozen-lockfile --ignore-scripts
           node -e "const fs=require('fs');require('esbuild').buildSync({stdin:{contents:fs.readFileSync('../v/acceptance-runner/lan-probe-entry.mjs','utf8'),resolveDir:process.cwd(),loader:'js'},bundle:true,platform:'node',target:'node24',format:'cjs',outfile:process.env.RUNNER_TEMP+'/probe.cjs'})"
+      - name: Check the synthetic queue and bundle the isolated collaboration exercise
+        if: env.VM_MODE == 'collaboration'
+        working-directory: p
+        shell: bash
+        run: |
+          node --test ../v/acceptance-runner/queue/{api,integration}.test.mjs
+          node -e "require('esbuild').buildSync({entryPoints:['../v/acceptance-runner/queue/scenario.mjs'],alias:{'@product':process.cwd()+'/src'},bundle:true,platform:'node',target:'node24',format:'cjs',outfile:process.env.RUNNER_TEMP+'/queue.cjs'})"
       - name: Prepare isolated guest kernels and RAM disks
         shell: bash
         run: |

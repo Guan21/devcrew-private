@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import { networkInterfaces, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { createInterface } from 'node:readline'
 import { createLanController } from './src/main/lan-team/controller'
 import { hasLanIdentity } from './src/main/lan-team/identity'
@@ -45,6 +46,17 @@ async function main() {
       const command = JSON.parse(line)
       if (command.type === 'quit') {
         break
+      }
+      if (
+        command.type === 'queue' &&
+        process.platform === 'linux' &&
+        process.env.DEVCREW_QUEUE_VM === '1'
+      ) {
+        const { default: lab } = await import(pathToFileURL('/queue.cjs').href)
+        const state = await app.command({ type: 'status' })
+        const answer = await lab.runQueue(command, state, '192.168.93.1')
+        process.stdout.write(`${JSON.stringify(answer)}\n`)
+        continue
       }
       const state =
         command.type === 'interface' && process.platform === 'win32'

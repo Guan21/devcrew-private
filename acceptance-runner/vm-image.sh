@@ -46,6 +46,9 @@ for module in virtio_pci virtio_net virtio_rng virtio_blk virtio_console ext4; d
   done < "$work/modlist"
 done
 cp "$work/probe.cjs" "$root/probe.cjs"
+if [[ ${VM_MODE:-} == collaboration ]]; then
+  cp "$work/queue.cjs" "$root/queue.cjs"
+fi
 cat > "$root/init" <<'INIT'
 #!/bin/sh
 export PATH=/bin
@@ -80,6 +83,7 @@ awk 'NR>1 {
 } END {exit (bad || !found)}' /proc/net/route || die route
 chmod 1777 /tmp
 export HOME=/tmp ORCA_BACKGROUND_LAUNCH=1
+if test -f /queue.cjs; then export DEVCREW_QUEUE_VM=1; fi
 echo "BOOT:$(cat /proc/sys/kernel/random/boot_id)"
 mkfifo /run/input
 cat <&3 >/run/input &
