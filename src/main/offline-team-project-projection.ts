@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { activityGraphNodeId } from '../shared/activity-graph/activity-graph-identities'
 import type { ActivityGraph } from '../shared/activity-graph/activity-graph'
@@ -50,7 +51,13 @@ export function validateTeamEvent(raw: unknown, projectId: string) {
   return event
 }
 
-export type JournalRow = { sequence: number; actor_id: string; event_json: string }
+export type JournalRow = {
+  sequence: number
+  actor_id: string
+  request_id: string
+  request_json: string
+  event_json: string
+}
 
 export function readRow(row: JournalRow, projectId: string, expectedSequence?: number) {
   const event = validateTeamEvent(JSON.parse(row.event_json), projectId)
@@ -61,6 +68,14 @@ export function readRow(row: JournalRow, projectId: string, expectedSequence?: n
     row.actor_id !== event.actor.id
   ) {
     throw new Error('Invalid Team journal sequence or actor')
+  }
+  // Only the host-generated ID and commit time may differ from the original observation.
+  const request = assertDevelopmentEvent(JSON.parse(row.request_json))
+  if (
+    request.eventId !== row.request_id ||
+    !isDeepStrictEqual({ ...request, eventId: event.eventId, occurredAt: event.occurredAt }, event)
+  ) {
+    throw new Error('Team event does not match its request')
   }
   return { sequence: row.sequence, event }
 }

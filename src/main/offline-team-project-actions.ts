@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { isTeamObservation, readRow, type JournalRow } from './offline-team-project-projection'
 import type { DatabaseSync } from 'node:sqlite'
 import { parseDevelopmentEvent, type DevelopmentEvent } from '../shared/development-event-schema'
 import type { ReadMembership } from './offline-team-project-membership'
 
-type StoredRequest = JournalRow & { request_json: string }
 type PublishResult =
   | { status: 'accepted' | 'duplicate'; sequence: number; event: DevelopmentEvent }
   | { status: 'denied' | 'invalid' | 'request_conflict' | 'review_conflict' }
@@ -30,7 +30,7 @@ function permitsTeamAction(member: Member, event: DevelopmentEvent) {
 
 export function prepareTeamActions(db: DatabaseSync, head: (project: string) => number) {
   const findRequest = db.prepare(`
-      SELECT sequence, actor_id, event_json, request_json FROM team_project_events
+      SELECT sequence, actor_id, request_id, request_json, event_json FROM team_project_events
       WHERE project_id = ? AND actor_id = ? AND client_id = ? AND request_id = ?
     `)
   const insert = db.prepare(`
@@ -117,12 +117,14 @@ export function prepareTeamActions(db: DatabaseSync, head: (project: string) => 
           return { status: 'denied' }
         }
         const requestKey = [member.actorId, member.clientId, event.eventId] as const
-        const old = findRequest.get(projectId, ...requestKey) as StoredRequest | undefined
+        const old = findRequest.get(projectId, ...requestKey) as JournalRow | undefined
         let result: PublishResult
         if (old) {
+          const entry = readRow(old, projectId)
           result =
-            old.request_json === requestJson
-              ? { status: 'duplicate', ...readRow(old, projectId) }
+            old.request_json === requestJson ||
+            isDeepStrictEqual(JSON.parse(old.request_json), JSON.parse(requestJson))
+              ? { status: 'duplicate', ...entry }
               : { status: 'request_conflict' }
         } else {
           const sequence = head(projectId) + 1

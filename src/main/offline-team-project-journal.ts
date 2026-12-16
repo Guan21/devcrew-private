@@ -53,11 +53,11 @@ export function openOfflineTeamProjectJournal(filePath: string) {
     const head = (projectId: string) => Number(nextSequence.get(projectId)?.sequence) - 1
     const actions = prepareTeamActions(database, head)
     const readBatch = database.prepare(`
-      SELECT sequence, actor_id, event_json FROM team_project_events
+      SELECT sequence, actor_id, request_id, request_json, event_json FROM team_project_events
       WHERE project_id = ? AND sequence > ? ORDER BY sequence LIMIT ?
     `)
     const readAll = database.prepare(`
-      SELECT sequence, actor_id, event_json FROM team_project_events WHERE project_id = ? ORDER BY sequence
+      SELECT sequence, actor_id, request_id, request_json, event_json FROM team_project_events WHERE project_id = ? ORDER BY sequence
     `)
 
     function page(projectId: string, afterSequence: number) {

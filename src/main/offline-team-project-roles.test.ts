@@ -72,7 +72,15 @@ it('rejects a stale login and commits the event, review and audit together', asy
     expect(() => client.publish(projectId, review)).toThrow('audit unavailable')
     expect(client.pull(projectId, 1)?.entries).toEqual([])
     admin.exec('DROP TRIGGER fail_audit')
-    expect(client.publish(projectId, review)).toMatchObject({ status: 'accepted', sequence: 2 })
+    const accepted = client.publish(projectId, review)
+    expect(accepted).toMatchObject({ status: 'accepted', sequence: 2 })
+    expect(client.publish(projectId, review)).toEqual({ ...accepted, status: 'duplicate' })
+    expect(client.pull(projectId, 1)?.entries).toHaveLength(1)
+    admin.exec(
+      "UPDATE team_project_events SET event_json=json_set(event_json, '$.payload.reviewId', 'different') WHERE sequence=2"
+    )
+    expect(() => client.pull(projectId, 1)).toThrow('does not match')
+    expect(() => client.publish(projectId, review)).toThrow('does not match')
     unregister()
     expect(client.readMap(projectId)).toBeNull()
     expect(client.publish(projectId, review).status).toBe('denied')

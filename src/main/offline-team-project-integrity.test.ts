@@ -48,6 +48,8 @@ function fixture(ctx: TestContext) {
 }
 
 for (const [reason, patch] of [
+  ['different task', { taskId: 'task-2' }],
+  ['different action', { eventType: 'task.completed' }],
   ['foreign project', { projectId: 'project-b' }],
   ['wrong actor', { actor: { type: 'human', id: 'bob' } }],
   ['wrong source', { source: 'unknown' }],
@@ -67,6 +69,28 @@ for (const [reason, patch] of [
     expect(db.prepare('SELECT COUNT(*) AS n FROM team_project_events').get()?.n).toBe(1)
   })
 }
+
+it('rejects a mismatched request key before returning an event to a subscriber', (ctx) => {
+  const { client, db, written } = fixture(ctx)
+  db.exec("UPDATE team_project_events SET request_id = 'other' WHERE sequence = 1")
+  expect(() => client.pull(projectId, 0)).toThrow()
+  expect(() =>
+    client.subscribe(projectId, 1, new AbortController().signal, written.event.eventId)
+  ).toThrow()
+})
+
+it('recognizes an equivalent retry when the persisted JSON keys were reordered', (ctx) => {
+  const { client, db, written } = fixture(ctx)
+  const input = { ...request(1), source: 'offline-team-journal' }
+  db.prepare('UPDATE team_project_events SET request_json = ? WHERE sequence = 1').run(
+    JSON.stringify(Object.fromEntries(Object.entries(input).toReversed()))
+  )
+  expect(client.publish(projectId, request(1))).toEqual({ ...written, status: 'duplicate' })
+  expect(client.publish(projectId, { ...request(1), taskId: 'other' }).status).toBe(
+    'request_conflict'
+  )
+  expect(client.pull(projectId, 0)?.entries).toEqual([{ sequence: 1, event: written.event }])
+})
 
 it('never skips missing rows at the start of the next page', (ctx) => {
   const { client, db } = fixture(ctx)
