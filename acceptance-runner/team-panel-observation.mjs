@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { readFileSync, statfsSync } from 'node:fs'
 
 // Observe only after failure, without persisting dialog content or changing selection.
@@ -295,6 +296,26 @@ export function guestDiagnostics(
         }
       }
       return { rendererExit, guest: { ...guest, elapsedSeconds: elapsed() } }
+    }
+  }
+}
+
+// Limit each FIFO write to 512 bytes. Wait for the runner before sending the next piece.
+export function desktopOutput(write, acknowledge) {
+  let sequence = 0
+  return async (result) => {
+    const payload = Buffer.from(JSON.stringify(result))
+    if (payload.length > 256 * 1024 || ++sequence > 65535) {
+      throw new Error('Desktop transport limit')
+    }
+    const digest = createHash('sha256').update(payload).digest('hex')
+    for (let offset = 0, index = 0; offset < payload.length; offset += 288, index++) {
+      const piece = payload.subarray(offset, offset + 288).toString('base64')
+      const line = `DC1 ${sequence} ${index} ${payload.length} ${digest} ${piece}\n`
+      write(line)
+      if (offset + 288 < payload.length && (await acknowledge()) !== `ACK ${sequence} ${index}`) {
+        throw new Error('Desktop transport acknowledgement')
+      }
     }
   }
 }

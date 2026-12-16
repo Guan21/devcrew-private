@@ -62,9 +62,86 @@ def launch(name, network, sha):
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
 
+WIRE_COMMANDS = frozenset("""
+    boot ready quit halted status host invite discover join approve publish role remove stop resume
+    park select restart adapterTransition map modeReturn previewReview mapSuspended handoff
+    showHandoff handoffCleared
+""".split())
+WIRE_ERRORS = frozenset("WIRE_"+name for name in """
+    EOF OVERSIZE PROBE TRUNCATED NOISE ORDER SIZE DIGEST ENCODING JSON WRITE HALT
+""".split())
+
+
+def wire_failure(proc, kind, reason):
+    error = RuntimeError("WIRE_"+reason)
+    side = "HOST" if proc.desktop_side == "HOST" else "CLIENT"
+    error.wire = {"side": side, "command": kind if kind in WIRE_COMMANDS else "other"}
+    raise error
+
+
+def desktop_reply(proc, kind):
+    sequence = getattr(proc, "reply_sequence", 0) + 1
+    payload = bytearray()
+    index = 0
+    while True:
+        line = proc.stdout.readline(513)
+        if not line:
+            wire_failure(proc, kind, "EOF")
+        if len(line) > 512:
+            wire_failure(proc, kind, "OVERSIZE")
+        if b"ERROR:probe" in line:
+            wire_failure(proc, kind, "PROBE")
+        if not line.endswith(b"\n"):
+            wire_failure(proc, kind, "TRUNCATED")
+        match = re.fullmatch(rb"DC1 (\d{1,5}) (\d{1,3}) (\d{1,6}) ([0-9a-f]{64}) ([A-Za-z0-9+/=]{1,384})\n", line)
+        if not match:
+            wire_failure(proc, kind, "NOISE")
+        seq, part, length, digest, data = match.groups()
+        if int(seq) != sequence or int(part) != index:
+            wire_failure(proc, kind, "ORDER")
+        if index == 0:
+            size, expected = int(length), digest
+        if int(length) != size or not 0 < size <= 256*1024:
+            wire_failure(proc, kind, "SIZE")
+        if digest != expected:
+            wire_failure(proc, kind, "DIGEST")
+        try:
+            piece = base64.b64decode(data, validate=True)
+        except ValueError:
+            wire_failure(proc, kind, "ENCODING")
+        if len(piece) != min(size-len(payload), 288):
+            wire_failure(proc, kind, "SIZE")
+        payload.extend(piece)
+        if len(payload) == size:
+            break
+        try:
+            proc.stdin.write(f"ACK {sequence} {index}\n".encode())
+            proc.stdin.flush()
+        except OSError:
+            wire_failure(proc, kind, "WRITE")
+        index += 1
+    if hashlib.sha256(payload).hexdigest().encode() != expected:
+        wire_failure(proc, kind, "DIGEST")
+    try:
+        state = json.loads(payload.decode("utf-8"))
+    except (UnicodeError, ValueError, RecursionError):
+        wire_failure(proc, kind, "JSON")
+    if not isinstance(state, dict):
+        wire_failure(proc, kind, "JSON")
+    proc.reply_sequence = sequence
+    return checked_reply(state)
+
+
 def command(proc, kind, **fields):
-    proc.stdin.write(json.dumps(dict(type=kind, **fields)).encode() + b"\n")
-    proc.stdin.flush()
+    try:
+        proc.stdin.write(json.dumps(dict(type=kind, **fields)).encode() + b"\n")
+        proc.stdin.flush()
+    except OSError:
+        if getattr(proc, "desktop_side", None):
+            wire_failure(proc, kind, "WRITE")
+        raise
+    if getattr(proc, "desktop_side", None):
+        return desktop_reply(proc, kind)
     if kind == "queue" and not select.select([proc.stdout], [], [], 35)[0]:
         raise RuntimeError("QUEUE_NO_REPLY")
     line = proc.stdout.readline(256 * 1024)

@@ -174,6 +174,8 @@ def main():
         with left, right:
             for i, endpoint in enumerate((left, right), 1):
                 processes.append(start(root, endpoint, i, accel, desktop))
+                if desktop:
+                    processes[-1].desktop_side = "HOST" if i == 1 else "CLIENT"
                 # Avoid two simultaneous kernel boots under software emulation.
                 if desktop and accel == "tcg":
                     boot.append(boot_id(processes[-1]))
@@ -183,6 +185,9 @@ def main():
         report["distinctGuestKernels"] = True
         step("ready")
         for proc in processes:
+            if desktop:
+                require(suite["desktop_reply"](proc, "ready") == {"ready": True})
+                continue
             line = proc.stdout.readline(2048).strip()
             if line.startswith(b"FAIL:node"):
                 raise RuntimeError("node")
@@ -197,7 +202,10 @@ def main():
         report["guestsPoweredOff"] = 0
 
         def shutdown(proc):
-            require(proc.stdout.readline(256).strip() == b"HALTED")
+            marker = proc.stdout.readline(256).strip()
+            if desktop and marker != b"HALTED":
+                suite["wire_failure"](proc, "halted", "PROBE" if b"ERROR:probe" in marker else "HALT")
+            require(marker == b"HALTED")
             report["appsStopped"] += 1
             require(proc.wait(timeout=40) == 0)
             report["guestsPoweredOff"] += 1
@@ -236,7 +244,11 @@ def main():
         if (reason == "DIALOG_IPC" and len(error.args) == 2
                 and error.args[1] in ("CRASH", "CLOSED", "BRIDGE", "CONTEXT", "NAVIGATED", "TIMEOUT", "CALL")):
             report["rendererObservation"] = error.args[1]
-        report["errorCategory"] = reason if reason in GUEST_ERRORS else stage
+        if desktop and reason in suite["WIRE_ERRORS"] and hasattr(error, "wire"):
+            report["wire"] = error.wire
+            report["errorCategory"] = reason
+        else:
+            report["errorCategory"] = reason if reason in GUEST_ERRORS else stage
         report["errorClass"] = type(error).__name__ if type(error).__name__ in (
             "RuntimeError", "TimeoutError", "TimeoutExpired", "BrokenPipeError", "JSONDecodeError"
         ) else "OTHER"

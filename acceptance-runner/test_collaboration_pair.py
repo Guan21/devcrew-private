@@ -19,6 +19,70 @@ class GuestTopology(unittest.TestCase):
         self.assertEqual(cpus("tcg", False), 2)
 
 
+class DesktopTransportChecks(unittest.TestCase):
+    @staticmethod
+    def frames(value, seq=1):
+        import base64, hashlib, json
+        raw = json.dumps(value, ensure_ascii=False).encode()
+        digest = hashlib.sha256(raw).hexdigest()
+        return [f"DC1 {seq} {i} {len(raw)} {digest} ".encode() + base64.b64encode(raw[n:n+288]) + b"\n"
+                for i, n in enumerate(range(0, len(raw), 288))]
+
+    @staticmethod
+    def proc(frames):
+        import io
+        from types import SimpleNamespace
+        return SimpleNamespace(desktop_side="CLIENT", stdout=io.BytesIO(b"".join(frames)), stdin=io.BytesIO())
+
+    def test_large_utf8_and_restart(self):
+        state = {"data": "任"*1600}
+        frames = self.frames(state)
+        proc = self.proc(frames+self.frames({"restarted":True}, 2))
+        self.assertEqual(suite["desktop_reply"](proc,"status"),state)
+        self.assertEqual(suite["desktop_reply"](proc,"restart"),{"restarted":True})
+        self.assertEqual(proc.stdin.getvalue().count(b"ACK "),len(frames)-1)
+
+    def test_reject_bad_frames_without_raw_data(self):
+        frames = self.frames({"data":"private"*600})
+        for lines, reason in (
+                ([b"private\n"], "NOISE"), ([b"ERROR:probe\n"], "PROBE"),
+                ([frames[0][:100]+b"ERROR:probe\n"], "PROBE"),
+                ([frames[0][:-1]], "TRUNCATED"), ([b"x"*513], "OVERSIZE"),
+                ([frames[0],frames[2]], "ORDER"), ([frames[0],frames[0]], "ORDER"),
+                ([frames[0]], "EOF"), ([frames[0].replace(b" 1 0 ", b" 9 0 ")], "ORDER"),
+                ([frames[0][:-5]+b"AAAA\n",*frames[1:]], "DIGEST")):
+            with self.assertRaises(RuntimeError) as caught:
+                suite["desktop_reply"](self.proc(lines),"publish")
+            self.assertEqual(caught.exception.args,("WIRE_"+reason,))
+            self.assertEqual(caught.exception.wire, {"side":"CLIENT","command":"publish"})
+            self.assertNotIn("private",str(caught.exception))
+
+    def test_diagnostic_categories_and_control_channel(self):
+        import base64, hashlib
+        def malformed(data):
+            return (f"DC1 1 0 {len(data)} {hashlib.sha256(data).hexdigest()} ".encode() +
+                    base64.b64encode(data) + b"\n")
+        for frame, reason in (
+                (malformed(b"{"), "JSON"), (malformed(b"[]"), "JSON"),
+                (malformed(b"\xff"), "JSON"), (malformed(b"{}").replace(b" 2 ", b" 3 "), "SIZE"),
+                (malformed(b"{}").replace(b" 2 ", b" 999999 "), "SIZE"),
+                (malformed(b"{}").replace(b"e30=", b"A==="), "ENCODING")):
+            with self.assertRaises(RuntimeError) as ex:
+                suite["command"](self.proc([frame]), "private")
+            self.assertEqual(ex.exception.args, ("WIRE_"+reason,))
+            self.assertEqual(ex.exception.wire["command"], "other")
+        old = self.proc([b'{"mode":"idle"}\n'])
+        del old.desktop_side
+        self.assertEqual(suite["command"](old, "status"), {"mode":"idle"})
+
+    def test_blocked_replies_retain_observations(self):
+        message = {"blocked":"DISCOVERY_READY","rendererExit":"oom","guest":{"oomKillDelta":1}}
+        with self.assertRaises(RuntimeError) as caught:
+            suite["desktop_reply"](self.proc(self.frames(message)), "ready")
+        self.assertEqual(caught.exception.renderer_exit, "oom")
+        self.assertEqual(caught.exception.guest, {"oomKillDelta":1})
+
+
 class ExitChecks(unittest.TestCase):
     def test_startup_and_command_keep_only_bounded_exit_observations(self):
         import json

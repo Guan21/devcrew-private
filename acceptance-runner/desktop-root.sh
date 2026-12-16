@@ -180,7 +180,8 @@ done
 phase=35
 exec 4>/run/qa-out
 printf 'BOOT:%s\n' "$BOOT_ID" >&4
-/opt/probe/node /opt/probe/desktop-guest.mjs </run/qa-in >&4 4>&-
+# Reserve FD 4 for framed replies. Child stdout is not a control channel.
+/opt/probe/node /opt/probe/desktop-guest.mjs </run/qa-in >/dev/null
 printf 'HALTED\n' >&4
 SESSION
 
@@ -294,7 +295,7 @@ case "$rc" in
   32) stage=keyring ;;
   33) stage=accessibility ;;
   34) stage=confirm ;;
-  35) stage=probe ;;
+  35) wait "$output_forwarder" || true; stage=probe ;;
 esac
 fail
 INIT

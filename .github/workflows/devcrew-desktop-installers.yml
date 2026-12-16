@@ -8,14 +8,41 @@ on:
         type: choice
         default: lan-desktop-vm
         required: true
-        options: [lan-desktop-vm, lan-collaboration-vm]
+        options: [lan-desktop-vm, lan-collaboration-vm, linux-recheck, qa-reply]
+      for_run:
+        description: Recheck run ID for an encrypted reply only
+        type: string
+        required: false
+      wrapped:
+        description: One-use encrypted QA reply only
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 jobs:
+  qa-reply:
+    if: github.ref == 'refs/heads/ci/phase2-team-continuity-20261216' && github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && inputs.target == 'qa-reply'
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Validate ciphertext for the waiting job
+        env:
+          RUN: ${{ inputs.for_run }}
+          CIPHERTEXT: ${{ inputs.wrapped }}
+        run: |
+          [[ $RUN =~ ^[0-9]{8,18}$ && $CIPHERTEXT =~ ^[a-zA-Z0-9_-]{512}$ ]]
+          printf '%s' "$CIPHERTEXT" > "$RUNNER_TEMP/response.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: qa-reply-${{ inputs.for_run }}
+          path: ${{ runner.temp }}/response.txt
+          retention-days: 1
+          if-no-files-found: error
   gtk-read:
-    if: github.ref == 'refs/heads/ci/phase2-team-continuity-20261216' && github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && inputs.target == 'lan-desktop-vm'
+    if: github.ref == 'refs/heads/ci/phase2-team-continuity-20261216' && github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && (inputs.target == 'lan-desktop-vm' || inputs.target == 'linux-recheck')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -36,9 +63,12 @@ jobs:
           timeout -k 5s 40s xvfb-run -a env ACCESSIBILITY_ENABLED=1 dbus-run-session -- /usr/bin/python3 -B acceptance-runner/dialog-inspect.py
   vm:
     needs: gtk-read
+    permissions:
+      contents: read
+      actions: read
     if: >-
       !cancelled() && github.ref == 'refs/heads/ci/phase2-team-continuity-20261216' && github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' &&
-      ((inputs.target == 'lan-desktop-vm' && needs.gtk-read.result == 'success') ||
+      (((inputs.target == 'lan-desktop-vm' || inputs.target == 'linux-recheck') && needs.gtk-read.result == 'success') ||
        (inputs.target == 'lan-collaboration-vm' && needs.gtk-read.result == 'skipped'))
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -46,7 +76,7 @@ jobs:
       ORCA_BACKGROUND_LAUNCH: '1'
       PRODUCT_SHA: '94533c071476e0569162066b74ce23db57ca9cdc'
       PRODUCT_TREE: '7f96311abc78eb78476412d42b0a655602c8f8cf'
-      VM_MODE: ${{ inputs.target == 'lan-desktop-vm' && 'desktop' || 'collaboration' }}
+      VM_MODE: ${{ inputs.target == 'lan-collaboration-vm' && 'collaboration' || 'desktop' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -87,12 +117,48 @@ jobs:
           sudo apt-get -q update
           sudo apt-get -q install --no-install-recommends -y qemu-system-x86 busybox-static cpio kmod zstd
           bash v/acceptance-runner/vm-image.sh
-      - name: Prepare Linux desktop package inputs
+      - name: Generate the per-job QA recipient
+        if: inputs.target == 'linux-recheck'
+        run: |
+          umask 077
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$RUNNER_TEMP/qa-private.pem" 2>/dev/null
+          openssl pkey -in "$RUNNER_TEMP/qa-private.pem" -pubout -out "$RUNNER_TEMP/qa-public.pem"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: inputs.target == 'linux-recheck'
+        with:
+          name: qa-recipient-${{ github.run_id }}
+          path: ${{ runner.temp }}/qa-public.pem
+          retention-days: 1
+          if-no-files-found: error
+      - name: Restore the pinned original Linux candidate without rebuilding
+        if: inputs.target == 'linux-recheck'
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          gh api repos/Guan21/devcrew-private/actions/artifacts/16996207086/zip > linux-qa.zip
+          echo 'dd6c1eaaa915a76436e28597e0845fff295370977542f28c5bf6864f86fe6a87  linux-qa.zip' | sha256sum -c -
+          unzip -q linux-qa.zip installer.bin envelope.json
+          for attempt in {1..48}; do
+            ref=$(gh api "repos/Guan21/devcrew-private/actions/artifacts?name=qa-reply-$GITHUB_RUN_ID" --jq ".artifacts[] | select(.workflow_run.head_sha == \"$GITHUB_SHA\" and .size_in_bytes < 4096) | .id")
+            if [[ $ref =~ ^[0-9]+$ ]]; then break; fi
+            sleep 10
+          done
+          [[ $ref =~ ^[0-9]+$ ]]
+          gh api "repos/Guan21/devcrew-private/actions/artifacts/$ref/zip" > reply.zip
+          unzip -p reply.zip response.txt > response.txt
+          unset GH_TOKEN
+          node "$GITHUB_WORKSPACE/v/acceptance-runner/linux-qa-recheck.mjs"
+      - name: Install guest construction tools
         if: env.VM_MODE == 'desktop'
+        run: sudo apt-get -q install --no-install-recommends -y debootstrap ubuntu-keyring e2fsprogs libgtk-3-0t64 libasound2t64 libgbm1 libnss3
+      - name: Prepare Linux desktop package inputs
+        if: inputs.target == 'lan-desktop-vm'
         shell: bash
         working-directory: p
         run: |
-          sudo apt-get -q install --no-install-recommends -y debootstrap ubuntu-keyring e2fsprogs libgtk-3-0t64 libasound2t64 libgbm1 libnss3
           npm install --prefix "$RUNNER_TEMP/gyp" node-gyp@11.5.0 --no-audit --no-fund
           export npm_config_node_gyp="$RUNNER_TEMP/gyp/node_modules/node-gyp/bin/node-gyp.js"
           export PATH="$RUNNER_TEMP/pm/node_modules/pnpm:$PATH"
@@ -104,7 +170,7 @@ jobs:
           pnpm run build:web-from-renderer
           pnpm run build:native
       - name: Build the pinned Personal DEB without publishing
-        if: env.VM_MODE == 'desktop'
+        if: inputs.target == 'lan-desktop-vm'
         working-directory: p
         shell: bash
         env:
@@ -116,6 +182,11 @@ jobs:
           files=(dist/orca-ide_*_amd64.deb)
           test "${#files[@]}" = 1
           cp "${files[0]}" "$RUNNER_TEMP/desktop.deb"
+      - name: Stage desktop acceptance inputs
+        if: env.VM_MODE == 'desktop'
+        working-directory: p
+        shell: bash
+        run: |
           sha256sum "$RUNNER_TEMP/desktop.deb" | cut -d' ' -f1
           dpkg-deb -c "$RUNNER_TEMP/desktop.deb" | awk '$NF=="./opt/DevCrew/chrome-sandbox" {print "Sandbox mode: " $1}'
           dest="$RUNNER_TEMP/probe"
@@ -141,13 +212,13 @@ jobs:
             exit 1
           fi
       - name: Seal the verified offline DEB for the QA recipient
-        if: env.VM_MODE == 'desktop'
+        if: inputs.target == 'lan-desktop-vm'
         shell: bash
         run: |
           node --test v/acceptance-runner/linux-qa-transport.test.mjs
           node v/acceptance-runner/linux-qa-transport.mjs
       - name: Keep the encrypted QA candidate for one day
-        if: env.VM_MODE == 'desktop'
+        if: inputs.target == 'lan-desktop-vm'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: sealed-linux-x64-${{ github.sha }}-${{ github.run_id }}

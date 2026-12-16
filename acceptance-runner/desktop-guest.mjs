@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { confirmCommand } from './native-confirmation.mjs'
-import { failureStage, guestDiagnostics, observeDiscovery, observeTeamPanel, checkProgress, checkSuspended, readTeamStatus, watchRenderer, checkRecentActivity, previewReview, canSendHandoff, checkIncomingHandoff } from './team-panel-observation.mjs'
+import { desktopOutput, failureStage, guestDiagnostics, observeDiscovery, observeTeamPanel, checkProgress, checkSuspended, readTeamStatus, watchRenderer, checkRecentActivity, previewReview, canSendHandoff, checkIncomingHandoff } from './team-panel-observation.mjs'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { createReadStream, lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { createReadStream, fstatSync, lstatSync, readFileSync, realpathSync, writeFileSync, writeSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -35,9 +35,14 @@ async function bounded(work, ms) {
   }
 }
 
-function output(result) {
-  return new Promise((resolve) => process.stdout.write(`${JSON.stringify(result)}\n`, resolve))
-}
+const reader = createInterface({ input: process.stdin, crlfDelay: Infinity, terminal: false })[Symbol.asyncIterator]()
+const output = desktopOutput(
+  line => {
+    assert(fstatSync(4).isFIFO())
+    assert.equal(writeSync(4, line), line.length)
+  },
+  async () => (await bounded(() => reader.next(), 7000)).value
+)
 
 function checkSocket() {
   const info = lstatSync(socketPath)
@@ -560,9 +565,7 @@ async function run() {
   await bounded(() => launch(true), 440000)
   stage = 'INPUT'
   await output({ ready: true })
-  const reader = createInterface({ input: process.stdin, crlfDelay: Infinity, terminal: false })
   for await (const line of reader) {
-    stage = 'INPUT'
     assert(line.length <= 8192)
     const action = JSON.parse(line)
     if (action.type === 'quit') {

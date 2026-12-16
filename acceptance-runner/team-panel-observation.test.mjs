@@ -5,6 +5,7 @@ import {
   observeDiscovery,
   observeRendererExit,
   guestDiagnostics,
+  desktopOutput,
   sampleGuest,
   failureStage,
   observeTeamPanel,
@@ -302,4 +303,33 @@ test('distinguishes absent observer, timeout and no observed exit without report
       probe.stop()
     }
   }
+})
+
+test('desktop frames use flow control and monotonic sequence across restart and quit', async () => {
+  const lines = [],
+    acks = []
+  const output = desktopOutput(
+    (line) => lines.push(line),
+    async () => {
+      const [_, message, index] = lines.at(-1).split(' ')
+      const ack = `ACK ${message} ${index}`
+      acks.push(ack)
+      return ack
+    }
+  )
+  await output({ ready: true })
+  await output({ demo: '任'.repeat(1750) })
+  await output({ restarted: true })
+  await output({ stopped: true })
+  assert(lines.every((line) => line.endsWith('\n') && Buffer.byteLength(line) <= 512))
+  assert.equal(lines.length - acks.length, 4)
+  assert.match(lines[0], /^DC1 1 0 /)
+  assert.match(lines.at(-2), /^DC1 3 0 /)
+  assert.match(lines.at(-1), /^DC1 4 0 /)
+  await assert.rejects(output({ data: 'x'.repeat(262144) }))
+  const invalid = desktopOutput(
+    () => {},
+    async () => 'ACK 1 2'
+  )
+  await assert.rejects(invalid({ data: 'x'.repeat(4096) }))
 })
