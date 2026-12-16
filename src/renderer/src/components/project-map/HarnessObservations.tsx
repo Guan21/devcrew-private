@@ -1,4 +1,4 @@
-import type { ExecutionReport } from '../../../../shared/harness/report'
+import type { HarnessMapSnapshot } from '../harness/map-snapshots'
 import { phaseLabels, taskLabels } from '../harness/execution-labels'
 import { Button } from '../ui/button'
 import { Progress } from '../ui/progress'
@@ -6,7 +6,7 @@ import { useLanText } from './LanTeamControls'
 
 type Props = {
   view: 'activity' | 'progress' | 'tasks'
-  report: ExecutionReport
+  report: HarnessMapSnapshot
   onEvidence?: () => void
 }
 
@@ -60,6 +60,34 @@ export function HarnessObservations({ view, report, onEvidence }: Props) {
             </li>
           ))}
         </ol>
+      )}
+      {view === 'activity' && report.observations.length > 0 && (
+        <details>
+          <summary className="cursor-pointer font-medium">
+            {text('Observed task changes', '观察到的任务变化')}
+          </summary>
+          <p className="my-2 text-muted-foreground">
+            {text(
+              'Last 48 changes in this window, newest first. Times show when the desktop observed each state.',
+              '当前窗口最近 48 条变化，按观察时间倒序显示。'
+            )}
+          </p>
+          <ol className="divide-y">
+            {report.observations.toReversed().map((entry, i) => (
+              <li key={i} className="flex flex-wrap items-center gap-2 py-1.5">
+                <time dateTime={entry.at} className="text-muted-foreground">
+                  {new Date(entry.at).toLocaleString()}
+                </time>
+                <span>
+                  {entry.agent} · {entry.id} · {states[entry.verdict ?? entry.state]}
+                </span>
+                <code className="select-text text-muted-foreground">
+                  {[entry.taskId, entry.dispatchId, entry.messageId].filter(Boolean).join(' · ')}
+                </code>
+              </li>
+            ))}
+          </ol>
+        </details>
       )}
       {view === 'tasks' && <code className="block select-text">{report.executionDigest}</code>}
       <div className="flex flex-wrap items-center justify-between gap-2">

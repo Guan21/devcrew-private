@@ -107,6 +107,7 @@ it('shows observed work only on its target checkout after closing Harness and ne
   expect(screen.queryByText(/run_check/)).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Clear file filter' }))
   expect(screen.getByText(/run_check/)).toBeTruthy()
+  expect(screen.getByText('Observed task changes')).toBeTruthy()
   expect(screen.queryByText(/No authorized project observations/)).toBeNull()
   expect(screen.queryByText(/run_forged/)).toBeNull()
   tab('Progress')
