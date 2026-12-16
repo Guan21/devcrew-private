@@ -1,5 +1,6 @@
 import { createHash, createPublicKey, randomBytes, randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import { collaborationView } from '../../shared/lan-collaboration'
 import {
   lanOffer,
   lanLabel,
@@ -122,7 +123,20 @@ export function enrollmentBytes(
 }
 export const BASE_PROTOCOL = 'devcrew.team.v1'
 export const LIVE_PROTOCOL = 'devcrew.team.live.v1'
+export const OVERLAP_PROTOCOL = 'devcrew.team.live.v2'
+export function isLiveProtocol(value: string) {
+  return value === LIVE_PROTOCOL || value === OVERLAP_PROTOCOL
+}
+export const target = lanOffer.extend({ deviceName: lanLabel(48) })
+export const liveFrame = z.strictObject({ type: z.literal('team.live'), view: collaborationView })
+export const denied = z.strictObject({ type: z.literal('denied') })
+export const result = z.strictObject({
+  type: z.literal('result'),
+  result: z.enum(['ok', 'denied', 'invalid', 'conflict'])
+})
+
 export const hello = z.strictObject({
+  overlap: z.literal(true).optional(),
   live: z.literal(true).optional(),
   enrollment: z.string().length(88).optional(),
   type: z.literal('hello'),

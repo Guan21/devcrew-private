@@ -137,6 +137,30 @@ workspace or lost grant stops renewal. The host expires missing renewals after
 Pausing the network or disconnecting clears temporary updates. Existing
 enrollment and journal records have independent lifetimes.
 
+### Review a file overlap
+
+An overlap tells you that different devices reported the same relative
+path. It identifies the reporting devices and their selected tasks. It does
+not establish ownership, a dependency or a Git conflict.
+
+On the host, choose **Acknowledge** or **Dismiss as false positive** and
+confirm the warning, path and decision. Open **Reviewed overlaps** to
+reopen it. Other compatible devices see the host's decision. Nothing here
+locks a file or blocks a task.
+
+The host checks that the warning, team, session, participants and revision
+are still current. An ordinary status change keeps the decision. Stopping
+and sharing again creates a new warning, even if the path is unchanged.
+The host's **Overlap history** shows its most recent 20 decisions after
+the live warning disappears or the host restarts. The local SQLite audit
+keeps the warning ID, revisions, action, task IDs, operating device and
+time. The shared file path and file contents are omitted. Use a non-sensitive
+team task ID.
+
+Clients negotiate live v2 support before exchanging review states. A peer
+that only supports live v1 can still show its own read-only overlap hints.
+The host's audit history never travels over the LAN.
+
 ## Hand off an existing task
 
 Choose **New handoff**, the task, an online device, Codex or Claude Code and

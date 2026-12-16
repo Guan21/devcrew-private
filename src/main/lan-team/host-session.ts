@@ -31,7 +31,8 @@ export async function serve(
   journal: Journal,
   roster: Roster,
   projectId: string,
-  board?: ReturnType<typeof createCollaboration>
+  board?: ReturnType<typeof createCollaboration>,
+  supportsOverlap = false
 ) {
   const request = hello.parse(await receiveWithin(channel))
   const role = await roster.authorize(request, channel)
@@ -64,7 +65,13 @@ export async function serve(
   roster.attach(who.clientId, channel)
   channel.send({ type: 'approved', role, head: stream.cursor })
   if (request.live && board) {
-    board.attach(who.clientId, role, channel, stream.isCurrent)
+    board.attach(
+      who.clientId,
+      role,
+      channel,
+      stream.isCurrent,
+      supportsOverlap && !!request.overlap
+    )
   }
   const writes = async () => {
     let windowStart = performance.now(),

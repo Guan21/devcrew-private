@@ -222,6 +222,10 @@ export function createLanController(
       }
       return state()
     }
+    if (input.type === 'decideOverlap') {
+      const result = host?.decide(input) ?? 'denied'
+      return result === 'ok' ? state() : { ...state(), error: result }
+    }
     if (input.type === 'publish' || 'sessionId' in input) {
       const local = input.type === 'publish' ? host?.publish(input) : host?.collaborate(input)
       const result = local ?? (await client?.publish(input)) ?? 'denied'

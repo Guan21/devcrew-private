@@ -1,3 +1,5 @@
+import { createOverlapReview } from './overlap-review'
+import type { LanOverlapCommand } from '../../shared/lan-collaboration'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import {
@@ -21,8 +23,16 @@ type Peer = {
   role: LanRole | 'host'
   current: () => boolean
   channel?: TeamChannel
+  supportsOverlap?: boolean
   inbox: LanHandoff[]
-  share?: { id: string; allowed: string[]; end: number; expires: number; value: LanActivity }
+  share?: {
+    generation: string
+    id: string
+    allowed: string[]
+    end: number
+    expires: number
+    value: LanActivity
+  }
 }
 
 export function visibleCollaboration(
@@ -32,6 +42,13 @@ export function visibleCollaboration(
   const tasks = new Map(snapshot?.tasks.map((t) => [t.taskId, t]))
   return {
     ...live,
+    ...(live.overlaps
+      ? {
+          overlaps: live.overlaps.filter((row) =>
+            row.participants.every((p) => tasks.has(p.taskId))
+          )
+        }
+      : {}),
     activity: live.activity.filter((item) => tasks.has(item.taskId)),
     inbox: live.inbox.filter((item) =>
       item.refs.every((ref) => tasks.get(item.taskId)?.evidenceRefs.includes(ref))
@@ -48,6 +65,7 @@ export function createCollaboration(
   snapshot: () => ProjectStateSnapshot,
   now = Date.now
 ) {
+  const review = createOverlapReview()
   const peers = new Map<string, Peer>()
   const host: Peer = { deviceId: owner, sessionId: randomUUID(), role: 'host', current, inbox: [] }
   peers.set(owner, host)
@@ -56,6 +74,7 @@ export function createCollaboration(
     const all = [...peers.values()]
     return {
       sessionId: peer.sessionId,
+      ...(peer === host || peer.supportsOverlap ? { overlaps: review.view() } : {}),
       peers: all.filter((p) => p !== peer).map((p) => p.deviceId),
       activity: all.flatMap((p) => (p.share ? [p.share.value] : [])),
       inbox: peer.inbox
@@ -86,6 +105,7 @@ export function createCollaboration(
   }
   let scheduled = false
   function notify() {
+    review.reconcile([...peers.values()].flatMap((p) => (p.share ? [p.share] : [])))
     if (scheduled || active.aborted) {
       return
     }
@@ -95,7 +115,10 @@ export function createCollaboration(
       if (active.aborted) {
         return
       }
-      prune()
+      if (prune()) {
+        notify()
+        return
+      }
       for (const p of peers.values()) {
         if (!p.channel || !p.current() || p.channel.signal.aborted) {
           continue
@@ -187,13 +210,14 @@ export function createCollaboration(
         const end = input.type === 'sync' && prior ? prior.end : time + SHARE_DURATION_MS
         const allowed = input.type === 'sync' && prior ? prior.allowed : paths
         p.share = {
+          generation: input.type === 'sync' && prior ? prior.generation : randomUUID(),
           id: shareId,
           allowed,
           end,
           expires: Math.min(end, time + ACTIVITY_TTL_MS),
           value: { deviceId: id, taskId, agent, phase, paths }
         }
-        if (prior && isDeepStrictEqual(prior.value, p.share.value)) {
+        if (input.type === 'sync' && prior && isDeepStrictEqual(prior.value, p.share.value)) {
           return 'ok'
         }
       }
@@ -203,11 +227,33 @@ export function createCollaboration(
   }
   return {
     apply,
+    decide(input: LanOverlapCommand, record: Parameters<typeof review.decide>[1]): PublishResult {
+      refresh()
+      if (
+        active.aborted ||
+        !peers.has(owner) ||
+        input.teamId !== teamId ||
+        input.sessionId !== host.sessionId
+      ) {
+        return 'denied'
+      }
+      const result = review.decide(input, record)
+      if (result === 'ok') {
+        notify()
+      }
+      return result
+    },
     state() {
       refresh()
       return peers.has(owner) ? structuredClone(view(host)) : undefined
     },
-    attach(deviceId: string, role: LanRole, channel: TeamChannel, isCurrent: () => boolean) {
+    attach(
+      deviceId: string,
+      role: LanRole,
+      channel: TeamChannel,
+      isCurrent: () => boolean,
+      supportsOverlap = false
+    ) {
       refresh()
       if (active.aborted || !isCurrent() || channel.signal.aborted || peers.has(deviceId)) {
         return
@@ -217,6 +263,7 @@ export function createCollaboration(
         sessionId: randomUUID(),
         role,
         current: isCurrent,
+        supportsOverlap,
         channel,
         inbox: []
       }

@@ -71,7 +71,40 @@ const delivery = z.strictObject({
   refs: z.array(z.uuid()).min(1).max(MAX_HANDOFF_REFS),
   createdAt: z.number().int().positive()
 })
+export const MAX_LAN_OVERLAP_DECISIONS = 20
+export const decideOverlap = z.strictObject({
+  type: z.literal('decideOverlap'),
+  ...scope,
+  warningId: z.uuid(),
+  revision: z.number().int().nonnegative(),
+  decision: z.enum(['acknowledged', 'dismissed', 'reopened']),
+  path: z.string().refine(isShareablePath)
+})
+export type LanOverlapCommand = z.infer<typeof decideOverlap>
+export type LanOverlapDecision = Pick<LanOverlapCommand, 'warningId' | 'revision' | 'decision'> & {
+  sequence: number
+  operatorId: string
+  recordedAt: number
+  taskIds: string[]
+}
+export type LanOverlapHistory = {
+  projectId: string
+  entries: LanOverlapDecision[]
+  hasMore: boolean
+}
+const participant = z.strictObject({ deviceId: device, taskId })
+const overlap = z.strictObject({
+  id: z.uuid(),
+  path: z.string().refine(isShareablePath),
+  participants: z.array(participant).min(2).max(33),
+  revision: z.number().int().nonnegative(),
+  status: z.enum(['open', 'acknowledged', 'dismissed']),
+  operatorId: device.optional(),
+  recordedAt: z.number().int().positive().optional()
+})
+export type LanOverlap = z.infer<typeof overlap>
 export const collaborationView = z.strictObject({
+  overlaps: z.array(overlap).max(132).optional(),
   sessionId: z.uuid(),
   peers: z.array(device).max(32),
   activity: z.array(activity).max(33),
@@ -80,3 +113,22 @@ export const collaborationView = z.strictObject({
 export type LanCollaboration = z.infer<typeof collaborationView>
 export type LanActivity = z.infer<typeof activity>
 export type LanHandoff = z.infer<typeof delivery>
+
+export function lanOverlaps(
+  rows: readonly LanActivity[]
+): Pick<LanOverlap, 'path' | 'participants'>[] {
+  const byPath = new Map<string, Map<string, string>>()
+  for (const row of rows) {
+    for (const path of row.paths) {
+      const devices = byPath.get(path) ?? new Map<string, string>()
+      devices.set(row.deviceId, row.taskId)
+      byPath.set(path, devices)
+    }
+  }
+  return [...byPath]
+    .filter(([, devices]) => devices.size > 1)
+    .map(([path, devices]) => ({
+      path,
+      participants: [...devices].map(([deviceId, taskId]) => ({ deviceId, taskId }))
+    }))
+}

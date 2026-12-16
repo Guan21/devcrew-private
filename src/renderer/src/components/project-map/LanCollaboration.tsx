@@ -15,6 +15,7 @@ import { taskLabels } from '../harness/execution-labels'
 import { Button } from '../ui/button'
 import { Checkbox } from '../ui/checkbox'
 import { Choice, useLanText } from './LanTeamControls'
+import { LanOverlapReview, hostOverlapHistory } from './LanOverlapReview'
 import type { MapWorkspace } from './map-workspace'
 import { stepKey, useLanHarnessStep } from './use-lan-harness-step'
 
@@ -28,64 +29,33 @@ type Props = {
 type Share = Extract<LanCollaborationCommand, { type: 'share' | 'sync' }>
 type Grant = { command: Share; expires: number; session?: string }
 
-function overlaps(activity: LanActivity[]) {
-  const files = new Map<string, Set<string>>()
-  for (const row of activity) {
-    for (const path of row.paths) {
-      const devices = files.get(path) ?? new Set<string>()
-      devices.add(row.deviceId)
-      files.set(path, devices)
-    }
-  }
-  return [...files].filter(([, devices]) => devices.size > 1)
-}
-
 function Activity({ rows }: { rows: LanActivity[] }) {
   const text = useLanText()
-  const warnings = overlaps(rows)
   const phases = { ...taskLabels(), working: text('Working', '处理中') }
   return (
-    <>
-      {warnings.length > 0 && (
-        <div role="alert" className="space-y-1 rounded-md border p-3 text-xs">
-          <p className="font-medium">{text('Potential file overlap', '文件可能重叠')}</p>
-          <p className="text-muted-foreground">
-            {text(
-              'Multiple devices reported the same path. Check the changes together before merging.',
-              '多台设备上报相同路径，请在合并前一起核对改动。'
-            )}
+    <ul className="divide-y divide-border text-xs">
+      {rows.map((row) => (
+        <li className="space-y-1 break-all py-2" key={row.deviceId}>
+          <p>
+            <strong>{row.taskId}</strong> ·{' '}
+            {row.agent === 'manual'
+              ? text('Manual', '手动')
+              : row.agent === 'codex'
+                ? 'Codex'
+                : 'Claude'}{' '}
+            · {phases[row.phase]}
           </p>
-          {warnings.map(([path, devices]) => (
-            <p key={path} className="break-all">
-              <code>{path}</code> · {devices.size} {text('devices', '台设备')}
+          <p className="text-muted-foreground">
+            {text('Device', '设备')} <code>{row.deviceId}</code>
+          </p>
+          {row.paths.map((path) => (
+            <p key={path}>
+              <code>{path}</code>
             </p>
           ))}
-        </div>
-      )}
-      <ul className="divide-y divide-border text-xs">
-        {rows.map((row) => (
-          <li className="space-y-1 break-all py-2" key={row.deviceId}>
-            <p>
-              <strong>{row.taskId}</strong> ·{' '}
-              {row.agent === 'manual'
-                ? text('Manual', '手动')
-                : row.agent === 'codex'
-                  ? 'Codex'
-                  : 'Claude'}{' '}
-              · {phases[row.phase]}
-            </p>
-            <p className="text-muted-foreground">
-              {text('Device', '设备')} <code>{row.deviceId}</code>
-            </p>
-            {row.paths.map((path) => (
-              <p key={path}>
-                <code>{path}</code>
-              </p>
-            ))}
-          </li>
-        ))}
-      </ul>
-    </>
+        </li>
+      ))}
+    </ul>
   )
 }
 
@@ -112,12 +82,13 @@ export function LanCollaboration({ state, send, busy, workspace }: Props) {
     workspace &&
     tasks.length > 0 &&
     parseWorkspaceKey(workspace.workspaceId)?.type !== 'folder'
-  if (!available && !collaboration.activity.length) {
+  if (!available && !collaboration.activity.length && !hostOverlapHistory(state)) {
     return null
   }
   return (
     <section className="min-w-0 space-y-2 border-b px-5 py-3 text-sm">
       <h3 className="font-medium">{text('Shared activity', '共享动态')}</h3>
+      <LanOverlapReview state={state} send={send} busy={busy} />
       <Activity rows={collaboration.activity} />
       {available && (
         <ShareControls

@@ -4,12 +4,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { WebSocket } from 'ws'
 import { z } from 'zod'
 import { publicKeyFromBase64, publicKeyToBase64 } from '../../shared/e2ee-crypto'
-import { lanLabel, lanOffer, parseLanCommand, type LanState } from '../../shared/lan-team'
-import {
-  collaborationView,
-  type LanCollaboration,
-  type LanCollaborationCommand
-} from '../../shared/lan-collaboration'
+import { parseLanCommand, type LanState } from '../../shared/lan-team'
+import type { LanCollaboration, LanCollaborationCommand } from '../../shared/lan-collaboration'
 import type { LanIdentity, LanSaved } from './identity'
 import { Rejected, challengeBytes, signWithin } from './client-proof'
 import { visibleCollaboration } from './collaboration'
@@ -22,14 +18,6 @@ import { connectTeamChannel, TEAM_SOCKET_MAX_PAYLOAD, type TeamChannel } from '.
 // A lost acknowledgement is a local observation, never a host verdict.
 type PublicationOutcome = PublishResult | 'outcome_unknown'
 type Joined = NonNullable<LanSaved['joined']>
-const target = lanOffer.extend({ deviceName: lanLabel(48) })
-const liveFrame = z.strictObject({ type: z.literal('team.live'), view: collaborationView })
-const denied = z.strictObject({ type: z.literal('denied') })
-const result = z.strictObject({
-  type: z.literal('result'),
-  result: z.enum(['ok', 'denied', 'invalid', 'conflict'])
-})
-
 export function startLanClient(
   identity: LanIdentity,
   joined: Joined,
@@ -37,7 +25,7 @@ export function startLanClient(
   secret?: string
 ) {
   const device = protocol.principal(identity.publicKey)
-  const destination = target.safeParse(joined)
+  const destination = protocol.target.safeParse(joined)
   let paired = secret === undefined
   let state: LanState = { mode: paired ? 'reconnecting' : 'joining', addresses: [] }
   let socket: WebSocket | undefined
@@ -84,14 +72,18 @@ export function startLanClient(
     }
     const url = `ws://${team.address}:${team.port}/devcrew-team/v1`
     // Older ws hosts select the first offered protocol. Only opt in over the encrypted channel on explicit selection.
-    const ws = new WebSocket(url, [protocol.BASE_PROTOCOL, protocol.LIVE_PROTOCOL], {
-      localAddress,
-      agent: false,
-      followRedirects: false,
-      handshakeTimeout: 6000,
-      maxPayload: TEAM_SOCKET_MAX_PAYLOAD,
-      perMessageDeflate: false
-    })
+    const ws = new WebSocket(
+      url,
+      [protocol.BASE_PROTOCOL, protocol.LIVE_PROTOCOL, protocol.OVERLAP_PROTOCOL],
+      {
+        localAddress,
+        agent: false,
+        followRedirects: false,
+        handshakeTimeout: 6000,
+        maxPayload: TEAM_SOCKET_MAX_PAYLOAD,
+        perMessageDeflate: false
+      }
+    )
     socket = ws
     ws.on('error', () => ws.terminate())
     await once(ws, 'open', { signal })
@@ -116,7 +108,7 @@ export function startLanClient(
     }
     async function read(timeout?: number) {
       const frame = timeout ? await protocol.receiveWithin(link, timeout) : await link.receive()
-      if (denied.safeParse(frame).success) {
+      if (protocol.denied.safeParse(frame).success) {
         throw new Rejected('denied')
       }
       check()
@@ -137,7 +129,8 @@ export function startLanClient(
       link.send(
         protocol.hello.parse({
           type: 'hello',
-          ...(ws.protocol === protocol.LIVE_PROTOCOL ? { live: true } : {}),
+          ...(protocol.isLiveProtocol(ws.protocol) ? { live: true } : {}),
+          ...(ws.protocol === protocol.OVERLAP_PROTOCOL ? { overlap: true } : {}),
           teamId: team.teamId,
           name: team.deviceName,
           publicKey: identity.publicKey,
@@ -187,11 +180,14 @@ export function startLanClient(
       while (!signal.aborted) {
         const frame = await read(catchingUp ? 15000 : undefined)
         if (
-          ws.protocol === protocol.LIVE_PROTOCOL &&
+          protocol.isLiveProtocol(ws.protocol) &&
           (frame as { type?: string } | null)?.type === 'team.live'
         ) {
-          const next = liveFrame.parse(frame).view
-          if (live && live.sessionId !== next.sessionId) {
+          const next = protocol.liveFrame.parse(frame).view
+          if (
+            (ws.protocol === protocol.OVERLAP_PROTOCOL) !== (next.overlaps !== undefined) ||
+            (live && live.sessionId !== next.sessionId)
+          ) {
             throw new Rejected('invalid')
           }
           live = next
@@ -200,7 +196,7 @@ export function startLanClient(
           }
           continue
         }
-        const reply = result.safeParse(frame)
+        const reply = protocol.result.safeParse(frame)
         if (reply.success) {
           if (!pending) {
             throw new Rejected('invalid')
@@ -281,7 +277,7 @@ export function startLanClient(
         return 'conflict'
       }
       const command = parseLanCommand(input)
-      if (!command) {
+      if (!command || command.type === 'decideOverlap') {
         return 'invalid'
       }
       if (

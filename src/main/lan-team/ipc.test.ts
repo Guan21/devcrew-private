@@ -393,3 +393,35 @@ it('never sends a directed handoff without showing the device, agent, intent and
   }
   expect(f.first.command).not.toHaveBeenCalled()
 })
+
+it('pins overlap consent to a specific visible path, session, warning and revision', async () => {
+  const f = fixture()
+  await f.finish()
+  const input = {
+    type: 'decideOverlap',
+    teamId: share.teamId,
+    sessionId: share.sessionId,
+    warningId: share.shareId,
+    revision: 2,
+    decision: 'dismissed',
+    path: 'src/queue.ts'
+  }
+  for (const extra of [
+    { operatorId: 'someone' },
+    { revision: -1 },
+    { path: '../queue.ts' },
+    { decision: 'delete' }
+  ]) {
+    expect((await f.invoke({ ...input, ...extra })).error).toBe('invalid')
+  }
+  expect(electron.confirm).not.toHaveBeenCalled()
+  electron.confirm.mockResolvedValueOnce({ response: 0 }).mockResolvedValueOnce({ response: 1 })
+  expect((await f.invoke(input)).error).toBe('denied')
+  expect(f.first.command).not.toHaveBeenCalled()
+  const detail = electron.confirm.mock.calls[0][1].detail
+  for (const part of [input.teamId, input.warningId, input.path, 'revision 2', input.decision]) {
+    expect(detail).toContain(part)
+  }
+  await f.invoke(input)
+  expect(f.first.command).toHaveBeenCalledExactlyOnceWith(input)
+})

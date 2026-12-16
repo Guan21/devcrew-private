@@ -11,11 +11,13 @@ import {
 import { advertiseTeam, isOnLan, listLanAddresses } from './network'
 import { acceptTeamChannel, TEAM_SOCKET_MAX_PAYLOAD } from './secure-socket'
 import { createCollaboration } from './collaboration'
-import type { LanCollaborationCommand } from '../../shared/lan-collaboration'
+import type { LanCollaborationCommand, LanOverlapCommand } from '../../shared/lan-collaboration'
 import { createRoster } from './roster'
 import { createLanProjection } from './projection'
 import {
   BASE_PROTOCOL,
+  OVERLAP_PROTOCOL,
+  isLiveProtocol,
   LIVE_PROTOCOL,
   devicePublicKey,
   principal,
@@ -33,11 +35,13 @@ function listen(address: string, port: number) {
     port,
     path: '/devcrew-team/v1',
     handleProtocols: (protocols) =>
-      protocols.has(LIVE_PROTOCOL)
-        ? LIVE_PROTOCOL
-        : protocols.has(BASE_PROTOCOL)
-          ? BASE_PROTOCOL
-          : false,
+      protocols.has(OVERLAP_PROTOCOL)
+        ? OVERLAP_PROTOCOL
+        : protocols.has(LIVE_PROTOCOL)
+          ? LIVE_PROTOCOL
+          : protocols.has(BASE_PROTOCOL)
+            ? BASE_PROTOCOL
+            : false,
     perMessageDeflate: false,
     maxPayload: TEAM_SOCKET_MAX_PAYLOAD,
     verifyClient: ({ origin, req }) =>
@@ -184,7 +188,8 @@ export async function startLanHost(
               journal,
               members,
               projectId,
-              socket.protocol === LIVE_PROTOCOL ? board : undefined
+              isLiveProtocol(socket.protocol) ? board : undefined,
+              socket.protocol === OVERLAP_PROTOCOL
             )
           } finally {
             channel.close()
@@ -209,6 +214,10 @@ export async function startLanHost(
       close,
       invite: devices.invite,
       update: devices.update,
+      decide: (input: LanOverlapCommand) =>
+        current()
+          ? board.decide(input, (decision) => journal.recordLanOverlap(scope, owner, decision))
+          : ('denied' as const),
       collaborate: (input: LanCollaborationCommand) =>
         current() ? board.apply(owner.clientId, input) : ('denied' as const),
       publish: (input: Publish) =>
@@ -229,6 +238,7 @@ export async function startLanHost(
           address: `${address}:${offer.port}`,
           ...devices.state(),
           collaboration: board.state(),
+          overlapHistory: journal.readLanOverlapHistory(scope, owner),
           ...projection.view()
         }
       }
