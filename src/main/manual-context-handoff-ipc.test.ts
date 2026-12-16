@@ -142,6 +142,32 @@ async function writeReplay(filePath: string, events: unknown[]) {
   return { filePath, sha256: createHash('sha256').update(bytes).digest('hex') }
 }
 
+it('limits event identity to one approved replay and rejects conflicting evidence', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'offline-event-retry-'))
+  try {
+    const path = join(directory, 'events.json')
+    const signal = new AbortController().signal
+    const options = { projectId: selection.projectId }
+    const changed = { ...startedEvent, taskId: 'other-task' }
+    const conflict = await writeReplay(path, [
+      startedEvent,
+      { ...startedEvent, eventId: 'second' },
+      changed
+    ])
+    await expect(loadApprovedOfflineProjectEvents(conflict, options, signal)).rejects.toThrow(
+      'Approved offline project events are unavailable'
+    )
+    const valid = await writeReplay(path, [changed, changed])
+    const owner = await loadApprovedOfflineProjectEvents(valid, options, signal)
+    expect(owner.approval.readMap?.()?.tasks).toMatchObject([
+      { taskId: changed.taskId, evidenceRefs: [startedEvent.eventId] }
+    ])
+    owner.revoke()
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 it('rejects an approved replay with a different digest, a foreign event, or a revoked lifetime', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'offline-event-pin-'))
   try {

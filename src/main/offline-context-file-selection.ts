@@ -2,12 +2,8 @@ import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, open, realpath } from 'node:fs/promises'
 import { isAbsolute, normalize } from 'node:path'
-import {
-  applyActivityGraphUpdate,
-  createActivityGraph
-} from '../shared/activity-graph/activity-graph-reducer'
-import { projectDevelopmentEventToGraphUpdates } from '../shared/activity-graph/development-event-to-activity-graph'
 import { projectActivityGraphState } from '../shared/project-state/project-state'
+import { replayOfflineProjectEvents } from './offline-project-event-replay'
 
 /** Read only the explicitly selected local regular file; never follow a redirected path. */
 export async function readOfflineContextFile(path: string, signal: AbortSignal) {
@@ -72,20 +68,7 @@ export async function readOfflineContextFile(path: string, signal: AbortSignal) 
     if (!Array.isArray(events) || events.length < 1 || events.length > 1000) {
       throw new Error('Bounded event array required')
     }
-    let graph = createActivityGraph()
-    let projectId: string | undefined
-    for (const event of events) {
-      signal.throwIfAborted()
-      const update = projectDevelopmentEventToGraphUpdates(event)
-      if (!update || (projectId !== undefined && update.projectId !== projectId)) {
-        throw new Error('One valid Project required')
-      }
-      projectId = update.projectId
-      graph = applyActivityGraphUpdate(graph, update)
-    }
-    if (!projectId) {
-      throw new Error('Project required')
-    }
+    const { graph, projectId } = replayOfflineProjectEvents(events, signal)
     const snapshot = projectActivityGraphState(graph, projectId)
     if (snapshot.tasks.length < 1 || snapshot.tasks.length > 8) {
       throw new Error('Select an export containing one to eight tasks')

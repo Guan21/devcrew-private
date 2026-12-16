@@ -1,10 +1,6 @@
-import {
-  applyActivityGraphUpdate,
-  createActivityGraph
-} from '../shared/activity-graph/activity-graph-reducer'
-import { projectDevelopmentEventToGraphUpdates } from '../shared/activity-graph/development-event-to-activity-graph'
 import { createMainImpactSnapshotReader } from './github/explicit-impact-snapshot-reader'
 import { createOfflineProjectContextApproval } from './offline-project-context-approval'
+import { replayOfflineProjectEvents } from './offline-project-event-replay'
 
 type SnapshotPin = Parameters<typeof createMainImpactSnapshotReader>[0]
 type ProjectApproval = Omit<Parameters<typeof createOfflineProjectContextApproval>[0], 'graph'>
@@ -28,15 +24,7 @@ export async function loadApprovedOfflineProjectEvents(
     if (!Array.isArray(events)) {
       throw new Error('Expected an event replay')
     }
-    let graph = createActivityGraph()
-    for (const event of events) {
-      signal.throwIfAborted()
-      const update = projectDevelopmentEventToGraphUpdates(event)
-      if (!update || update.projectId !== projectId) {
-        throw new Error('Invalid event in the approved replay')
-      }
-      graph = applyActivityGraphUpdate(graph, update)
-    }
+    const { graph } = replayOfflineProjectEvents(events, signal, projectId)
     const owner = createOfflineProjectContextApproval({
       projectId,
       graph,

@@ -35,6 +35,42 @@ describe('selected offline Context event file', () => {
     }
   })
 
+  it.each([
+    { taskId: 'task-2' },
+    { eventType: 'task.completed' },
+    { actor: { type: 'human', id: 'other' } },
+    { payload: { title: 'Changed title' } },
+    { source: 'other' },
+    { occurredAt: '2026-11-26T08:00:00.000Z' },
+    { eventId: ' event-1 ', taskId: 'task-2' }
+  ])('rejects the entire file if an event ID is reused with changed content %o', async (patch) => {
+    const directory = await mkdtemp(join(tmpdir(), 'offline-context-'))
+    try {
+      const path = join(directory, 'events.json')
+      await writeFile(path, JSON.stringify([event(), { ...event(), ...patch }]))
+      await expect(readOfflineContextFile(path, new AbortController().signal)).rejects.toThrow()
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps the exact file digest while accepting equivalent retries with reordered keys', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'offline-context-'))
+    try {
+      const path = join(directory, 'events.json')
+      const retry = { ...event(), actor: { id: 'owner', type: 'human' } }
+      const json = JSON.stringify([event(), { ...event(), eventId: 'event-2' }, retry])
+      await writeFile(path, json)
+      const result = await readOfflineContextFile(path, new AbortController().signal)
+      expect(result.sha256).toBe(createHash('sha256').update(json).digest('hex'))
+      expect(result.snapshot.tasks).toMatchObject([
+        { taskId: 'task-1', evidenceRefs: ['event-1', 'event-2'] }
+      ])
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
   it('rejects mixed Projects, malformed input, oversized files and revoked reads', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'offline-context-'))
     try {
