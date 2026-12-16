@@ -1,3 +1,5 @@
+import { compareDottedVersions } from './orcad/native-host-abi'
+import { hardenSqliteDatabaseFiles } from './sqlite/harden-database-files'
 import { createTeamDeviceRegistry } from './offline-team-project-device'
 import { isAbsolute } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -26,8 +28,16 @@ export function openOfflineTeamProjectJournal(filePath: string) {
   }
   const database = new DatabaseSync(filePath)
   try {
+    database.exec('PRAGMA busy_timeout = 5000')
+    // Keep existing journals in their original mode. Older SQLite builds may lack the WAL-reset fix.
+    const fresh = database.prepare('PRAGMA page_count').get()?.page_count === 0
+    if (fresh) {
+      const version = database.prepare('SELECT sqlite_version() AS version').get()?.version
+      if (typeof version === 'string' && compareDottedVersions(version, '3.51.3') >= 0) {
+        database.exec('PRAGMA journal_mode = WAL')
+      }
+    }
     database.exec(`
-      PRAGMA busy_timeout = 5000;
       PRAGMA synchronous = FULL;
       CREATE TABLE IF NOT EXISTS team_project_events (
         project_id TEXT NOT NULL,
@@ -43,6 +53,9 @@ export function openOfflineTeamProjectJournal(filePath: string) {
       CREATE UNIQUE INDEX IF NOT EXISTS team_project_committed_id
         ON team_project_events (project_id, json_extract(event_json,'$.eventId'));
     `)
+    if (fresh) {
+      hardenSqliteDatabaseFiles(filePath)
+    }
     const lifetime = new AbortController()
     const memberships = prepareOfflineTeamMembership(database, lifetime.signal)
     const devices = createTeamDeviceRegistry(database)

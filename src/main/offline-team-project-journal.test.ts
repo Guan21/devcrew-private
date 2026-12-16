@@ -1,6 +1,8 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { compareDottedVersions } from './orcad/native-host-abi'
 import { expect, it } from 'vitest'
 import { DEVELOPMENT_EVENT_VERSION } from '../shared/development-event-schema'
 import { openOfflineTeamProjectJournal } from './offline-team-project-journal'
@@ -100,3 +102,67 @@ it('persists a scoped stream across clients and reconnect without duplicating lo
     rmSync(directory, { recursive: true, force: true })
   }
 })
+
+it.each(['new', 'legacy'] as const)(
+  'keeps %s journals readable across concurrent sessions and reopen',
+  (kind) => {
+    const dir = mkdtempSync(join(tmpdir(), 'team-mode-'))
+    const path = join(dir, 'team.sqlite')
+    const expected =
+      kind === 'new' && compareDottedVersions(process.versions.sqlite ?? '', '3.51.3') >= 0
+        ? 'wal'
+        : 'delete'
+    const principal = { actorId: 'alice', clientId: 'a' }
+    const event = {
+      version: 1,
+      eventType: 'task.started',
+      projectId: 'p',
+      taskId: 'alpha',
+      eventId: 'start',
+      source: 'test',
+      actor: { type: 'human', id: 'alice' },
+      occurredAt: '2026-12-17T00:00:00Z',
+      payload: {}
+    }
+    try {
+      if (kind === 'legacy') {
+        const legacy = new DatabaseSync(path)
+        try {
+          legacy.exec(
+            'PRAGMA journal_mode=DELETE; CREATE TABLE saved(value INTEGER); INSERT INTO saved VALUES(42)'
+          )
+        } finally {
+          legacy.close()
+        }
+      }
+      const journal = openOfflineTeamProjectJournal(path)
+      try {
+        journal.setMembership('p', principal, 'publish')
+        const observer = new DatabaseSync(path, { readOnly: true })
+        try {
+          expect(observer.prepare('PRAGMA journal_mode').get()?.journal_mode).toBe(expected)
+          const client = journal.connectMember('p', principal)!
+          expect(client.publish('p', event)).toMatchObject({ status: 'accepted', sequence: 1 })
+          expect(observer.prepare('SELECT count(*) AS n FROM team_project_events').get()?.n).toBe(1)
+          if (kind === 'legacy') {
+            expect(observer.prepare('SELECT value FROM saved').get()?.value).toBe(42)
+          }
+        } finally {
+          observer.close()
+        }
+      } finally {
+        journal.close()
+      }
+      const reopened = openOfflineTeamProjectJournal(path)
+      try {
+        const client = reopened.connectMember('p', principal)!
+        expect(client.publish('p', event)).toMatchObject({ status: 'duplicate', sequence: 1 })
+        expect(client.readMap('p')?.snapshot.summary.total).toBe(1)
+      } finally {
+        reopened.close()
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+)

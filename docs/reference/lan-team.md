@@ -55,6 +55,13 @@ cannot open a profile containing a saved team list. Forgetting a hosted
 team abandons access to that team's journal. Preserve the original profile
 before changing versions.
 
+Keep the host profile on a private local disk. On SQLite 3.51.3 and later,
+new team journals use write-ahead logging (WAL) with full synchronization.
+Existing journals retain their original mode. To back up a profile, close
+all applications using it and preserve the entire directory, including any
+remaining `-wal` and `-shm` files. Never share a live journal over a network
+drive or copy the database file alone.
+
 ## Collaboration
 
 | Role | Actions |
