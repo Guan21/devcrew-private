@@ -527,3 +527,15 @@ it('lets a disconnected team be paused and saved after reconnect fails', async (
   expect(element.textContent).toContain('Saved teams')
   expect(command.mock.calls.some(([c]) => c.type === 'leave')).toBe(false)
 })
+
+it('shows the active team ID and binds destructive actions to the displayed team', async () => {
+  const teamId = '709d1747-00ee-4303-a213-dfb06ee87b46'
+  command.mockResolvedValue({ ...hosting, teamId })
+  await mount()
+  expect(element.textContent).toContain(teamId)
+  command.mockResolvedValue({ mode: 'disconnected', addresses: [], teamId, pausedTeamId: teamId })
+  await click('Pause network')
+  expect(command).toHaveBeenLastCalledWith({ type: 'stop', teamId })
+  await click('Forget connection')
+  expect(command).toHaveBeenLastCalledWith({ type: 'leave', teamId })
+})

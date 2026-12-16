@@ -218,6 +218,9 @@ it('requires a new native confirmation for each mutation and discovery and hides
     { type: 'remove', id },
     { type: 'stop' },
     { type: 'resume' },
+    { type: 'stop', teamId: offer.teamId },
+    { type: 'resume', teamId: offer.teamId },
+    { type: 'leave', teamId: offer.teamId },
     { type: 'park', teamId: offer.teamId },
     { type: 'select', teamId: offer.teamId },
     { type: 'leave' },
@@ -234,6 +237,9 @@ it('requires a new native confirmation for each mutation and discovery and hides
       for (const word of [secret, invite, offer.hostKey]) {
         expect(options.detail).not.toContain(word)
       }
+    }
+    if ('teamId' in action && action.teamId) {
+      expect(options.detail).toContain(action.teamId)
     }
     if (action.type === 'publish') {
       for (const word of [publish.taskId, publish.action, publish.reviewId, 'No files']) {

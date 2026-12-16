@@ -289,3 +289,52 @@ it('can return to another saved team if the active host loses its interface', as
     first.snapshot?.projectId
   )
 })
+
+it('pins pause, resume and forget to the selected team even when names match', async () => {
+  const a = profile()
+  const first = await a.service.command(hostRequest)
+  const teamId = first.teamId!
+  expect(teamId).toBeTruthy()
+  await a.service.command({ type: 'stop', teamId })
+  await a.service.command({ type: 'park', teamId })
+  const second = await a.service.command(hostRequest)
+  expect(second.name).toBe(first.name)
+  expect(second.teamId).not.toBe(teamId)
+  expect((await a.service.command({ type: 'stop', teamId })).error).toBe('denied')
+  expect((await a.service.command({ type: 'status' })).mode).toBe('hosting')
+  await a.service.command({ type: 'stop', teamId: second.teamId })
+  for (const type of ['leave', 'resume'] as const) {
+    expect((await a.service.command({ type, teamId })).error).toBe('denied')
+  }
+  expect((await a.service.command({ type: 'status' })).pausedTeamId).toBe(second.teamId)
+})
+it('rechecks a client membership revoked while its project was saved', async () => {
+  const host = profile(),
+    guest = profile()
+  const first = await host.service.command(hostRequest)
+  const invite = (await host.service.command({ type: 'invite' })).invitation!
+  const joined = await guest.service.command({ type: 'join', deviceName: 'Guest', invite })
+  await until(host.service, (s) => s.pending?.[0]?.id === joined.deviceId)
+  await host.service.command({ type: 'approve', id: joined.deviceId!, role: 'member' })
+  await until(guest.service, (s) => s.mode === 'connected')
+  const id = readLanInvite(invite)!.offer.teamId
+  await guest.service.command({ type: 'stop' })
+  await guest.service.command({ type: 'park', teamId: id })
+  await host.service.command({ type: 'remove', id: joined.deviceId! })
+  const second = await guest.service.command(hostRequest)
+  expect(second.snapshot?.projectId).not.toBe(first.snapshot?.projectId)
+  const other = await guest.service.command({ type: 'stop' })
+  await guest.service.command({ type: 'park', teamId: other.pausedTeamId! })
+  await guest.restart()
+  await guest.service.command({ type: 'select', teamId: id })
+  expect((await guest.service.command({ type: 'status' })).snapshot).toBeUndefined()
+  await guest.service.command({ type: 'resume', teamId: id })
+  await until(
+    guest.service,
+    (s) => s.mode === 'disconnected' && s.error === 'denied' && !s.snapshot
+  )
+  expect(
+    (await guest.service.command({ type: 'publish', taskId: 'denied', action: 'task.started' }))
+      .error
+  ).toBe('denied')
+})

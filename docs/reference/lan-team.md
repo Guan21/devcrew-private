@@ -37,6 +37,9 @@ worktree returns the map to Personal, drops drafts and retires old status
 reads. It does not send local paths, select a team or end an approved
 connection. To use another project:
 
+Check the team ID when names match. Pause, resume and forget actions from
+the desktop carry the displayed team ID. Main rejects a stale selection.
+
 1. Choose **Pause network**, including after a failed reconnect. Pausing a
    host temporarily disconnects its members.
 2. Choose **Save and switch** and confirm the team ID. The saved team stays

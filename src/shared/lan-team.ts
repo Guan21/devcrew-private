@@ -14,7 +14,8 @@ export type LanMember = { id: string; name: string; role: LanRole; online: boole
 export const MAX_LAN_PROJECTS = 4
 export type LanCommand =
   | { type: 'park' | 'select'; teamId: string }
-  | { type: 'status' | 'discover' | 'invite' | 'stop' | 'resume' | 'leave' }
+  | { type: 'status' | 'discover' | 'invite' }
+  | { type: 'stop' | 'resume' | 'leave'; teamId?: string }
   | { type: 'host'; name: string; address: string }
   | { type: 'join'; invite: string; deviceName: string; found?: LanOffer }
   | { type: 'approve' | 'role'; id: string; role: LanRole }
@@ -28,6 +29,7 @@ export type LanCommand =
 export type LanState = {
   mode: 'idle' | 'hosting' | 'joining' | 'connected' | 'reconnecting' | 'disconnected'
   addresses: string[]
+  teamId?: string
   pausedTeamId?: string
   projects?: { teamId: string; name: string; hosting: boolean }[]
   interfaceNames?: Record<string, string>
@@ -74,7 +76,8 @@ export const lanOffer = z.strictObject({
 })
 const commands = z.discriminatedUnion('type', [
   z.strictObject({ type: z.enum(['park', 'select']), teamId: z.uuid() }),
-  z.strictObject({ type: z.enum(['status', 'discover', 'invite', 'stop', 'resume', 'leave']) }),
+  z.strictObject({ type: z.enum(['status', 'discover', 'invite']) }),
+  z.strictObject({ type: z.enum(['stop', 'resume', 'leave']), teamId: z.uuid().optional() }),
   z.strictObject({ type: z.literal('host'), name, address }),
   z.strictObject({
     type: z.literal('join'),

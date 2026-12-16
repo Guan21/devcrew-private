@@ -33,6 +33,7 @@ function failure(error: NonNullable<LanState['error']>): LanState {
 }
 
 function confirmation(input: LanCommand): [string, string] | null {
+  const target = 'teamId' in input && input.teamId ? `Team ID: ${input.teamId}\n` : ''
   switch (input.type) {
     case 'host':
       return [
@@ -65,7 +66,7 @@ function confirmation(input: LanCommand): [string, string] | null {
     case 'remove':
       return ['Remove this team member?', `Device: ${input.id}`]
     case 'stop':
-      return ['Pause LAN networking?', 'Keep the saved team connection in this profile.']
+      return ['Pause LAN networking?', `${target}Keep the saved team connection in this profile.`]
     case 'park':
       return [
         'Save this paused team for later?',
@@ -77,11 +78,11 @@ function confirmation(input: LanCommand): [string, string] | null {
         `Team ID: ${input.teamId}\nNetworking will stay paused until you reconnect.`
       ]
     case 'resume':
-      return ['Resume LAN networking?', 'Reconnect to the team saved in this profile.']
+      return ['Resume LAN networking?', `${target}Reconnect to the team saved in this profile.`]
     case 'leave':
       return [
         'Forget this LAN team permanently?',
-        'Stop networking and remove this profile’s team link. If you host the team, its history stays on disk but the old team will no longer be available.'
+        `${target}Stop networking and remove this profile’s team link. If you host the team, its history stays on disk but the old team will no longer be available.`
       ]
     case 'publish':
       return [

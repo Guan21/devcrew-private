@@ -13,7 +13,13 @@ import { ProjectMapViews } from './ProjectMapViews'
 
 function nextView(previous: LanState | undefined, next: LanState, action: LanCommand['type']) {
   if (next.error) {
-    return { mode: next.mode, addresses: next.addresses, error: next.error }
+    return {
+      mode: next.mode,
+      addresses: next.addresses,
+      error: next.error,
+      teamId: next.teamId,
+      pausedTeamId: next.pausedTeamId
+    }
   }
   if (action === 'status' && previous?.mode === next.mode) {
     if (next.mode === 'idle') {
@@ -143,6 +149,7 @@ export function LanTeamPage({ api }: { api: LanTeamApi }) {
     )
   }
   const { mode, role, error, deviceId, name, address, snapshot } = state
+  const target = state.teamId ? { teamId: state.teamId } : {}
   const labels = {
     idle: text('LAN Team', '局域网团队'),
     hosting: text('Hosting', '本机已创建团队'),
@@ -190,17 +197,25 @@ export function LanTeamPage({ api }: { api: LanTeamApi }) {
             </Button>
           )}
           {mode === 'disconnected' && (
-            <Button size="sm" onClick={() => void send({ type: 'resume' })}>
+            <Button size="sm" onClick={() => void send({ type: 'resume', ...target })}>
               {text('Reconnect', '重新连接')}
             </Button>
           )}
           {mode !== 'idle' && mode !== 'joining' && !state.pausedTeamId && (
-            <Button size="sm" variant="outline" onClick={() => void send({ type: 'stop' })}>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void send({ type: 'stop', ...target })}
+            >
               {text('Pause network', '暂停网络')}
             </Button>
           )}
           {(mode === 'disconnected' || mode === 'joining') && (
-            <Button size="sm" variant="destructive" onClick={() => void send({ type: 'leave' })}>
+            <Button
+              size="sm"
+              variant="destructive"
+              onClick={() => void send({ type: 'leave', ...target })}
+            >
               {text('Forget connection', '解除配对')}
             </Button>
           )}
@@ -259,10 +274,10 @@ export function LanTeamPage({ api }: { api: LanTeamApi }) {
           error !== 'busy' && <LanTeamSetup state={state} send={send} />}
         {mode !== 'idle' && (
           <p className="break-all text-xs text-muted-foreground">
-            {state.pausedTeamId && (
+            {(state.teamId || state.pausedTeamId) && (
               <span>
                 {text('Team ID', '团队 ID')}{' '}
-                <code className="select-text">{state.pausedTeamId}</code> ·{' '}
+                <code className="select-text">{state.teamId ?? state.pausedTeamId}</code> ·{' '}
               </span>
             )}
             {deviceId && (
