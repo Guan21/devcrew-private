@@ -11,7 +11,9 @@ export type LanOffer = {
   hostKey: string
 }
 export type LanMember = { id: string; name: string; role: LanRole; online: boolean }
+export const MAX_LAN_PROJECTS = 4
 export type LanCommand =
+  | { type: 'park' | 'select'; teamId: string }
   | { type: 'status' | 'discover' | 'invite' | 'stop' | 'resume' | 'leave' }
   | { type: 'host'; name: string; address: string }
   | { type: 'join'; invite: string; deviceName: string; found?: LanOffer }
@@ -26,6 +28,8 @@ export type LanCommand =
 export type LanState = {
   mode: 'idle' | 'hosting' | 'joining' | 'connected' | 'reconnecting' | 'disconnected'
   addresses: string[]
+  pausedTeamId?: string
+  projects?: { teamId: string; name: string; hosting: boolean }[]
   interfaceNames?: Record<string, string>
   name?: string
   address?: string
@@ -47,6 +51,7 @@ export type LanState = {
     | 'expired'
     | 'storage'
     | 'conflict'
+    | 'outcome_unknown'
 }
 export type LanTeamApi = { command: (input: LanCommand) => Promise<LanState> }
 
@@ -68,6 +73,7 @@ export const lanOffer = z.strictObject({
   hostKey: z.string().regex(/^[a-zA-Z0-9+/]{43}=$/)
 })
 const commands = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.enum(['park', 'select']), teamId: z.uuid() }),
   z.strictObject({ type: z.enum(['status', 'discover', 'invite', 'stop', 'resume', 'leave']) }),
   z.strictObject({ type: z.literal('host'), name, address }),
   z.strictObject({

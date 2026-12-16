@@ -82,6 +82,52 @@ export function prepareTeamAccessAudit(db: DatabaseSync, grants: Authority) {
     setProjectRole(scope: TeamProjectScope, subject: ProjectPrincipal, role: TeamRole | null) {
       transaction(() => assign(scope, subject, role))
     },
+    // Only the local host operator uses this path. Member sessions cannot assign LAN roles.
+    setLanMember(
+      scope: TeamProjectScope,
+      host: ProjectPrincipal,
+      subject: ProjectPrincipal,
+      role: Exclude<TeamRole, 'admin'> | null
+    ) {
+      transaction(() => {
+        const owner = grants.describe(scope.projectId, host)
+        const current = grants.describe(scope.projectId, subject)
+        if (
+          !owner?.active ||
+          owner.role !== 'tech-lead' ||
+          owner.organizationId !== scope.organizationId ||
+          owner.teamId !== scope.teamId ||
+          host.actorId === subject.actorId ||
+          host.clientId === subject.clientId ||
+          current?.role === 'admin' ||
+          (role !== null && role !== 'member' && role !== 'reviewer' && role !== 'tech-lead')
+        ) {
+          throw new Error('Invalid LAN membership change')
+        }
+        if (current?.active && current.role === role) {
+          return
+        }
+        if (role !== null) {
+          grants.setTeamMember(scope, subject, true)
+        }
+        grants.setProjectRole(scope, subject, role)
+        if (role === null) {
+          grants.setTeamMember(scope, subject, false)
+        }
+        write.run(
+          scope.organizationId,
+          scope.teamId,
+          scope.projectId,
+          host.actorId,
+          host.clientId,
+          subject.actorId,
+          subject.clientId,
+          role === null ? 'host_revoke' : 'host_role',
+          role,
+          Date.now()
+        )
+      })
+    },
     setRole(
       read: ReadMembership,
       projectId: string,

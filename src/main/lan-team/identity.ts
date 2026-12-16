@@ -10,6 +10,7 @@ import { isIPv4 } from 'node:net'
 import { isAbsolute, join } from 'node:path'
 import type { safeStorage } from 'electron'
 import nacl from 'tweetnacl'
+import { MAX_LAN_PROJECTS } from '../../shared/lan-team'
 import { z } from 'zod'
 import { generateKeyPair, publicKeyFromBase64, publicKeyToBase64 } from '../../shared/e2ee-crypto'
 import { classifyRemotePairingHostname } from '../../shared/remote-pairing-address'
@@ -68,13 +69,27 @@ const members = z
   .array(member)
   .max(32)
   .refine((rows) => new Set(rows.map((row) => row.publicKey)).size === rows.length)
+const hosting = z.strictObject({ ...location, members })
+const joined = z.strictObject({ ...location, hostKey: boxKey, deviceName: name })
 const savedState = z
   .strictObject({
     paused: z.boolean().optional(),
-    hosting: z.strictObject({ ...location, members }).optional(),
-    joined: z.strictObject({ ...location, hostKey: boxKey, deviceName: name }).optional()
+    hosting: hosting.optional(),
+    joined: joined.optional(),
+    projects: z
+      .array(z.union([hosting, joined]))
+      .max(MAX_LAN_PROJECTS)
+      .optional()
   })
   .refine((value) => !(value.hosting && value.joined))
+  .refine((state) => {
+    const ids = (state.projects ?? []).map((entry) => entry.teamId)
+    const current = state.hosting ?? state.joined
+    if (current) {
+      ids.push(current.teamId)
+    }
+    return ids.length <= MAX_LAN_PROJECTS && new Set(ids).size === ids.length
+  })
 const profile = z.strictObject({
   version: z.literal(1),
   directory: z.string(),
@@ -175,17 +190,27 @@ export function loadLanIdentity(directory: string, storage: Storage): LanIdentit
       throw new Error('LAN identity mismatch')
     }
     function validateHost(state: LanSaved) {
-      if (
-        state.joined &&
-        !nacl.scalarMult(keys.secretKey, publicKeyFromBase64(state.joined.hostKey)).some(Boolean)
-      ) {
-        throw new Error('Invalid LAN host key')
+      for (const entry of [state.joined, ...(state.projects ?? [])]) {
+        if (
+          entry &&
+          'hostKey' in entry &&
+          !nacl.scalarMult(keys.secretKey, publicKeyFromBase64(entry.hostKey)).some(Boolean)
+        ) {
+          throw new Error('Invalid LAN host key')
+        }
       }
     }
     validateHost(record.saved)
     function save(next: LanSaved) {
       try {
-        const saved = savedState.parse(next)
+        const saved = savedState.parse(
+          next.projects === undefined && record.saved.projects
+            ? { ...next, projects: record.saved.projects }
+            : next
+        )
+        if (saved.projects?.length === 0) {
+          delete saved.projects
+        }
         validateHost(saved)
         requireStorage(storage)
         const plain = JSON.stringify({ ...record, saved })
@@ -198,7 +223,11 @@ export function loadLanIdentity(directory: string, storage: Storage): LanIdentit
           throw new Error('LAN identity encryption failed')
         }
         const envelope = { version: 1, ciphertext: bytes.toString('base64') }
-        if (realpathSync.native(directory) !== root || readCiphertext(path) !== raw) {
+        if (
+          Buffer.byteLength(JSON.stringify(envelope, null, 2)) > 65536 ||
+          realpathSync.native(directory) !== root ||
+          readCiphertext(path) !== raw
+        ) {
           throw new Error('LAN identity changed')
         }
         const staged = join(root, `${randomUUID()}.lan`)
@@ -240,4 +269,28 @@ export function loadLanIdentity(directory: string, storage: Storage): LanIdentit
   } catch {
     throw new Error('LAN identity unavailable')
   }
+}
+
+// Switching an encrypted pairing never starts its listener or grants access.
+export function switchLanProject(identity: LanIdentity, action: 'park' | 'select', teamId: string) {
+  const saved = identity.saved()
+  const projects = saved.projects ?? []
+  const current = saved.hosting ?? saved.joined
+  if (action === 'park') {
+    if (!saved.paused || !current || current.teamId !== teamId) {
+      return false
+    }
+    identity.save({ projects: [...projects, current] })
+  } else {
+    const selected = projects.find((entry) => entry.teamId === teamId)
+    if (current || !selected) {
+      return false
+    }
+    identity.save({
+      ...('members' in selected ? { hosting: selected } : { joined: selected }),
+      paused: true,
+      projects: projects.filter((entry) => entry.teamId !== teamId)
+    })
+  }
+  return true
 }

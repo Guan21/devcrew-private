@@ -11,8 +11,10 @@ export function createLanProjection(projectId: string) {
   return {
     cursor: () => state.cursor,
     apply(batch: unknown) {
-      state = replayTeamBatch(batch, projectId, state)
+      const next = replayTeamBatch(batch, projectId, state)
+      state = next
       cached = undefined
+      return next.hasMore
     },
     view(): Pick<LanState, 'snapshot' | 'reviews'> {
       if (!cached) {

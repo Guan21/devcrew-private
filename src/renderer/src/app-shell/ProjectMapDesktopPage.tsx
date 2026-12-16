@@ -31,8 +31,18 @@ export default function ProjectMapDesktopPage(): React.JSX.Element {
     workspace?.root,
     excludePaths
   ])
+  const activeWorkspace = useAppStore((s) => s.activeWorkspaceKey ?? s.activeWorktreeId)
+  const paired = useAppStore((s) => Boolean(s.settings?.activeRuntimeEnvironmentId))
+  const modeKey = JSON.stringify([
+    scopeKey,
+    activeWorkspace,
+    workspace?.instanceId,
+    workspace?.root
+  ])
   const lan =
-    (hostId === 'local' || (!repo && hostId == null)) && window.api?.projectSource?.lanTeam
+    !paired &&
+    (hostId === 'local' || (!repo && hostId == null)) &&
+    window.api?.projectSource?.lanTeam
 
   // B5b: render an explicit source-disabled evidence panel. The status-only B5a
   // IPC does not deliver facts, credentials, a Main-pinned scope or HEAD.
@@ -62,7 +72,7 @@ export default function ProjectMapDesktopPage(): React.JSX.Element {
   }
   return (
     <WorkModes
-      key={scopeKey}
+      key={modeKey}
       personal={local}
       lan={lan}
       nativePanel={Boolean(projectId && hostId === 'local' && window.api?.sessionNativeExecution)}

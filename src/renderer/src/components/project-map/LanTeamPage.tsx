@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import type { LanState, LanCommand, LanTeamApi } from '../../../../shared/lan-team'
+import {
+  MAX_LAN_PROJECTS,
+  type LanState,
+  type LanCommand,
+  type LanTeamApi
+} from '../../../../shared/lan-team'
 import { Button } from '../ui/button'
 import { LanTeamSetup, LanTeamDevices, useLanText, useRoleNames } from './LanTeamControls'
 import { LanTeamActivity, LanTeamInvite } from './LanTeamActivity'
@@ -30,9 +35,10 @@ function nextView(previous: LanState | undefined, next: LanState, action: LanCom
 function useLanTeam(api: LanTeamApi) {
   const [state, setState] = useState<LanState>()
   const [busy, setBusy] = useState(false)
+  const [uncertainProject, setUncertainProject] = useState<string>()
   const inFlight = useRef<LanCommand | undefined>(undefined)
   const send = useCallback(
-    async (command: LanCommand) => {
+    async (command: LanCommand, projectId?: string) => {
       if (inFlight.current && (command.type === 'status' || inFlight.current.type !== 'status')) {
         return
       }
@@ -59,11 +65,26 @@ function useLanTeam(api: LanTeamApi) {
           return
         }
         setState((previous) => nextView(previous, next, command.type))
+        if (
+          command.type === 'publish' &&
+          (next.error === 'outcome_unknown' || next.error === 'unavailable')
+        ) {
+          setUncertainProject(projectId)
+        } else if ((!next.error && next.mode === 'idle') || command.type === 'select') {
+          setUncertainProject(undefined)
+        } else if (next.snapshot) {
+          setUncertainProject((previous) =>
+            previous === next.snapshot?.projectId ? previous : undefined
+          )
+        }
         if (command.type === 'publish' && !next.error) {
           toast.success(`✓ ${command.taskId}`)
         }
       } catch {
         if (inFlight.current === command) {
+          if (command.type === 'publish') {
+            setUncertainProject(projectId)
+          }
           setState({ mode: 'idle', addresses: [], error: 'unavailable' })
         }
       } finally {
@@ -101,11 +122,17 @@ function useLanTeam(api: LanTeamApi) {
     )
     return () => clearTimeout(timer)
   }, [expiresAt])
-  return { state, send, busy }
+  return {
+    state,
+    busy,
+    send: (command: LanCommand) => send(command, state?.snapshot?.projectId),
+    uncertainProject,
+    dismissWarning: () => setUncertainProject(undefined)
+  }
 }
 
 export function LanTeamPage({ api }: { api: LanTeamApi }) {
-  const { state, send, busy } = useLanTeam(api)
+  const { state, send, busy, uncertainProject, dismissWarning } = useLanTeam(api)
   const text = useLanText()
   const roles = useRoleNames()
   if (!state) {
@@ -132,6 +159,10 @@ export function LanTeamPage({ api }: { api: LanTeamApi }) {
     network: text('Network unavailable', '网络不可用'),
     expired: text('Invite expired', '邀请码已过期'),
     storage: text('Cannot access team storage', '无法访问团队存储'),
+    outcome_unknown: text(
+      'Update outcome unknown. Check Task evidence before sending again.',
+      '更新结果未知。请在重新发送前核对任务证据。'
+    ),
     conflict: text('Conflict. Check the latest team state.', '操作冲突，请核对最新团队状态。')
   }
   const active = !error && (mode === 'hosting' || mode === 'connected')
@@ -149,12 +180,21 @@ export function LanTeamPage({ api }: { api: LanTeamApi }) {
             {address && ` · ${address}`}
             {role && role !== 'host' && ` · ${roles[role]}`}
           </h2>
+          {mode === 'disconnected' && state.pausedTeamId && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void send({ type: 'park', teamId: state.pausedTeamId! })}
+            >
+              {text('Save and switch', '保存并切换')}
+            </Button>
+          )}
           {mode === 'disconnected' && (
             <Button size="sm" onClick={() => void send({ type: 'resume' })}>
               {text('Reconnect', '重新连接')}
             </Button>
           )}
-          {mode !== 'idle' && mode !== 'disconnected' && mode !== 'joining' && (
+          {mode !== 'idle' && mode !== 'joining' && !state.pausedTeamId && (
             <Button size="sm" variant="outline" onClick={() => void send({ type: 'stop' })}>
               {text('Pause network', '暂停网络')}
             </Button>
@@ -165,16 +205,66 @@ export function LanTeamPage({ api }: { api: LanTeamApi }) {
             </Button>
           )}
         </div>
-        {error && (
+        {uncertainProject && (
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+            <p>{errors.outcome_unknown}</p>
+            <Button size="sm" variant="outline" type="button" onClick={dismissWarning}>
+              {text('Dismiss warning', '关闭提醒')}
+            </Button>
+          </div>
+        )}
+        {error && error !== 'outcome_unknown' && (
           <p role="alert" className="text-destructive">
             {errors[error]}
           </p>
         )}
-        {mode === 'idle' && error !== 'unavailable' && error !== 'busy' && (
-          <LanTeamSetup state={state} send={send} />
+        {mode === 'idle' && !error && !!state.projects?.length && (
+          <section className="space-y-2">
+            <h3 className="font-medium">{text('Saved teams', '已保存的团队')}</h3>
+            <p className="text-xs text-muted-foreground">
+              {text(
+                'Select a team, then reconnect. Only one team can be active at a time.',
+                '选择团队后再重新连接。一次只能连接一个团队。'
+              )}
+            </p>
+            {state.projects.map((entry) => (
+              <div key={entry.teamId} className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-auto min-h-8 max-w-full whitespace-normal break-all"
+                  onClick={() => void send({ type: 'select', teamId: entry.teamId })}
+                >
+                  {entry.name}
+                </Button>
+                <span className="text-xs text-muted-foreground">
+                  {entry.hosting ? text('Host', '主机') : text('Joined', '已加入')}
+                </span>
+                <code className="select-text break-all text-xs">{entry.teamId}</code>
+              </div>
+            ))}
+            {state.projects.length >= MAX_LAN_PROJECTS && (
+              <p className="text-xs text-muted-foreground">
+                {text(
+                  'To make room, select a saved team and forget its connection.',
+                  '如需添加团队，请先选择一个已保存的团队并解除配对。'
+                )}
+              </p>
+            )}
+          </section>
         )}
+        {mode === 'idle' &&
+          (state.projects?.length ?? 0) < MAX_LAN_PROJECTS &&
+          error !== 'unavailable' &&
+          error !== 'busy' && <LanTeamSetup state={state} send={send} />}
         {mode !== 'idle' && (
           <p className="break-all text-xs text-muted-foreground">
+            {state.pausedTeamId && (
+              <span>
+                {text('Team ID', '团队 ID')}{' '}
+                <code className="select-text">{state.pausedTeamId}</code> ·{' '}
+              </span>
+            )}
             {deviceId && (
               <span>
                 {text('This device', '本机 ID')} <code className="select-text">{deviceId}</code>{' '}

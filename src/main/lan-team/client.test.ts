@@ -176,7 +176,7 @@ it('enrolls once, projects only complete replay, serializes sends and clears sta
   expect(secondFrame.requestId).not.toBe(frame.requestId)
   const second = f.next()
   socket.terminate()
-  expect(await interrupted).toBe('denied')
+  expect(await interrupted).toBe('outcome_unknown')
   expect(client.state().snapshot).toBeUndefined()
   const resumed = await second
   expect(resumed.request.secret).toBeUndefined()
@@ -184,6 +184,10 @@ it('enrolls once, projects only complete replay, serializes sends and clears sta
   await f.approve(resumed.link)
   await vi.waitFor(() => expect(client.state().snapshot?.tasks).toEqual([]))
   expect(f.identity.save).toHaveBeenCalledTimes(1)
+  const retry = client.publish({ ...command, taskId: 'explicit-after-reconnect' })
+  expect(await resumed.link.receive()).toMatchObject({ taskId: 'explicit-after-reconnect' })
+  resumed.link.send({ type: 'result', result: 'denied' })
+  expect(await retry).toBe('denied')
   resumed.link.send({ type: 'denied' })
   await vi.waitFor(() =>
     expect(client.state()).toMatchObject({ mode: 'disconnected', error: 'denied' })
@@ -328,6 +332,62 @@ it('expires an unresponsive host and clears the map even when the socket stays o
     socket.ping()
     await seen
     await vi.advanceTimersByTimeAsync(30001)
+    expect(client.state().mode).toBe('reconnecting')
+    expect(client.state().snapshot).toBeUndefined()
+  } finally {
+    f.controller.abort()
+    vi.useRealTimers()
+  }
+})
+
+it('waits for the replay tail when the journal grows beyond the approved head', async () => {
+  const f = await fixture()
+  const ready = f.next()
+  const client = f.start()
+  const { link, socket } = await ready
+  await f.approve(link, 1)
+  link.send({ ...f.event(1, 'first'), hasMore: true })
+  const pong = once(socket, 'pong')
+  socket.ping()
+  await pong
+  expect(client.state().snapshot).toBeUndefined()
+  expect(await client.publish({ type: 'publish', action: 'task.started', taskId: 'blocked' })).toBe(
+    'denied'
+  )
+  link.send(f.event(2, 'second'))
+  await vi.waitFor(() => expect(client.state().snapshot?.summary.total).toBe(2))
+  f.controller.abort()
+})
+
+it('does not accept the local outcome_unknown status as a server response', async () => {
+  const f = await fixture()
+  const ready = f.next()
+  const client = f.start()
+  const { link } = await ready
+  await f.approve(link)
+  await vi.waitFor(() => expect(client.state().mode).toBe('connected'))
+  const pending = client.publish({ type: 'publish', action: 'task.completed', taskId: 'A' })
+  await link.receive()
+  link.send({ type: 'result', result: 'outcome_unknown' })
+  expect(await pending).toBe('outcome_unknown')
+  await vi.waitFor(() =>
+    expect(client.state()).toMatchObject({ mode: 'disconnected', error: 'invalid' })
+  )
+})
+
+it('marks a missing acknowledgement unknown after the reply deadline', async () => {
+  const f = await fixture()
+  const ready = f.next()
+  const client = f.start()
+  const { link } = await ready
+  await f.approve(link)
+  await vi.waitFor(() => expect(client.state().mode).toBe('connected'))
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const pending = client.publish({ type: 'publish', action: 'task.completed', taskId: 'A' })
+    await link.receive()
+    await vi.advanceTimersByTimeAsync(8001)
+    expect(await pending).toBe('outcome_unknown')
     expect(client.state().mode).toBe('reconnecting')
     expect(client.state().snapshot).toBeUndefined()
   } finally {

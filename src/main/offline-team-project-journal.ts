@@ -39,6 +39,8 @@ export function openOfflineTeamProjectJournal(filePath: string) {
         PRIMARY KEY (project_id, sequence),
         UNIQUE (project_id, actor_id, client_id, request_id)
       ) STRICT;
+      CREATE UNIQUE INDEX IF NOT EXISTS team_project_committed_id
+        ON team_project_events (project_id, json_extract(event_json,'$.eventId'));
     `)
     const lifetime = new AbortController()
     const memberships = prepareOfflineTeamMembership(database, lifetime.signal)
@@ -51,16 +53,18 @@ export function openOfflineTeamProjectJournal(filePath: string) {
     const head = (projectId: string) => Number(nextSequence.get(projectId)?.sequence) - 1
     const actions = prepareTeamActions(database, head)
     const readBatch = database.prepare(`
-      SELECT sequence, event_json FROM team_project_events
+      SELECT sequence, actor_id, event_json FROM team_project_events
       WHERE project_id = ? AND sequence > ? ORDER BY sequence LIMIT ?
     `)
     const readAll = database.prepare(`
-      SELECT sequence, event_json FROM team_project_events WHERE project_id = ? ORDER BY sequence
+      SELECT sequence, actor_id, event_json FROM team_project_events WHERE project_id = ? ORDER BY sequence
     `)
 
     function page(projectId: string, afterSequence: number) {
       const rows = readBatch.all(projectId, afterSequence, batchSize + 1) as JournalRow[]
-      const entries = rows.slice(0, batchSize).map(readRow)
+      const entries = rows
+        .slice(0, batchSize)
+        .map((row, index) => readRow(row, projectId, afterSequence + index + 1))
       return {
         entries,
         cursor: entries.at(-1)?.sequence ?? afterSequence,
@@ -71,7 +75,8 @@ export function openOfflineTeamProjectJournal(filePath: string) {
     function readGraph(projectId: string) {
       const rows = readAll.all(projectId) as JournalRow[]
       const graph = rows.reduce(
-        (current, row) => applyTeamEvent(current, readRow(row).event, projectId),
+        (current, row, index) =>
+          applyTeamEvent(current, readRow(row, projectId, index + 1).event, projectId),
         createActivityGraph()
       )
       return { graph, cursor: rows.at(-1)?.sequence ?? 0 }
@@ -163,7 +168,10 @@ export function openOfflineTeamProjectJournal(filePath: string) {
             }
             if (resumeEvent !== undefined) {
               const row = readBatch.get(projectId, afterSequence - 1, 1) as JournalRow | undefined
-              if (row?.sequence !== afterSequence || readRow(row).event.eventId !== resumeEvent) {
+              if (
+                row?.sequence !== afterSequence ||
+                readRow(row, projectId, afterSequence).event.eventId !== resumeEvent
+              ) {
                 return 'cursor_mismatch' as const
               }
             }
@@ -232,6 +240,7 @@ export function openOfflineTeamProjectJournal(filePath: string) {
       setMembership: memberships.set,
       setTeamMember: access.setTeamMember,
       setProjectRole: access.setProjectRole,
+      setLanMember: access.setLanMember,
       describeMembership: memberships.describe,
       registerDevice: devices.register,
       async authenticateMember(

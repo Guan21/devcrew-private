@@ -225,3 +225,25 @@ it('does not publish failed saves or revive cleared approval from leaked object 
   expect(identity.saved()).toEqual({})
   expect(readFileSync(path)).toEqual(original)
 })
+
+it('retains other pairings on updates and refuses duplicate or oversized archives without replacing saved bytes', () => {
+  const root = folder(),
+    store = storage()
+  const owner = loadLanIdentity(root, store)
+  owner.save({ projects: [joined] })
+  owner.save({ hosting })
+  expect(loadLanIdentity(root, store).saved()).toEqual({ hosting, projects: [joined] })
+  const original = readFileSync(file(root))
+  expect(() => owner.save({ joined })).toThrow()
+  expect(() =>
+    owner.save({ projects: Array.from({ length: 5 }, () => ({ ...joined, teamId: randomUUID() })) })
+  ).toThrow()
+  expect(() =>
+    owner.save({ projects: [{ ...joined, hostKey: Buffer.alloc(32).toString('base64') }] })
+  ).toThrow()
+  expect(readFileSync(file(root))).toEqual(original)
+  owner.save({})
+  expect(loadLanIdentity(root, store).saved()).toEqual({ projects: [joined] })
+  owner.save({ projects: [] })
+  expect(loadLanIdentity(root, store).saved()).toEqual({})
+})

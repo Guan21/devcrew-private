@@ -25,6 +25,7 @@ export function createRoster(
   offer: LanOffer
 ) {
   const scope = teamScope(offer)
+  const owner = principal(identity.publicKey)
   let members = saved.members
   let ticket: ReturnType<typeof createInvite> | undefined
   const online = new Map<string, TeamChannel>()
@@ -34,8 +35,7 @@ export function createRoster(
 
   function enroll(member: Member) {
     const user = principal(member.publicKey)
-    journal.setTeamMember(scope, user, true)
-    journal.setProjectRole(scope, user, member.role)
+    journal.setLanMember(scope, owner, user, member.role)
     const off = journal.registerDevice(user, devicePublicKey(member.publicKey))
     unbind.set(user.clientId, off)
   }
@@ -66,8 +66,7 @@ export function createRoster(
       enroll(updated)
     } else {
       const user = principal(source.publicKey)
-      journal.setProjectRole(scope, user, null)
-      journal.setTeamMember(scope, user, false)
+      journal.setLanMember(scope, owner, user, null)
     }
     waiting?.decide(role)
     return true

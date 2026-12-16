@@ -13,6 +13,7 @@ const scope = vi.hoisted(() => ({
 }))
 const workspace = vi.hoisted(() => ({
   activeWorkspaceKey: 'workspace' as string | null,
+  settings: { activeRuntimeEnvironmentId: null as string | null },
   openModal: vi.fn(),
   setActiveView: vi.fn()
 }))
@@ -64,6 +65,7 @@ beforeEach(() => {
   scope.hostId = 'local'
   scope.scopeKey = 'scope'
   workspace.activeWorkspaceKey = 'workspace'
+  workspace.settings.activeRuntimeEnvironmentId = null
   workspace.setActiveView.mockClear()
   workspace.openModal.mockClear()
   scope.repo = { id: 'repo' }
@@ -403,4 +405,125 @@ it('limits manual progress and review actions to the current role and pending re
     action: 'review.completed',
     ...review
   })
+})
+
+it('retires a Team draft and an outstanding status read even within the same repository', async () => {
+  const render = () => act(async () => root.render(<ProjectMapDesktopPage />))
+  await render()
+  await selectMode('Team')
+  await fill(2, 'one-use-invite')
+  const pending = Promise.withResolvers<LanState>()
+  command.mockReturnValueOnce(pending.promise)
+  await tick()
+  workspace.activeWorkspaceKey = 'another'
+  await render()
+  expect(button('Personal')?.getAttribute('aria-selected')).toBe('true')
+  expect(element.querySelector('input[type="password"]')).toBeNull()
+  await selectMode('Team')
+  expect(element.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe('')
+  await act(async () => pending.resolve(hosting))
+  expect(element.textContent).not.toContain('shared-map')
+  workspace.settings.activeRuntimeEnvironmentId = 'remote'
+  await render()
+  expect(button('Team')).toBeUndefined()
+  await tick(2500)
+  expect(command).toHaveBeenCalledTimes(3)
+})
+
+it('switches only on request and leaves the selected team paused until reconnect', async () => {
+  const teamId = '709d1747-00ee-4303-a213-dfb06ee87b46'
+  const paused = {
+    mode: 'disconnected' as const,
+    addresses: [],
+    name: 'Studio',
+    pausedTeamId: teamId
+  }
+  command.mockResolvedValue(paused)
+  await mount()
+  command.mockResolvedValue({ ...idle, projects: [{ name: 'Studio', teamId, hosting: true }] })
+  await click('Save and switch')
+  expect(command).toHaveBeenLastCalledWith({ type: 'park', teamId })
+  command.mockResolvedValue(paused)
+  await click('Studio')
+  expect(command).toHaveBeenLastCalledWith({ type: 'select', teamId })
+  await tick()
+  expect(button('Reconnect')).toBeDefined()
+  expect(command.mock.calls.flat().map((c) => c.type)).not.toContain('resume')
+})
+
+it.each(['dismiss', 'switch', 'ipc', 'preload'])(
+  'keeps an interrupted publish warning scoped through replay and %s',
+  async (mode) => {
+    const member: LanState = { ...hosting, mode: 'connected', role: 'member' }
+    const warning = 'Update outcome unknown'
+    command.mockResolvedValue(member)
+    await mount()
+    await fill(0, 'sensitive-task')
+    if (mode === 'preload') {
+      command.mockResolvedValueOnce({ mode: 'idle', addresses: [], error: 'unavailable' })
+    } else if (mode === 'ipc') {
+      command.mockRejectedValueOnce(new Error('sensitive-error'))
+    } else {
+      command.mockResolvedValueOnce({
+        mode: 'reconnecting',
+        addresses: [],
+        error: 'outcome_unknown'
+      })
+    }
+    await click('Mark started')
+    expect(element.textContent).toContain(warning)
+    expect(element.textContent).not.toContain('Permission denied')
+    expect(element.textContent).not.toContain('sensitive')
+    command.mockResolvedValueOnce({ mode: 'reconnecting', addresses: [], error: 'network' })
+    await tick()
+    expect(element.textContent).toContain(warning)
+    await tick(3000)
+    expect(element.textContent).toContain(warning)
+    expect(element.textContent).toContain('shared-map')
+    expect(command.mock.calls.filter(([input]) => input.type === 'publish')).toHaveLength(1)
+    if (mode === 'switch') {
+      command.mockResolvedValueOnce({
+        ...member,
+        snapshot: { ...member.snapshot!, projectId: 'other' }
+      })
+    } else {
+      await click('Dismiss warning')
+    }
+    await tick()
+    expect(element.textContent).not.toContain(warning)
+    await tick()
+    expect(element.textContent).not.toContain(warning)
+    expect(element.textContent).not.toContain('sensitive')
+  }
+)
+
+it('keeps a confirmed publish refusal separate from an interrupted update', async () => {
+  const member: LanState = { ...hosting, mode: 'connected', role: 'member' }
+  command.mockResolvedValue(member)
+  await mount()
+  await fill(0, 'task')
+  command.mockResolvedValueOnce({ ...member, error: 'denied' })
+  await click('Mark completed')
+  expect(element.textContent).toContain('Permission denied')
+  expect(element.textContent).not.toContain('Update outcome unknown')
+})
+
+it('lets a disconnected team be paused and saved after reconnect fails', async () => {
+  const teamId = '709d1747-00ee-4303-a213-dfb06ee87b46'
+  command.mockResolvedValue({ mode: 'disconnected', addresses: [], error: 'network' })
+  await mount()
+  expect(button('Pause network')).toBeDefined()
+  command.mockResolvedValue({
+    mode: 'disconnected',
+    name: 'A',
+    addresses: [],
+    pausedTeamId: teamId
+  })
+  await click('Pause network')
+  expect(command).toHaveBeenLastCalledWith({ type: 'stop' })
+  expect(button('Pause network')).toBeUndefined()
+  command.mockResolvedValue({ ...idle, projects: [{ teamId, name: 'A', hosting: true }] })
+  await click('Save and switch')
+  expect(element.textContent).toContain('Saved teams')
+  expect(command.mock.calls.some(([c]) => c.type === 'leave')).toBe(false)
 })

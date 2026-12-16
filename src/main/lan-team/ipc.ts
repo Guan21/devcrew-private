@@ -66,6 +66,16 @@ function confirmation(input: LanCommand): [string, string] | null {
       return ['Remove this team member?', `Device: ${input.id}`]
     case 'stop':
       return ['Pause LAN networking?', 'Keep the saved team connection in this profile.']
+    case 'park':
+      return [
+        'Save this paused team for later?',
+        `Team ID: ${input.teamId}\nKeep the pairing on this device. No team will be active.`
+      ]
+    case 'select':
+      return [
+        'Select this saved team?',
+        `Team ID: ${input.teamId}\nNetworking will stay paused until you reconnect.`
+      ]
     case 'resume':
       return ['Resume LAN networking?', 'Reconnect to the team saved in this profile.']
     case 'leave':

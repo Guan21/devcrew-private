@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync, existsSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
@@ -178,3 +179,113 @@ it('requires matching discovery, approval and fresh invitations across three iso
   expect(fresh.snapshot?.summary.total).toBe(0)
   expect(fresh.members).toEqual([])
 }, 30000)
+
+it('records the approving host and role changes once, retaining history across host restart', async () => {
+  const host = profile(),
+    member = profile()
+  const opened = await host.service.command(hostRequest)
+  const invitation = (await host.service.command({ type: 'invite' })).invitation!
+  const { deviceId: id } = await member.service.command({
+    type: 'join',
+    deviceName: 'Guest',
+    invite: invitation
+  })
+  await until(host.service, (s) => s.pending?.[0]?.id === id)
+  await host.service.command({ type: 'approve', id: id!, role: 'member' })
+  await until(member.service, (s) => s.mode === 'connected')
+  await host.service.command({ type: 'role', id: id!, role: 'reviewer' })
+  await until(member.service, (s) => s.role === 'reviewer')
+  await host.restart()
+  await until(member.service, (s) => s.role === 'reviewer' && s.mode === 'connected')
+  await host.service.command({ type: 'remove', id: id! })
+  const db = new DatabaseSync(join(host.dir, `${readLanInvite(invitation)!.offer.teamId}.sqlite`), {
+    readOnly: true
+  })
+  try {
+    const rows = db
+      .prepare(
+        'SELECT project_id, actor_id, client_id, action, granted_role FROM team_access_audit WHERE subject_client=? AND project_id IS NOT NULL ORDER BY sequence'
+      )
+      .all(id!)
+    expect(rows).toEqual(
+      ['member', 'reviewer', null].map((role) => ({
+        project_id: opened.snapshot!.projectId,
+        actor_id: `node-${opened.deviceId}`,
+        client_id: opened.deviceId,
+        action: role ? 'host_role' : 'host_revoke',
+        granted_role: role
+      }))
+    )
+    expect(JSON.stringify(rows)).not.toContain(invitation)
+  } finally {
+    db.close()
+  }
+})
+
+it('switches independent LAN projects without sharing history or resuming a parked host', async () => {
+  const a = profile(),
+    b = profile()
+  const first = await a.service.command(hostRequest)
+  const one = (await a.service.command({ type: 'invite' })).invitation!
+  const teamId = readLanInvite(one)!.offer.teamId
+  expect((await a.service.command({ type: 'park', teamId })).error).toBe('denied')
+  await a.service.command({ type: 'publish', taskId: 'first-only', action: 'task.started' })
+  await a.service.command({ type: 'stop' })
+  const parked = await a.service.command({ type: 'park', teamId })
+  expect(parked.mode).toBe('idle')
+  expect(parked.projects).toEqual([{ teamId, name: hostRequest.name, hosting: true }])
+  expect(JSON.stringify(parked)).not.toMatch(/first-only|hostKey|publicKey|secret/)
+  const second = await a.service.command({ ...hostRequest, name: 'Other' })
+  expect(second.snapshot?.projectId).not.toBe(first.snapshot?.projectId)
+  expect(second.snapshot?.tasks).toEqual([])
+  const two = (await a.service.command({ type: 'invite' })).invitation!
+  const secondId = readLanInvite(two)!.offer.teamId
+  const pending = await b.service.command({ type: 'join', invite: two, deviceName: 'Test' })
+  await until(a.service, (s) => s.pending?.[0]?.id === pending.deviceId)
+  await a.service.command({ type: 'approve', id: pending.deviceId!, role: 'member' })
+  await until(b.service, (s) => s.mode === 'connected')
+  await b.service.command({ type: 'publish', taskId: 'second-only', action: 'task.started' })
+  await until(a.service, (s) => s.snapshot?.tasks[0]?.taskId === 'second-only')
+  expect((await a.service.command({ type: 'select', teamId })).error).toBe('denied')
+  await a.service.command({ type: 'stop' })
+  expect((await a.service.command({ type: 'park', teamId })).error).toBe('denied')
+  await a.service.command({ type: 'park', teamId: secondId })
+  await a.restart()
+  const idle = await a.service.command({ type: 'status' })
+  expect(idle.projects?.map((x) => x.teamId)).toEqual([teamId, secondId])
+  const selected = await a.service.command({ type: 'select', teamId })
+  expect(selected.mode).toBe('disconnected')
+  expect(selected.snapshot).toBeUndefined()
+  await a.restart()
+  expect((await a.service.command({ type: 'status' })).mode).toBe('disconnected')
+  const back = await a.service.command({ type: 'resume' })
+  expect(back.snapshot?.projectId).toBe(first.snapshot?.projectId)
+  expect(back.snapshot?.tasks.map((t) => t.taskId)).toEqual(['first-only'])
+  expect(back.members).toEqual([])
+  await a.service.command({ type: 'stop' })
+  await a.service.command({ type: 'leave' })
+  expect((await a.service.command({ type: 'select', teamId })).error).toBe('denied')
+  await a.service.command({ type: 'select', teamId: secondId })
+  const other = await a.service.command({ type: 'resume' })
+  expect(other.snapshot?.tasks.map((t) => t.taskId)).toEqual(['second-only'])
+  expect(other.members?.[0]?.id).toBe(pending.deviceId)
+})
+
+it('can return to another saved team if the active host loses its interface', async () => {
+  const a = profile()
+  const first = await a.service.command(hostRequest)
+  const { pausedTeamId: teamId } = await a.service.command({ type: 'stop' })
+  await a.service.command({ type: 'park', teamId: teamId! })
+  await a.service.command({ ...hostRequest, name: 'Parted' })
+  network.available = false
+  expect((await a.service.command({ type: 'status' })).mode).toBe('disconnected')
+  const paused = await a.service.command({ type: 'stop' })
+  expect(paused.pausedTeamId).toBeTruthy()
+  const saved = await a.service.command({ type: 'park', teamId: paused.pausedTeamId! })
+  expect(saved.projects).toHaveLength(2)
+  await a.service.command({ type: 'select', teamId: teamId! })
+  network.available = true
+  expect((await a.service.command({ type: 'resume' })).snapshot?.projectId).toBe(
+    first.snapshot?.projectId
+  )
+})

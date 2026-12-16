@@ -218,6 +218,8 @@ it('requires a new native confirmation for each mutation and discovery and hides
     { type: 'remove', id },
     { type: 'stop' },
     { type: 'resume' },
+    { type: 'park', teamId: offer.teamId },
+    { type: 'select', teamId: offer.teamId },
     { type: 'leave' },
     publish
   ]

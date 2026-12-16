@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
-import { parseLanCommand, type LanState, type LanCommand } from '../../shared/lan-team'
-import { hasLanIdentity, loadLanIdentity, type LanIdentity } from './identity'
+import {
+  MAX_LAN_PROJECTS,
+  parseLanCommand,
+  type LanState,
+  type LanCommand
+} from '../../shared/lan-team'
+import { hasLanIdentity, loadLanIdentity, switchLanProject, type LanIdentity } from './identity'
 import { listLanAddresses, listLanOptions, discoverTeams, isOnLan } from './network'
 import { startLanHost } from './host'
 import { startLanClient } from './client'
@@ -47,6 +52,14 @@ export function createLanController(
     ]).then(() => {})
     return draining
   }
+  function idle(): LanState {
+    const projects = identity?.saved().projects?.map((entry) => ({
+      teamId: entry.teamId,
+      name: entry.name,
+      hosting: 'members' in entry
+    }))
+    return { mode: 'idle', ...listLanOptions(), ...(projects?.length ? { projects } : {}) }
+  }
   function state(): LanState {
     if (closed) {
       return failure('unavailable')
@@ -61,15 +74,20 @@ export function createLanController(
       const active = client.state()
       if (active.mode === 'idle') {
         client = undefined
-        return { ...active, ...listLanOptions() }
+        return { ...active, ...idle() }
       }
       return { ...active, deviceId: identity && principal(identity.publicKey).clientId }
     }
     const saved = identity?.saved()
     const known = saved?.hosting ?? saved?.joined
     return known
-      ? { mode: 'disconnected', name: known.name, addresses: [] }
-      : { mode: 'idle', ...listLanOptions() }
+      ? {
+          mode: 'disconnected',
+          name: known.name,
+          addresses: [],
+          ...(saved?.paused ? { pausedTeamId: known.teamId } : {})
+        }
+      : idle()
   }
   async function launchHost(config: Parameters<typeof startLanHost>[2]) {
     const signal = operation.signal
@@ -122,6 +140,12 @@ export function createLanController(
       }
       return state()
     }
+    if (input.type === 'park' || input.type === 'select') {
+      if (host || client || !identity || !switchLanProject(identity, input.type, input.teamId)) {
+        return failure('denied')
+      }
+      return state()
+    }
     if (input.type === 'resume') {
       if (state().mode !== 'disconnected') {
         return failure('denied')
@@ -135,13 +159,13 @@ export function createLanController(
       }
       const discovered = await discoverTeams(operation.signal)
       return {
-        mode: 'idle',
-        ...listLanOptions(),
+        ...idle(),
         discovered
       }
     }
     if (input.type === 'host' || input.type === 'join') {
-      if (state().mode !== 'idle') {
+      const parked = identity?.saved().projects ?? []
+      if (state().mode !== 'idle' || parked.length >= MAX_LAN_PROJECTS) {
         return failure('denied')
       }
       await disconnect()
@@ -165,6 +189,9 @@ export function createLanController(
           return failure('invalid')
         }
         const { offer, expiresAt, secret } = parsed
+        if (parked.some((entry) => entry.teamId === offer.teamId)) {
+          return failure('conflict')
+        }
         if (expiresAt <= Date.now()) {
           return failure('expired')
         }

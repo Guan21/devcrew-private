@@ -1,11 +1,9 @@
 import { get, type IncomingMessage } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createActivityGraph } from '../shared/activity-graph/activity-graph-reducer'
-import { assertDevelopmentEvent } from '../shared/development-event-schema'
 import { projectActivityGraphState } from '../shared/project-state/project-state'
 import type { OfflineContextHandoffApproval } from './manual-context-handoff-ipc'
-import { applyTeamEvent } from './offline-team-project-projection'
-import { isTeamObservation } from './offline-team-project-actions'
+import { applyTeamEvent, validateTeamEvent } from './offline-team-project-projection'
 
 type Checkpoint = { cursor: number; eventId?: string }
 type Session = {
@@ -102,16 +100,10 @@ export function replayTeamBatch(
   }
   let { graph, cursor, eventId } = previous
   for (const row of batch.entries) {
-    const event = assertDevelopmentEvent(row.event)
-    if (
-      row.sequence !== cursor + 1 ||
-      event.projectId !== projectId ||
-      event.source !== 'offline-team-journal' ||
-      !isTeamObservation(event) ||
-      !/^[a-f0-9-]{36}$/.test(event.eventId)
-    ) {
-      throw new Error('Invalid Team event sequence or scope')
+    if (row.sequence !== cursor + 1) {
+      throw new Error('Invalid Team event sequence')
     }
+    const event = validateTeamEvent(row.event, projectId)
     graph = applyTeamEvent(graph, event, projectId)
     cursor = row.sequence
     eventId = event.eventId

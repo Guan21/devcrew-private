@@ -12,6 +12,8 @@ import * as protocol from './protocol'
 import type { Failure, Publish, PublishResult } from './protocol'
 import { connectTeamChannel, TEAM_SOCKET_MAX_PAYLOAD, type TeamChannel } from './secure-socket'
 
+// A lost acknowledgement is a local observation, never a host verdict.
+type PublicationOutcome = PublishResult | 'outcome_unknown'
 type Joined = NonNullable<LanSaved['joined']>
 const target = lanOffer.extend({ deviceName: lanLabel(48) })
 const denied = z.strictObject({ type: z.literal('denied') })
@@ -69,7 +71,7 @@ export function startLanClient(
   let state: LanState = { mode: paired ? 'reconnecting' : 'joining', addresses: [] }
   let socket: WebSocket | undefined
   let channel: TeamChannel | undefined
-  let pending: PromiseWithResolvers<PublishResult> | undefined
+  let pending: PromiseWithResolvers<PublicationOutcome> | undefined
   let replyTimer: ReturnType<typeof setTimeout> | undefined
   let retries = 0
   let localAddress: string | undefined
@@ -90,7 +92,7 @@ export function startLanClient(
 
   function clear() {
     clearTimeout(replyTimer)
-    pending?.resolve('denied')
+    pending?.resolve('outcome_unknown')
     pending = undefined
     const mode = !paired ? 'idle' : switched ? 'disconnected' : 'reconnecting'
     state = { mode, addresses: [], error: 'network' }
@@ -205,8 +207,9 @@ export function startLanClient(
       if (head === 0) {
         show()
       }
+      let catchingUp = head > 0
       while (!signal.aborted) {
-        const frame = await read(projection.cursor() < head ? 15000 : undefined)
+        const frame = await read(catchingUp ? 15000 : undefined)
         const reply = result.safeParse(frame)
         if (reply.success) {
           if (!pending) {
@@ -218,12 +221,14 @@ export function startLanClient(
           continue
         }
         try {
-          projection.apply(frame)
+          catchingUp = projection.apply(frame) || projection.cursor() < head
         } catch {
           throw new Rejected('invalid')
         }
-        if (projection.cursor() >= head) {
+        if (!catchingUp) {
           show()
+        } else if (state.mode === 'connected') {
+          state = { mode: 'reconnecting', addresses: [] }
         }
       }
     } finally {
@@ -274,7 +279,7 @@ export function startLanClient(
       }
       return structuredClone(state)
     },
-    async publish(input: Publish): Promise<PublishResult> {
+    async publish(input: Publish): Promise<PublicationOutcome> {
       if (signal.aborted || state.mode !== 'connected' || !channel || channel.signal.aborted) {
         return 'denied'
       }
@@ -289,7 +294,7 @@ export function startLanClient(
       if (command?.type !== 'publish') {
         return 'invalid'
       }
-      const request = Promise.withResolvers<PublishResult>()
+      const request = Promise.withResolvers<PublicationOutcome>()
       pending = request
       const link = channel
       replyTimer = setTimeout(() => link.close(), 8000)

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { readRow, type JournalRow } from './offline-team-project-projection'
+import { isTeamObservation, readRow, type JournalRow } from './offline-team-project-projection'
 import type { DatabaseSync } from 'node:sqlite'
 import { parseDevelopmentEvent, type DevelopmentEvent } from '../shared/development-event-schema'
 import type { ReadMembership } from './offline-team-project-membership'
@@ -10,34 +10,6 @@ type PublishResult =
   | { status: 'denied' | 'invalid' | 'request_conflict' | 'review_conflict' }
 
 type Member = NonNullable<ReturnType<ReadMembership>>
-
-export function isTeamObservation(event: DevelopmentEvent) {
-  if (
-    event.actor.type !== 'human' ||
-    !event.actor.id.isWellFormed() ||
-    event.actor.provider ||
-    !event.taskId?.isWellFormed() ||
-    !event.projectId.isWellFormed() ||
-    event.sessionId
-  ) {
-    return false
-  }
-  switch (event.eventType) {
-    case 'task.started':
-    case 'task.completed':
-      return Object.keys(event.payload).length === 0
-    case 'review.requested':
-    case 'review.completed':
-      return (
-        event.payload.provider === 'team' &&
-        /^[A-Za-z0-9_-]{1,96}$/.test(event.payload.reviewId) &&
-        event.eventType === `review.${event.payload.status}` &&
-        Object.keys(event.payload).length === 3
-      )
-    default:
-      return false
-  }
-}
 
 function permitsTeamAction(member: Member, event: DevelopmentEvent) {
   if (!member.canPublish) {
@@ -58,7 +30,7 @@ function permitsTeamAction(member: Member, event: DevelopmentEvent) {
 
 export function prepareTeamActions(db: DatabaseSync, head: (project: string) => number) {
   const findRequest = db.prepare(`
-      SELECT sequence, event_json, request_json FROM team_project_events
+      SELECT sequence, actor_id, event_json, request_json FROM team_project_events
       WHERE project_id = ? AND actor_id = ? AND client_id = ? AND request_id = ?
     `)
   const insert = db.prepare(`
@@ -150,7 +122,7 @@ export function prepareTeamActions(db: DatabaseSync, head: (project: string) => 
         if (old) {
           result =
             old.request_json === requestJson
-              ? { status: 'duplicate', ...readRow(old) }
+              ? { status: 'duplicate', ...readRow(old, projectId) }
               : { status: 'request_conflict' }
         } else {
           const sequence = head(projectId) + 1

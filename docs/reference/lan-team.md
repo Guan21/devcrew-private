@@ -29,6 +29,29 @@ The host can approve up to 32 devices and change or revoke their roles. Host
 and member devices have independent identities. A device name is a display
 label, not proof of a person's identity.
 
+## Switch between team projects
+
+Each team has a separate shared project. Its membership and journal belong to
+the team, independently of the local checkout. Changing the repo, folder or
+worktree returns the map to Personal, drops drafts and retires old status
+reads. It does not send local paths, select a team or end an approved
+connection. To use another project:
+
+1. Choose **Pause network**, including after a failed reconnect. Pausing a
+   host temporarily disconnects its members.
+2. Choose **Save and switch** and confirm the team ID. The saved team stays
+   offline. Create or join another team, or select a saved one by name and ID.
+3. Confirm the selection, then choose **Reconnect** separately. Membership
+   and permissions are checked again before shared history is visible.
+
+This desktop profile holds up to four team pairings, one active at a time.
+Parked pairings use the same protected local identity storage. Never share
+that file. To remove a saved pairing, select it and use **Forget connection**.
+When downgrading, first remove extra pairings if appropriate. Older clients
+cannot open a profile containing a saved team list. Forgetting a hosted
+team abandons access to that team's journal. Preserve the original profile
+before changing versions.
+
 ## Collaboration
 
 | Role | Actions |
@@ -44,10 +67,20 @@ Use short, non-sensitive task IDs. Files, chats, repository contents,
 credentials and terminal access are outside this channel. A manual report
 does not establish that an agent ran a command or completed a task.
 
+The host records the local host device, affected device, project, role and
+time for LAN grants and removals. A reconnect with an unchanged role does
+not repeat the grant. The encrypted roster and the SQLite audit use separate
+storage. The audit identifies devices, not verified company accounts.
+
 A lost connection clears the visible team projection. An approved client
 tries to reconnect to its pinned host and rebuilds from the journal. A write
 interrupted before its reply has an unknown outcome. Check the recovered
-Map before submitting another update. There is no offline write queue.
+Map before submitting another update. If the reply is lost, a warning stays
+visible on that project's page until dismissed or the team changes. A
+reconnecting client waits for all pending pages before showing the Map.
+Incomplete sequences, inconsistent actors or duplicate committed event IDs
+are rejected. Preserve the journal if it cannot be opened. No automatic
+repair is attempted. There is no offline write queue.
 
 ## Lifecycle and network limits
 
