@@ -15,6 +15,7 @@ require = suite["require"]
 command = suite["command"]
 
 GUEST_ERRORS = set("""mounts node network account machineid dbus systembus desktop display keyring accessibility confirm probe
+  QUEUE_ASSERTION QUEUE_NO_REPLY HANDOFF_DIGEST HANDOFF_REJECTED
   ENVIRONMENT INSTALLED_SOURCE PLAYWRIGHT LAUNCH WINDOW KEYRING PRELOAD ONBOARDING MAP LAN_TAB RENDERER_SANDBOX
   BEFORE_NATIVE_WINDOW AFTER_NATIVE_WINDOW WINDOW_DEADLINE APP_EXITED DISCOVERY_READY
   DIALOG_HANDSHAKE DIALOG_REPLY DIALOG_RESULT DIALOG_WAIT DIALOG_IO DIALOG_EOF DIALOG_FRAME DIALOG_IPC DIALOG_CLOSED
@@ -110,7 +111,7 @@ def main():
                         "physicalLAN": "NOT_RUN", "windows": "NOT_RUN",
                         "installedDesktop": "NOT_RUN", "nativeKeyStore": "NOT_RUN"}}
     if collaboration:
-        checks.update(dict.fromkeys(("fourTasks", "crossGuestApi", "offlineOverlap", "manualHandoff",
+        checks.update(dict.fromkeys(("fourTasks", "crossGuestApi", "offlineOverlap", "handoffBytes", "manualHandoff",
                                      "taskCompletion", "replayedEvidence"), "NOT_RUN"))
         report["scope"].update(agentExecution="EXTERNAL", fileChanges="OFFLINE_FIXTURE",
                                handoff="TEST_CHANNEL", queueApi="GUEST_ETHERNET")
@@ -187,7 +188,7 @@ def main():
 
         suite["exercise"](*processes, step, guest_shutdown=shutdown,
                           desktop_restart=restart if desktop else None, extended=True,
-                          collaboration=collaboration)
+                          collaboration=report["scope"] if collaboration else None)
         if desktop:
             report["scope"].update(installedDesktop="PASS_VM_PAIR", nativeKeyStore="PASS")
         checks[stage] = "PASS"

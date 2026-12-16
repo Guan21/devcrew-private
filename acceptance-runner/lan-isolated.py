@@ -7,6 +7,7 @@ import os
 import platform
 import re
 import secrets
+import select
 import signal
 import subprocess
 import sys
@@ -62,6 +63,8 @@ def launch(name, network, sha):
 def command(proc, kind, **fields):
     proc.stdin.write(json.dumps(dict(type=kind, **fields)).encode() + b"\n")
     proc.stdin.flush()
+    if kind == "queue" and not select.select([proc.stdout], [], [], 35)[0]:
+        raise RuntimeError("QUEUE_NO_REPLY")
     line = proc.stdout.readline(256 * 1024)
     require(line.endswith(b"\n"))
     state = json.loads(line)
@@ -152,7 +155,7 @@ def switch_project(host, client, step, address, team_id, project):
     require(waiting["mode"] == "reconnecting" and cleared(waiting))
 
 
-def queue_pair(host, client, step, agree):
+def queue_pair(host, client, step, agree, observation):
     step("fourTasks")
     act(host, "publish", action="task.started", taskId="A-UNIT")
     act(client, "publish", action="task.started", taskId="B-INTEGRATION")
@@ -167,8 +170,17 @@ def queue_pair(host, client, step, agree):
     require(set(packet) == {"json", "pin"} and len(packet["json"]) < 4096)
     require(hashlib.sha256(packet["json"].encode()).hexdigest() == packet["pin"]["sha256"])
     # A separate lab channel simulates manual file transfer, never LAN auto-sharing.
+    step("handoffBytes")
+    data = packet["json"]
+    require(data.isascii() and data.replace("\n", "").isprintable())
+    for offset in range(0, len(data), 192):
+        chunk = data[offset:offset + 192]
+        reply = command(client, "queue", step="chunk", offset=offset, data=chunk)
+        require(reply == {"received": offset + len(chunk)})
     step("manualHandoff")
-    require(command(client, "queue", step="import", **packet) == {"validated": True})
+    reply = command(client, "queue", step="import", pin=packet["pin"])
+    require(reply.get("validated") is True and type(reply.get("waited")) is bool)
+    observation["receiverWaitedForClock"] = reply["waited"]
     step("taskCompletion")
     for proc, task in ((host, "A-API"), (host, "A-UNIT"), (client, "B-INTEGRATION")):
         act(proc, "publish", action="task.completed", taskId=task)
@@ -176,7 +188,7 @@ def queue_pair(host, client, step, agree):
 
 
 def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, extended=False,
-             collaboration=False):
+             collaboration=None):
     local = address(host)
     require(local != address(client))
     step("hosting")
@@ -248,7 +260,7 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
     agree(lambda s: set(tasks(s)) == {primary, secondary}
           and tasks(s)[secondary]["lifecycle"] == "started")
     if collaboration:
-        queue_pair(host, client, step, agree)
+        queue_pair(host, client, step, agree, collaboration)
     step("roleDenial")
     denied = command(client, "publish", action="review.requested", taskId=primary)
     require(denied.get("error") == "denied" and denied["mode"] == "connected")

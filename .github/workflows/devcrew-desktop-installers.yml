@@ -80,6 +80,7 @@ jobs:
         run: |
           node --test ../v/acceptance-runner/queue/{api,integration}.test.mjs
           node -e "require('esbuild').buildSync({entryPoints:['../v/acceptance-runner/queue/scenario.mjs'],alias:{'@product':process.cwd()+'/src'},bundle:true,platform:'node',target:'node24',format:'cjs',outfile:process.env.RUNNER_TEMP+'/queue.cjs'})"
+          node --test ../v/acceptance-runner/queue/scenario-check.mjs
       - name: Prepare isolated guest kernels and RAM disks
         shell: bash
         run: |

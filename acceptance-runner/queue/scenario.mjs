@@ -1,4 +1,5 @@
 import { once } from 'node:events'
+import { setTimeout as wait } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import { createServer } from './api.mjs'
 import { summarize, renderSummary } from './client.mjs'
@@ -11,6 +12,7 @@ import {
 } from '@product/shared/shared-project-context/manual-handoff-transfer'
 
 let server
+let incoming = ''
 const taskId = 'A-API'
 const contextId = 'queue-contract'
 const port = 30481
@@ -109,13 +111,41 @@ export async function runQueue(action, state, address) {
     assert.equal(refs.length, 1)
     return preview(projectId, refs)
   }
-  assert(action.step === 'import' && state.mode === 'connected')
-  const { json, pin } = action
+  assert(state.mode === 'connected')
+  if (action.step === 'chunk') {
+    const { offset, data } = action
+    assert.equal(offset, incoming.length)
+    assert(
+      typeof data === 'string' &&
+        /^[\n -~]{1,192}$/.test(data) &&
+        incoming.length + data.length < 4096
+    )
+    incoming += data
+    return { received: incoming.length }
+  }
+  assert(action.step === 'import' && incoming.length > 0)
+  const json = incoming
+  incoming = ''
+  const { pin } = action
   const expected = { projectId, taskId, contextId, targetProvider: 'codex', revision: 1 }
   const read = (content, scope = expected) =>
     readPinnedManualContextHandoff(Buffer.from(content), scope, pin)
-  const accepted = await read(json)
-  assert(accepted.ok)
+  let accepted = await read(json)
+  let waited = false
+  if (!accepted.ok && accepted.reason === 'invalid_contract') {
+    // A guest clock may trail the sender. Only retry after the original validity window opens.
+    const delta = Date.parse(JSON.parse(json).generatedAt) - Date.now()
+    if (delta > 0 && delta <= 10000) {
+      await wait(delta + 25)
+      waited = true
+      accepted = await read(json)
+    }
+  }
+  if (!accepted.ok) {
+    return {
+      blocked: accepted.reason === 'integrity_mismatch' ? 'HANDOFF_DIGEST' : 'HANDOFF_REJECTED'
+    }
+  }
   assert.deepEqual(
     accepted.value.content.evidenceRefs,
     state.snapshot.tasks.find((t) => t.taskId === taskId).evidenceRefs
@@ -123,5 +153,5 @@ export async function runQueue(action, state, address) {
   assert.equal((await read(`${json} `)).reason, 'integrity_mismatch')
   assert.equal((await read(json, { ...expected, taskId: 'B-CLIENT' })).reason, 'scope_mismatch')
   assert.equal((await read(json, { ...expected, revision: 2 })).reason, 'revision_mismatch')
-  return { validated: true }
+  return { validated: true, waited }
 }

@@ -54,7 +54,9 @@ async function main() {
       ) {
         const { default: lab } = await import(pathToFileURL('/queue.cjs').href)
         const state = await app.command({ type: 'status' })
-        const answer = await lab.runQueue(command, state, '192.168.93.1')
+        const answer = await lab
+          .runQueue(command, state, '192.168.93.1')
+          .catch(() => ({ blocked: 'QUEUE_ASSERTION' }))
         process.stdout.write(`${JSON.stringify(answer)}\n`)
         continue
       }
