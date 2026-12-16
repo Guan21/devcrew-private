@@ -239,6 +239,8 @@ def main():
         checks[stage] = "FAIL"
         if desktop:
             add_guest_diagnostics(report, error)
+            if isinstance(error, TimeoutError) and hasattr(error, "poll"):
+                report["poll"] = error.poll
         reason = error.args[0] if error.args and isinstance(error.args[0], str) else ""
         if len(error.args) == 2 and error.args[1] in ("NO_BUS", "NO_REGISTRY", "NO_MAIN", "MAIN_EMPTY", "MAIN_WINDOWS", "MAIN_DIALOG"):
             report["liveObservation"] = error.args[1]

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { EventEmitter } from 'node:events'
 import {
+  connectionStatus,
   observeDiscovery,
   observeRendererExit,
   guestDiagnostics,
@@ -361,4 +362,31 @@ test('reports bounded Linux renderer wait categories without diagnostic text', a
     assert.equal(await read(), 'crashed')
     assert.equal(signature, expected)
   }
+})
+
+test('connection polls preserve every role assertion and avoid sending a full map', () => {
+  const id = 'a'.repeat(24)
+  const members = [{ id, name: 'Test client', role: 'reviewer', online: true }]
+  const projectId = 'lan-' + id + '-37acfea3-2922-492c-8067-d72cf5a22aac'
+  const state = {
+    mode: 'connected',
+    deviceId: id,
+    role: 'reviewer',
+    snapshot: { projectId, tasks: [{ name: 'ignored'.repeat(700) }] },
+    recentEvents: [{ private: 'unused' }],
+    inbox: []
+  }
+  const client = connectionStatus(state)
+  assert.deepEqual(JSON.parse(JSON.stringify(client)), {
+    mode: 'connected',
+    deviceId: id,
+    role: 'reviewer',
+    snapshot: { projectId }
+  })
+  const host = connectionStatus({ ...state, mode: 'hosting', members, role: 'host' })
+  assert.deepEqual(host.members, members)
+  assert.equal(connectionStatus({ mode: 'disconnected', error: 'denied' }).error, 'denied')
+  assert.equal(connectionStatus({ mode: 'reconnecting' }).snapshot, undefined)
+  assert(Buffer.byteLength(JSON.stringify(state)) > 4096)
+  for (const value of [client, host]) assert(Buffer.byteLength(JSON.stringify(value)) <= 288)
 })

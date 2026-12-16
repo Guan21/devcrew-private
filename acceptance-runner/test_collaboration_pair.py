@@ -2,7 +2,7 @@
 import runpy
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 from uuid import UUID, uuid4
 
 suite = runpy.run_path(str(Path(__file__).with_name("lan-isolated.py")))
@@ -32,6 +32,17 @@ class GuestTopology(unittest.TestCase):
         self.assertEqual(cpus("kvm", True), 2)
         self.assertEqual(cpus("tcg", False), 2)
 
+
+class PollChecks(unittest.TestCase):
+    def test_bounded_timeout_does_not_leak_labels_or_project_ids(self):
+        from types import SimpleNamespace
+        poll = suite["until"]
+        clock = SimpleNamespace(monotonic=Mock(side_effect=[0, 0, 12]), sleep=lambda _: None)
+        with patch.dict(poll.__globals__, {"time": clock, "command": lambda *a, **kw: {
+                "mode":"reconnecting", "error":"network", "role":"private", "teamId":"private"}}):
+            with self.assertRaises(TimeoutError) as raised:
+                poll(SimpleNamespace(desktop_side="CLIENT"), lambda s: False, connection=True)
+        self.assertEqual(raised.exception.poll, {"side":"CLIENT", "samples":1, "mode":"reconnecting", "error":"network"})
 
 class DesktopTransportChecks(unittest.TestCase):
     @staticmethod

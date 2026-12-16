@@ -38,6 +38,15 @@ export async function checkSuspended(panel, expect) {
   await expect(panel.locator('[role="tablist"], [aria-label="Project tasks"]')).toHaveCount(0)
 }
 
+// Connection polling only needs the role, device and project or the host roster.
+export function connectionStatus(state) {
+  const { mode, deviceId, role, error, members, snapshot } = state
+  if (mode === 'hosting') {
+    return { mode, deviceId, role, error, members }
+  }
+  return { mode, deviceId, role, error, snapshot: snapshot && { projectId: snapshot.projectId } }
+}
+
 export async function readTeamStatus(invoke, delay) {
   // The visible Team tab also polls. Retry only an explicit busy status within a fixed window.
   const deadline = performance.now() + 8000

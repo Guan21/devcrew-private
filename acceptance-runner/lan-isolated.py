@@ -173,14 +173,28 @@ def act(proc, kind, **fields):
     return state
 
 
-def until(proc, predicate):
+def until(proc, predicate, connection=False):
     deadline = time.monotonic() + 12
+    side = getattr(proc, "desktop_side", None)
+    fields = {"view": "connection"} if side and connection else {}
+    samples, state = 0, {}
     while time.monotonic() < deadline:
-        state = command(proc, "status")
+        state = command(proc, "status", **fields)
+        samples += 1
         if predicate(state):
             return state
         time.sleep(0.1)
-    raise TimeoutError()
+    timeout = TimeoutError()
+    if side in ("CLIENT", "HOST"):
+        timeout.poll = {"side":side, "samples":min(samples, 255)}
+        for key, allowed in (
+            ("mode", ("idle","hosting","joining","connected","reconnecting","disconnected")),
+            ("role", ("host","member","reviewer","tech-lead")),
+            ("error", ("invalid","network","denied","busy","unavailable","storage","expired","conflict"))
+        ):
+            if state.get(key) in allowed:
+                timeout.poll[key] = state[key]
+    raise timeout
 
 
 def address(proc):
@@ -398,11 +412,11 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
     act(host, "approve", id=device, role="member")
 
     def connected(role):
-        current = until(client, lambda s: s["mode"] == "connected" and s.get("role") == role)
+        current = until(client, lambda s: s["mode"] == "connected" and s.get("role") == role, connection=True)
         require(current["deviceId"] == device and current["snapshot"]["projectId"] == project)
         require("error" not in current)
         until(host, lambda s: s.get("members") == [
-            {"id": device, "name": DEVICE, "role": role, "online": True}])
+            {"id": device, "name": DEVICE, "role": role, "online": True}], connection=True)
 
     def agree(check):
         left = until(host, lambda s: s["mode"] == "hosting" and check(s))
