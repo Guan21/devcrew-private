@@ -160,3 +160,46 @@ export async function observeDiscovery(page, cause) {
   }
   return 'SETUP_VISIBLE_LATE'
 }
+
+// Keep the observation in Main so the first exit survives a renderer crash and reload.
+export async function observeRendererExit(app, page) {
+  const win = await app.browserWindow(page)
+  const observation = await win.evaluateHandle((window) => {
+    const result = { reason: 'unobserved' }
+    window.webContents.once('render-process-gone', (_event, details) => {
+      const allowed = [
+        'clean-exit',
+        'abnormal-exit',
+        'killed',
+        'crashed',
+        'oom',
+        'launch-failed',
+        'integrity-failure',
+        'memory-eviction'
+      ]
+      result.reason = allowed.includes(details.reason) ? details.reason : 'other'
+    })
+    return result
+  })
+  return () => observation.evaluate((value) => value.reason)
+}
+
+export function failureStage(stage, error, child, page, node, rendererCause) {
+  if (
+    error?.message === 'Deadline' &&
+    ['OBSERVE_WINDOW', 'BEFORE_NATIVE_WINDOW', 'AFTER_NATIVE_WINDOW'].includes(stage)
+  ) {
+    stage = 'WINDOW_DEADLINE'
+  }
+  if (stage === 'STATUS') {
+    const cause =
+      child?.exitCode != null || child?.signalCode != null ? 'EXITED' : rendererCause(error)
+    stage = `STATUS_${node === '1' ? 'HOST' : 'CLIENT'}_${cause}`
+  }
+  if (stage.startsWith('DIALOG_') && (child?.exitCode != null || child?.signalCode != null)) {
+    stage = 'APP_EXITED'
+  } else if (stage === 'DIALOG_IPC' && page?.isClosed()) {
+    stage = 'DIALOG_CLOSED'
+  }
+  return stage
+}

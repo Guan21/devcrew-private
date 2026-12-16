@@ -11,6 +11,20 @@ TEAM = str(uuid4())
 REFS = ["start-b"]
 
 
+class ExitChecks(unittest.TestCase):
+    def test_preserves_only_a_fixed_exit_reason_on_discovery_crash(self):
+        import io
+        import json
+        from types import SimpleNamespace
+        for reason in ("oom", "private", None, ["killed"]):
+            data = {"blocked": "DISCOVERY_READY", "observation": "RENDERER_CRASH", "rendererExit": reason}
+            proc = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO((json.dumps(data)+"\n").encode()))
+            with self.assertRaises(RuntimeError) as error:
+                suite["command"](proc, "discover")
+            self.assertEqual(error.exception.args, ("DISCOVERY_READY", "RENDERER_CRASH"))
+            self.assertEqual(getattr(error.exception, "renderer_exit", None), "oom" if reason == "oom" else None)
+
+
 class CollaborationChecks(unittest.TestCase):
     def reset_pair(self, bad=None):
         self.live = {side: {"teamId": TEAM, "sessionId": str(uuid4())} for side in (OWNER, MEMBER)}

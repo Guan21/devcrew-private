@@ -198,6 +198,8 @@ def main():
         checks[stage] = "PASS"
     except BaseException as error:
         checks[stage] = "FAIL"
+        if desktop and getattr(error, "renderer_exit", None):
+            report["rendererExit"] = error.renderer_exit
         reason = error.args[0] if error.args and isinstance(error.args[0], str) else ""
         if len(error.args) == 2 and error.args[1] in ("NO_BUS", "NO_REGISTRY", "NO_MAIN", "MAIN_EMPTY", "MAIN_WINDOWS", "MAIN_DIALOG"):
             report["liveObservation"] = error.args[1]

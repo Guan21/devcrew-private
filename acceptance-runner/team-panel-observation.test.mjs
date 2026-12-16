@@ -3,6 +3,8 @@ import test from 'node:test'
 import { EventEmitter } from 'node:events'
 import {
   observeDiscovery,
+  observeRendererExit,
+  failureStage,
   observeTeamPanel,
   readTeamStatus,
   watchRenderer,
@@ -164,4 +166,47 @@ test('discovery failures expose only renderer, panel or setup state', async () =
         : role(what, options)
     assert.equal(await observeDiscovery(page, 'CALL'), 'SETUP_' + state)
   }
+})
+
+test('keeps only the first fixed Electron renderer exit classification', async () => {
+  for (const reason of [
+    'oom',
+    'crashed',
+    'killed',
+    'memory-eviction',
+    'abnormal-exit',
+    'private detail'
+  ]) {
+    const webContents = new EventEmitter()
+    const bound = {
+      evaluateHandle: async (install) => {
+        const result = install({ webContents })
+        return { evaluate: async (read) => read(result) }
+      }
+    }
+    const app = { browserWindow: async () => bound }
+    const read = await observeRendererExit(app, {})
+    assert.equal(await read(), 'unobserved')
+    webContents.emit(
+      'render-process-gone',
+      {},
+      { reason, exitCode: 123, message: 'not-for-report' }
+    )
+    webContents.emit('render-process-gone', {}, { reason: 'clean-exit' })
+    assert.equal(await read(), reason === 'private detail' ? 'other' : reason)
+  }
+})
+
+test('reports the original stage when a failed discovery could not see the panel', () => {
+  const child = { exitCode: null, signalCode: null }
+  const page = { isClosed: () => false }
+  const classify = (key) =>
+    failureStage(key, new Error('Deadline'), child, page, '2', () => 'CRASH')
+  assert.equal(classify('DISCOVERY_READY'), 'DISCOVERY_READY')
+  assert.equal(classify('BEFORE_NATIVE_WINDOW'), 'WINDOW_DEADLINE')
+  assert.equal(classify('STATUS'), 'STATUS_CLIENT_CRASH')
+  assert.equal(classify('DIALOG_IPC'), 'DIALOG_IPC')
+  child.signalCode = 'SIGKILL'
+  assert.equal(classify('DIALOG_IPC'), 'APP_EXITED')
+  assert.equal(classify('STATUS'), 'STATUS_CLIENT_EXITED')
 })

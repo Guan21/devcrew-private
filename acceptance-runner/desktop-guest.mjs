@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { confirmCommand } from './native-confirmation.mjs'
-import { observeDiscovery, observeTeamPanel, checkProgress, checkSuspended, readTeamStatus, watchRenderer, checkRecentActivity, previewReview, canSendHandoff, checkIncomingHandoff } from './team-panel-observation.mjs'
+import { failureStage, observeRendererExit, observeDiscovery, observeTeamPanel, checkProgress, checkSuspended, readTeamStatus, watchRenderer, checkRecentActivity, previewReview, canSendHandoff, checkIncomingHandoff } from './team-panel-observation.mjs'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { createReadStream, lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
@@ -19,7 +19,7 @@ const clientAddress = '192.168.93.2'
 let app, child, page, expect, electron
 let stage = 'ENVIRONMENT'
 let observation
-let rendererCause
+let rendererCause, readRendererExit
 
 async function bounded(work, ms) {
   let timer
@@ -188,6 +188,7 @@ async function launch(fresh) {
   await page.waitForLoadState('domcontentloaded', { timeout: 120000 })
   await hidden()
   rendererCause = watchRenderer(page)
+  readRendererExit = await bounded(() => observeRendererExit(app,page),3000).catch(() => undefined)
   stage = 'PRELOAD'
   assert(
     await page.evaluate(
@@ -588,28 +589,17 @@ try {
   await run()
   process.exit(0)
 } catch (error) {
-  if (error?.message === 'Deadline' && ['OBSERVE_WINDOW', 'BEFORE_NATIVE_WINDOW', 'AFTER_NATIVE_WINDOW'].includes(stage)) {
-    stage = 'WINDOW_DEADLINE'
-  }
-  if (stage === 'STATUS') {
-    const cause = child?.exitCode != null || child?.signalCode != null
-      ? 'EXITED'
-      : rendererCause(error)
-    stage = `STATUS_${env.VMNODE === '1' ? 'HOST' : 'CLIENT'}_${cause}`
-  }
-  if (stage.startsWith('DIALOG_') && (child?.exitCode != null || child?.signalCode != null)) {
-    stage = 'APP_EXITED'
-  } else if (stage === 'DIALOG_IPC' && page?.isClosed()) {
-    stage = 'DIALOG_CLOSED'
-  }
-  const blocked = stage
+  const blocked = failureStage(stage, error, child, page, env.VMNODE, rendererCause)
   if (blocked === 'TASK_CLIENT_PANEL' || blocked === 'TASK_HOST_PANEL') {
     observation = await bounded(() => observeTeamPanel(page), 3000).catch(() => 'MAP_INSPECTION_FAILED')
   }
   if (blocked === 'DISCOVERY_READY') {
     observation = await bounded(() => observeDiscovery(page,rendererCause(error)), 3500).catch(() => 'MAP_INSPECTION_FAILED')
   }
-  await output({ blocked, observation })
+  const rendererExit = readRendererExit
+    ? await bounded(readRendererExit,2000).catch(() => undefined)
+    : undefined
+  await output({ blocked, observation, rendererExit })
   if (app && child) {
     await bounded(closeApplication, 7000).catch(() => {})
   }

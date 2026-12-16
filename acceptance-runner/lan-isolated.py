@@ -72,7 +72,12 @@ def command(proc, kind, **fields):
     state = json.loads(line)
     require(isinstance(state, dict))
     if "blocked" in state:
-        raise RuntimeError(state["blocked"],state.get("observation"))
+        error = RuntimeError(state["blocked"], state.get("observation"))
+        reason = state.get("rendererExit")
+        if reason in ("clean-exit", "abnormal-exit", "killed", "crashed", "oom", "launch-failed",
+                      "integrity-failure", "memory-eviction", "other", "unobserved"):
+            error.renderer_exit = reason
+        raise error
     return state
 
 
