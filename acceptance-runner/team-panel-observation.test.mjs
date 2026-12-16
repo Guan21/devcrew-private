@@ -4,6 +4,8 @@ import { EventEmitter } from 'node:events'
 import {
   observeDiscovery,
   observeRendererExit,
+  guestDiagnostics,
+  sampleGuest,
   failureStage,
   observeTeamPanel,
   readTeamStatus,
@@ -164,7 +166,7 @@ test('discovery failures expose only renderer, panel or setup state', async () =
             })
           }
         : role(what, options)
-    assert.equal(await observeDiscovery(page, 'CALL'), 'SETUP_' + state)
+    assert.equal(await observeDiscovery(page, 'CALL'), `SETUP_${state}`)
   }
 })
 
@@ -209,4 +211,95 @@ test('reports the original stage when a failed discovery could not see the panel
   child.signalCode = 'SIGKILL'
   assert.equal(classify('DIALOG_IPC'), 'APP_EXITED')
   assert.equal(classify('STATUS'), 'STATUS_CLIENT_EXITED')
+})
+
+test('captures only resource buckets, bounded OOM change and the first renderer crash stage', async () => {
+  const page = new EventEmitter()
+  let time = 100,
+    stage = 'LAUNCH',
+    oom = 10,
+    mem = 2200
+  const sample = () =>
+    sampleGuest(
+      (file) =>
+        file === '/proc/vmstat'
+          ? `oom_kill ${oom}\nprivate 45`
+          : `MemAvailable:  ${mem * 1024} kB\n`,
+      () => ({ bavail: 384, bsize: 4096 })
+    )
+  const probe = guestDiagnostics(
+    () => stage,
+    async (work) => work(),
+    () => time,
+    sample
+  )
+  try {
+    await probe.attach({}, page)
+    time += 7200
+    stage = 'INPUT'
+    oom++
+    mem = 75
+    page.emit('crash')
+    time += 12000
+    stage = 'DISCOVERY_READY'
+    mem = 340
+    page.emit('crash')
+    assert.deepEqual(await probe.read(), {
+      rendererExit: 'observer-unavailable',
+      guest: {
+        elapsedSeconds: 19,
+        crashSeconds: 7,
+        crashStage: 'INPUT',
+        oomKillDelta: 1,
+        minAvailableMiB: 64,
+        minShmMiB: 1
+      }
+    })
+  } finally {
+    probe.stop()
+  }
+})
+
+test('distinguishes absent observer, timeout and no observed exit without reporting arbitrary content', async () => {
+  const makeWindow = async () => ({
+    evaluateHandle: async (install) => {
+      const value = install({ webContents: new EventEmitter() })
+      return { evaluate: async (fn) => fn(value) }
+    }
+  })
+  for (const [timeout, reason] of [
+    [3000, 'registration-timeout'],
+    [2000, 'read-timeout'],
+    [0, 'unobserved']
+  ]) {
+    const probe = guestDiagnostics(
+      () => 'WINDOW',
+      async (work, ms) => {
+        if (ms === timeout) {
+          throw new Error('Deadline')
+        }
+        return work()
+      },
+      () => 0,
+      () =>
+        sampleGuest(
+          () => {
+            throw new Error('private')
+          },
+          () => {
+            throw new Error('private')
+          }
+        )
+    )
+    try {
+      assert.deepEqual(await probe.read(), {
+        rendererExit: 'not-registered',
+        guest: { elapsedSeconds: 0 }
+      })
+      await probe.attach({ browserWindow: makeWindow }, new EventEmitter())
+      assert.deepEqual(await probe.read(), { rendererExit: reason, guest: { elapsedSeconds: 0 } })
+    } finally {
+      probe.stop()
+    }
+  }
 })

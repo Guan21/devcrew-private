@@ -70,13 +70,22 @@ def command(proc, kind, **fields):
     line = proc.stdout.readline(256 * 1024)
     require(line.endswith(b"\n"))
     state = json.loads(line)
+    return checked_reply(state)
+
+
+def checked_reply(state):
     require(isinstance(state, dict))
     if "blocked" in state:
         error = RuntimeError(state["blocked"], state.get("observation"))
         reason = state.get("rendererExit")
         if reason in ("clean-exit", "abnormal-exit", "killed", "crashed", "oom", "launch-failed",
-                      "integrity-failure", "memory-eviction", "other", "unobserved"):
+                      "integrity-failure", "memory-eviction", "other", "unobserved",
+                      "not-registered", "observer-unavailable", "registration-timeout",
+                      "read-timeout", "read-unavailable"):
             error.renderer_exit = reason
+        guest = state.get("guest")
+        if isinstance(guest, dict):
+            error.guest = guest
         raise error
     return state
 

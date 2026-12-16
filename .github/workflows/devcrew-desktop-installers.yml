@@ -44,8 +44,8 @@ jobs:
     timeout-minutes: 40
     env:
       ORCA_BACKGROUND_LAUNCH: '1'
-      PRODUCT_SHA: '74f9fbf3b43efd4edf0dff2e422d346d9a87007a'
-      PRODUCT_TREE: 'aeb5e790c1c7b0d024d5a8df55d8b6e173499dad'
+      PRODUCT_SHA: '94533c071476e0569162066b74ce23db57ca9cdc'
+      PRODUCT_TREE: '7f96311abc78eb78476412d42b0a655602c8f8cf'
       VM_MODE: ${{ inputs.target == 'lan-desktop-vm' && 'desktop' || 'collaboration' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -140,6 +140,23 @@ jobs:
             grep -E '^(Setting up|Unpacking) [a-zA-Z0-9.+:-]+ ' "$log" | tail -n 2 | cut -d'(' -f1 | tr -cd '[:alnum:] .+:\n-' || true
             exit 1
           fi
+      - name: Seal the verified offline DEB for the QA recipient
+        if: env.VM_MODE == 'desktop'
+        shell: bash
+        run: |
+          node --test v/acceptance-runner/linux-qa-transport.test.mjs
+          node v/acceptance-runner/linux-qa-transport.mjs
+      - name: Keep the encrypted QA candidate for one day
+        if: env.VM_MODE == 'desktop'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sealed-linux-x64-${{ github.sha }}-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/installer.bin
+            ${{ runner.temp }}/envelope.json
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
       - name: Boot two independent guests and exercise the private Ethernet link
         id: boot
         shell: bash

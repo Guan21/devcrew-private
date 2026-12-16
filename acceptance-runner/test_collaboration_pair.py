@@ -11,7 +11,37 @@ TEAM = str(uuid4())
 REFS = ["start-b"]
 
 
+class GuestTopology(unittest.TestCase):
+    def test_serializes_only_software_desktop_guests(self):
+        cpus = runpy.run_path(str(Path(__file__).with_name("lan-vm.py")))["guest_cpus"]
+        self.assertEqual(cpus("tcg", True), 1)
+        self.assertEqual(cpus("kvm", True), 2)
+        self.assertEqual(cpus("tcg", False), 2)
+
+
 class ExitChecks(unittest.TestCase):
+    def test_startup_and_command_keep_only_bounded_exit_observations(self):
+        import json
+        vm = runpy.run_path(str(Path(__file__).with_name("lan-vm.py")))
+        raw = {"blocked":"DOM_READY", "rendererExit":"registration-timeout",
+               "guest":{"elapsedSeconds":27, "crashSeconds":20, "crashStage":"INPUT",
+                        "oomKillDelta":3, "minShmMiB":0, "minAvailableMiB":64, "secret":"hidden"}}
+        with self.assertRaises(RuntimeError) as exc:
+            vm["check_message"](json.dumps(raw).encode())
+        report = {}
+        vm["add_guest_diagnostics"](report, exc.exception)
+        self.assertEqual(report, {"rendererExit":"registration-timeout", "guest":{
+            "elapsedSeconds":27, "crashSeconds":20, "crashStage":"INPUT",
+            "oomKillDelta":3, "minShmMiB":0, "minAvailableMiB":64}})
+        raw["guest"] = {"elapsedSeconds":99999, "crashStage":["private"], "oomKillDelta":True,
+                        "minShmMiB":-1, "minAvailableMiB":41, "crashSeconds":"hidden"}
+        raw["rendererExit"] = "hidden"
+        with self.assertRaises(RuntimeError) as exc:
+            vm["check_message"](json.dumps(raw).encode())
+        report = {}
+        vm["add_guest_diagnostics"](report, exc.exception)
+        self.assertEqual(report, {})
+
     def test_preserves_only_a_fixed_exit_reason_on_discovery_crash(self):
         import io
         import json

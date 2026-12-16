@@ -1,3 +1,5 @@
+import { readFileSync, statfsSync } from 'node:fs'
+
 // Observe only after failure, without persisting dialog content or changing selection.
 export async function observeTeamPanel(page) {
   try {
@@ -142,7 +144,7 @@ export async function checkIncomingHandoff(panel, expect, refs, cleared = false)
 
 export async function observeDiscovery(page, cause) {
   if (['CRASH', 'CONTEXT', 'NAVIGATED', 'CLOSED'].includes(cause)) {
-    return 'RENDERER_' + cause
+    return `RENDERER_${cause}`
   }
   const status = await observeTeamPanel(page)
   if (status !== 'MAP_VISIBLE_LATE') {
@@ -202,4 +204,97 @@ export function failureStage(stage, error, child, page, node, rendererCause) {
     stage = 'DIALOG_CLOSED'
   }
   return stage
+}
+
+// Files are scoped to the disposable Linux guest. A counter increase is guest-wide.
+export function sampleGuest(read = readFileSync, stat = statfsSync) {
+  const metric = (file, field) => {
+    try {
+      const value = Number(field.exec(read(file, 'utf8'))?.[1])
+      if (Number.isSafeInteger(value) && value >= 0) {
+        return value
+      }
+    } catch {
+      /* Optional on older kernels. */
+    }
+    return undefined
+  }
+  const oom = metric('/proc/vmstat', /^oom_kill\s+(\d+)$/m)
+  const memory = metric('/proc/meminfo', /^MemAvailable:\s+(\d+) kB$/m)
+  const bucket = (bytes) =>
+    bytes < 1048576 ? 0 : 2 ** Math.min(12, Math.floor(Math.log2(bytes / 1048576)))
+  let shm
+  try {
+    const { bavail, bsize } = stat('/dev/shm')
+    const bytes = bavail * bsize
+    if (Number.isSafeInteger(bytes) && bytes >= 0) {
+      shm = bucket(bytes)
+    }
+  } catch {
+    /* Resource probes must not alter the verdict. */
+  }
+  return { oom, available: memory === undefined ? undefined : bucket(memory * 1024), shm }
+}
+
+export function guestDiagnostics(
+  getStage,
+  bounded,
+  clock = () => performance.now(),
+  sample = sampleGuest
+) {
+  const start = clock()
+  const elapsed = () => Math.min(3600, Math.max(0, Math.floor((clock() - start) / 1000)))
+  const guest = {}
+  const initial = sample()
+  function record({ oom, available, shm } = sample()) {
+    if (available !== undefined) {
+      guest.minAvailableMiB = Math.min(guest.minAvailableMiB ?? available, available)
+    }
+    if (shm !== undefined) {
+      guest.minShmMiB = Math.min(guest.minShmMiB ?? shm, shm)
+    }
+    if (initial.oom !== undefined && oom >= initial.oom) {
+      guest.oomKillDelta = Math.min(255, oom - initial.oom)
+    }
+  }
+  record(initial)
+  const timer = setInterval(record, 2000)
+  timer.unref()
+  let readExit
+  let registration = 'not-registered'
+  return {
+    stop: () => clearInterval(timer),
+    async attach(app, page) {
+      if (guest.crashStage !== undefined) {
+        return
+      }
+      readExit = undefined
+      registration = 'not-registered'
+      page.once('crash', () => {
+        if (guest.crashStage === undefined) {
+          guest.crashStage = getStage()
+          guest.crashSeconds = elapsed()
+          record()
+        }
+      })
+      try {
+        readExit = await bounded(() => observeRendererExit(app, page), 3000)
+      } catch (error) {
+        registration =
+          error?.message === 'Deadline' ? 'registration-timeout' : 'observer-unavailable'
+      }
+    },
+    async read() {
+      record()
+      let rendererExit = registration
+      if (readExit) {
+        try {
+          rendererExit = await bounded(readExit, 2000)
+        } catch (error) {
+          rendererExit = error?.message === 'Deadline' ? 'read-timeout' : 'read-unavailable'
+        }
+      }
+      return { rendererExit, guest: { ...guest, elapsedSeconds: elapsed() } }
+    }
+  }
 }

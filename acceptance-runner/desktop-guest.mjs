@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { confirmCommand } from './native-confirmation.mjs'
-import { failureStage, observeRendererExit, observeDiscovery, observeTeamPanel, checkProgress, checkSuspended, readTeamStatus, watchRenderer, checkRecentActivity, previewReview, canSendHandoff, checkIncomingHandoff } from './team-panel-observation.mjs'
+import { failureStage, guestDiagnostics, observeDiscovery, observeTeamPanel, checkProgress, checkSuspended, readTeamStatus, watchRenderer, checkRecentActivity, previewReview, canSendHandoff, checkIncomingHandoff } from './team-panel-observation.mjs'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { createReadStream, lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
@@ -19,7 +19,7 @@ const clientAddress = '192.168.93.2'
 let app, child, page, expect, electron
 let stage = 'ENVIRONMENT'
 let observation
-let rendererCause, readRendererExit
+let rendererCause, diagnostics
 
 async function bounded(work, ms) {
   let timer
@@ -183,12 +183,12 @@ async function launch(fresh) {
   ])
   stage = 'WINDOW'
   page = await app.firstWindow({ timeout: 150000 })
+  await diagnostics.attach(app, page)
   stage = 'DOM_READY'
   page.setDefaultTimeout(45000)
   await page.waitForLoadState('domcontentloaded', { timeout: 120000 })
   await hidden()
   rendererCause = watchRenderer(page)
-  readRendererExit = await bounded(() => observeRendererExit(app,page),3000).catch(() => undefined)
   stage = 'PRELOAD'
   assert(
     await page.evaluate(
@@ -556,7 +556,9 @@ async function command(action) {
 
 async function run() {
   await guard()
+  diagnostics = guestDiagnostics(() => stage, bounded)
   await bounded(() => launch(true), 440000)
+  stage = 'INPUT'
   await output({ ready: true })
   const reader = createInterface({ input: process.stdin, crlfDelay: Infinity, terminal: false })
   for await (const line of reader) {
@@ -580,6 +582,7 @@ async function run() {
                 ? 80000
                 : 65000
           )
+    stage = 'INPUT'
     await output(result)
   }
   throw new Error('Unexpected EOF')
@@ -596,10 +599,7 @@ try {
   if (blocked === 'DISCOVERY_READY') {
     observation = await bounded(() => observeDiscovery(page,rendererCause(error)), 3500).catch(() => 'MAP_INSPECTION_FAILED')
   }
-  const rendererExit = readRendererExit
-    ? await bounded(readRendererExit,2000).catch(() => undefined)
-    : undefined
-  await output({ blocked, observation, rendererExit })
+  await output({ blocked, observation, ...(await diagnostics?.read()) })
   if (app && child) {
     await bounded(closeApplication, 7000).catch(() => {})
   }

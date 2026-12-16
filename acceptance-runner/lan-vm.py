@@ -46,11 +46,27 @@ GUEST_ERRORS = set("""mounts node network account machineid dbus systembus deskt
 def check_message(raw):
     if raw.startswith(b"ERROR:"):
         raise RuntimeError(raw.decode("ascii").strip()[6:])
-    message = json.loads(raw)
-    require(isinstance(message, dict))
-    if "blocked" in message:
-        raise RuntimeError(message["blocked"])
-    return message
+    return suite["checked_reply"](json.loads(raw))
+
+
+def add_guest_diagnostics(report, error):
+    if getattr(error, "renderer_exit", None):
+        report["rendererExit"] = error.renderer_exit
+    raw = getattr(error, "guest", {})
+    clean = {}
+    stage = raw.get("crashStage")
+    if isinstance(stage, str) and stage in GUEST_ERRORS:
+        clean["crashStage"] = stage
+    for key, cap in (("elapsedSeconds", 3600), ("crashSeconds", 3600), ("oomKillDelta", 255)):
+        value = raw.get(key)
+        if type(value) is int and 0 <= value <= cap:
+            clean[key] = value
+    for key in ("minShmMiB", "minAvailableMiB"):
+        value = raw.get(key)
+        if type(value) is int and 0 <= value <= 4096 and (value & (value - 1)) == 0:
+            clean[key] = value
+    if clean:
+        report["guest"] = clean
 
 
 def digest(path):
@@ -58,11 +74,16 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def guest_cpus(accel, desktop):
+    # Keep both guests online, but isolate concurrent vCPU execution under software emulation.
+    return 1 if desktop and accel == "tcg" else 2
+
+
 def start(root, endpoint, n, accel, desktop):
     vm = [
         "/usr/bin/qemu-system-x86_64", "-no-user-config", "-nodefaults",
         "-machine", "q35", "-accel", accel, "-cpu", "host" if accel == "kvm" else "max",
-        "-smp", "2", "-m", "3584" if desktop else "1152", "-no-reboot",
+        "-smp", str(guest_cpus(accel, desktop)), "-m", "3584" if desktop else "1152", "-no-reboot",
         "-display", "none", "-monitor", "none", "-serial", "null",
         "-device", "virtio-serial-pci", "-chardev", "stdio,id=ctl,signal=off",
         "-device", "virtserialport,chardev=ctl,name=team.probe,nr=1",
@@ -106,7 +127,7 @@ def main():
     if not desktop:
         checks["inviteReplay"] = "NOT_RUN"
     report = {**ids, "status": "FAIL", "checks": checks, "errorCategory": "NONE",
-              "accelerator": accel, "distinctGuestKernels": False,
+              "accelerator": accel, "vcpusPerGuest": guest_cpus(accel, desktop), "distinctGuestKernels": False,
               "scope": {"network": "QEMU_SOCKETPAIR", "component": "LAN_CONTROLLER",
                         "physicalLAN": "NOT_RUN", "windows": "NOT_RUN",
                         "installedDesktop": "NOT_RUN", "nativeKeyStore": "NOT_RUN"}}
@@ -162,7 +183,7 @@ def main():
         report["distinctGuestKernels"] = True
         step("ready")
         for proc in processes:
-            line = proc.stdout.readline(256).strip()
+            line = proc.stdout.readline(2048).strip()
             if line.startswith(b"FAIL:node"):
                 raise RuntimeError("node")
             require(check_message(line) == {"ready": True})
@@ -198,8 +219,8 @@ def main():
         checks[stage] = "PASS"
     except BaseException as error:
         checks[stage] = "FAIL"
-        if desktop and getattr(error, "renderer_exit", None):
-            report["rendererExit"] = error.renderer_exit
+        if desktop:
+            add_guest_diagnostics(report, error)
         reason = error.args[0] if error.args and isinstance(error.args[0], str) else ""
         if len(error.args) == 2 and error.args[1] in ("NO_BUS", "NO_REGISTRY", "NO_MAIN", "MAIN_EMPTY", "MAIN_WINDOWS", "MAIN_DIALOG"):
             report["liveObservation"] = error.args[1]
