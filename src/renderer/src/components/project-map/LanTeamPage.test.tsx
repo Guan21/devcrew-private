@@ -539,3 +539,32 @@ it('shows the active team ID and binds destructive actions to the displayed team
   await click('Forget connection')
   expect(command).toHaveBeenLastCalledWith({ type: 'leave', teamId })
 })
+
+it.each(['same', 'team', 'project', 'denied', 'pause', 'missing'])(
+  'restores only the selected view after a transient interruption (%s)',
+  async (change) => {
+    const joined = { ...hosting, teamId: 'a', mode: 'connected', role: 'reviewer' } as const
+    command.mockResolvedValue(joined)
+    await mount()
+    await selectMode('Progress')
+    expect(button('Progress')?.getAttribute('aria-selected')).toBe('true')
+    command.mockResolvedValueOnce({
+      mode: change === 'denied' || change === 'pause' ? 'disconnected' : 'reconnecting',
+      error: change === 'denied' ? 'denied' : change === 'pause' ? undefined : 'network',
+      teamId: change === 'missing' ? undefined : 'a',
+      addresses: []
+    })
+    await tick()
+    expect(button('Progress')).toBeUndefined()
+    expect(element.textContent).not.toContain('shared-map')
+    command.mockResolvedValue({
+      ...joined,
+      teamId: change === 'team' ? 'b' : 'a',
+      snapshot: change === 'project' ? { ...joined.snapshot!, projectId: 'other' } : joined.snapshot
+    })
+    await tick()
+    expect(
+      button(change === 'same' ? 'Progress' : 'Task evidence')?.getAttribute('aria-selected')
+    ).toBe('true')
+  }
+)

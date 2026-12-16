@@ -187,6 +187,8 @@ it('keeps Team selected through A/B/A recovery and clears the map when the host 
     await waitRole()
     openTeam()
     await screen.findByRole('tab', { name: 'Activity' }, timeout)
+    tab('Progress')
+    await screen.findByText('0 / 2', {}, timeout)
     await host.command({ type: 'stop', teamId: a.teamId })
     await screen.findByText('Reconnecting…', {}, timeout)
     expect(screen.queryByRole('tab', { name: 'Activity' })).toBeNull()
@@ -208,7 +210,7 @@ it('keeps Team selected through A/B/A recovery and clears the map when the host 
     })
     await screen.findByRole('tab', { name: 'Progress' }, timeout)
     const panel = within(screen.getByRole('tabpanel', { name: 'Team' }))
-    tab('Progress')
+    expect(panel.getByRole('tab', { name: 'Progress' }).getAttribute('aria-selected')).toBe('true')
     await panel.findByText('1 / 2', {}, timeout)
     fireEvent.click(panel.getByRole('button', { name: 'two' }))
     const refs = completed.snapshot!.tasks.find((row) => row.taskId === 'two')!.evidenceRefs

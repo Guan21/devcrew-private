@@ -11,12 +11,25 @@ import { ObservationMaps } from './ObservationMaps'
 import { WorkspaceObservations } from './WorkspaceObservations'
 import type { MapWorkspace } from './map-workspace'
 
-type Props = ComponentProps<typeof ProjectMapPage> & { workspace?: MapWorkspace }
-type View = 'architecture' | 'activity' | 'progress' | 'tasks'
+export type TeamView = 'activity' | 'progress' | 'tasks'
+type View = 'architecture' | TeamView
+type Props = ComponentProps<typeof ProjectMapPage> & {
+  workspace?: MapWorkspace
+  initialTeamView?: TeamView
+  onTeamViewChange?: (view: TeamView) => void
+}
 
-export function ProjectMapViews({ workspace, ...props }: Props) {
+export function ProjectMapViews({ workspace, initialTeamView, onTeamViewChange, ...props }: Props) {
   const text = useLanText()
-  const [view, setView] = useState<View>(workspace ? 'architecture' : 'tasks')
+  const [view, selectView] = useState<View>(
+    workspace ? 'architecture' : (initialTeamView ?? 'tasks')
+  )
+  function setView(next: View) {
+    selectView(next)
+    if (!workspace && next !== 'architecture') {
+      onTeamViewChange?.(next)
+    }
+  }
   const [file, setFile] = useState<string>()
   const [filter, setFilter] = useState<string>()
   const [task, setTask] = useState<string>()

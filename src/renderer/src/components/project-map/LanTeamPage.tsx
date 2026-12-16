@@ -9,7 +9,7 @@ import {
 import { Button } from '../ui/button'
 import { LanTeamSetup, LanTeamDevices, useLanText, useRoleNames } from './LanTeamControls'
 import { LanTeamActivity, LanTeamInvite } from './LanTeamActivity'
-import { ProjectMapViews } from './ProjectMapViews'
+import { ProjectMapViews, type TeamView } from './ProjectMapViews'
 
 function nextView(previous: LanState | undefined, next: LanState, action: LanCommand['type']) {
   if (next.error) {
@@ -135,6 +135,28 @@ function useLanTeam(api: LanTeamApi) {
     uncertainProject,
     dismissWarning: () => setUncertainProject(undefined)
   }
+}
+
+function TeamMap({ snapshot }: Pick<LanState, 'snapshot'>) {
+  const [choice, remember] = useState<{ projectId: string; view: TeamView }>()
+  // Unmount all evidence and drafts during replay. Only the tab preference survives.
+  if (!snapshot) {
+    return null
+  }
+  const { projectId } = snapshot
+  if (choice && choice.projectId !== projectId) {
+    remember(undefined)
+  }
+  return (
+    <div className="h-full min-h-160">
+      <ProjectMapViews
+        key={projectId}
+        snapshot={snapshot}
+        initialTeamView={choice?.projectId === projectId ? choice.view : undefined}
+        onTeamViewChange={(view) => remember({ projectId, view })}
+      />
+    </div>
+  )
 }
 
 export function LanTeamPage({ api }: { api: LanTeamApi }) {
@@ -305,10 +327,11 @@ export function LanTeamPage({ api }: { api: LanTeamApi }) {
         )}
         {active && <LanTeamActivity key={snapshot?.projectId} state={state} send={send} />}
       </fieldset>
-      {active && snapshot && (
-        <div className="h-full min-h-160">
-          <ProjectMapViews key={snapshot.projectId} snapshot={snapshot} />
-        </div>
+      {((active && snapshot) ||
+        (mode === 'reconnecting' &&
+          state.teamId &&
+          (!error || error === 'network' || error === 'outcome_unknown'))) && (
+        <TeamMap key={state.teamId} snapshot={active ? snapshot : undefined} />
       )}
     </>
   )
