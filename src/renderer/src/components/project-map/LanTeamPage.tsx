@@ -1,11 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { toast } from 'sonner'
-import {
-  MAX_LAN_PROJECTS,
-  type LanState,
-  type LanCommand,
-  type LanTeamApi
-} from '../../../../shared/lan-team'
+import { useEffect, useState } from 'react'
+import { useLanTeam } from './use-lan-team'
+import { MAX_LAN_PROJECTS, type LanState, type LanTeamApi } from '../../../../shared/lan-team'
 import { Button } from '../ui/button'
 import { LanTeamSetup, LanTeamDevices, useLanText, useRoleNames } from './LanTeamControls'
 import { LanTeamActivity, LanTeamInvite } from './LanTeamActivity'
@@ -13,173 +8,6 @@ import { ProjectMapViews, type TeamView } from './ProjectMapViews'
 import type { MapWorkspace } from './map-workspace'
 import { LanCollaboration } from './LanCollaboration'
 import { LanHandoffs } from './LanHandoffs'
-
-function nextView(previous: LanState | undefined, next: LanState, action: LanCommand['type']) {
-  if (next.error) {
-    return {
-      mode: next.mode,
-      addresses: next.addresses,
-      error: next.error,
-      teamId: next.teamId,
-      pausedTeamId: next.pausedTeamId
-    }
-  }
-  if (
-    (action === 'status' ||
-      action === 'sync' ||
-      action === 'share' ||
-      action === 'handoff' ||
-      action === 'dismissHandoff') &&
-    previous?.mode === next.mode
-  ) {
-    if (next.mode === 'idle') {
-      return { ...next, discovered: previous.discovered }
-    }
-    if (
-      next.mode === 'hosting' &&
-      next.snapshot?.projectId === previous.snapshot?.projectId &&
-      previous.expiresAt &&
-      previous.expiresAt > Date.now() &&
-      !next.pending?.some((device) => !previous.pending?.some((old) => old.id === device.id))
-    ) {
-      return { ...next, invitation: previous.invitation, expiresAt: previous.expiresAt }
-    }
-  }
-  return next
-}
-
-function useLanTeam(api: LanTeamApi) {
-  const [state, setState] = useState<LanState>()
-  const [busy, setBusy] = useState(false)
-  const [uncertainProject, setUncertainProject] = useState<string>()
-  const inFlight = useRef<LanCommand | undefined>(undefined)
-  const withdrawal = useRef<Extract<LanCommand, { type: 'unshare' }> | undefined>(undefined)
-  const text = useLanText()
-  const handoffMessage = text('Handoff accepted by the team host', '团队主机已接收交接')
-  const handoffUnknown = text(
-    'Handoff delivery is uncertain. Check with the recipient before resending.',
-    '交接结果未知，请先与接收方核对再重新发送。'
-  )
-  const withdraw = useCallback(() => {
-    const command = withdrawal.current
-    withdrawal.current = undefined
-    if (command) {
-      void api.command(command).catch(() => {})
-    }
-  }, [api])
-  const send = useCallback(
-    async (command: LanCommand, projectId?: string) => {
-      if (command.type === 'unshare') {
-        if (withdrawal.current?.shareId === command.shareId) {
-          withdraw()
-        }
-        return
-      }
-      if (inFlight.current && (command.type === 'status' || inFlight.current.type !== 'status')) {
-        return
-      }
-      // A user operation supersedes any outstanding status read.
-      inFlight.current = command
-      if (command.type === 'share') {
-        const { teamId, sessionId, shareId } = command
-        withdrawal.current = { type: 'unshare', teamId, sessionId, shareId }
-      }
-      const timeout =
-        command.type === 'status'
-          ? setTimeout(() => {
-              if (inFlight.current === command) {
-                inFlight.current = undefined
-                setState({ mode: 'idle', addresses: [], error: 'unavailable' })
-              }
-            }, 5000)
-          : undefined
-      if (command.type !== 'status') {
-        setBusy(true)
-        if (command.type === 'leave' || command.type === 'stop') {
-          setState(undefined)
-        }
-      }
-      try {
-        const next = await api.command(command)
-        if (inFlight.current !== command) {
-          return
-        }
-        setState((previous) => nextView(previous, next, command.type))
-        if (
-          command.type === 'publish' &&
-          (next.error === 'outcome_unknown' || next.error === 'unavailable')
-        ) {
-          setUncertainProject(projectId)
-        } else if ((!next.error && next.mode === 'idle') || command.type === 'select') {
-          setUncertainProject(undefined)
-        } else if (next.snapshot) {
-          setUncertainProject((previous) =>
-            previous === next.snapshot?.projectId ? previous : undefined
-          )
-        }
-        if (command.type === 'handoff') {
-          if (!next.error) {
-            toast.success(handoffMessage)
-          } else if (next.error === 'outcome_unknown' || next.error === 'unavailable') {
-            toast.warning(handoffUnknown)
-          }
-        }
-        if (command.type === 'publish' && !next.error) {
-          toast.success(`✓ ${command.taskId}`)
-        }
-      } catch {
-        if (inFlight.current === command) {
-          if (command.type === 'publish') {
-            setUncertainProject(projectId)
-          } else if (command.type === 'handoff') {
-            toast.warning(handoffUnknown)
-          }
-          setState({ mode: 'idle', addresses: [], error: 'unavailable' })
-        }
-      } finally {
-        clearTimeout(timeout)
-        if (inFlight.current === command) {
-          inFlight.current = undefined
-          setBusy(false)
-        }
-      }
-    },
-    [api, withdraw, handoffMessage, handoffUnknown]
-  )
-  useEffect(() => {
-    void send({ type: 'status' })
-    const timer = setInterval(() => void send({ type: 'status' }), 1000)
-    return () => {
-      inFlight.current = undefined
-      clearInterval(timer)
-    }
-  }, [send])
-  const expiresAt = state?.expiresAt
-  useEffect(() => {
-    if (!expiresAt) {
-      return
-    }
-    const timer = setTimeout(
-      () => {
-        setState((previous) =>
-          previous?.expiresAt === expiresAt
-            ? { ...previous, invitation: undefined, expiresAt: undefined }
-            : previous
-        )
-      },
-      Math.max(0, expiresAt - Date.now())
-    )
-    return () => clearTimeout(timer)
-  }, [expiresAt])
-  return {
-    state,
-    busy,
-    send: (command: LanCommand) => send(command, state?.snapshot?.projectId),
-    uncertainProject,
-    withdraw,
-    dismissWarning: () => setUncertainProject(undefined)
-  }
-}
 
 function TeamMap({ snapshot, recentEvents }: Pick<LanState, 'snapshot' | 'recentEvents'>) {
   const [choice, remember] = useState<{ projectId: string; view: TeamView }>()
@@ -253,8 +81,8 @@ export function LanTeamPage({ api, workspace }: { api: LanTeamApi; workspace?: M
   return (
     <>
       <fieldset
-        disabled={busy}
-        aria-busy={busy}
+        disabled={busy || state.setupBusy}
+        aria-busy={busy || !!state.setupBusy}
         className="min-w-0 space-y-4 border-b px-5 py-4 text-sm"
       >
         <div className="flex flex-wrap items-center gap-2">
@@ -348,7 +176,7 @@ export function LanTeamPage({ api, workspace }: { api: LanTeamApi; workspace?: M
         {mode === 'idle' &&
           (state.projects?.length ?? 0) < MAX_LAN_PROJECTS &&
           error !== 'unavailable' &&
-          error !== 'busy' && <LanTeamSetup state={state} send={send} />}
+          (error !== 'busy' || state.setupBusy) && <LanTeamSetup state={state} send={send} />}
         {mode !== 'idle' && (
           <p className="break-all text-xs text-muted-foreground">
             {(state.teamId || state.pausedTeamId) && (
