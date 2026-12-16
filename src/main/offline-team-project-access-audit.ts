@@ -37,6 +37,15 @@ export function prepareTeamAccessAudit(db: DatabaseSync, grants: Authority) {
     WHERE s.org_id=? AND s.team_id=? AND r.project_id<>? AND r.actor_id=? AND r.client_id=?
       AND r.role IS NOT NULL LIMIT 1
   `)
+  const disabled = db.prepare(`
+    SELECT 1 FROM team_members
+    WHERE org_id=? AND team_id=? AND actor_id=? AND client_id=? AND active=0
+  `)
+  const operatorDecision = db.prepare(`
+    SELECT action FROM team_access_audit
+    WHERE org_id=? AND team_id=? AND subject_actor=? AND subject_client=? AND project_id IS NULL
+    ORDER BY sequence DESC LIMIT 1
+  `)
   function transaction<T>(apply: () => T) {
     db.exec('BEGIN IMMEDIATE')
     try {
@@ -116,21 +125,35 @@ export function prepareTeamAccessAudit(db: DatabaseSync, grants: Authority) {
         function isLanDevice(actorId: string, clientId: string) {
           return actorId === `node-${clientId}` && /^[0-9a-f]{24}$/.test(clientId)
         }
+        function hasOtherRole(subject: ProjectPrincipal) {
+          return otherRole.get(
+            scope.organizationId,
+            scope.teamId,
+            scope.projectId,
+            subject.actorId,
+            subject.clientId
+          )
+        }
         function apply(subject: ProjectPrincipal, role: Exclude<TeamRole, 'admin'> | null) {
           if (role !== null) {
+            const key = [
+              scope.organizationId,
+              scope.teamId,
+              subject.actorId,
+              subject.clientId
+            ] as const
+            // A local re-pair must never undo a team-wide suspension or revive another project.
+            if (
+              disabled.get(...key) &&
+              (hasOtherRole(subject) ||
+                operatorDecision.get(...key)?.action === 'operator_deactivate')
+            ) {
+              throw new Error('Team membership disabled')
+            }
             grants.setTeamMember(scope, subject, true)
           }
           grants.setProjectRole(scope, subject, role)
-          if (
-            role === null &&
-            !otherRole.get(
-              scope.organizationId,
-              scope.teamId,
-              scope.projectId,
-              subject.actorId,
-              subject.clientId
-            )
-          ) {
+          if (role === null && !hasOtherRole(subject)) {
             grants.setTeamMember(scope, subject, false)
           }
           write.run(
@@ -165,6 +188,7 @@ export function prepareTeamAccessAudit(db: DatabaseSync, grants: Authority) {
         for (const member of members) {
           const current = grants.describe(scope.projectId, member)
           if (
+            current?.active === false ||
             current?.role === 'admin' ||
             !isLanDevice(member.actorId, member.clientId) ||
             (member.role !== 'member' && member.role !== 'reviewer' && member.role !== 'tech-lead')

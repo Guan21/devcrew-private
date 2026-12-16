@@ -70,3 +70,67 @@ it('refuses a host in its own member list and cannot grant admin or act for anot
     rmSync(directory, { recursive: true, force: true })
   }
 })
+
+it.each(['retained', 'cleared', 'never granted'])(
+  'does not revive an operator-disabled member when syncing another role (%s LAN role)',
+  (prior) => {
+    const directory = mkdtempSync(join(tmpdir(), 'lan-disabled-'))
+    const journal = openOfflineTeamProjectJournal(join(directory, 'test.sqlite'))
+    const host = principal('host')
+    const member = principal('member')
+    const peer = principal('peer')
+    const team = teamScope({ teamId: 'alpha', hostKey: 'key' })
+    const other = { ...team, projectId: 'other' }
+    try {
+      journal.setTeamMember(team, host, true)
+      journal.setProjectRole(team, host, 'tech-lead')
+      const role = { ...member, role: 'member' as const }
+      if (prior !== 'never granted') {
+        journal.syncLanMembers(team, host, [role])
+        journal.setProjectRole(other, member, 'reviewer')
+      }
+      journal.setTeamMember(team, member, false)
+      if (prior === 'cleared') {
+        journal.syncLanMembers(team, host, [])
+      }
+      expect(() =>
+        journal.syncLanMembers(team, host, [{ ...peer, role: 'member' }, role])
+      ).toThrow()
+      expect(journal.describeMembership(team.projectId, peer)).toBeNull()
+      if (prior !== 'never granted') {
+        expect(journal.describeMembership(other.projectId, member)).toMatchObject({ active: false })
+      }
+      journal.setTeamMember(team, member, true)
+      journal.syncLanMembers(team, host, [role])
+      expect(journal.describeMembership(team.projectId, member)).toMatchObject({
+        active: true,
+        role: 'member'
+      })
+    } finally {
+      journal.close()
+      rmSync(directory, { recursive: true, force: true })
+    }
+  }
+)
+
+it('allows a host to admit a previously removed LAN-only member again', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'lan-readmit-'))
+  const journal = openOfflineTeamProjectJournal(join(directory, 'test.sqlite'))
+  const host = principal('host')
+  const member = { ...principal('member'), role: 'member' as const }
+  const team = teamScope({ teamId: 'alpha', hostKey: 'key' })
+  try {
+    journal.setTeamMember(team, host, true)
+    journal.setProjectRole(team, host, 'tech-lead')
+    journal.syncLanMembers(team, host, [member])
+    journal.syncLanMembers(team, host, [])
+    journal.syncLanMembers(team, host, [member])
+    expect(journal.describeMembership(team.projectId, member)).toMatchObject({
+      active: true,
+      role: 'member'
+    })
+  } finally {
+    journal.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
