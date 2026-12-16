@@ -26,9 +26,9 @@ class GuestTopology(unittest.TestCase):
             self.assertEqual(report.get("guest", {}).get("exitSignature"),
                              value if value in ("SIGILL", "SIGTRAP", "SIGBUS") else None)
 
-    def test_serializes_only_software_desktop_guests(self):
+    def test_two_cpus_per_guest_in_the_desktop_comparison(self):
         cpus = runpy.run_path(str(Path(__file__).with_name("lan-vm.py")))["guest_cpus"]
-        self.assertEqual(cpus("tcg", True), 1)
+        self.assertEqual(cpus("tcg", True), 2)
         self.assertEqual(cpus("kvm", True), 2)
         self.assertEqual(cpus("tcg", False), 2)
 

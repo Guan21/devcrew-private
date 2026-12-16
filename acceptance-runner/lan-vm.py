@@ -78,8 +78,8 @@ def digest(path):
 
 
 def guest_cpus(accel, desktop):
-    # Keep both guests online, but isolate concurrent vCPU execution under software emulation.
-    return 1 if desktop and accel == "tcg" else 2
+    # Keep the CPU model fixed while comparing two vCPUs against the one-vCPU desktop run.
+    return 2
 
 
 def guest_model(accel, desktop):
