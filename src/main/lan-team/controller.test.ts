@@ -161,15 +161,28 @@ it('requires matching discovery, approval and fresh invitations across three iso
       })
     ).error
   ).toBeUndefined()
-  await until(a.service, (s) => s.snapshot?.tasks[0]?.reviews.completed === 1)
+  const before = await until(a.service, (s) => s.snapshot?.tasks[0]?.reviews.completed === 1)
+  expect(before.recentEvents?.map((event) => event.action)).toEqual([
+    'task.started',
+    'review.requested',
+    'review.completed'
+  ])
+  const ids = before.recentEvents!.map((event) => event.eventId)
+  expect(new Set(ids).size).toBe(3)
+  expect(before.snapshot!.tasks[0].evidenceRefs).toEqual(ids.toSorted())
   await a.service.command({ type: 'stop' })
-  await until(b.service, (s) => !s.snapshot && s.mode === 'reconnecting')
+  const offline = await until(b.service, (s) => !s.snapshot && s.mode === 'reconnecting')
+  expect(offline.recentEvents).toBeUndefined()
   await a.restart()
   expect((await a.service.command({ type: 'status' })).mode).toBe('disconnected')
   expect((await a.service.command({ type: 'resume' })).mode).toBe('hosting')
-  await until(b.service, (s) => s.snapshot?.tasks[0]?.reviews.completed === 1)
+  const resumed = await until(b.service, (s) => s.snapshot?.tasks[0]?.reviews.completed === 1)
   await b.restart()
-  await until(b.service, (s) => s.role === 'reviewer' && s.mode === 'connected')
+  const reopened = await until(b.service, (s) => s.role === 'reviewer' && s.mode === 'connected')
+  for (const state of [resumed, reopened]) {
+    expect(state.recentEvents).toEqual(before.recentEvents)
+    expect(state.snapshot).toEqual(before.snapshot)
+  }
   await a.service.command({ type: 'remove', id })
   await until(b.service, (s) => s.mode === 'disconnected' && s.error === 'denied' && !s.snapshot)
   await b.service.command({ type: 'leave' })

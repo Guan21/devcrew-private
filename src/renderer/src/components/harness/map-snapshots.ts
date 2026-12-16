@@ -1,4 +1,8 @@
 import { create } from 'zustand'
+import {
+  assertDevelopmentEvent,
+  type DevelopmentEvent
+} from '../../../../shared/development-event-schema'
 import type { ExecutionReport } from '../../../../shared/harness/report'
 
 type Step = ExecutionReport['tasks'][number]
@@ -7,8 +11,59 @@ type ObservedStep = Pick<Step, 'id' | 'taskId' | 'dispatchId' | 'agent' | 'state
   verdict?: 'pass' | 'repair'
   messageId?: string
 }
-export type HarnessMapSnapshot = ExecutionReport & { observations: ObservedStep[] }
+export type HarnessMapSnapshot = ExecutionReport & {
+  observations: ObservedStep[]
+  agentEvents: DevelopmentEvent[]
+}
 export const useHarnessSnapshots = create<HarnessMapSnapshot[]>(() => [])
+
+// Scope observations to one local execution, never to a registered Team project.
+function observeAgent(events: DevelopmentEvent[], report: ExecutionReport, task: Step) {
+  const { dispatchId, taskId, agent, state } = task
+  if (!dispatchId || (state !== 'running' && state !== 'succeeded')) {
+    return
+  }
+
+  const completed = state === 'succeeded'
+  const eventType = completed ? 'agent.completed' : 'agent.started'
+  if (
+    events.some(
+      (e) =>
+        e.sessionId === dispatchId &&
+        (e.taskId !== taskId ||
+          e.actor.provider !== agent ||
+          e.eventType === eventType ||
+          e.eventType === 'agent.completed')
+    )
+  ) {
+    return
+  }
+
+  const { worktree, run, digest, executionDigest, maxParallel } = report
+  const projectId = ['desktop-harness', worktree, run, digest, executionDigest, maxParallel].join(
+    ':'
+  )
+  const agentId = `${agent}:${dispatchId}`
+  events.push(
+    assertDevelopmentEvent({
+      version: 1,
+      source: 'desktop-harness',
+      projectId,
+      taskId,
+      sessionId: dispatchId,
+      // The graph orders equal timestamps by event ID.
+      eventId: [projectId, taskId, agentId, completed ? 2 : 1].join(':'),
+      occurredAt: report.generatedAt,
+      eventType,
+      actor: { type: 'agent', id: agentId, provider: agent },
+      payload: {
+        agentId,
+        status: completed ? 'completed' : 'started',
+        metadata: { run, step: task.id, role: task.role, observedState: state }
+      }
+    })
+  )
+}
 
 // Polls record observations only. Never infer an unobserved start, test or acceptance.
 function collect(report: ExecutionReport, prior?: HarnessMapSnapshot): HarnessMapSnapshot {
@@ -21,6 +76,7 @@ function collect(report: ExecutionReport, prior?: HarnessMapSnapshot): HarnessMa
       ? prior
       : undefined
   const observations = previous?.observations.slice() ?? []
+  const agentEvents = previous?.agentEvents.slice() ?? []
   for (const task of report.tasks) {
     const { id, taskId, dispatchId, agent, state, review } = task
     const last = previous?.tasks.find((t) => t.taskId === taskId)
@@ -35,6 +91,7 @@ function collect(report: ExecutionReport, prior?: HarnessMapSnapshot): HarnessMa
     ) {
       continue
     }
+    observeAgent(agentEvents, report, task)
     observations.push({
       id,
       taskId,
@@ -46,7 +103,7 @@ function collect(report: ExecutionReport, prior?: HarnessMapSnapshot): HarnessMa
       messageId: review?.messageId
     })
   }
-  return { ...report, observations: observations.slice(-48) }
+  return { ...report, observations: observations.slice(-48), agentEvents: agentEvents.slice(-48) }
 }
 
 export function rememberHarnessSnapshot(report: ExecutionReport) {

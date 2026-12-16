@@ -40,6 +40,21 @@ a different checkout.
 - **View Harness evidence** opens **Task evidence** with the run, task,
   dispatch and available review message IDs and the execution digest.
 
+In **Task evidence**, expand **Agent events** to inspect the first observation
+of a running or successful Claude or Codex dispatch. The desktop records
+`agent.started` when it first sees the worker running and `agent.completed`
+when it observes success. Timestamps are observation times. A worker first
+seen after completion has only a completion event. A gap in contact does
+not create a failure. A completed worker does not complete the project task
+or certify its tests.
+
+The window retains up to 48 of these DevelopmentEvent v1 records for the
+current execution on each retained target. Repeated polls and reconnection
+to the same dispatch reuse its recorded observations. Changing the run,
+workflow, parallelism or execution digest starts a separate history. These
+events use a local execution scope, with the dispatch ID as the session ID.
+They are not published to the Team journal or included in saved reports.
+
 Check the snapshot time. Closing the dialog stops observation. The window
 keeps one snapshot per target for up to 12 recently observed local
 worktrees. Reloading the window clears them. Save a report in Harness for

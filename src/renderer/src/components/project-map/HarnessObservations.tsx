@@ -89,6 +89,33 @@ export function HarnessObservations({ view, report, onEvidence }: Props) {
           </ol>
         </details>
       )}
+      {view === 'tasks' && report.agentEvents.length > 0 && (
+        <details>
+          <summary className="cursor-pointer font-medium">
+            {text('Agent events', 'Agent 事件')} · {report.agentEvents.length}
+          </summary>
+          <p className="my-2 text-muted-foreground">
+            {text(
+              'First observed running or finished per dispatch. Times are local observations. Up to 48 events in this window.',
+              '每次派发首次观察到运行或完成的时间。当前窗口最多保留 48 条事件。'
+            )}
+          </p>
+          <ol className="divide-y">
+            {report.agentEvents.toReversed().map((event) => (
+              <li key={event.eventId} className="flex flex-wrap items-center gap-2 py-1.5">
+                <time dateTime={event.occurredAt} className="text-muted-foreground">
+                  {new Date(event.occurredAt).toLocaleString()}
+                </time>
+                <span>{event.actor.provider}</span>
+                <code>{event.eventType}</code>
+                <code className="select-text text-muted-foreground">
+                  {event.taskId} · {event.sessionId}
+                </code>
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
       {view === 'tasks' && <code className="block select-text">{report.executionDigest}</code>}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-muted-foreground">

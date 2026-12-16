@@ -1,3 +1,10 @@
+import { parseDevelopmentEventReplay } from '../../../../shared/development-event-schema'
+import {
+  applyActivityGraphUpdate,
+  createActivityGraph
+} from '../../../../shared/activity-graph/activity-graph-reducer'
+import { projectDevelopmentEventToGraphUpdates } from '../../../../shared/activity-graph/development-event-to-activity-graph'
+import { projectActivityGraphState } from '../../../../shared/project-state/project-state'
 import { afterEach, expect, it } from 'vitest'
 import { rememberHarnessSnapshot, useHarnessSnapshots } from './map-snapshots'
 import type { ExecutionReport } from '../../../../shared/harness/report'
@@ -65,5 +72,104 @@ it('bounds noisy histories while preserving dispatch changes', () => {
     rememberHarnessSnapshot(value)
   }
   expect(useHarnessSnapshots.getState()[0].observations).toHaveLength(48)
+  expect(useHarnessSnapshots.getState()[0].agentEvents).toHaveLength(48)
   expect(useHarnessSnapshots.getState()[0].observations.at(-1)?.dispatchId).toBe('ctx_64')
+})
+
+it.each(['claude', 'codex'] as const)(
+  'replays observed %s dispatches once across gaps without finishing the task',
+  (agent) => {
+    const first = report(1, agent)
+    rememberHarnessSnapshot(first)
+    const gap = report(2, agent)
+    gap.tasks[0].state = 'unverifiable'
+    rememberHarnessSnapshot(gap)
+    rememberHarnessSnapshot(report(3, agent))
+    const done = report(4, agent)
+    done.tasks[0].state = 'succeeded'
+    rememberHarnessSnapshot(done)
+    rememberHarnessSnapshot(report(5, agent))
+    rememberHarnessSnapshot({ ...done, generatedAt: report(6).generatedAt })
+    const { agentEvents } = useHarnessSnapshots.getState()[0]
+    expect(agentEvents).toMatchObject([
+      {
+        version: 1,
+        source: 'desktop-harness',
+        eventType: 'agent.started',
+        actor: { type: 'agent', provider: agent },
+        taskId: 'task_1',
+        sessionId: 'ctx_1',
+        occurredAt: first.generatedAt
+      },
+      { eventType: 'agent.completed', occurredAt: done.generatedAt }
+    ])
+    const replay = parseDevelopmentEventReplay(JSON.parse(JSON.stringify(agentEvents)))
+    if (!replay.ok) {
+      throw new Error(replay.error)
+    }
+    expect(replay.events).toEqual(agentEvents)
+    const projectId = agentEvents[0].projectId
+    const graph = [...replay.events, ...replay.events].reduce(
+      (g, e) => applyActivityGraphUpdate(g, projectDevelopmentEventToGraphUpdates(e)!),
+      createActivityGraph()
+    )
+    const result = projectActivityGraphState(graph, projectId)
+    expect(result.tasks).toMatchObject([
+      {
+        taskId: 'task_1',
+        lifecycle: 'unknown',
+        runs: [{ runId: 'ctx_1', status: 'completed' }],
+        testResults: { passed: 0, failed: 0, skipped: 0 },
+        changedFiles: []
+      }
+    ])
+    expect(result.tasks[0].evidenceRefs).toHaveLength(2)
+  }
+)
+it('does not fabricate starts, failures, or cross-scope evidence', () => {
+  for (const state of ['queued', 'starting', 'unverifiable'] as const) {
+    const r = report(1)
+    r.tasks[0].state = state
+    rememberHarnessSnapshot(r)
+  }
+  const missing = report(2)
+  delete missing.tasks[0].dispatchId
+  rememberHarnessSnapshot(missing)
+  expect(useHarnessSnapshots.getState()[0].agentEvents).toEqual([])
+  const done = report(3)
+  done.tasks[0].state = 'succeeded'
+  rememberHarnessSnapshot(done)
+  rememberHarnessSnapshot(report(4))
+  const events = useHarnessSnapshots.getState()[0].agentEvents
+  expect(events.map((e) => e.eventType)).toEqual(['agent.completed'])
+  rememberHarnessSnapshot({ ...report(5), source: 'rechecked_checkpoint' })
+  expect(useHarnessSnapshots.getState()[0].agentEvents).toEqual(events)
+  rememberHarnessSnapshot({ ...done, executionDigest: 'f'.repeat(64) })
+  const next = useHarnessSnapshots.getState()[0].agentEvents
+  expect(next).toHaveLength(1)
+  expect(next[0].eventId).not.toBe(events[0].eventId)
+  expect(next[0].projectId).not.toBe(events[0].projectId)
+})
+
+it('rejects a dispatch reassigned to a different task or provider and resolves equal-time observations', () => {
+  rememberHarnessSnapshot(report(1))
+  const done = report(1)
+  done.tasks[0].state = 'succeeded'
+  const send = (task: ExecutionReport['tasks'][number]) =>
+    rememberHarnessSnapshot({ ...done, tasks: [task] })
+  send({ ...done.tasks[0], taskId: 'task_other' })
+  send({ ...done.tasks[0], agent: 'claude' })
+  expect(useHarnessSnapshots.getState()[0].agentEvents).toHaveLength(1)
+  rememberHarnessSnapshot(done)
+  const { agentEvents } = useHarnessSnapshots.getState()[0]
+  expect(agentEvents).toHaveLength(2)
+  const graph = agentEvents
+    .toReversed()
+    .reduce(
+      (g, e) => applyActivityGraphUpdate(g, projectDevelopmentEventToGraphUpdates(e)!),
+      createActivityGraph()
+    )
+  expect(projectActivityGraphState(graph, agentEvents[0].projectId).tasks[0].runs[0].status).toBe(
+    'completed'
+  )
 })
