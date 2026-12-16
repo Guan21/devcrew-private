@@ -6,6 +6,7 @@ import re
 import runpy
 import signal
 import socket
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -13,6 +14,7 @@ from pathlib import Path
 suite = runpy.run_path(str(Path(__file__).with_name("lan-isolated.py")))
 require = suite["require"]
 command = suite["command"]
+DESKTOP_MEMORY_MIB = 3584
 
 GUEST_ERRORS = set("""mounts node network account machineid dbus systembus desktop display keyring accessibility confirm probe
   QUEUE_ASSERTION QUEUE_NO_REPLY HANDOFF_DIGEST HANDOFF_REJECTED
@@ -77,6 +79,37 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def kvm_status():
+    import fcntl
+
+    try:
+        fd = os.open("/dev/kvm", os.O_RDWR)
+    except FileNotFoundError:
+        return "NO_DEVICE"
+    except PermissionError:
+        return "NO_ACCESS"
+    except OSError:
+        return "OPEN_FAILED"
+    try:
+        if not stat.S_ISCHR(os.fstat(fd).st_mode):
+            return "NOT_CHAR_DEVICE"
+        # KVM_GET_API_VERSION on Linux x86_64. No VM is created.
+        return "READY" if fcntl.ioctl(fd, 0xAE00) == 12 else "API_MISMATCH"
+    except OSError:
+        return "IOCTL_FAILED"
+    finally:
+        os.close(fd)
+
+
+def select_accelerator(required):
+    if not required:
+        return ("kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"), None
+    status = kvm_status()
+    if status != "READY":
+        return None, "KVM_" + status
+    return "kvm", None
+
+
 def guest_cpus(accel, desktop):
     # Keep the CPU model fixed while comparing two vCPUs against the one-vCPU desktop run.
     return 2
@@ -100,7 +133,7 @@ def start(root, endpoint, n, accel, desktop):
     vm = [
         "/usr/bin/qemu-system-x86_64", "-no-user-config", "-nodefaults",
         "-machine", "q35", "-accel", guest_acceleration(accel, desktop), "-cpu", guest_model(accel, desktop),
-        "-smp", str(guest_cpus(accel, desktop)), "-m", "3584" if desktop else "1152", "-no-reboot",
+        "-smp", str(guest_cpus(accel, desktop)), "-m", str(DESKTOP_MEMORY_MIB) if desktop else "1152", "-no-reboot",
         "-display", "none", "-monitor", "none", "-serial", "null",
         "-device", "virtio-serial-pci", "-chardev", "stdio,id=ctl,signal=off",
         "-device", "virtserialport,chardev=ctl,name=team.probe,nr=1",
@@ -138,7 +171,23 @@ def main():
     root = Path(os.environ["RUNNER_TEMP"])
     desktop = os.getenv("VM_MODE") == "desktop"
     collaboration = os.getenv("VM_MODE") == "collaboration"
-    accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
+    probe = sys.argv[1:] == ["--check-kvm"]
+    required = probe or sys.argv[1:] == ["--require-kvm"]
+    require(not sys.argv[1:] or (required and desktop))
+    if required and os.getenv("QA_TCG_SINGLE") == "true":
+        accel, error = None, "KVM_CONFLICTING_OPTIONS"
+    else:
+        accel, error = select_accelerator(required)
+    if error:
+        blocked = {**ids, "status": "BLOCKED", "errorCategory": error, "checks": {},
+                   "accelerator": "NOT_RUN", "kvmRequired": True, "preflight": probe}
+        with (root / "lan-vm.json").open("x", encoding="utf-8") as out:
+            json.dump(blocked, out, indent=2)
+        print(blocked["errorCategory"])
+        return 1
+    if probe:
+        print("KVM_API_READY")
+        return 0
     checks = dict.fromkeys(("boot", "ready", *suite["STEPS"]), "NOT_RUN")
     checks.update(dict.fromkeys(("roleChange", "revokedResume"), "NOT_RUN"))
     if desktop or collaboration:
@@ -150,6 +199,10 @@ def main():
               "scope": {"network": "QEMU_SOCKETPAIR", "component": "LAN_CONTROLLER",
                         "physicalLAN": "NOT_RUN", "windows": "NOT_RUN",
                         "installedDesktop": "NOT_RUN", "nativeKeyStore": "NOT_RUN"}}
+    sequential = desktop and accel == "tcg"
+    if desktop:
+        report.update(kvmRequired=required, memoryMiBPerGuest=DESKTOP_MEMORY_MIB,
+                      bootOrder="SEQUENTIAL" if sequential else "PARALLEL")
     if collaboration:
         checks.update(dict.fromkeys(("fourTasks", *suite["SHARING_STEPS"], "crossGuestApi",
                                      "offlineOverlap", "handoffBytes", "manualHandoff", "taskCompletion",
@@ -198,7 +251,7 @@ def main():
                 if desktop:
                     processes[-1].desktop_side = "HOST" if i == 1 else "CLIENT"
                 # Avoid two simultaneous kernel boots under software emulation.
-                if desktop and accel == "tcg":
+                if sequential:
                     boot.append(boot_id(processes[-1]))
         if not boot:
             boot = [boot_id(proc) for proc in processes]

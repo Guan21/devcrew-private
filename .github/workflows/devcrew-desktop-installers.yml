@@ -14,6 +14,11 @@ on:
         type: boolean
         default: false
         required: false
+      require_kvm:
+        description: Linux recheck only, require KVM with host CPU and parallel guest boot
+        type: boolean
+        default: false
+        required: false
       for_run:
         description: Recheck run ID for an encrypted reply only
         type: string
@@ -83,6 +88,7 @@ jobs:
       PRODUCT_TREE: '0c5a087c734d3180dcc846dfae1e53e7b264ddc1'
       VM_MODE: ${{ inputs.target == 'lan-collaboration-vm' && 'collaboration' || 'desktop' }}
       QA_TCG_SINGLE: ${{ inputs.target == 'linux-recheck' && inputs.tcg_single && 'true' || 'false' }}
+      QA_REQUIRE_KVM: ${{ inputs.target == 'linux-recheck' && inputs.require_kvm && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -90,6 +96,11 @@ jobs:
           path: v
           persist-credentials: false
           sparse-checkout: acceptance-runner
+      - name: Check KVM on this runner before preparing the QA candidate
+        id: kvm
+        if: env.QA_REQUIRE_KVM == 'true'
+        shell: bash
+        run: bash v/acceptance-runner/run-lan-vm.sh --check-kvm
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ env.PRODUCT_SHA }}
@@ -237,21 +248,9 @@ jobs:
       - name: Boot two independent guests and exercise the private Ethernet link
         id: boot
         shell: bash
-        run: |
-          test "$(id -u)" != 0
-          # Use the runner's existing virtualization group only for the lifetime of the QA process.
-          if [[ "$VM_MODE" = desktop && -c /dev/kvm && "$(stat -c %G /dev/kvm)" = kvm ]] &&
-             sudo -n -u "$(id -un)" -g kvm test -w /dev/kvm; then
-            sudo -n -u "$(id -un)" -g kvm env -i PATH=/usr/bin:/bin \
-              GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
-              RUNNER_OS="$RUNNER_OS" PRODUCT_SHA="$PRODUCT_SHA" PRODUCT_TREE="$PRODUCT_TREE" \
-              RUNNER_TEMP="$RUNNER_TEMP" GITHUB_SHA="$GITHUB_SHA" GITHUB_RUN_ID="$GITHUB_RUN_ID" VM_MODE="$VM_MODE" \
-              /usr/bin/python3 v/acceptance-runner/lan-vm.py > "$RUNNER_TEMP/probe.log" 2>&1
-          else
-            python3 v/acceptance-runner/lan-vm.py > "$RUNNER_TEMP/probe.log" 2>&1
-          fi
+        run: bash v/acceptance-runner/run-lan-vm.sh > "$RUNNER_TEMP/probe.log" 2>&1
       - name: Preserve only the fixed VM verdict
-        if: always() && (steps.boot.outcome == 'success' || steps.boot.outcome == 'failure')
+        if: always() && (steps.kvm.outcome == 'failure' || steps.boot.outcome == 'success' || steps.boot.outcome == 'failure')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: vm-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}

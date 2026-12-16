@@ -12,6 +12,62 @@ REFS = ["start-b"]
 
 
 class GuestTopology(unittest.TestCase):
+    def test_kvm_api_preflight_closes_device_and_reports_only_categories(self):
+        probe = runpy.run_path(str(Path(__file__).with_name("lan-vm.py")))["kvm_status"]
+        ioctl = Mock()
+        with patch.dict("sys.modules", {"fcntl": Mock(ioctl=ioctl)}), \
+                patch("os.open", return_value=7) as opened, patch("os.close") as close, \
+                patch("os.fstat") as fstat:
+            for error, status in ((FileNotFoundError(), "NO_DEVICE"), (PermissionError(), "NO_ACCESS"),
+                                  (OSError("private"), "OPEN_FAILED")):
+                opened.side_effect = error
+                self.assertEqual(probe(), status)
+            close.assert_not_called()
+            opened.side_effect = None
+            fstat.return_value.st_mode = 0o100644
+            self.assertEqual(probe(), "NOT_CHAR_DEVICE")
+            ioctl.assert_not_called()
+            fstat.return_value.st_mode = 0o20660
+            ioctl.side_effect = [OSError("private"), 11, 12]
+            for status in ("IOCTL_FAILED", "API_MISMATCH", "READY"):
+                self.assertEqual(probe(), status)
+                ioctl.assert_called_with(7, 0xAE00)
+            self.assertEqual(close.call_count, 4)
+            close.assert_called_with(7)
+
+    def test_required_kvm_never_falls_back_after_probe(self):
+        vm = runpy.run_path(str(Path(__file__).with_name("lan-vm.py")))
+        select = vm["select_accelerator"]
+        with patch("os.access", return_value=False), \
+                patch.dict(select.__globals__, {"kvm_status": Mock(side_effect=["READY", "NO_ACCESS"])}):
+            self.assertEqual(select(False), ("tcg", None))
+            self.assertEqual(select(True), ("kvm", None))
+            self.assertEqual(select(True), (None, "KVM_NO_ACCESS"))
+        with patch("os.access", return_value=True):
+            self.assertEqual(select(False), ("kvm", None))
+
+    def test_preflight_and_device_loss_stop_before_install_reads_and_launch(self):
+        vm = runpy.run_path(str(Path(__file__).with_name("lan-vm.py")))
+        main = vm["main"]
+        probe = Mock(side_effect=["READY", "NO_DEVICE", "NO_ACCESS"])
+        with patch.dict("os.environ", {"VM_MODE":"desktop", "RUNNER_TEMP":".", "QA_TCG_SINGLE":"false"}), \
+                patch("os.geteuid", create=True, return_value=1001), patch("sys.argv", ["vm", "--check-kvm"]) as args, \
+                patch.dict(vm["suite"], guard=lambda: (None, {})), patch("builtins.print"), \
+                patch.dict(main.__globals__, kvm_status=probe), patch.object(Path, "open") as opened, \
+                patch("json.dump") as write, patch("subprocess.Popen") as launch:
+            self.assertEqual(main(), 0)
+            opened.assert_not_called()
+            for flag, expected in [("--check-kvm", "KVM_NO_DEVICE"), ("--require-kvm", "KVM_NO_ACCESS"),
+                                   ("--require-kvm", "KVM_CONFLICTING_OPTIONS")]:
+                args[1] = flag
+                with patch.dict("os.environ", QA_TCG_SINGLE="true" if expected.endswith("OPTIONS") else "false"):
+                    self.assertEqual(main(), 1)
+                opened.assert_called_once_with("x", encoding="utf-8")
+                opened.reset_mock()
+                self.assertEqual(write.call_args.args[0], {"status":"BLOCKED", "errorCategory":expected,
+                    "checks":{}, "accelerator":"NOT_RUN", "kvmRequired":True, "preflight":flag == "--check-kvm"})
+            launch.assert_not_called()
+
     def test_scheduling_experiment_preserves_two_guest_cpus_and_the_default(self):
         vm = runpy.run_path(str(Path(__file__).with_name("lan-vm.py")))
         acceleration = vm["guest_acceleration"]
