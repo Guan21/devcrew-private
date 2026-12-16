@@ -89,10 +89,17 @@ def guest_model(accel, desktop):
     return "Nehalem" if desktop else "max"
 
 
+def guest_acceleration(accel, desktop):
+    # Compare TCG scheduling without changing guest CPU count, ISA or application options.
+    if desktop and accel == "tcg" and os.getenv("QA_TCG_SINGLE") == "true":
+        return "tcg,thread=single"
+    return accel
+
+
 def start(root, endpoint, n, accel, desktop):
     vm = [
         "/usr/bin/qemu-system-x86_64", "-no-user-config", "-nodefaults",
-        "-machine", "q35", "-accel", accel, "-cpu", guest_model(accel, desktop),
+        "-machine", "q35", "-accel", guest_acceleration(accel, desktop), "-cpu", guest_model(accel, desktop),
         "-smp", str(guest_cpus(accel, desktop)), "-m", "3584" if desktop else "1152", "-no-reboot",
         "-display", "none", "-monitor", "none", "-serial", "null",
         "-device", "virtio-serial-pci", "-chardev", "stdio,id=ctl,signal=off",
@@ -139,7 +146,7 @@ def main():
     if not desktop:
         checks["inviteReplay"] = "NOT_RUN"
     report = {**ids, "status": "FAIL", "checks": checks, "errorCategory": "NONE",
-              "accelerator": accel, "cpuModel": guest_model(accel, desktop), "vcpusPerGuest": guest_cpus(accel, desktop), "distinctGuestKernels": False,
+              "accelerator": accel, "qemuAcceleration": guest_acceleration(accel, desktop), "cpuModel": guest_model(accel, desktop), "vcpusPerGuest": guest_cpus(accel, desktop), "distinctGuestKernels": False,
               "scope": {"network": "QEMU_SOCKETPAIR", "component": "LAN_CONTROLLER",
                         "physicalLAN": "NOT_RUN", "windows": "NOT_RUN",
                         "installedDesktop": "NOT_RUN", "nativeKeyStore": "NOT_RUN"}}

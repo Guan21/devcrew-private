@@ -12,13 +12,13 @@ assert.equal(env.VM_MODE, 'desktop')
 assert.equal(env.RUNNER_ENVIRONMENT, 'github-hosted')
 assert.equal(env.RUNNER_OS, 'Linux')
 const identity = {
-  run: '49815236598',
+  run: '49825188625',
   attempt: '1',
-  driver: 'f6a33f53a91b0d9b61398477a7eac0ad306be367',
-  product: '36a02ad80259e95d4d3b7af0e87427bc6eaedb20',
-  tree: 'dbf050e2460f4d2608baef577960b4dd68bf0b23',
+  driver: '9bfb986db920211ecbb8e21b1daad0ded1398f64',
+  product: 'f8b53bcc7baa19332bceb03d10ea632202b60289',
+  tree: '0c5a087c734d3180dcc846dfae1e53e7b264ddc1',
   target: 'linux-x64-deb',
-  sha256: '9fd9eea30a7fd777b28e13e3b62f5730c110a424874ccc1a1f4dcf909f89617c'
+  sha256: '44388783776a10bd8ab90cada5e895ce419ded8b159e22d011bb236d4a440c50'
 }
 assert.equal(env.PRODUCT_SHA, identity.product)
 assert.equal(env.PRODUCT_TREE, identity.tree)

@@ -12,6 +12,18 @@ REFS = ["start-b"]
 
 
 class GuestTopology(unittest.TestCase):
+    def test_scheduling_experiment_preserves_two_guest_cpus_and_the_default(self):
+        vm = runpy.run_path(str(Path(__file__).with_name("lan-vm.py")))
+        acceleration = vm["guest_acceleration"]
+        with patch.dict("os.environ", {"QA_TCG_SINGLE": "true"}):
+            self.assertEqual(acceleration("tcg", True), "tcg,thread=single")
+            self.assertEqual(acceleration("tcg", False), "tcg")
+            self.assertEqual(acceleration("kvm", True), "kvm")
+            self.assertEqual(vm["guest_cpus"]("tcg", True), 2)
+            self.assertEqual(vm["guest_model"]("tcg", True), "Nehalem")
+        with patch.dict("os.environ", {"QA_TCG_SINGLE": "false"}):
+            self.assertEqual(acceleration("tcg", True), "tcg")
+
     def test_guest_model_and_diagnostics(self):
         vm = runpy.run_path(str(Path(__file__).with_name("lan-vm.py")))
         model = vm["guest_model"]

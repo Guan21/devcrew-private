@@ -9,6 +9,11 @@ on:
         default: lan-desktop-vm
         required: true
         options: [lan-desktop-vm, lan-collaboration-vm, linux-recheck, qa-reply]
+      tcg_single:
+        description: Diagnostic TCG round-robin scheduling on a Linux recheck only
+        type: boolean
+        default: false
+        required: false
       for_run:
         description: Recheck run ID for an encrypted reply only
         type: string
@@ -77,6 +82,7 @@ jobs:
       PRODUCT_SHA: 'f8b53bcc7baa19332bceb03d10ea632202b60289'
       PRODUCT_TREE: '0c5a087c734d3180dcc846dfae1e53e7b264ddc1'
       VM_MODE: ${{ inputs.target == 'lan-collaboration-vm' && 'collaboration' || 'desktop' }}
+      QA_TCG_SINGLE: ${{ inputs.target == 'linux-recheck' && inputs.tcg_single && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -138,8 +144,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          gh api repos/Guan21/devcrew-private/actions/artifacts/17009222168/zip > linux-qa.zip
-          echo '84d659b9ed62e59710b4a26dbb9aaa557e45469c7403a103c5de76b3d07dddd3  linux-qa.zip' | sha256sum -c -
+          gh api repos/Guan21/devcrew-private/actions/artifacts/17014260173/zip > linux-qa.zip
+          echo '36ad04bbb5c23547b728c3143a34e5ae90e678fd2ca013de483100e048113bfc  linux-qa.zip' | sha256sum -c -
           unzip -q linux-qa.zip installer.bin envelope.json
           for attempt in {1..48}; do
             ref=$(gh api "repos/Guan21/devcrew-private/actions/artifacts?name=qa-reply-$GITHUB_RUN_ID" --jq ".artifacts[] | select(.workflow_run.head_sha == \"$GITHUB_SHA\" and .size_in_bytes < 4096) | .id")
