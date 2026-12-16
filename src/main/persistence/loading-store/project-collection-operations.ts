@@ -171,6 +171,8 @@ export function getProjectHostOperations(
       state: owner[projectCollectionOperationsContext].runtime.state,
       gitUsernameCache: owner[projectCollectionOperationsContext].runtime.gitUsernameCache,
       bumpLocalWorktreeScanGeneration,
+      mutateIndependentSetup: (write) =>
+        mutateBeforePublication(owner[projectCollectionOperationsContext].scheduling, write),
       hydrateRepo: (repo) => hydrateRepo(owner[projectCollectionOperationsContext].repos, repo),
       updateRepoBackedProjectHostSetup: (setup, repo, updates) =>
         updateRepoBackedProjectHostSetup(

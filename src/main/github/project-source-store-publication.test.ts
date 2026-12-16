@@ -215,3 +215,86 @@ describe('real Store before-publication boundary', () => {
     expect(later).toHaveBeenCalledOnce()
   })
 })
+
+describe('project host setup publication', () => {
+  it('retires source selection before independent setup creation, path changes and removal', () => {
+    const { project } = fixture()
+    const catalog = new MainProjectSourceCatalog(store)
+    const path = () => store.getProjectHostSetups().find((s) => s.hostId === 'ssh:other')?.path
+    const retired: (string | undefined)[] = []
+    const unsubscribe = catalog.subscribe(() => retired.push(path()))
+    const remove = store.subscribeBeforeMutations(() => {
+      expect(() => catalog.readCatalog()).toThrow('Main project catalog unavailable')
+    })
+    try {
+      const { setup } = store.createProjectHostSetup({
+        projectId: project.id,
+        hostId: 'ssh:other',
+        path: '/A'
+      })!
+      for (const next of ['/B', '/A']) {
+        store.updateProjectHostSetup({ setupId: setup.id, updates: { path: next } })
+      }
+      store.deleteProjectHostSetup({ setupId: setup.id })
+      expect(retired).toEqual([undefined, '/A', '/A', '/B', '/B', '/A', '/A', undefined])
+      expect(catalog.readCatalog().setups.some((s) => s.hostId === 'ssh:other')).toBe(false)
+    } finally {
+      remove()
+      unsubscribe()
+      catalog.dispose()
+    }
+  })
+
+  it.each(['create', 'update', 'delete'] as const)(
+    'aborts independent setup %s when revocation fails',
+    (action) => {
+      const { project } = fixture()
+      const create = () =>
+        store.createProjectHostSetup({ projectId: project.id, hostId: 'ssh:other', path: '/A' })!
+      const setupId = action === 'create' ? '' : create().setup.id
+      const original = store.getProjectHostSetups()
+      const write = () => {
+        if (action === 'create') {
+          create()
+        } else if (action === 'update') {
+          store.updateProjectHostSetup({ setupId, updates: { path: '/B' } })
+        } else {
+          store.deleteProjectHostSetup({ setupId })
+        }
+      }
+      const stop = store.subscribeBeforeMutations(() => {
+        throw new Error('retirement failed')
+      })
+      const after = vi.fn()
+      const remove = store.subscribeMutations(after)
+      try {
+        expect(write).toThrow('retirement failed')
+        expect(store.getProjectHostSetups()).toEqual(original)
+        expect(after).not.toHaveBeenCalled()
+        expect(store.isMutationInProgress()).toBe(false)
+      } finally {
+        stop()
+        remove()
+      }
+      write()
+      expect(store.getProjectHostSetups()).not.toEqual(original)
+    }
+  )
+
+  it('does not nest the existing repo guard on repo-backed setup changes', () => {
+    const { repo } = fixture()
+    const before = vi.fn()
+    const remove = store.subscribeBeforeMutations(before)
+    try {
+      const setupId = store.getProjectHostSetups().find((s) => s.repoId === repo.id)!.id
+      expect(
+        store.updateProjectHostSetup({ setupId, updates: { displayName: 'new' } })?.repo
+          ?.displayName
+      ).toBe('new')
+      expect(store.deleteProjectHostSetup({ setupId })?.repo?.id).toBe(repo.id)
+      expect(before).toHaveBeenCalledTimes(2)
+    } finally {
+      remove()
+    }
+  })
+})
