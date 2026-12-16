@@ -36,7 +36,7 @@ GUEST_ERRORS = set("""mounts node network account machineid dbus systembus deskt
   TASK_HOST_STATE TASK_HOST_PANEL TASK_HOST_LIST TASK_HOST_ROWS
   TASK_CLIENT_STATE TASK_CLIENT_PANEL TASK_CLIENT_LIST TASK_CLIENT_ROWS
   MAP_ENTRY MAP_OPEN MAP_TABS MAP_PERSONAL_TAB MAP_PERSONAL_SELECTED MAP_PANEL
-  MODE_PERSONAL MODE_TEAM MAP_ACTIVITY MAP_PROGRESS MAP_EVIDENCE MAP_BEFORE_PAUSE MAP_SUSPENDED MAP_RESUMED
+  MODE_PERSONAL MODE_TEAM MAP_PREVIEW MAP_HISTORY MAP_ACTIVITY MAP_PROGRESS MAP_EVIDENCE MAP_BEFORE_PAUSE MAP_SUSPENDED MAP_RESUMED
   ACTION QUIT DIALOG_FAILED DIALOG_BAD_REQUEST DIALOG_PEER DIALOG_PROCESS DIALOG_PROFILE
   DIALOG_ACTION DIALOG_AMBIGUOUS DIALOG_MISMATCH DIALOG_UNAVAILABLE DIALOG_TIMEOUT
   DIALOG_REJECTED interface rootdisk address route""".split())
@@ -132,7 +132,7 @@ def main():
             report["suidFallback"] = "PRESENT" if install["HELPER_MODE"] == "4755" else "UNAVAILABLE"
             report["rendererIsolation"] = "NOT_RUN"
             report["checks"]["map"] = report["checks"]["restart"] = "NOT_RUN"
-            checks["adapterTransition"] = "NOT_RUN"
+            checks["adapterTransition"] = checks["reviewPreview"] = checks["reviewCompletion"] = "NOT_RUN"
             checks.update(dict.fromkeys(("projectPark", "projectIsolation", "projectSelect"), "NOT_RUN"))
             checks["modeReturn"] = checks["mapSuspended"] = checks["mapAfterReconnect"] = "NOT_RUN"
         report["kernelSha256"] = digest(root / "vmlinuz")

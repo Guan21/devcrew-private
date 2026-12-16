@@ -61,12 +61,44 @@ export function watchRenderer(page) {
   })
   return (error) => {
     const message = String(error?.message ?? '')
-    if (crashed || /target crashed|page crashed/i.test(message)) return 'CRASH'
-    if (page.isClosed()) return 'CLOSED'
-    if (message === 'Deadline' || error?.name === 'TimeoutError') return 'TIMEOUT'
-    if (message === 'Busy') return 'BUSY'
-    if (message.includes('LAN_BRIDGE_MISSING')) return 'BRIDGE'
-    if (/execution context was destroyed|frame was detached/i.test(message)) return 'CONTEXT'
+    if (crashed || /target crashed|page crashed/i.test(message)) {
+      return 'CRASH'
+    }
+    if (page.isClosed()) {
+      return 'CLOSED'
+    }
+    if (message === 'Deadline' || error?.name === 'TimeoutError') {
+      return 'TIMEOUT'
+    }
+    if (message === 'Busy') {
+      return 'BUSY'
+    }
+    if (message.includes('LAN_BRIDGE_MISSING')) {
+      return 'BRIDGE'
+    }
+    if (/execution context was destroyed|frame was detached/i.test(message)) {
+      return 'CONTEXT'
+    }
     return navigated ? 'NAVIGATED' : 'CALL'
   }
+}
+
+export async function checkRecentActivity(container, expect, labels) {
+  const history = container.getByRole('region', { name: 'Recent team activity', exact: true })
+  const rows = history.getByRole('listitem')
+  await expect(rows).toHaveCount(labels.length, { timeout: 15000 })
+  for (const [i, label] of labels.entries()) {
+    const row = rows.nth(i)
+    await expect(row.getByText(label, { exact: true })).toBeVisible()
+    await expect(row.locator('code').filter({ hasText: /^[a-f0-9]{24}$/ })).toHaveCount(1)
+  }
+}
+
+export async function previewReview(panel, expect) {
+  const preview = panel.getByRole('button', { name: 'View evidence for one', exact: true })
+  await preview.click({ timeout: 15000 })
+  const region = panel.getByRole('region', { name: 'Evidence for one', exact: true })
+  await checkRecentActivity(region, expect, ['Review requested', 'Task started'])
+  await preview.click()
+  await expect(region).toHaveCount(0)
 }

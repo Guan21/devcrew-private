@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { confirmCommand } from './native-confirmation.mjs'
-import { observeTeamPanel, checkProgress, checkSuspended, readTeamStatus, watchRenderer } from './team-panel-observation.mjs'
+import { observeTeamPanel, checkProgress, checkSuspended, readTeamStatus, watchRenderer, checkRecentActivity, previewReview } from './team-panel-observation.mjs'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { createReadStream, lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
@@ -353,6 +353,10 @@ async function checkTeamViews(completed) {
   await role(progress, 'button', id).click()
   const evidence = role(panel(), 'tabpanel', 'Task evidence')
   await expect(role(evidence, 'heading', id)).toBeVisible()
+  stage = 'MAP_HISTORY'
+  await checkRecentActivity(evidence, expect, completed
+    ? ['Task completed', 'Task started']
+    : ['Review completed', 'Review requested', 'Task started'])
   const task = (await status()).snapshot.tasks.find((row) => row.taskId === id)
   assert.equal(task.lifecycle, completed ? 'completed' : 'started')
   assert(task.evidenceRefs.length >= 2)
@@ -477,6 +481,13 @@ function permitted(action) {
 }
 
 async function command(action) {
+  if (action.type === 'previewReview') {
+    assert.equal(env.VMNODE, '2')
+    stage = 'MAP_PREVIEW'
+    await previewReview(panel(),expect)
+    await hidden()
+    return {previewed:true}
+  }
   if (action.type === 'mapSuspended') {
     assert.equal(env.VMNODE, '2')
     stage = 'TASK_CLIENT_PANEL'

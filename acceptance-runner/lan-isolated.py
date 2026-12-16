@@ -96,7 +96,7 @@ def address(proc):
 
 
 def cleared(state):
-    return not any(k in state for k in ("snapshot", "role", "reviews", "members", "pending"))
+    return not any(k in state for k in ("snapshot", "role", "reviews", "members", "pending", "recentEvents"))
 
 
 def tasks(state):
@@ -204,6 +204,15 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
         right = until(client, lambda s: s["mode"] == "connected"
                       and s.get("snapshot") == left["snapshot"])
         require(right["deviceId"] == device and right["reviews"] == left["reviews"])
+        if desktop_restart:
+            require(left["recentEvents"] == right["recentEvents"])
+            for event in right["recentEvents"]:
+                require(event["projectId"] == project)
+                task_id = event["taskId"]
+                require(event["eventId"] in tasks(right)[task_id]["evidenceRefs"])
+                by_member = event["action"] == "review.completed" or (
+                    event["action"] == "task.started" and task_id == "two")
+                require(event["deviceId"] == (device if by_member else initial["deviceId"]))
         return right
 
     connected("member")
@@ -229,6 +238,11 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
     act(host, "publish", action="review.requested", taskId="one")
     review = agree(lambda s: len(s["reviews"]) == 1)["reviews"][0]
     require(review["taskId"] == "one")
+    if desktop_restart:
+        step("reviewPreview")
+        require(command(client, "previewReview") == {"previewed": True})
+        require(agree(lambda s: s["reviews"] == [review])["reviews"] == [review])
+        step("reviewCompletion")
     act(client, "publish", action="review.completed", **review)
 
     def completed(s):
