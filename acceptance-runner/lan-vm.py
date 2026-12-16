@@ -146,10 +146,11 @@ def main():
     if collaboration:
         checks.update(dict.fromkeys(("fourTasks", *suite["SHARING_STEPS"], "crossGuestApi",
                                      "offlineOverlap", "handoffBytes", "manualHandoff", "taskCompletion",
-                                     "staleSessions", "replayedEvidence"), "NOT_RUN"))
+                                     "overlapRestored", "staleSessions", "replayedEvidence"), "NOT_RUN"))
         report["scope"].update(agentExecution="EXTERNAL", fileChanges="OFFLINE_FIXTURE",
                                handoff="TEST_CHANNEL", queueApi="GUEST_ETHERNET",
                                activity="CONTROLLER_COMMANDS", targetedHandoff="LAN_CONTROLLER",
+                               overlapDecisions="HOST_CONTROLLER",
                                overlapUi="NOT_RUN", desktopConsent="NOT_RUN")
     stage = "boot"
     processes = []

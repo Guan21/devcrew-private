@@ -19,7 +19,8 @@ STEPS = ("isolation", "hosting", "discovery", "approval", "liveTasks", "roleDeni
          "review", "reconnect", "revocation", "shutdown", "cleanup")
 DOCKER = ("/usr/bin/docker", "--host=unix:///var/run/docker.sock")
 PRIVATE = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
-SHARING_STEPS = ("sharedActivity", "activitySync", "targetedHandoff", "withdrawActivity")
+SHARING_STEPS = ("sharedActivity", "overlapDetected", "overlapDenied", "overlapAcknowledged",
+                 "activitySync", "overlapDecisions", "targetedHandoff", "withdrawActivity")
 TEAM = "Isolated team"
 SECOND = "Second team"
 DEVICE = "Test client"
@@ -152,7 +153,7 @@ def command(proc, kind, **fields):
 
 def contains_access(value):
     if isinstance(value, dict):
-        return ("accessHistory" in value or "lastSeenAt" in value
+        return ("accessHistory" in value or "lastSeenAt" in value or "overlapHistory" in value
                 or any(contains_access(child) for child in value.values()))
     return isinstance(value, list) and any(contains_access(item) for item in value)
 
@@ -216,7 +217,7 @@ def address(proc):
 
 def cleared(state):
     return not any(k in state for k in (
-        "snapshot", "role", "reviews", "members", "pending", "recentEvents", "collaboration", "accessHistory"))
+        "snapshot", "role", "reviews", "members", "pending", "recentEvents", "collaboration", "accessHistory", "overlapHistory"))
 
 
 ACCESS_STEPS = ("accessGranted", "accessChanged", "accessRestored", "accessRevoked")
@@ -330,7 +331,25 @@ def received_handoff(proc, sender, refs, task_id="B-CLIENT"):
     return item["id"]
 
 
-def share_updates(host, client, step, team, owner, member, refs):
+def overlap_history(state, project):
+    data = state.get("overlapHistory")
+    require(state.get("mode") == "hosting" and state.get("role") == "host"
+            and isinstance(data, dict) and set(data) == {"projectId", "entries", "hasMore"}
+            and data["projectId"] == project and data["hasMore"] is False
+            and isinstance(data["entries"], list))
+    return data["entries"]
+
+
+def restored_overlap(host, client, project, expected):
+    for proc in (host, client):
+        state = until(proc, lambda s: s.get("collaboration", {}).get("overlaps") == [])
+        if proc == host:
+            require(overlap_history(state, project) == expected)
+        else:
+            require(not contains_access(state))
+
+
+def share_updates(host, client, step, team, owner, member, refs, project):
     step("sharedActivity")
     left, right = pair_sessions(host, client, team, owner, member)
     first = dict(left, shareId=str(uuid4()))
@@ -349,10 +368,64 @@ def share_updates(host, client, step, team, owner, member, refs):
     act(host, "share", **first, **a)
     act(client, "share", **second, **b)
     visible(dict(a, deviceId=owner), dict(b, deviceId=member))
+    step("overlapDetected")
+    live = until(host, lambda s: len(s.get("collaboration", {}).get("overlaps", [])) == 1)
+    warning = live["collaboration"]["overlaps"][0]
+    require(isinstance(warning, dict) and isinstance(warning.get("id"), str)
+            and re.fullmatch(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}", warning["id"]))
+    participants = warning.get("participants")
+    require(isinstance(participants, list) and len(participants) == 2
+            and {"taskId": a["taskId"], "deviceId": owner} in participants
+            and {"taskId": b["taskId"], "deviceId": member} in participants)
+    packet = {"warningId": warning["id"], "path": a["paths"][0]}
+    expected = {"id": warning["id"], "path": packet["path"], "participants": participants,
+                "revision": 0, "status": "open"}
+    audit = []
+
+    def check():
+        for proc in (host, client):
+            state = until(proc, lambda s: s.get("collaboration", {}).get("overlaps") == [expected])
+            require(type(state["collaboration"]["overlaps"][0]["revision"]) is int)
+            if proc == host:
+                require(overlap_history(state, project) == audit)
+            else:
+                require(not contains_access(state))
+
+    def decide(action):
+        previous = expected["revision"]
+        state = act(host, "decideOverlap", **left, **packet, revision=previous, decision=action)
+        entries = overlap_history(state, project)
+        require(len(entries) == previous + 1)
+        row = entries[0]
+        require(isinstance(row, dict) and timestamp(row.get("recordedAt"))
+                and type(row.get("sequence")) is int and type(row.get("revision")) is int
+                and row["sequence"] > (audit[0]["sequence"] if audit else 0))
+        audit.insert(0, {"sequence": row["sequence"], "revision": previous + 1, "decision": action,
+                         "operatorId": owner, "warningId": warning["id"], "recordedAt": row["recordedAt"],
+                         "taskIds": [a["taskId"], b["taskId"]]})
+        require(entries == audit)
+        expected.update(revision=previous + 1, status="open" if action == "reopened" else action,
+                        operatorId=owner, recordedAt=row["recordedAt"])
+        check()
+
+    check()
+    step("overlapDenied")
+    attempt = command(client, "decideOverlap", **right, **packet, revision=0, decision="acknowledged")
+    require(attempt.get("error") == "denied")
+    check()
+    step("overlapAcknowledged")
+    decide("acknowledged")
     step("activitySync")
     b["phase"] = "succeeded"
     act(client, "sync", **second, **b)
     visible(dict(a, deviceId=owner), dict(b, deviceId=member))
+    check()
+    step("overlapDecisions")
+    stale = command(host, "decideOverlap", **left, **packet, revision=0, decision="dismissed")
+    require(stale.get("error") == "conflict")
+    check()
+    decide("dismissed")
+    decide("reopened")
     step("targetedHandoff")
     act(client, "handoff", **right, taskId="B-CLIENT", recipientId=owner, targetAgent="codex", intent="test")
     handoff_id = received_handoff(host, member, refs)
@@ -362,8 +435,10 @@ def share_updates(host, client, step, team, owner, member, refs):
     step("withdrawActivity")
     act(client, "unshare", **second)
     visible(dict(a, deviceId=owner))
+    restored_overlap(host, client, project, audit)
     act(host, "unshare", **first)
     visible()
+    return audit
 
 
 def check_stale_sessions(host, client, team, owner, member, previous, refs):
@@ -389,7 +464,8 @@ def queue_pair(host, client, step, agree, observation, team, owner, member):
     act(client, "publish", action="task.started", taskId="B-INTEGRATION")
     four = agree(lambda s: set(tasks(s)) == {"A-API", "A-UNIT", "B-CLIENT", "B-INTEGRATION"})
     require(all(not t["runs"] and not t["changedFiles"] for t in tasks(four).values()))
-    share_updates(host, client, step, team, owner, member, tasks(four)["B-CLIENT"]["evidenceRefs"])
+    audit = share_updates(host, client, step, team, owner, member, tasks(four)["B-CLIENT"]["evidenceRefs"],
+                         four["snapshot"]["projectId"])
     step("crossGuestApi")
     require(command(host, "queue", step="serve") == {"listening": True})
     require(command(client, "queue", step="fetch") ==
@@ -414,6 +490,7 @@ def queue_pair(host, client, step, agree, observation, team, owner, member):
     for proc, task in ((host, "A-API"), (host, "A-UNIT"), (client, "B-INTEGRATION")):
         act(proc, "publish", action="task.completed", taskId=task)
     agree(lambda s: s["snapshot"]["summary"]["completed"] == 3)
+    return audit
 
 
 def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, extended=False,
@@ -503,7 +580,7 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
     agree(lambda s: set(tasks(s)) == {primary, secondary}
           and tasks(s)[secondary]["lifecycle"] == "started")
     if collaboration:
-        queue_pair(host, client, step, agree, collaboration, offer["teamId"], initial["deviceId"], device)
+        decisions = queue_pair(host, client, step, agree, collaboration, offer["teamId"], initial["deviceId"], device)
     step("roleDenial")
     denied = command(client, "publish", action="review.requested", taskId=primary)
     require(denied.get("error") == "denied" and denied["mode"] == "connected")
@@ -565,6 +642,8 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
     final_replay = agree(completed)
     require(final_replay["snapshot"] == before)
     if collaboration:
+        step("overlapRestored")
+        restored_overlap(host, client, project, decisions)
         step("staleSessions")
         check_stale_sessions(host, client, offer["teamId"], initial["deviceId"], device,
                              previous, tasks(final_replay)[secondary]["evidenceRefs"])

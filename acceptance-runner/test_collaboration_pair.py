@@ -197,6 +197,11 @@ class CollaborationChecks(unittest.TestCase):
     def reset_pair(self, bad=None):
         self.live = {side: {"teamId": TEAM, "sessionId": str(uuid4())} for side in (OWNER, MEMBER)}
         self.activity = {}
+        self.project = "lan-project"
+        self.warning = {"id":str(uuid4()), "path":"src/queue.ts", "revision":0, "status":"open",
+                        "participants":[{"taskId":"A-API","deviceId":OWNER},
+                                        {"taskId":"B-CLIENT","deviceId":MEMBER}]}
+        self.audit = []
         self.inbox = {OWNER: [], MEMBER: []}
         self.calls = []
         self.bad = bad
@@ -207,9 +212,21 @@ class CollaborationChecks(unittest.TestCase):
         rows = list(self.activity.values())
         if self.bad == "phase" and side == OWNER:
             rows = [{**row, "phase": "running"} for row in rows]
-        return {"deviceId": side, "teamId": TEAM, "collaboration": {
-            "sessionId": self.live[side]["sessionId"], "peers": [other],
-            "activity": rows, "inbox": list(self.inbox[side])}}
+        overlap = dict(self.warning)
+        if self.bad == "participants":
+            overlap["participants"] = overlap["participants"][:1]
+        if self.bad == "drift" and side == MEMBER:
+            overlap["id"] = str(uuid4())
+        visible = len(rows) == 2 or (self.bad == "sticky" and bool(self.audit))
+        state = {"mode":"hosting" if side == OWNER else "connected",
+                 "role":"host" if side == OWNER else "member",
+                 "deviceId": side, "teamId": TEAM, "collaboration": {
+                     "sessionId": self.live[side]["sessionId"], "peers": [other],
+                     "activity": rows, "inbox": list(self.inbox[side]),
+                     "overlaps": [overlap] if visible else []}}
+        if side == OWNER or self.bad == "audit_leak":
+            state["overlapHistory"] = {"projectId":self.project, "entries":list(self.audit), "hasMore":False}
+        return state
 
     def command(self, side, kind, **fields):
         if kind == "status":
@@ -227,6 +244,31 @@ class CollaborationChecks(unittest.TestCase):
             self.activity[side]["deviceId"] = side
             if self.bad == "path" and side == MEMBER:
                 self.activity[side]["paths"] = ["src/other.ts"]
+            if self.bad == "reset" and kind == "sync":
+                self.warning["id"] = str(uuid4())
+        elif kind == "decideOverlap":
+            self.assertEqual(fields["warningId"], self.warning["id"])
+            self.assertEqual(fields["path"], self.warning["path"])
+            if side != OWNER:
+                return {"error": "busy" if self.bad == "busy" else "denied"}
+            if fields["revision"] != self.warning["revision"]:
+                return {"error": "denied" if self.bad == "stale_denied" else "conflict"}
+            revision = fields["revision"] + 1
+            decision = fields["decision"]
+            self.warning.update(revision=revision, status="open" if decision == "reopened" else decision,
+                                operatorId=OWNER, recordedAt=100+revision)
+            entry = dict(warningId=fields["warningId"], sequence=revision, revision=revision,
+                         decision=decision, operatorId=OWNER, recordedAt=100+revision,
+                         taskIds=["A-API","B-CLIENT"])
+            if self.bad == "audit_path":
+                entry["path"] = "src/queue.ts"
+            if self.bad == "audit_order":
+                entry["sequence"] = 1
+            if self.bad == "audit_actor":
+                entry["operatorId"] = MEMBER
+            if self.bad == "audit_tasks":
+                entry["taskIds"] = ["A-API"]
+            self.audit.insert(0, entry)
         elif kind == "unshare":
             del self.activity[side]
         elif kind == "handoff":
@@ -253,14 +295,20 @@ class CollaborationChecks(unittest.TestCase):
     def run_checks(self):
         checks = suite["share_updates"]
         with patch.dict(checks.__globals__, {"command": self.command, "until": self.until}):
-            checks(OWNER, MEMBER, self.steps.append, TEAM, OWNER, MEMBER, REFS)
-            # Two starts, one completion and a denied review also consume this member's write budget.
-            self.assertLessEqual(4 + sum(side == MEMBER for side, _, _ in self.calls), 8)
+            history = checks(OWNER, MEMBER, self.steps.append, TEAM, OWNER, MEMBER, REFS, self.project)
+            # The non-host decision is rejected locally. Count every member write sent to the host.
+            writes = [kind for side, kind, _ in self.calls if side == MEMBER and kind != "decideOverlap"]
+            self.assertEqual(writes, ["share", "sync", "handoff", "unshare"])
+            self.assertLessEqual(4 + len(writes), 8)
+            self.assertEqual([row["decision"] for row in history], ["reopened","dismissed","acknowledged"])
             before = suite["pair_sessions"](OWNER, MEMBER, TEAM, OWNER, MEMBER)
             for side, row in self.live.items():
                 if self.bad != "old_session" or side != MEMBER:
                     row["sessionId"] = str(uuid4())
             suite["check_stale_sessions"](OWNER, MEMBER, TEAM, OWNER, MEMBER, before, REFS)
+            if self.bad == "restart_loss":
+                self.audit.clear()
+            suite["restored_overlap"](OWNER, MEMBER, self.project, history)
 
     def test_activity_and_session_controls(self):
         self.reset_pair()
@@ -268,10 +316,27 @@ class CollaborationChecks(unittest.TestCase):
         self.assertEqual(self.steps, list(suite["SHARING_STEPS"]))
         self.assertEqual(self.activity, {})
         self.assertFalse(any(self.inbox.values()))
+        decisions = [(side, data["revision"], data["decision"])
+                     for side, kind, data in self.calls if kind == "decideOverlap"]
+        self.assertEqual(decisions, [(MEMBER, 0, "acknowledged"), (OWNER, 0, "acknowledged"),
+                                     (OWNER, 0, "dismissed"), (OWNER, 1, "dismissed"), (OWNER, 2, "reopened")])
         for kind in ("handoff", "dismissHandoff"):
             old, fresh = [fields for _, k, fields in self.calls if k == kind][-2:]
             self.assertNotEqual(old.pop("sessionId"), fresh.pop("sessionId"))
             self.assertEqual(old, fresh)
+
+    def test_rejects_warning_drift_and_false_decision_evidence(self):
+        for issue in ("participants", "drift", "reset", "busy", "stale_denied", "sticky",
+                      "audit_actor", "audit_tasks", "audit_path", "audit_leak", "audit_order", "restart_loss"):
+            with self.subTest(issue=issue), self.assertRaises(RuntimeError):
+                self.reset_pair(issue)
+                self.run_checks()
+
+    def test_warning_history_is_host_only(self):
+        for state in ({"mode":"connected","overlapHistory":{}},
+                      {"mode":"disconnected","collaboration":{"overlapHistory":{}}}):
+            with self.assertRaises(RuntimeError):
+                suite["checked_reply"](state)
 
     def test_disconnect_clears_collaboration(self):
         self.assertFalse(suite["cleared"]({"mode": "disconnected", "collaboration": {}}))
