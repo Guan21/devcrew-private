@@ -1,6 +1,9 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { buildArchitectureGraph, parseModule } from './architecture-graph'
+import { parseDevelopmentEventReplay } from '../../../../shared/development-event-schema'
+import { observeGitChanges } from './GitChangeImpact'
 import { WorkspaceObservations } from './WorkspaceObservations'
 
 const state = vi.hoisted(() => ({}) as Record<string, unknown>)
@@ -111,4 +114,95 @@ it('rejects stale roots, changed hosts and ambiguous cache keys', () => {
   state.worktreesByRepo = { repo: [worktree, { ...worktree, hostId: 'ssh:other' }] }
   rerender(<WorkspaceObservations {...props} view="activity" />)
   expect(container.textContent).toBe('')
+})
+
+function impactScan() {
+  const nodes = buildArchitectureGraph([
+    parseModule('src/index.ts', "import './consumer'"),
+    parseModule('src/second.ts', ''),
+    parseModule('src/consumer.ts', "import './index'; import './second'"),
+    parseModule('src/page.ts', "import './consumer'"),
+    parseModule('src/broken.ts', "import './second'"),
+    parseModule('src/other.ts', "import './index'")
+  ])
+  return { nodes, candidates: nodes.length, listingLimited: false }
+}
+
+it('shows one shortest path per importer across changed files, without traversing conflicted or deleted files', () => {
+  state.gitStatusByWorktree = {
+    wt: [
+      { path: 'src/index.ts', area: 'staged', status: 'added' },
+      { path: 'src/index.ts', area: 'unstaged', status: 'modified' },
+      { path: 'src/second.ts', area: 'unstaged', status: 'modified' },
+      { path: 'src/other.ts', area: 'staged', status: 'deleted' },
+      { path: 'src/broken.ts', area: 'unstaged', status: 'modified', conflictStatus: 'unresolved' },
+      { path: 'private.txt', area: 'unstaged', status: 'modified' }
+    ]
+  }
+  const scan = impactScan()
+  const page = <WorkspaceObservations {...props} view="architecture" scan={scan} />
+  const { rerender } = render(page)
+  fireEvent.click(screen.getByRole('button', { name: 'Analyze Git changes' }))
+  expect(screen.getByText(/Changed files · 2/)).toBeTruthy()
+  expect(screen.getByText(/Direct · 1/)).toBeTruthy()
+  expect(screen.getByText(/Indirect · 1/)).toBeTruthy()
+  expect(screen.getByText(/Excluded paths · 3/)).toBeTruthy()
+  expect(screen.queryByText(/private.txt|broken.ts|other.ts/)).toBeNull()
+  expect(screen.getAllByRole('button', { name: /src\/page.ts/ })).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: /src\/page.ts/ }))
+  expect(props.onOpenFile).toHaveBeenCalledWith('src/page.ts')
+  state.gitStatusByWorktree = { wt: [] }
+  rerender(<WorkspaceObservations {...props} view="architecture" scan={scan} />)
+  expect(screen.queryByText(/src\/page.ts/)).toBeNull()
+})
+it('drops results after rescan, distinguishes partial cache and respects worktree boundaries', () => {
+  state.gitStatusHugeByWorktree = { wt: { limit: 500 } }
+  const page = () => <WorkspaceObservations {...props} view="architecture" scan={impactScan()} />
+  const { rerender, container } = render(page())
+  fireEvent.click(screen.getByRole('button', { name: 'Analyze Git changes' }))
+  expect(screen.getByText(/Partial Git listing/)).toBeTruthy()
+  expect(screen.getByText(/Changed files · 1/)).toBeTruthy()
+  rerender(page())
+  expect(screen.queryByText(/Changed files/)).toBeNull()
+  state.activeWorkspaceExecutionHostId = 'ssh:elsewhere'
+  rerender(page())
+  expect(container.textContent).toBe('')
+})
+
+it('replays local file observations without asserting an author, run, file contents or old paths', () => {
+  const { events, graph } = observeGitChanges({
+    scan: impactScan(),
+    capped: false,
+    entries: [
+      { path: 'src/index.ts', area: 'staged', status: 'renamed', oldPath: 'src/other.ts' },
+      { path: 'src/index.ts', area: 'unstaged', status: 'modified' },
+      { path: 'src/second.ts', area: 'untracked', status: 'untracked' },
+      { path: 'src/consumer.ts', area: 'unstaged', status: 'modified', submoduleRoot: 'src' },
+      { path: '../.env', area: 'untracked', status: 'untracked' }
+    ]
+  })
+  expect(events.map((e) => [e.eventType, e.payload.changeType, e.payload.path])).toEqual([
+    ['file.changed', 'renamed', 'src/index.ts'],
+    ['file.changed', 'added', 'src/second.ts']
+  ])
+  expect(new Set(events.map((e) => e.eventId)).size).toBe(2)
+  expect(new Set(events.map((e) => e.projectId)).size).toBe(1)
+  expect(events.every((e) => e.actor.type === 'system' && !e.taskId && !e.sessionId)).toBe(true)
+  expect(JSON.stringify(events)).not.toMatch(/\.env|other\.ts|consumer\.ts|import /)
+  expect(graph.nodes.some((n) => n.path === 'src/other.ts')).toBe(false)
+  expect(parseDevelopmentEventReplay(JSON.parse(JSON.stringify(events)))).toEqual({
+    ok: true,
+    events
+  })
+})
+it('drops impact after HEAD changes even if cached paths stay the same', () => {
+  const scan = impactScan()
+  const page = () => <WorkspaceObservations {...props} view="architecture" scan={scan} />
+  state.gitStatusHeadByWorktree = { wt: 'a' }
+  const { rerender } = render(page())
+  fireEvent.click(screen.getByRole('button', { name: 'Analyze Git changes' }))
+  expect(screen.getByText(/Changed files · 1/)).toBeTruthy()
+  state.gitStatusHeadByWorktree = { wt: 'b' }
+  rerender(page())
+  expect(screen.queryByText(/Changed files/)).toBeNull()
 })

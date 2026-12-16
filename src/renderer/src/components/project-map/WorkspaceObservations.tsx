@@ -1,3 +1,5 @@
+import { GitChangeImpact } from './GitChangeImpact'
+import type { ArchitectureScan } from './architecture-scan'
 import { useAppStore } from '../../store'
 import type { AppState } from '../../store/types'
 import { findIndexedWorktreeOwner } from '../../lib/worktree-runtime-owner-index'
@@ -10,7 +12,8 @@ import { useLanText } from './LanTeamControls'
 import { selectedLocalWorkspace } from './map-workspace'
 
 type Props = {
-  view: 'activity' | 'progress'
+  view: 'activity' | 'progress' | 'architecture'
+  scan?: ArchitectureScan
   workspaceId: string
   root: string
   selectedFile?: string
@@ -76,6 +79,7 @@ export function WorkspaceObservations(props: Props) {
     )
   )
   const entries = useAppStore((s) => s.gitStatusByWorktree[workspaceId])
+  const head = useAppStore((s) => s.gitStatusHeadByWorktree?.[workspaceId])
   const capped = useAppStore((s) => s.gitStatusHugeByWorktree[workspaceId])
   if (!workspace) {
     return null
@@ -99,6 +103,17 @@ export function WorkspaceObservations(props: Props) {
   }
   if (folderRepo || 'folderPath' in workspace) {
     return null
+  }
+  if (view === 'architecture') {
+    return props.scan && entries?.length ? (
+      <GitChangeImpact
+        key={JSON.stringify([workspaceId, root, head])}
+        scan={props.scan}
+        entries={entries}
+        capped={Boolean(capped)}
+        onOpenFile={onOpenFile}
+      />
+    ) : null
   }
   const changes = selectedFile ? entries?.filter((entry) => entry.path === selectedFile) : entries
   const areas = {

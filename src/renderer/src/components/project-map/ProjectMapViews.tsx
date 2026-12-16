@@ -95,6 +95,14 @@ export function ProjectMapViews({ workspace, initialTeamView, onTeamViewChange, 
           className="min-h-0 overflow-auto scrollbar-sleek"
         >
           <ArchitectureMap
+            renderChanges={(scan) => (
+              <WorkspaceObservations
+                {...workspace}
+                view="architecture"
+                scan={scan}
+                onOpenFile={openFile}
+              />
+            )}
             root={workspace.root}
             excludePaths={workspace.excludePaths}
             file={file}

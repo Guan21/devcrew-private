@@ -38,6 +38,27 @@ Open **Project Map → Personal** with a local worktree or folder selected. The 
 
 In **Team**, Activity, Progress and Task evidence use only the LAN journal. The team view has no local architecture reader. Local file paths, declarations, Git cache and linked work items are never added to the journal. No new wire messages are needed.
 
+### Analyze Git changes
+
+In **Personal → Architecture**, choose **Analyze Git changes** when the active
+local worktree has cached changes and the scan has found JS or TS files.
+The map matches paths exactly against the last scan. It shows changed files,
+then direct and indirect importers across the whole selection. Select an
+importer chain to inspect its first file. Cycles and shared dependencies
+count once. Other changed files are starting points, so they do not count
+as additional importers. The map follows up to six edges and lists up to
+16 shortest chains, one per importer.
+
+Each analysis creates a temporary set of local `file.changed` observations.
+The timestamp records when you analyzed the cache. A staged entry takes
+precedence over another edit to the same file. Untracked files and copies
+are treated as additions, with their original status retained. Renames use
+the new path. Excluded paths can include deletions, unresolved conflicts,
+submodules and files outside the scan. The count covers only known paths.
+Refresh Git status and rescan after editing files. A changed cache, HEAD
+or scan invalidates the displayed result. No author, task, test outcome or
+API breakage is inferred. The observations stay in the Personal view.
+
 ### Scan scope and limits
 
 The worker uses the existing TypeScript parser on saved JavaScript and TypeScript files including JSX and TSX. It resolves literal relative imports, re-exports, dynamic imports and CommonJS require calls against the analyzed files. These are syntactic links. Aliases, package resolution, runtime calls and inferred service relationships are outside this view. Unresolved relative imports remain visible. The scan executes no workspace code and uploads no sources.

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ArrowRight, FileCode2, Loader2, RefreshCw } from 'lucide-react'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
@@ -9,6 +9,7 @@ import { scanArchitecture, type ArchitectureScan } from './architecture-scan'
 import type { ArchitectureNode } from './architecture-graph'
 
 type Props = {
+  renderChanges?: (scan: ArchitectureScan) => ReactNode
   root: string
   excludePaths?: string[]
   file?: string
@@ -16,7 +17,14 @@ type Props = {
   onExplore: (view: 'activity' | 'progress', path: string) => void
 }
 
-export function ArchitectureMap({ root, excludePaths, file, onOpenFile, onExplore }: Props) {
+export function ArchitectureMap({
+  renderChanges,
+  root,
+  excludePaths,
+  file,
+  onOpenFile,
+  onExplore
+}: Props) {
   const text = useLanText()
   const [query, setQuery] = useState('')
   const [request, refresh] = useState({ priority: '' })
@@ -120,6 +128,7 @@ export function ArchitectureMap({ root, excludePaths, file, onOpenFile, onExplor
                 ' · 部分文件被跳过或超过限制。输入部分路径后重新扫描，可优先分析匹配文件。'
               )}
           </p>
+          {ranked.length > 0 && renderChanges?.(scan)}
           {ranked.length === 0 ? (
             <p>
               {text(
