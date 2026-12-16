@@ -1,5 +1,6 @@
 import { mkdir, unlink } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import { isInternalBeta } from '../../shared/internal-beta'
 import type { CliInstallStatus } from '../../shared/cli-install-types'
 import {
   pruneAppImageExtractedRoots,
@@ -30,7 +31,8 @@ export class CliInstaller extends CliPathRegistration {
 
   async getStatus(): Promise<CliInstallStatus> {
     const defaultSpec = this.resolveInstallSpec()
-    if (!defaultSpec) {
+    const beta = isInternalBeta()
+    if (!defaultSpec || beta) {
       return {
         platform: this.platform,
         commandName: this.commandName,
@@ -42,8 +44,10 @@ export class CliInstaller extends CliPathRegistration {
         supported: false,
         state: 'unsupported',
         currentTarget: null,
-        unsupportedReason: 'platform_not_supported',
-        detail: 'CLI registration is not implemented on this platform.'
+        unsupportedReason: beta ? 'launch_mode_unavailable' : 'platform_not_supported',
+        detail: beta
+          ? 'DevCrew Beta uses the bundled CLI only. Global command registration is unavailable.'
+          : 'CLI registration is not implemented on this platform.'
       }
     }
 

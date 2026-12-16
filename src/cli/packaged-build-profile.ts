@@ -8,24 +8,29 @@ import {
 
 type CliPackageMetadata = {
   orcaBuildProfile?: unknown
+  devcrewInternalBeta?: unknown
 }
 
-function readPackagedBuildProfile(packageJsonPath: string): OrcaBuildProfile | null {
+function readCliMetadata(packageJsonPath: string): CliPackageMetadata | null {
   try {
-    const packageJson = JSON.parse(readFileSync(packageJsonPath, 'utf8')) as CliPackageMetadata
-    return packageJson.orcaBuildProfile === undefined
-      ? null
-      : normalizeOrcaBuildProfile(packageJson.orcaBuildProfile)
+    return JSON.parse(readFileSync(packageJsonPath, 'utf8')) as CliPackageMetadata
   } catch {
     return null
   }
+}
+
+export function isPackagedCliBeta(
+  packageJsonPath = join(__dirname, '..', 'package.json')
+): boolean {
+  return readCliMetadata(packageJsonPath)?.devcrewInternalBeta === true
 }
 
 export function resolveCliBuildProfile(
   env: Record<string, string | undefined> = process.env,
   packageJsonPath = join(__dirname, '..', 'package.json')
 ): OrcaBuildProfile {
-  const packagedProfile = readPackagedBuildProfile(packageJsonPath)
+  const marker = readCliMetadata(packageJsonPath)?.orcaBuildProfile
+  const packagedProfile = marker === undefined ? null : normalizeOrcaBuildProfile(marker)
   if (packagedProfile === 'corporate') {
     return 'corporate'
   }

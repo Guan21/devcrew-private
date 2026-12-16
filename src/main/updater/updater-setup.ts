@@ -12,6 +12,7 @@ import type {
   RemoteServerUpdaterSnapshot,
   RemoteServerUpdateSupport
 } from '../../shared/remote-server-update'
+import { isInternalBeta } from '../../shared/internal-beta'
 import { getOrcaBuildProfile } from '../../shared/corporate-build-profile'
 import { resolveCorporateConfiguredEndpoint } from '../../shared/network/corporate-network-contract'
 import { getLinuxPackageType } from '../linux-update-package-type'
@@ -36,7 +37,7 @@ export type UpdaterSetupOptions = {
 }
 
 function isAutoUpdateDisabledForBuildProfile(): boolean {
-  return getOrcaBuildProfile() === 'corporate'
+  return isInternalBeta() || getOrcaBuildProfile() === 'corporate'
 }
 
 function getConfiguredLatestReleaseFeedUrl(): string | null {

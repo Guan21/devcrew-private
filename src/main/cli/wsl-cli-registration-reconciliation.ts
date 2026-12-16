@@ -1,3 +1,4 @@
+import { isInternalBeta } from '../../shared/internal-beta'
 import type { CliInstallState, CliInstallStatus } from '../../shared/cli-install-types'
 import { listWslDistrosAsync } from '../wsl'
 import { CliInstaller } from './cli-installer'
@@ -62,7 +63,7 @@ export async function reconcileManagedWslCliRegistrations(
   options: WslCliRegistrationReconciliationOptions
 ): Promise<WslCliRegistrationReconciliationResult[]> {
   const platform = options.platform ?? process.platform
-  if (platform !== 'win32' || !options.isPackaged) {
+  if (platform !== 'win32' || !options.isPackaged || isInternalBeta()) {
     return []
   }
 

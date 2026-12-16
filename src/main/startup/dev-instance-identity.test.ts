@@ -1,7 +1,22 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { getDevInstanceIdentity, shouldApplyPreReadyAppName } from './dev-instance-identity'
 
 describe('dev-instance-identity', () => {
+  it('selects a separate packaged Beta identity only from the build marker', () => {
+    expect(getDevInstanceIdentity(false, { DEVCREW_INTERNAL_BETA: '1' }).name).toBe('DevCrew')
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+    try {
+      expect(getDevInstanceIdentity(false, {})).toMatchObject({
+        name: 'DevCrew Beta',
+        appName: 'DevCrew Beta',
+        appUserModelId: 'dev.devcrew.beta'
+      })
+      expect(getDevInstanceIdentity(true, {}).appName).toBe('DevCrew Dev')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('keeps packaged identity stable', () => {
     expect(getDevInstanceIdentity(false, {})).toMatchObject({
       name: 'DevCrew',

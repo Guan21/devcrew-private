@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { _electron } from '@playwright/test'
 
 if (process.env.GITHUB_ACTIONS !== 'true' || process.env.RUNNER_ENVIRONMENT !== 'github-hosted') {
@@ -38,6 +38,8 @@ try {
   await page.waitForLoadState('domcontentloaded')
   const main = await application.evaluate(({ app, BrowserWindow }) => ({
     packaged: app.isPackaged,
+    name: app.getName(),
+    version: app.getVersion(),
     userData: app.getPath('userData'),
     windows: BrowserWindow.getAllWindows().map((window) => ({
       visible: window.isVisible(),
@@ -45,6 +47,12 @@ try {
     }))
   }))
   assert.equal(main.packaged, true)
+  if (process.env.DEVCREW_INTERNAL_BETA === '1') {
+    assert.equal(main.name, 'DevCrew Beta')
+    assert.equal(main.version, '1.4.197-beta.1')
+    assert.equal(basename(main.userData), 'DevCrew Beta')
+    result.betaIdentity = 'PASS'
+  }
   assert(main.windows.length > 0)
   assert(
     main.windows.every(

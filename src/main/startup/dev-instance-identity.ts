@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import path from 'node:path'
+import { BETA_APP_ID, BETA_PRODUCT_NAME, isInternalBeta } from '../../shared/internal-beta'
 import type { AppIdentity } from '../../shared/app-identity'
 import {
   DEFAULT_PRODUCT_DISPLAY_NAME,
@@ -71,9 +72,10 @@ export function getDevInstanceIdentity(
   env: NodeJS.ProcessEnv = process.env
 ): DevInstanceIdentity {
   if (!isDev) {
-    const productDisplayName = getProductDisplayName(
-      normalizeOrcaBuildProfile(env.ORCA_BUILD_PROFILE)
-    )
+    const beta = isInternalBeta()
+    const productDisplayName = beta
+      ? BETA_PRODUCT_NAME
+      : getProductDisplayName(normalizeOrcaBuildProfile(env.ORCA_BUILD_PROFILE))
     return {
       name: productDisplayName,
       appName: productDisplayName,
@@ -83,7 +85,7 @@ export function getDevInstanceIdentity(
       devWorktreeName: null,
       devRepoRoot: null,
       dockBadgeLabel: null,
-      appUserModelId: BASE_APP_USER_MODEL_ID
+      appUserModelId: beta ? BETA_APP_ID : BASE_APP_USER_MODEL_ID
     }
   }
 

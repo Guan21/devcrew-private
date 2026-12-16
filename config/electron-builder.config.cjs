@@ -42,17 +42,35 @@ const isMacRelease = process.env.ORCA_MAC_RELEASE === '1' || isMacHourly || isMa
 const isLinuxArm64Release = process.env.ORCA_LINUX_ARM64_RELEASE === '1'
 const orcaBuildProfile = process.env.ORCA_BUILD_PROFILE === 'corporate' ? 'corporate' : 'default'
 const isCorporateBuild = orcaBuildProfile === 'corporate'
-const productName = isCorporateBuild
-  ? readNonEmptyEnv('ORCA_CORPORATE_PRODUCT_NAME', 'DevCrew')
-  : 'DevCrew'
-const appId = isCorporateBuild
-  ? readNonEmptyEnv('ORCA_CORPORATE_APP_ID', 'dev.orca.secure-lite')
-  : 'com.stablyai.orca'
-const windowsArtifactName = isCorporateBuild
-  ? 'devcrew-windows-setup.${ext}'
+const internalBeta = process.env.DEVCREW_INTERNAL_BETA === '1'
+if (
+  internalBeta &&
+  (isCorporateBuild || isMacRelease || isWinDevChannel || process.env.ORCA_LOCAL_BUILD_VERSION)
+) {
+  throw new Error(
+    'Internal Beta cannot be combined with corporate, release or other version overrides'
+  )
+}
+const betaMetadata = {
+  name: 'devcrew-beta',
+  productName: 'DevCrew Beta',
+  version: `${require('../package.json').version}-beta.1`
+}
+const productName = internalBeta
+  ? betaMetadata.productName
+  : isCorporateBuild
+    ? readNonEmptyEnv('ORCA_CORPORATE_PRODUCT_NAME', 'DevCrew')
+    : 'DevCrew'
+const appId = internalBeta
+  ? 'dev.devcrew.beta'
+  : isCorporateBuild
+    ? readNonEmptyEnv('ORCA_CORPORATE_APP_ID', 'dev.orca.secure-lite')
+    : 'com.stablyai.orca'
+const windowsArtifactName = internalBeta
+  ? 'devcrew-beta-${version}-windows-${arch}.${ext}'
   : 'devcrew-windows-setup.${ext}'
-const macDmgArtifactName = isCorporateBuild
-  ? 'devcrew-macos-${arch}.${ext}'
+const macDmgArtifactName = internalBeta
+  ? 'devcrew-beta-${version}-macos-${arch}.${ext}'
   : 'devcrew-macos-${arch}.${ext}'
 const packagedIcon = isCorporateBuild
   ? 'resources/build/corporate/icon.icns'
@@ -186,13 +204,15 @@ const MARKDOWN_FILE_EXTENSIONS = ['md', 'markdown', 'mdx']
 module.exports = {
   appId,
   productName,
-  protocols: [{ name: productName, schemes: ['orca'] }],
+  protocols: internalBeta ? [] : [{ name: productName, schemes: ['orca'] }],
   toolsets: { appimage: '1.0.3' },
-  ...(devChannelBuildVersion
-    ? { extraMetadata: { version: devChannelBuildVersion } }
-    : localBuildVersion
-      ? { extraMetadata: { version: localBuildVersion } }
-      : {}),
+  ...(internalBeta
+    ? { extraMetadata: betaMetadata }
+    : devChannelBuildVersion
+      ? { extraMetadata: { version: devChannelBuildVersion } }
+      : localBuildVersion
+        ? { extraMetadata: { version: localBuildVersion } }
+        : {}),
   directories: {
     buildResources: 'resources/build'
   },
@@ -361,7 +381,12 @@ module.exports = {
           // Source archives can still produce a signed build with an explicit version.
         }
       }
-      writeMacBuildCompatibility(resourcesDir, { version, commit, architecture })
+      writeMacBuildCompatibility(resourcesDir, {
+        version,
+        commit,
+        architecture,
+        ...(internalBeta ? { appId } : {})
+      })
     }
     stampPackagedCliMetadata(resourcesDir, context.packager.appInfo.version)
     writePackagedSourceIdentity(resourcesDir)
@@ -488,7 +513,9 @@ module.exports = {
         to: 'bin/orca.cmd'
       },
       {
-        from: 'native/windows-cli-launcher/.build/orca.exe',
+        from: internalBeta
+          ? 'native/windows-cli-launcher/.build/orca-beta.exe'
+          : 'native/windows-cli-launcher/.build/orca.exe',
         to: 'bin/orca.exe'
       },
       {
@@ -512,19 +539,23 @@ module.exports = {
     // update's uninstallOldVersion) and the additive markdown "Open with" registration.
     // Windows markdown association is deliberately NOT done via `fileAssociations`; see the
     // header comment in that file for why that would steal the user's default .md handler.
-    include: resolve(__dirname, 'nsis', 'orca-installer-hooks.nsh')
+    ...(internalBeta
+      ? { runAfterFinish: false, deleteAppDataOnUninstall: false }
+      : { include: resolve(__dirname, 'nsis', 'orca-installer-hooks.nsh') })
   },
   mac: {
     // Why rank Alternate: DevCrew joins Finder's "Open With" list for Markdown without claiming
     // LSHandlerRank ownership, so whichever editor the user already prefers stays the default.
     // Why one entry per extension: app-builder-lib globs `*.${ext}`, which an array would break.
-    fileAssociations: MARKDOWN_FILE_EXTENSIONS.map((ext) => ({
-      ext,
-      name: 'Markdown Document',
-      description: 'Markdown Document',
-      role: 'Editor',
-      rank: 'Alternate'
-    })),
+    fileAssociations: internalBeta
+      ? []
+      : MARKDOWN_FILE_EXTENSIONS.map((ext) => ({
+          ext,
+          name: 'Markdown Document',
+          description: 'Markdown Document',
+          role: 'Editor',
+          rank: 'Alternate'
+        })),
     icon: packagedIcon,
     entitlements: 'resources/build/entitlements.mac.plist',
     entitlementsInherit: 'resources/build/entitlements.mac.plist',
@@ -702,14 +733,15 @@ module.exports = {
   // on Intel Macs. The beforeBuild hook performs DevCrew's targeted rebuild and
   // returns false so electron-builder does not rebuild optional cpu-features.
   npmRebuild: true,
-  publish: isCorporateBuild
-    ? null
-    : {
-        provider: 'github',
-        owner: 'stablyai',
-        repo: devChannelRepo ?? 'orca',
-        releaseType: devChannelRepo ? 'prerelease' : 'release'
-      }
+  publish:
+    internalBeta || isCorporateBuild
+      ? null
+      : {
+          provider: 'github',
+          owner: 'stablyai',
+          repo: devChannelRepo ?? 'orca',
+          releaseType: devChannelRepo ? 'prerelease' : 'release'
+        }
 }
 
 // Stamp metadata where node-mode CLI code can read it outside Electron's Vite define path.
@@ -721,7 +753,7 @@ function stampPackagedCliMetadata(resourcesDir, version) {
   const packageJson = JSON.parse(readFileSync(packageJsonPath, 'utf8'))
   writeFileSync(
     packageJsonPath,
-    `${JSON.stringify({ ...packageJson, version, orcaBuildProfile }, null, 2)}\n`
+    `${JSON.stringify({ ...packageJson, version, orcaBuildProfile, ...(internalBeta ? { devcrewInternalBeta: true } : {}) }, null, 2)}\n`
   )
 }
 

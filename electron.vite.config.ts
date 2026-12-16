@@ -283,6 +283,9 @@ export const electronViteConfig: UserConfig = {
     // above for the full rationale.
     define: {
       ORCA_BUILD_IDENTITY: ORCA_BUILD_IDENTITY_LITERAL,
+      'globalThis.__DEVCREW_INTERNAL_BETA__': JSON.stringify(
+        process.env.DEVCREW_INTERNAL_BETA === '1'
+      ),
       'globalThis.__ORCA_BUILD_PROFILE__': ORCA_BUILD_PROFILE_LITERAL,
       'globalThis.__ORCA_ISOLATED_NATIVE_BUILD__': JSON.stringify(
         resolveSessionNativeBuildMarker(process.env, process.platform)

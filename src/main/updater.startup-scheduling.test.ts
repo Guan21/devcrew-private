@@ -68,6 +68,26 @@ describe('updater', () => {
     expect(setLastUpdateCheckAt).not.toHaveBeenCalled()
   })
 
+  it('keeps packaged Beta builds outside every desktop update channel', async () => {
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+    try {
+      const updater = await loadUpdaterModule()
+      updater.setupAutoUpdater({ webContents: { send: vi.fn() } } as never)
+      updater.checkForUpdates()
+      updater.checkForUpdatesFromMenu({ channel: 'stable', targetTag: 'v2.1.3' })
+      updater.downloadUpdate()
+      updater.quitAndInstall()
+      await expect(updater.listAvailableReleaseBuilds('stable')).resolves.toEqual([])
+      expect(autoUpdaterMock.setFeedURL).not.toHaveBeenCalled()
+      expect(autoUpdaterMock.checkForUpdates).not.toHaveBeenCalled()
+      expect(autoUpdaterMock.downloadUpdate).not.toHaveBeenCalled()
+      expect(autoUpdaterMock.quitAndInstall).not.toHaveBeenCalled()
+      expect(listReleaseBuildsMock).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('does not initialize or call electron-updater when a packaged corporate profile is pinned', async () => {
     const originalProfile = process.env.ORCA_BUILD_PROFILE
     const buildProfileGlobal = globalThis as { __ORCA_BUILD_PROFILE__?: string }

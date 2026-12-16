@@ -2,6 +2,7 @@ import { app } from 'electron'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { BETA_PRODUCT_NAME, isInternalBeta } from '../../shared/internal-beta'
 import { getVersionManagerBinPaths } from '../codex-cli/command'
 import { getMainE2EConfig } from '../e2e-config'
 import { DISABLED_CHROMIUM_FEATURES } from './disabled-chromium-features'
@@ -209,6 +210,9 @@ export function configureDevUserDataPath(isDev: boolean): void {
   }
 
   if (!isDev) {
+    if (isInternalBeta() && !app.commandLine.getSwitchValue('user-data-dir')) {
+      app.setPath('userData', join(app.getPath('appData'), BETA_PRODUCT_NAME))
+    }
     return
   }
   const overrideUserDataPath = process.env.ORCA_DEV_USER_DATA_PATH
@@ -235,9 +239,8 @@ export function configureOrcaUserDataPathEnv(): void {
 }
 
 export function shouldInstallManagedHooks(isDev: boolean): boolean {
-  void isDev
-  // Why: managed hooks now target Orca-owned Codex homes, not ~/.codex, so keep install on for all agents until each gets its own seam.
-  return true
+  // Global agent configuration can also belong to a stable install.
+  return isDev || !isInternalBeta()
 }
 
 export function installDevParentDisconnectQuit(isDev: boolean): void {

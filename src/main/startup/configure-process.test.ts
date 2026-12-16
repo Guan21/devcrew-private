@@ -352,6 +352,25 @@ describe('configureDevUserDataPath', () => {
     expect(app.setPath).toHaveBeenCalledWith('userData', join('/tmp/app-data', 'orca-dev'))
   })
 
+  it('isolates the Beta profile and avoids changing global managed hooks', async () => {
+    const { app } = await import('electron')
+    const { configureDevUserDataPath, shouldInstallManagedHooks } =
+      await import('./configure-process')
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+    try {
+      vi.mocked(app.setPath).mockClear()
+      configureDevUserDataPath(false)
+      expect(app.setPath).toHaveBeenCalledWith('userData', join('/tmp/app-data', 'DevCrew Beta'))
+      expect(shouldInstallManagedHooks(false)).toBe(false)
+      vi.mocked(app.setPath).mockClear()
+      vi.mocked(app.commandLine.getSwitchValue).mockReturnValueOnce('/qa/profile')
+      configureDevUserDataPath(false)
+      expect(app.setPath).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('leaves packaged runs on the default userData path', async () => {
     const { app } = await import('electron')
     const { configureDevUserDataPath } = await import('./configure-process')

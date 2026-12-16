@@ -21,8 +21,16 @@ export function shouldReuseCompiledWindowsCliLauncher(
   return statSync(outputPath).mtimeMs >= statSync(sourcePath).mtimeMs
 }
 
+const internalBeta = process.env.DEVCREW_INTERNAL_BETA === '1'
+
 function defaultOutputPath(projectRoot) {
-  return join(projectRoot, 'native', 'windows-cli-launcher', '.build', 'orca.exe')
+  return join(
+    projectRoot,
+    'native',
+    'windows-cli-launcher',
+    '.build',
+    internalBeta ? 'orca-beta.exe' : 'orca.exe'
+  )
 }
 
 function findFrameworkCompiler(env) {
@@ -71,7 +79,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
   const result = spawnSync(
     compilerPath,
-    ['/nologo', '/target:exe', '/optimize+', '/warnaserror+', `/out:${outputPath}`, sourcePath],
+    [
+      '/nologo',
+      ...(internalBeta ? ['/define:DEVCREW_INTERNAL_BETA'] : []),
+      '/target:exe',
+      '/optimize+',
+      '/warnaserror+',
+      `/out:${outputPath}`,
+      sourcePath
+    ],
     { cwd: repoRoot, stdio: 'inherit' }
   )
 
