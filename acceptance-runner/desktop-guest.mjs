@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { confirmCommand } from './native-confirmation.mjs'
-import { observeTeamPanel, checkProgress, checkSuspended, readTeamStatus } from './team-panel-observation.mjs'
+import { observeTeamPanel, checkProgress, checkSuspended, readTeamStatus, watchRenderer } from './team-panel-observation.mjs'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { createReadStream, lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
@@ -19,6 +19,7 @@ const clientAddress = '192.168.93.2'
 let app, child, page, expect, electron
 let stage = 'ENVIRONMENT'
 let observation
+let rendererCause
 
 async function bounded(work, ms) {
   let timer
@@ -137,7 +138,11 @@ async function hidden(context = 'OBSERVE_WINDOW') {
 const role = (owner, kind, name) => owner.getByRole(kind, { name, exact: true })
 const panel = () => role(page, 'tabpanel', 'Team')
 const invoke = (action) =>
-  page.evaluate((input) => window.api.projectSource.lanTeam.command(input), action)
+  page.evaluate((input) => {
+    const api = window.api?.projectSource?.lanTeam
+    if (typeof api?.command !== 'function') {throw new Error('LAN_BRIDGE_MISSING')}
+    return api.command(input)
+  }, action)
 const status = () => readTeamStatus(invoke, delay)
 
 async function launch(fresh) {
@@ -182,6 +187,7 @@ async function launch(fresh) {
   page.setDefaultTimeout(45000)
   await page.waitForLoadState('domcontentloaded', { timeout: 120000 })
   await hidden()
+  rendererCause = watchRenderer(page)
   stage = 'PRELOAD'
   assert(
     await page.evaluate(
@@ -506,9 +512,14 @@ async function command(action) {
   const socket = createConnection(socketPath)
   try {
     await once(socket, 'connect')
-    const state = await confirmCommand(socket, child, exe, action, invoke, (phase, live) => {
+    let ipcCause
+    const call = (input) => invoke(input).catch((error) => {
+      ipcCause = rendererCause(error)
+      throw error
+    })
+    const state = await confirmCommand(socket, child, exe, action, call, (phase, live) => {
       stage = phase
-      observation = live
+      observation = phase === 'DIALOG_IPC' ? ipcCause : live
     })
     stage = 'ACTION'
     await hidden('AFTER_NATIVE_WINDOW')
@@ -557,8 +568,9 @@ try {
     stage = 'WINDOW_DEADLINE'
   }
   if (stage === 'STATUS') {
-    const cause = error?.message === 'Deadline' ? 'TIMEOUT' : error?.message === 'Busy' ? 'BUSY'
-      : page?.isClosed() ? 'CLOSED' : 'CALL'
+    const cause = child?.exitCode != null || child?.signalCode != null
+      ? 'EXITED'
+      : rendererCause(error)
     stage = `STATUS_${env.VMNODE === '1' ? 'HOST' : 'CLIENT'}_${cause}`
   }
   if (stage.startsWith('DIALOG_') && (child?.exitCode != null || child?.signalCode != null)) {

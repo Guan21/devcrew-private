@@ -30,6 +30,8 @@ GUEST_ERRORS = set("""mounts node network account machineid dbus systembus deskt
   IDLE ADAPTER_LABEL TASK_VIEW RESTART RESTART_QUIT RESTART_STATE INPUT STATUS COMMAND DIALOG_SOCKET DIALOG
   STATUS_HOST_TIMEOUT STATUS_HOST_BUSY STATUS_HOST_CLOSED STATUS_HOST_CALL
   STATUS_CLIENT_TIMEOUT STATUS_CLIENT_BUSY STATUS_CLIENT_CLOSED STATUS_CLIENT_CALL
+  STATUS_CLIENT_BRIDGE STATUS_CLIENT_CRASH STATUS_CLIENT_NAVIGATED STATUS_CLIENT_CONTEXT STATUS_CLIENT_EXITED
+  STATUS_HOST_BRIDGE STATUS_HOST_CRASH STATUS_HOST_NAVIGATED STATUS_HOST_CONTEXT STATUS_HOST_EXITED
   ADAPTER_SINGLE ADAPTER_ADDED ADAPTER_PICK ADAPTER_RESTORED
   TASK_HOST_STATE TASK_HOST_PANEL TASK_HOST_LIST TASK_HOST_ROWS
   TASK_CLIENT_STATE TASK_CLIENT_PANEL TASK_CLIENT_LIST TASK_CLIENT_ROWS
@@ -136,10 +138,15 @@ def main():
         report["kernelSha256"] = digest(root / "vmlinuz")
         report["ramfsSha256"] = digest(root / "ramfs.cpio")
         left, right = socket.socketpair()
+        boot = []
         with left, right:
             for i, endpoint in enumerate((left, right), 1):
                 processes.append(start(root, endpoint, i, accel, desktop))
-        boot = [boot_id(proc) for proc in processes]
+                # Avoid two simultaneous kernel boots under software emulation.
+                if desktop and accel == "tcg":
+                    boot.append(boot_id(processes[-1]))
+        if not boot:
+            boot = [boot_id(proc) for proc in processes]
         require(boot[0] != boot[1])
         report["distinctGuestKernels"] = True
         step("ready")
@@ -186,6 +193,9 @@ def main():
                 and error.args[1] in ("MAP_CLOSED", "MAP_DIALOG", "MAP_INACTIVE", "MAP_TAB_UNKNOWN",
                                       "MAP_HIDDEN", "MAP_VISIBLE_LATE", "MAP_INSPECTION_FAILED")):
             report["panelObservation"] = error.args[1]
+        if (reason == "DIALOG_IPC" and len(error.args) == 2
+                and error.args[1] in ("CRASH", "CLOSED", "BRIDGE", "CONTEXT", "NAVIGATED", "TIMEOUT", "CALL")):
+            report["rendererObservation"] = error.args[1]
         report["errorCategory"] = reason if reason in GUEST_ERRORS else stage
         report["errorClass"] = type(error).__name__ if type(error).__name__ in (
             "RuntimeError", "TimeoutError", "TimeoutExpired", "BrokenPipeError", "JSONDecodeError"

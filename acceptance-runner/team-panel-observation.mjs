@@ -47,3 +47,26 @@ export async function readTeamStatus(invoke, delay) {
   } while (performance.now() < deadline)
   throw new Error('Busy')
 }
+
+export function watchRenderer(page) {
+  let crashed = false
+  let navigated = false
+  page.on('crash', () => {
+    crashed = true
+  })
+  page.on('framenavigated', (frame) => {
+    if (frame === page.mainFrame()) {
+      navigated = true
+    }
+  })
+  return (error) => {
+    const message = String(error?.message ?? '')
+    if (crashed || /target crashed|page crashed/i.test(message)) return 'CRASH'
+    if (page.isClosed()) return 'CLOSED'
+    if (message === 'Deadline' || error?.name === 'TimeoutError') return 'TIMEOUT'
+    if (message === 'Busy') return 'BUSY'
+    if (message.includes('LAN_BRIDGE_MISSING')) return 'BRIDGE'
+    if (/execution context was destroyed|frame was detached/i.test(message)) return 'CONTEXT'
+    return navigated ? 'NAVIGATED' : 'CALL'
+  }
+}

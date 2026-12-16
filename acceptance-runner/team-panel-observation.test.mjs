@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { observeTeamPanel, readTeamStatus } from './team-panel-observation.mjs'
+import { EventEmitter } from 'node:events'
+import { observeTeamPanel, readTeamStatus, watchRenderer } from './team-panel-observation.mjs'
 
 function fixture({
   closed = false,
@@ -54,4 +55,25 @@ test('only polls again for an explicit busy status', async () => {
   assert.deepEqual(state, { error: 'denied' })
   assert.deepEqual(delays, [150])
   assert.equal(replies.length, 1)
+})
+
+test('separates guest renderer loss from status failure without exposing app errors', () => {
+  const page = new EventEmitter()
+  const main = {}
+  page.mainFrame = () => main
+  page.isClosed = () => false
+  const observed = watchRenderer(page)
+  page.emit('framenavigated', {})
+  expectCode('CALL', 'private text')
+  expectCode('CONTEXT', 'Execution context was destroyed')
+  expectCode('BRIDGE', 'LAN_BRIDGE_MISSING')
+  expectCode('BUSY', 'Busy')
+  expectCode('TIMEOUT', 'Deadline')
+  page.emit('framenavigated', main)
+  expectCode('NAVIGATED', 'private text')
+  page.emit('crash')
+  expectCode('CRASH', 'private text')
+  function expectCode(code, message) {
+    assert.equal(observed(new Error(message)), code)
+  }
 })
