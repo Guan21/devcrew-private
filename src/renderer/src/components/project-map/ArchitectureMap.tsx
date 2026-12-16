@@ -3,6 +3,7 @@ import { ArrowRight, FileCode2, Loader2, RefreshCw } from 'lucide-react'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { getRuntimePathBasename } from '../../../../shared/cross-platform-path'
+import { ArchitectureImpactPaths } from './ArchitectureImpactPaths'
 import { useLanText } from './LanTeamControls'
 import { scanArchitecture, type ArchitectureScan } from './architecture-scan'
 import type { ArchitectureNode } from './architecture-graph'
@@ -170,6 +171,7 @@ export function ArchitectureMap({ root, excludePaths, file, onOpenFile, onExplor
                 <ModuleDetail
                   key={selected.path}
                   node={selected}
+                  scan={scan}
                   onOpenFile={onOpenFile}
                   onExplore={onExplore}
                 />
@@ -195,10 +197,11 @@ export function ArchitectureMap({ root, excludePaths, file, onOpenFile, onExplor
 }
 
 function ModuleDetail({
+  scan,
   node,
   onOpenFile,
   onExplore
-}: Pick<Props, 'onOpenFile' | 'onExplore'> & { node: ArchitectureNode }) {
+}: Pick<Props, 'onOpenFile' | 'onExplore'> & { node: ArchitectureNode; scan: ArchitectureScan }) {
   const text = useLanText()
   function neighbors(label: string, paths: string[]) {
     return (
@@ -249,6 +252,7 @@ function ModuleDetail({
           {text('Related tasks', '关联任务')}
         </Button>
       </div>
+      <ArchitectureImpactPaths scan={scan} selected={node.path} onOpenFile={onOpenFile} />
       {node.incomplete && (
         <p className="text-xs text-muted-foreground">
           {text(

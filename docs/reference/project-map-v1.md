@@ -10,6 +10,23 @@ The source availability below describes the personal task snapshot.
 
 Project Map is available from the desktop sidebar beside Activity and Review. It reuses top-level views, active-view persistence and Back conventions. The terminal workbench stays mounted while the map is open. The page is keyed by execution host and project, including folder workspaces, so selection cannot cross a project or SSH-host switch.
 
+## Reading recent changes and indirect dependencies
+
+In **Personal → Activity**, expand **Observed task changes** to see up to 48
+local observations in the current Harness run. These are observations of
+Codex and Claude worker state while the desktop was watching. Repeated
+identical polls do not create entries. Missing transitions are not inferred.
+The list resets when the run, execution or workflow changes and is cleared
+when the window reloads. Imported reports and LAN activity cannot populate it.
+
+In **Architecture**, select a file to see which other files import it
+indirectly. Each chain reads from the importing file toward the selection.
+Select a chain to explore its first file. The view follows resolved relative
+imports only, up to six edges, with a maximum of 16 visible paths. Cycles
+are bounded and each indirect importer gets one shortest path. Partial scans
+and unresolved imports limit coverage. This view does not identify task
+owners or establish API breakage.
+
 ## Exploring a workspace
 
 Open **Project Map → Personal** with a local worktree or folder selected. The workspace view uses the existing desktop file APIs. It does not need an agent session, a provider account or a project snapshot.
