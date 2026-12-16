@@ -22,8 +22,8 @@ jobs:
       ORCA_BACKGROUND_LAUNCH: '1'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       ORCA_POWERSHELL_BIN: pwsh
-      ORCA_BUILD_COMMIT: '9a91f6c343902cab0264177beffa09efdcd5a44a'
-      PRODUCT_TREE: '8789e77801cf685bb581e20fba1a21281b4ee51c'
+      ORCA_BUILD_COMMIT: 'cd4aefec8b17a8f9e2cb3178104b65b09e67bf15'
+      PRODUCT_TREE: '0c2c05c75b8ffb750268b7763f11646fa43503e3'
       TARGET: ${{ inputs.target }}
     defaults:
       run:
@@ -97,7 +97,7 @@ jobs:
         run: |
           exec > "$RUNNER_TEMP/regression.log" 2>&1
           unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
-          pnpm test config/scripts/internal-beta-packaging.test.mjs src/main/cli/internal-beta-registration.test.ts src/main/startup/dev-instance-identity.test.ts src/main/startup/configure-process.test.ts src/cli/runtime/beta-metadata.test.ts src/main/daemon/daemon-host-relocation.test.ts src/main/updater-release-builds.test.ts src/main/updater.build-channel-selection.test.ts src/main/updater.startup-scheduling.test.ts src/renderer/src/components/project-map/ src/renderer/src/app-shell/ProjectMapDesktopPage src/renderer/src/app-shell/project-map-navigation src/main/lan-team/ src/shared/harness/ src/cli/harness/ src/renderer/src/components/harness/ src/main/harness/ src/main/runtime/rpc/methods/orchestration/harness-pulse.test.ts src/main/runtime/runtime-rpc/runtime-rpc-local-admission.test.ts src/preload/corporate-preload-api-filter.test.ts src/main/startup/desktop-startup-ordering.test.ts --maxWorkers=1 --no-file-parallelism --exclude '**/*.electron.test.*' --reporter=json --outputFile="$RUNNER_TEMP/regression.json"
+          pnpm test src/main/computer/macos-computer-use-permissions.test.ts src/main/ipc/notifications-delivery-gating.test.ts config/scripts/internal-beta-packaging.test.mjs src/main/cli/internal-beta-registration.test.ts src/main/startup/dev-instance-identity.test.ts src/main/startup/configure-process.test.ts src/cli/runtime/beta-metadata.test.ts src/main/daemon/daemon-host-relocation.test.ts src/main/updater-release-builds.test.ts src/main/updater.build-channel-selection.test.ts src/main/updater.startup-scheduling.test.ts src/renderer/src/components/project-map/ src/renderer/src/app-shell/ProjectMapDesktopPage src/renderer/src/app-shell/project-map-navigation src/main/lan-team/ src/shared/harness/ src/cli/harness/ src/renderer/src/components/harness/ src/main/harness/ src/main/runtime/rpc/methods/orchestration/harness-pulse.test.ts src/main/runtime/runtime-rpc/runtime-rpc-local-admission.test.ts src/preload/corporate-preload-api-filter.test.ts src/main/startup/desktop-startup-ordering.test.ts --maxWorkers=1 --no-file-parallelism --exclude '**/*.electron.test.*' --reporter=json --outputFile="$RUNNER_TEMP/regression.json"
       - name: Verify native Project root custody
         id: native
         run: |
