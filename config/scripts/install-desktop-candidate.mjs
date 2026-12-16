@@ -70,6 +70,21 @@ try {
       }
       const application = join(destination, applications[0])
       cpSync(join(mount, applications[0]), application, { recursive: true, verbatimSymlinks: true })
+      if (process.env.DEVCREW_INTERNAL_BETA === '1') {
+        const readBundleId = (bundle) =>
+          execFileSync(
+            '/usr/libexec/PlistBuddy',
+            ['-c', 'Print :CFBundleIdentifier', join(bundle, 'Contents', 'Info.plist')],
+            { encoding: 'utf8' }
+          ).trim()
+        if (
+          readBundleId(application) !== 'dev.devcrew.beta' ||
+          readBundleId(join(application, 'Contents', 'Resources', 'Orca Computer Use.app')) !==
+            'dev.devcrew.beta.computer-use'
+        ) {
+          throw new Error('Installed Beta bundle identity mismatch')
+        }
+      }
       const framework = realpathSync.native(
         join(
           application,

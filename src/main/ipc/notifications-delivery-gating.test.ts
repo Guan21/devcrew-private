@@ -89,6 +89,22 @@ describe('registerNotificationHandlers', () => {
     }
   })
 
+  it('opens the Beta notification settings instead of the legacy bundle on Mac', () => {
+    const original = process.platform
+    try {
+      vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+      Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+      registerNotificationHandlers({ getSettings: () => ({}) } as never)
+      getOpenSystemSettingsHandler()({})
+      expect(shellOpenExternalMock).toHaveBeenCalledWith(
+        'x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=dev.devcrew.beta'
+      )
+    } finally {
+      Object.defineProperty(process, 'platform', { value: original, configurable: true })
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('opens Windows notification settings', async () => {
     const originalPlatform = process.platform
     Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })

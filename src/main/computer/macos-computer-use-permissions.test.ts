@@ -68,8 +68,47 @@ describe('openComputerUsePermissions', () => {
   })
 
   afterEach(() => {
+    vi.unstubAllGlobals()
     vi.useRealTimers()
     setPlatform(originalPlatform)
+  })
+
+  it.each(['', 'com.stablyai.orca.computer-use'])(
+    'refuses a foreign or missing Beta helper ID %s',
+    async (id) => {
+      vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+      resolveHelperAppPathMock.mockReturnValue(helperAppPath)
+      vi.mocked(execFileSync).mockReturnValue(id)
+      await expect(resetComputerUsePermissions()).rejects.toThrow(/Beta/)
+      expect(spawnSync).not.toHaveBeenCalledWith(
+        '/usr/bin/tccutil',
+        expect.anything(),
+        expect.anything()
+      )
+      expect(spawnSync).not.toHaveBeenCalledWith(
+        '/usr/bin/pkill',
+        expect.anything(),
+        expect.anything()
+      )
+    }
+  )
+  it('limits an explicit Beta reset to its own bundle without terminating shared helpers', async () => {
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+    resolveHelperAppPathMock.mockReturnValue(helperAppPath)
+    vi.mocked(execFileSync).mockReturnValue('dev.devcrew.beta.computer-use')
+    await expect(resetComputerUsePermissions()).resolves.toMatchObject({
+      bundleId: 'dev.devcrew.beta.computer-use'
+    })
+    expect(spawnSync).not.toHaveBeenCalledWith(
+      '/usr/bin/pkill',
+      expect.anything(),
+      expect.anything()
+    )
+    expect(spawnSync).toHaveBeenCalledWith(
+      '/usr/bin/tccutil',
+      ['reset', 'ScreenCapture', 'dev.devcrew.beta.computer-use'],
+      expect.anything()
+    )
   })
 
   it('does not launch the setup helper when all permissions are granted', async () => {

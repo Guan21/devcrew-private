@@ -1,5 +1,6 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { join } from 'node:path'
+import { BETA_APP_ID, isInternalBeta } from '../../shared/internal-beta'
 import { RuntimeClientError } from './runtime-client-error'
 import { resolveMacOSComputerUseAppPath } from './macos-native-provider-paths'
 import { getComputerUsePermissionStatus } from './macos-computer-use-permission-status'
@@ -60,7 +61,11 @@ async function openComputerUsePermissionsAsync(
     }
   }
 
-  closeExistingPermissionHelpers()
+  if (isInternalBeta()) {
+    requireBetaHelper(readComputerUseBundleId(helperAppPath))
+  } else {
+    closeExistingPermissionHelpers()
+  }
   const helperArgs = permissionId ? ['--permission', permissionId] : ['--permissions']
   const helper = spawn('/usr/bin/open', ['-n', helperAppPath, '--args', ...helperArgs], {
     detached: true,
@@ -108,13 +113,26 @@ async function resetComputerUsePermissionsAsync(): Promise<ComputerUsePermission
   }
 
   const bundleId = readComputerUseBundleId(helperAppPath)
-  closeExistingPermissionHelpers()
+  if (isInternalBeta()) {
+    requireBetaHelper(bundleId)
+  } else {
+    closeExistingPermissionHelpers()
+  }
   resetTccPermission('Accessibility', bundleId)
   resetTccPermission('ScreenCapture', bundleId)
 
   return {
     ...(await getComputerUsePermissionStatus()),
     bundleId
+  }
+}
+
+function requireBetaHelper(bundleId: string) {
+  if (bundleId !== `${BETA_APP_ID}.computer-use`) {
+    throw new RuntimeClientError(
+      'accessibility_error',
+      'DevCrew Beta helper identity could not be verified'
+    )
   }
 }
 
