@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { confirmCommand } from './native-confirmation.mjs'
-import { connectionStatus, desktopOutput, failureStage, guestDiagnostics, observeDiscovery, observeTeamPanel, checkProgress, checkSuspended, readTeamStatus, watchRenderer, checkRecentActivity, previewReview, canSendHandoff, checkIncomingHandoff } from './team-panel-observation.mjs'
+import { checkAccessDisplay, connectionStatus, desktopOutput, failureStage, guestDiagnostics, observeDiscovery, observeTeamPanel, checkProgress, checkSuspended, readTeamStatus, watchRenderer, checkRecentActivity, previewReview, canSendHandoff, checkIncomingHandoff } from './team-panel-observation.mjs'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { createReadStream, fstatSync, lstatSync, readFileSync, realpathSync, writeFileSync, writeSync } from 'node:fs'
@@ -487,6 +487,13 @@ function permitted(action) {
 }
 
 async function command(action) {
+  if (action.type === 'checkAccess') {
+    stage = 'MAP_ACCESS'
+    assert(env.VMNODE === '1' && typeof action.revoked === 'boolean')
+    await checkAccessDisplay(panel(), expect, await status(), action.revoked)
+    await hidden()
+    return { visible: true }
+  }
   if (action.type === 'showHandoff' || action.type === 'handoffCleared') {
     stage = 'MAP_HANDOFF'
     assert(env.VMNODE === '2' && Array.isArray(action.refs) && action.refs.length === 2)

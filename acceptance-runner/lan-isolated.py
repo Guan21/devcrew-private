@@ -65,7 +65,7 @@ def launch(name, network, sha):
 WIRE_COMMANDS = frozenset("""
     boot ready quit halted status host invite discover join approve publish role remove stop resume
     park select restart adapterTransition map modeReturn previewReview mapSuspended handoff
-    showHandoff handoffCleared
+    showHandoff handoffCleared checkAccess
 """.split())
 WIRE_ERRORS = frozenset("WIRE_"+name for name in """
     EOF OVERSIZE PROBE TRUNCATED NOISE ORDER SIZE DIGEST ENCODING JSON WRITE HALT
@@ -150,6 +150,13 @@ def command(proc, kind, **fields):
     return checked_reply(state)
 
 
+def contains_access(value):
+    if isinstance(value, dict):
+        return ("accessHistory" in value or "lastSeenAt" in value
+                or any(contains_access(child) for child in value.values()))
+    return isinstance(value, list) and any(contains_access(item) for item in value)
+
+
 def checked_reply(state):
     require(isinstance(state, dict))
     if "blocked" in state:
@@ -164,6 +171,8 @@ def checked_reply(state):
         if isinstance(guest, dict):
             error.guest = guest
         raise error
+    if state.get("mode") != "hosting" or state.get("role") != "host":
+        require(not contains_access(state))
     return state
 
 
@@ -207,7 +216,42 @@ def address(proc):
 
 def cleared(state):
     return not any(k in state for k in (
-        "snapshot", "role", "reviews", "members", "pending", "recentEvents", "collaboration"))
+        "snapshot", "role", "reviews", "members", "pending", "recentEvents", "collaboration", "accessHistory"))
+
+
+ACCESS_STEPS = ("accessGranted", "accessChanged", "accessRestored", "accessRevoked")
+
+
+def timestamp(value):
+    return type(value) is int and 0 < value < 8640000000000000
+
+
+def authenticated_member(state, device, role):
+    rows = state.get("members")
+    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+        return False
+    seen = rows[0].get("lastSeenAt")
+    return (timestamp(seen) and rows[0].get("online") is True and
+            rows == [{"id": device, "name": DEVICE, "role": role, "online": True, "lastSeenAt": seen}])
+
+
+def access_history(state, project, owner, device, roles, prior=None):
+    require(state.get("mode") == "hosting" and state.get("role") == "host"
+            and state.get("deviceId") == owner and state["snapshot"]["projectId"] == project)
+    data = state.get("accessHistory")
+    require(isinstance(data, dict) and set(data) == {"projectId", "entries", "hasMore"}
+            and data["projectId"] == project and data["hasMore"] is False)
+    rows = data["entries"]
+    require(isinstance(rows, list) and len(rows) == len(roles))
+    for i, (row, role) in enumerate(zip(rows, roles)):
+        require(isinstance(row, dict) and type(row.get("sequence")) is int and row["sequence"] > 0
+                and timestamp(row.get("recordedAt")))
+        require(row == {"deviceId": device, "operatorId": owner, "role": role,
+                        "sequence": row["sequence"], "recordedAt": row["recordedAt"]})
+        require(i == 0 or rows[i-1]["sequence"] > row["sequence"])
+    if prior:
+        require(rows[-len(prior):] == prior)
+    return rows
 
 
 def tasks(state):
@@ -249,6 +293,7 @@ def switch_project(host, client, step, address, team_id, project):
     require(re.fullmatch(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}", second_id))
     require(other["teamId"] == second_id)
     require(second_id != team_id and fresh["tasks"] == [])
+    access_history(other, fresh["projectId"], other["deviceId"], None, [])
     paused = act(host, "stop")
     require(paused["mode"] == "disconnected" and cleared(paused) and paused["pausedTeamId"] == second_id)
     other_saved = act(host, "park", teamId=second_id)
@@ -388,6 +433,10 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
     project = f"lan-{fingerprint}-{offer['teamId']}"
     require(initial["snapshot"]["projectId"] == project and initial["snapshot"]["tasks"] == [])
 
+    check_access = bool(desktop_restart or collaboration)
+    owner = initial["deviceId"]
+    if check_access:
+        access_history(initial, project, owner, None, [])
     step("discovery")
     discovery = command(client, "discover")
     found = discovery.get("discovered", [])
@@ -415,8 +464,14 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
         current = until(client, lambda s: s["mode"] == "connected" and s.get("role") == role, connection=True)
         require(current["deviceId"] == device and current["snapshot"]["projectId"] == project)
         require("error" not in current)
-        until(host, lambda s: s.get("members") == [
-            {"id": device, "name": DEVICE, "role": role, "online": True}], connection=True)
+        def matching(state):
+            if not check_access and state.get("members") == [
+                    {"id": device, "name": DEVICE, "role": role, "online": True}]:
+                return True
+            return authenticated_member(state, device, role)
+
+        state = until(host, matching, connection=True)
+        return state["members"][0].get("lastSeenAt")
 
     def agree(check):
         left = until(host, lambda s: s["mode"] == "hosting" and check(s))
@@ -424,6 +479,7 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
         right = until(client, lambda s: s["mode"] == "connected"
                       and s.get("snapshot") == left["snapshot"])
         require(right["deviceId"] == device and right["reviews"] == left["reviews"])
+        require(not contains_access(right))
         if desktop_restart:
             require(left["recentEvents"] == right["recentEvents"])
             for event in right["recentEvents"]:
@@ -435,7 +491,10 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
                 require(event["deviceId"] == (device if by_member else initial["deviceId"]))
         return right
 
-    connected("member")
+    seen = connected("member")
+    if check_access:
+        step("accessGranted")
+        grants = access_history(act(host, "status"), project, owner, device, ["member"])
     primary, secondary = ("A-API", "B-CLIENT") if collaboration else ("one", "two")
     step("liveTasks")
     act(host, "publish", action="task.started", taskId=primary)
@@ -451,7 +510,12 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
     require(act(host, "status")["reviews"] == [])
     step("roleChange" if extended else "review")
     act(host, "role", id=device, role="reviewer")
-    connected("reviewer")
+    role_seen = connected("reviewer")
+    if check_access:
+        step("accessChanged")
+        require(role_seen > seen)
+        roles = ["reviewer", "member"]
+        grants = access_history(act(host, "status"), project, owner, device, roles, grants)
     if extended:
         prior = act(host, "status")["snapshot"]
         invalid = command(client, "publish", action="task.started", taskId="forbidden")
@@ -476,7 +540,10 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
         previous = pair_sessions(host, client, offer["teamId"], initial["deviceId"], device)
     if desktop_restart:
         desktop_restart(host, client)
-        connected("reviewer")
+        restarted_seen = connected("reviewer")
+        require(restarted_seen > role_seen)
+        role_seen = restarted_seen
+        access_history(act(host, "status"), project, owner, device, roles, grants)
         require(agree(completed)["snapshot"] == before)
     step("projectPark" if desktop_restart else "reconnect")
     stopped = act(host, "stop")
@@ -490,7 +557,11 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
         step("reconnect")
     resumed = act(host, "resume")
     require(resumed["mode"] == "hosting" and resumed["deviceId"] == initial["deviceId"])
-    connected("reviewer")
+    restored_seen = connected("reviewer")
+    if check_access:
+        step("accessRestored")
+        require(restored_seen > role_seen)
+        access_history(act(host, "status"), project, owner, device, roles, grants)
     final_replay = agree(completed)
     require(final_replay["snapshot"] == before)
     if collaboration:
@@ -514,6 +585,8 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
         step("mapAfterReconnect")
         for proc in (host, client):
             require(command(proc, "map", completed=True) == {"visible": True})
+        step("accessDisplay")
+        require(command(host, "checkAccess", revoked=False) == {"visible": True})
         step("desktopHandoff")
         sender, _ = pair_sessions(host, client, offer["teamId"], initial["deviceId"], device)
         refs = tasks(final)["two"]["evidenceRefs"]
@@ -531,7 +604,13 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
     require(rejected.get("error") == "denied" and cleared(rejected))
     current = act(host, "status")
     require(current["snapshot"] == final["snapshot"] and current["members"] == [])
+    if check_access:
+        step("accessRevoked")
+        revoked_roles = [None, *roles]
+        after = access_history(current, project, owner, device, revoked_roles, grants)
     if desktop_restart:
+        step("revokedAccessDisplay")
+        require(command(host, "checkAccess", revoked=True) == {"visible": True})
         step("handoffCleared")
         require(command(client, "handoffCleared", refs=refs) == {"visible": False})
     if extended:
@@ -541,6 +620,8 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
         until(client, lambda s: s["mode"] == "disconnected" and s.get("error") == "denied" and cleared(s))
         current = act(host, "status")
         require(current["members"] == [] and current["pending"] == [] and current["snapshot"] == final["snapshot"])
+        if check_access:
+            access_history(current, project, owner, device, revoked_roles, after)
     step("shutdown")
     for proc in (client, host):
         require(command(proc, "quit") == {"stopped": True})

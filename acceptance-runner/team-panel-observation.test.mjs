@@ -3,6 +3,7 @@ import test from 'node:test'
 import { EventEmitter } from 'node:events'
 import {
   connectionStatus,
+  checkAccessDisplay,
   observeDiscovery,
   observeRendererExit,
   guestDiagnostics,
@@ -366,8 +367,10 @@ test('reports bounded Linux renderer wait categories without diagnostic text', a
 
 test('connection polls preserve every role assertion and avoid sending a full map', () => {
   const id = 'a'.repeat(24)
-  const members = [{ id, name: 'Test client', role: 'reviewer', online: true }]
-  const projectId = 'lan-' + id + '-37acfea3-2922-492c-8067-d72cf5a22aac'
+  const members = [
+    { id, name: 'Test client', role: 'reviewer', online: true, lastSeenAt: 1735000000123 }
+  ]
+  const projectId = `lan-${id}-37acfea3-2922-492c-8067-d72cf5a22aac`
   const state = {
     mode: 'connected',
     deviceId: id,
@@ -376,6 +379,8 @@ test('connection polls preserve every role assertion and avoid sending a full ma
     recentEvents: [{ private: 'unused' }],
     inbox: []
   }
+  assert.throws(() => connectionStatus({ ...state, accessHistory: {} }))
+  assert.throws(() => connectionStatus({ ...state, members }))
   const client = connectionStatus(state)
   assert.deepEqual(JSON.parse(JSON.stringify(client)), {
     mode: 'connected',
@@ -388,5 +393,68 @@ test('connection polls preserve every role assertion and avoid sending a full ma
   assert.equal(connectionStatus({ mode: 'disconnected', error: 'denied' }).error, 'denied')
   assert.equal(connectionStatus({ mode: 'reconnecting' }).snapshot, undefined)
   assert(Buffer.byteLength(JSON.stringify(state)) > 4096)
-  for (const value of [client, host]) assert(Buffer.byteLength(JSON.stringify(value)) <= 288)
+  for (const value of [client, host]) {
+    assert(Buffer.byteLength(JSON.stringify(value)) <= 288)
+  }
+})
+
+test('host access display requires the exact role, actor and authentication times', async () => {
+  const deviceId = 'a'.repeat(24),
+    operatorId = 'b'.repeat(24)
+  const row = (role, sequence) => ({
+    role,
+    sequence,
+    deviceId,
+    operatorId,
+    recordedAt: 1000 + sequence
+  })
+  for (const revoked of [false, true]) {
+    const entries = [row('reviewer', 5), row('member', 3)]
+    if (revoked) {
+      entries.unshift(row(null, 8))
+    }
+    const seen = []
+    const locator = (path) => ({
+      locator: (part) => locator(`${path}/${part}`),
+      getByRole: (role, options) => locator(`${path}/${role}-${options.name}`),
+      getAttribute: async () => null,
+      click: async () => seen.push(`${path}/clicked`),
+      nth: (n) => locator(`${path}/${n}`),
+      path
+    })
+    const expect = ({ path }) => ({
+      toHaveCount: async (n) => seen.push(`${path}/${n}`),
+      toHaveAttribute: async (k, value) => seen.push(`${path}/${k}/${value}`),
+      toHaveText: async (value) => seen.push(`${path}/${value}`),
+      toBeVisible: async () => seen.push(`${path}/visible`)
+    })
+    const state = {
+      mode: 'hosting',
+      role: 'host',
+      snapshot: { projectId: 'test' },
+      accessHistory: { entries, projectId: 'test', hasMore: false },
+      members: revoked ? [] : [{ id: deviceId, lastSeenAt: 2345 }]
+    }
+    await checkAccessDisplay(locator('team'), expect, state, revoked)
+    await assert.rejects(
+      checkAccessDisplay(locator('team'), expect, { ...state, role: 'reviewer' }, revoked)
+    )
+    await assert.rejects(
+      checkAccessDisplay(
+        locator('team'),
+        expect,
+        { ...state, snapshot: { projectId: 'foreign' } },
+        revoked
+      )
+    )
+    const checks = seen.join(' ')
+    assert(checks.includes('data-access-sequence/5'))
+    assert(checks.includes('data-access-role/reviewer'))
+    assert(checks.includes('data-access-role/member'))
+    assert(checks.includes(`data-access-operator]/${operatorId}`))
+    assert(checks.includes(`data-access-device]/${deviceId}`))
+    assert(checks.includes(`datetime/${new Date(1005).toISOString()}`))
+    assert.equal(checks.includes('data-access-action/revoke'), revoked)
+    assert.equal(checks.includes(`datetime/${new Date(2345).toISOString()}`), !revoked)
+  }
 })

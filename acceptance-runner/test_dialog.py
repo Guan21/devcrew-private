@@ -121,7 +121,8 @@ class DialogChecks(unittest.TestCase):
         other = {"teamId": b, "name": "Second team", "hosting": True}
         responses = [
             dict(mode="idle", projects=[parked]),
-            dict(mode="hosting", teamId=b, role="host", members=[], pending=[], reviews=[],
+            dict(mode="hosting", teamId=b, role="host", deviceId="a"*24, members=[], pending=[], reviews=[],
+                 accessHistory={"projectId": key+b, "entries": [], "hasMore": False},
                  snapshot={"projectId": key + b, "tasks": []}),
             dict(mode="disconnected", teamId=b, pausedTeamId=b),
             dict(mode="idle", projects=[parked, other]),
@@ -142,6 +143,9 @@ class DialogChecks(unittest.TestCase):
         for index, change in [(0, {"snapshot": {}}), (1, {"members": ["leaked"]}),
                               (1, {"snapshot": {"projectId": key + a, "tasks": []}}),
                               (1, {"teamId": a}), (4, {"teamId": b}),
+                              (1, {"accessHistory": {"projectId": key+a, "entries": [], "hasMore": False}}),
+                              (1, {"accessHistory": {"projectId": key+b, "entries": [{}], "hasMore": False}}),
+                              (4, {"accessHistory": {}}),
                               (5, {"mode": "hosting"}), (6, {"snapshot": {}})]:
             changed = responses.copy()
             changed[index] = {**changed[index], **change}

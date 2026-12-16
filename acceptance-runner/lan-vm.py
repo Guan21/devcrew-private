@@ -37,7 +37,7 @@ GUEST_ERRORS = set("""mounts node network account machineid dbus systembus deskt
   TASK_HOST_STATE TASK_HOST_PANEL TASK_HOST_LIST TASK_HOST_ROWS
   TASK_CLIENT_STATE TASK_CLIENT_PANEL TASK_CLIENT_LIST TASK_CLIENT_ROWS
   MAP_ENTRY MAP_OPEN MAP_TABS MAP_PERSONAL_TAB MAP_PERSONAL_SELECTED MAP_PANEL
-  MAP_HANDOFF MODE_PERSONAL MODE_TEAM MAP_PREVIEW MAP_HISTORY MAP_ACTIVITY MAP_PROGRESS MAP_EVIDENCE MAP_BEFORE_PAUSE MAP_SUSPENDED MAP_RESUMED
+  MAP_ACCESS MAP_HANDOFF MODE_PERSONAL MODE_TEAM MAP_PREVIEW MAP_HISTORY MAP_ACTIVITY MAP_PROGRESS MAP_EVIDENCE MAP_BEFORE_PAUSE MAP_SUSPENDED MAP_RESUMED
   ACTION QUIT DIALOG_FAILED DIALOG_BAD_REQUEST DIALOG_PEER DIALOG_PROCESS DIALOG_PROFILE
   DIALOG_ACTION DIALOG_AMBIGUOUS DIALOG_MISMATCH DIALOG_UNAVAILABLE DIALOG_TIMEOUT
   DIALOG_REJECTED interface rootdisk address route""".split())
@@ -134,6 +134,8 @@ def main():
     accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
     checks = dict.fromkeys(("boot", "ready", *suite["STEPS"]), "NOT_RUN")
     checks.update(dict.fromkeys(("roleChange", "revokedResume"), "NOT_RUN"))
+    if desktop or collaboration:
+        checks.update(dict.fromkeys(suite["ACCESS_STEPS"], "NOT_RUN"))
     if not desktop:
         checks["inviteReplay"] = "NOT_RUN"
     report = {**ids, "status": "FAIL", "checks": checks, "errorCategory": "NONE",
@@ -175,6 +177,7 @@ def main():
             report["checks"]["map"] = report["checks"]["restart"] = "NOT_RUN"
             checks["adapterTransition"] = checks["reviewPreview"] = checks["reviewCompletion"] = "NOT_RUN"
             checks.update(dict.fromkeys(("projectPark", "projectIsolation", "projectSelect"), "NOT_RUN"))
+            checks["accessDisplay"] = checks["revokedAccessDisplay"] = "NOT_RUN"
             checks["desktopHandoff"] = checks["handoffDisplay"] = checks["handoffCleared"] = "NOT_RUN"
             checks["modeReturn"] = checks["mapSuspended"] = checks["mapAfterReconnect"] = "NOT_RUN"
         report["kernelSha256"] = digest(root / "vmlinuz")

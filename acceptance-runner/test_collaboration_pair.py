@@ -44,6 +44,55 @@ class PollChecks(unittest.TestCase):
                 poll(SimpleNamespace(desktop_side="CLIENT"), lambda s: False, connection=True)
         self.assertEqual(raised.exception.poll, {"side":"CLIENT", "samples":1, "mode":"reconnecting", "error":"network"})
 
+class AccessChecks(unittest.TestCase):
+    def row(self, seq, role):
+        return {"sequence": seq, "recordedAt": 1000 + seq,
+                "deviceId": MEMBER, "operatorId": OWNER, "role": role}
+
+    def state(self, entries):
+        return {"mode": "hosting", "role": "host", "deviceId": OWNER, "snapshot": {"projectId": "q"},
+                "accessHistory": {"entries": entries, "hasMore": False, "projectId": "q"}}
+
+    def test_rejects_even_nested_client_metadata_and_disconnected_history(self):
+        for leaked in ({"accessHistory": {}}, {"members": [{"lastSeenAt": 123}]},
+                       {"snapshot": {"accessHistory": None}}):
+            with self.assertRaises(RuntimeError):
+                suite["checked_reply"]({"mode": "connected", **leaked})
+        self.assertFalse(suite["cleared"]({"mode": "idle", "accessHistory": {}}))
+
+    def test_reconnect_preserves_grants_and_revocation_keeps_the_full_history(self):
+        history = suite["access_history"]
+        old = self.row(4, "member")
+        role = self.row(8, "reviewer")
+        revoked = self.row(12, None)
+        def check(entries, roles, prior=None):
+            return history(self.state(entries), "q", OWNER, MEMBER, roles, prior)
+        granted = check([old], ["member"])
+        updated = check([role, old], ["reviewer", "member"], granted)
+        self.assertEqual(check(updated, ["reviewer", "member"], updated), updated)
+        expected = [revoked, role, old]
+        self.assertEqual(check(expected, [None, "reviewer", "member"], updated), expected)
+        for bad in ([role, old, old], [old, role], [role, dict(old, recordedAt=50)],
+                    [dict(role, sequence=4), old], [dict(role, recordedAt=True), old],
+                    [dict(role, operatorId=MEMBER), old], [dict(role, deviceId=OWNER), old],
+                    [dict(role, unrelated="unexpected"), old]):
+            with self.subTest(bad=bad), self.assertRaises(RuntimeError):
+                check(bad, ["reviewer", "member"], updated)
+        for patch in ({"projectId": "foreign"}, {"hasMore": True}, {"secret": True}):
+            state = self.state([])
+            state["accessHistory"].update(patch)
+            with self.assertRaises(RuntimeError):
+                history(state, "q", OWNER, MEMBER, [])
+
+    def test_member_requires_positive_authentication_time_and_exact_identity(self):
+        member = {"id":MEMBER, "name":suite["DEVICE"], "role":"reviewer", "online":True, "lastSeenAt":1000}
+        check = suite["authenticated_member"]
+        self.assertTrue(check({"members":[member]}, MEMBER, "reviewer"))
+        for patch in ({"id":OWNER}, {"name":"unknown"}, {"role":"member"}, {"online":False},
+                      {"lastSeenAt":None}, {"lastSeenAt":0}, {"lastSeenAt":True}, {"extra":1}):
+            self.assertFalse(check({"members":[dict(member, **patch)]}, MEMBER, "reviewer"))
+
+
 class DesktopTransportChecks(unittest.TestCase):
     @staticmethod
     def frames(value, seq=1):

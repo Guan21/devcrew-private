@@ -25,6 +25,69 @@ export async function observeTeamPanel(page) {
   }
 }
 
+async function expand(details, expect) {
+  const summary = details.locator('summary')
+  await expect(summary).toBeVisible({ timeout: 15000 })
+  if ((await details.getAttribute('open')) === null) {
+    await summary.click({ timeout: 10000 })
+  }
+}
+
+export async function checkAccessDisplay(panel, expect, state, revoked) {
+  const { accessHistory, snapshot, members: roster } = state
+  if (
+    state.mode !== 'hosting' ||
+    state.role !== 'host' ||
+    !snapshot ||
+    accessHistory?.projectId !== snapshot.projectId ||
+    accessHistory.hasMore !== false ||
+    accessHistory.entries.length !== (revoked ? 3 : 2) ||
+    roster.length !== (revoked ? 0 : 1)
+  ) {
+    throw new Error('Host access state unavailable')
+  }
+  const history = panel.locator('details[data-lan-access-history]')
+  await expand(history, expect)
+  const region = history.getByRole('region', { name: 'Access history', exact: true })
+  await expect(region).toBeVisible()
+  const rows = region.locator('li[data-access-sequence]')
+  await expect(rows).toHaveCount(revoked ? 3 : 2, { timeout: 15000 })
+  for (const [i, entry] of accessHistory.entries.entries()) {
+    const row = rows.nth(i)
+    await expect(row).toHaveAttribute('data-access-sequence', String(entry.sequence))
+    await expect(row).toHaveAttribute('data-access-action', entry.role === null ? 'revoke' : 'role')
+    if (entry.role !== null) {
+      await expect(row).toHaveAttribute('data-access-role', entry.role)
+    }
+    const device = row.locator('code[data-access-device]')
+    const operator = row.locator('code[data-access-operator]')
+    await expect(device).toBeVisible()
+    await expect(device).toHaveText(entry.deviceId)
+    await expect(operator).toBeVisible()
+    await expect(operator).toHaveText(entry.operatorId)
+    await expect(row.locator('time')).toBeVisible()
+    await expect(row.locator('time')).toHaveAttribute(
+      'datetime',
+      new Date(entry.recordedAt).toISOString()
+    )
+  }
+  const members = panel.locator('details[data-lan-members]')
+  if (revoked) {
+    await expect(members).toHaveCount(0)
+    return
+  }
+  await expand(members, expect)
+  const member = members.locator('li[data-lan-member]')
+  await expect(member).toHaveCount(1)
+  await expect(member).toHaveAttribute('data-lan-member', state.members[0].id)
+  const auth = member.locator('time[data-last-authenticated]')
+  await expect(auth).toBeVisible()
+  await expect(auth).toHaveAttribute(
+    'datetime',
+    new Date(state.members[0].lastSeenAt).toISOString()
+  )
+}
+
 export async function checkProgress(panel, expect, ratio) {
   const tab = panel.getByRole('tab', { name: 'Progress', exact: true })
   await expect(tab).toHaveAttribute('aria-selected', 'true', { timeout: 15000 })
@@ -41,6 +104,9 @@ export async function checkSuspended(panel, expect) {
 // Connection polling only needs the role, device and project or the host roster.
 export function connectionStatus(state) {
   const { mode, deviceId, role, error, members, snapshot } = state
+  if (mode !== 'hosting' && ('accessHistory' in state || members?.some((m) => 'lastSeenAt' in m))) {
+    throw new Error('Unexpected host-only data')
+  }
   if (mode === 'hosting') {
     return { mode, deviceId, role, error, members }
   }
