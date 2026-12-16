@@ -12,6 +12,20 @@ REFS = ["start-b"]
 
 
 class GuestTopology(unittest.TestCase):
+    def test_guest_model_and_diagnostics(self):
+        vm = runpy.run_path(str(Path(__file__).with_name("lan-vm.py")))
+        model = vm["guest_model"]
+        self.assertEqual(model("tcg", True), "Nehalem")
+        self.assertEqual(model("kvm", True), "host")
+        self.assertEqual(model("tcg", False), "max")
+        for value in ("SIGILL", "SIGTRAP", "SIGBUS", "private", 23):
+            error = RuntimeError("probe")
+            error.guest = {"exitSignature": value}
+            report = {}
+            vm["add_guest_diagnostics"](report, error)
+            self.assertEqual(report.get("guest", {}).get("exitSignature"),
+                             value if value in ("SIGILL", "SIGTRAP", "SIGBUS") else None)
+
     def test_serializes_only_software_desktop_guests(self):
         cpus = runpy.run_path(str(Path(__file__).with_name("lan-vm.py")))["guest_cpus"]
         self.assertEqual(cpus("tcg", True), 1)

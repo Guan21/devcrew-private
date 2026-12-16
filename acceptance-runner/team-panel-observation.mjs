@@ -165,7 +165,7 @@ export async function observeDiscovery(page, cause) {
 }
 
 // Keep the observation in Main so the first exit survives a renderer crash and reload.
-export async function observeRendererExit(app, page) {
+export async function observeRendererExit(app, page, onSignature = () => {}) {
   const win = await app.browserWindow(page)
   const observation = await win.evaluateHandle((window) => {
     const result = { reason: 'unobserved' }
@@ -181,10 +181,30 @@ export async function observeRendererExit(app, page) {
         'memory-eviction'
       ]
       result.reason = allowed.includes(details.reason) ? details.reason : 'other'
+      // Linux wait status. Keep only bounded signal categories, never the raw report.
+      const code = details.exitCode
+      if (Number.isInteger(code) && code >= 0 && code <= 65535) {
+        const signals = {
+          0: 'EXIT',
+          4: 'SIGILL',
+          5: 'SIGTRAP',
+          6: 'SIGABRT',
+          7: 'SIGBUS',
+          9: 'SIGKILL',
+          11: 'SIGSEGV'
+        }
+        result.signature = signals[code & 127] ?? 'OTHER'
+      }
     })
     return result
   })
-  return () => observation.evaluate((value) => value.reason)
+  return async () => {
+    const { reason, signature } = await observation.evaluate((value) => ({ ...value }))
+    if (signature) {
+      onSignature(signature)
+    }
+    return reason
+  }
 }
 
 export function failureStage(stage, error, child, page, node, rendererCause) {
@@ -279,7 +299,13 @@ export function guestDiagnostics(
         }
       })
       try {
-        readExit = await bounded(() => observeRendererExit(app, page), 3000)
+        readExit = await bounded(
+          () =>
+            observeRendererExit(app, page, (value) => {
+              guest.exitSignature = value
+            }),
+          3000
+        )
       } catch (error) {
         registration =
           error?.message === 'Deadline' ? 'registration-timeout' : 'observer-unavailable'

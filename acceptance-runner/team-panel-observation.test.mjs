@@ -333,3 +333,32 @@ test('desktop frames use flow control and monotonic sequence across restart and 
   )
   await assert.rejects(invalid({ data: 'x'.repeat(4096) }))
 })
+
+test('reports bounded Linux renderer wait categories without diagnostic text', async () => {
+  for (const [code, expected] of [
+    [132, 'SIGILL'],
+    [133, 'SIGTRAP'],
+    [134, 'SIGABRT'],
+    [135, 'SIGBUS'],
+    [137, 'SIGKILL'],
+    [139, 'SIGSEGV'],
+    [256, 'EXIT'],
+    [123, 'OTHER'],
+    [-1, undefined]
+  ]) {
+    const webContents = new EventEmitter()
+    const win = {
+      evaluateHandle: async (install) => {
+        const obj = install({ webContents })
+        return { evaluate: async (read) => read(obj) }
+      }
+    }
+    let signature
+    const read = await observeRendererExit({ browserWindow: async () => win }, {}, (value) => {
+      signature = value
+    })
+    webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: code })
+    assert.equal(await read(), 'crashed')
+    assert.equal(signature, expected)
+  }
+})
