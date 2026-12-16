@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { confirmCommand } from './native-confirmation.mjs'
-import { observeTeamPanel, checkProgress, checkSuspended, readTeamStatus, watchRenderer, checkRecentActivity, previewReview, canSendHandoff, checkIncomingHandoff } from './team-panel-observation.mjs'
+import { observeDiscovery, observeTeamPanel, checkProgress, checkSuspended, readTeamStatus, watchRenderer, checkRecentActivity, previewReview, canSendHandoff, checkIncomingHandoff } from './team-panel-observation.mjs'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { createReadStream, lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
@@ -529,6 +529,7 @@ async function command(action) {
   if (action.type === 'discover') {
     stage = 'DISCOVERY_READY'
     await expect(role(panel(), 'heading', 'Join a team')).toBeVisible({ timeout: 15000 })
+    await expect(role(panel(), 'button', 'Scan LAN')).toBeEnabled({ timeout: 15000 })
   }
   stage = 'DIALOG_SOCKET'
   checkSocket()
@@ -604,6 +605,9 @@ try {
   const blocked = stage
   if (blocked === 'TASK_CLIENT_PANEL' || blocked === 'TASK_HOST_PANEL') {
     observation = await bounded(() => observeTeamPanel(page), 3000).catch(() => 'MAP_INSPECTION_FAILED')
+  }
+  if (blocked === 'DISCOVERY_READY') {
+    observation = await bounded(() => observeDiscovery(page,rendererCause(error)), 3500).catch(() => 'MAP_INSPECTION_FAILED')
   }
   await output({ blocked, observation })
   if (app && child) {

@@ -139,3 +139,24 @@ export async function checkIncomingHandoff(panel, expect, refs, cleared = false)
     await expect(region.getByText(ref, { exact: true })).toBeVisible()
   }
 }
+
+export async function observeDiscovery(page, cause) {
+  if (['CRASH', 'CONTEXT', 'NAVIGATED', 'CLOSED'].includes(cause)) {
+    return 'RENDERER_' + cause
+  }
+  const status = await observeTeamPanel(page)
+  if (status !== 'MAP_VISIBLE_LATE') {
+    return status
+  }
+  const panel = page.getByRole('tabpanel', { name: 'Team', exact: true })
+  if (await panel.locator('fieldset[aria-busy="true"]').count()) {
+    return 'SETUP_BUSY'
+  }
+  if (await panel.getByRole('alert').count()) {
+    return 'SETUP_ALERT'
+  }
+  if (!(await panel.getByRole('heading', { name: 'Join a team', exact: true }).isVisible())) {
+    return 'SETUP_ABSENT'
+  }
+  return 'SETUP_VISIBLE_LATE'
+}

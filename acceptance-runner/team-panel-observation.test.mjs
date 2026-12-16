@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { EventEmitter } from 'node:events'
 import {
+  observeDiscovery,
   observeTeamPanel,
   readTeamStatus,
   watchRenderer,
@@ -142,4 +143,25 @@ test('waits for disconnect before certifying handoff removal', async () => {
   })
   await checkIncomingHandoff(panel, expect, ['one', 'two'], true)
   assert.deepEqual(seen, ['Reconnect', ['Task handoffs', 0], ['one', 0], ['two', 0]])
+})
+
+test('discovery failures expose only renderer, panel or setup state', async () => {
+  assert.equal(await observeDiscovery(fixture(), 'CRASH'), 'RENDERER_CRASH')
+  assert.equal(await observeDiscovery(fixture({ dialog: true }), 'CALL'), 'MAP_DIALOG')
+  for (const state of ['BUSY', 'ALERT', 'ABSENT', 'VISIBLE_LATE']) {
+    const page = fixture()
+    const role = page.getByRole
+    page.getByRole = (what, options) =>
+      what === 'tabpanel'
+        ? {
+            isVisible: async () => true,
+            locator: () => ({ count: async () => Number(state === 'BUSY') }),
+            getByRole: () => ({
+              count: async () => Number(state === 'ALERT'),
+              isVisible: async () => state === 'VISIBLE_LATE'
+            })
+          }
+        : role(what, options)
+    assert.equal(await observeDiscovery(page, 'CALL'), 'SETUP_' + state)
+  }
 })

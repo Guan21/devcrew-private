@@ -205,6 +205,11 @@ def main():
                 and error.args[1] in ("MAP_CLOSED", "MAP_DIALOG", "MAP_INACTIVE", "MAP_TAB_UNKNOWN",
                                       "MAP_HIDDEN", "MAP_VISIBLE_LATE", "MAP_INSPECTION_FAILED")):
             report["panelObservation"] = error.args[1]
+        if (reason == "DISCOVERY_READY" and len(error.args) == 2 and error.args[1] in (
+                "MAP_CLOSED", "MAP_DIALOG", "MAP_INACTIVE", "MAP_TAB_UNKNOWN", "MAP_HIDDEN",
+                "MAP_INSPECTION_FAILED", "SETUP_BUSY", "SETUP_ALERT", "SETUP_ABSENT", "SETUP_VISIBLE_LATE",
+                "RENDERER_CRASH", "RENDERER_CONTEXT", "RENDERER_NAVIGATED", "RENDERER_CLOSED")):
+            report["discoveryObservation"] = error.args[1]
         if (reason == "DIALOG_IPC" and len(error.args) == 2
                 and error.args[1] in ("CRASH", "CLOSED", "BRIDGE", "CONTEXT", "NAVIGATED", "TIMEOUT", "CALL")):
             report["rendererObservation"] = error.args[1]
