@@ -401,6 +401,14 @@ jobs:
           & $extract x -t7z -y '-odist/win-unpacked' 'dist/devcrew-beta-1.4.197-beta.1-windows-x64.exe' 'DevCrew Beta.exe' 'resources\app.asar' 'resources\source-identity.json' *> "$env:RUNNER_TEMP/inspect.log"
           if ($LASTEXITCODE -notin 0, 1) { throw 'Installer inspection failed' }
           if ((Get-FileHash -LiteralPath 'dist/win-unpacked/resources/app.asar').Hash -ne 'a803f140567c4e1a870630b18161bc885a718c9ea5d84579b4175a96bb7f0b1d') { throw 'Unexpected app archive' }
+          # Reuse the pinned process wrapper consumed by the Harness and lifecycle verifiers.
+          if (Test-Path -LiteralPath 'out/shared') { throw 'Unexpected verifier build output' }
+          & $extract x -t7z -y '-odist/win-unpacked' 'dist/devcrew-beta-1.4.197-beta.1-windows-x64.exe' 'resources\app.asar.unpacked\out\shared\child-process\*' *> "$env:RUNNER_TEMP/wrapper.log"
+          if ($LASTEXITCODE -notin 0, 1) { throw 'Wrapper inspection failed' }
+          New-Item -ItemType Directory -Path 'out/shared' | Out-Null
+          Copy-Item -LiteralPath 'dist/win-unpacked/resources/app.asar.unpacked/out/shared/child-process' -Destination 'out/shared' -Recurse
+          node -e "require('node:assert/strict').equal(typeof require('./out/shared/child-process/run-process.js').runProcess,'function')"
+          if ($LASTEXITCODE) { throw 'Missing process wrapper' }
           exit 0
       - name: Inspect Windows signature
         id: windows_signature
