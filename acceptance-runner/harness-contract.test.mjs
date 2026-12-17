@@ -1,12 +1,20 @@
 import assert from 'node:assert/strict'
-import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { seedContract, contractFile } from './harness-contract.mjs'
 
 function fixture(t) {
-  const root = mkdtempSync(join(tmpdir(), 'harness-steps-'))
+  const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'harness-steps-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const repo = join(root, 'repo')
   const worktree = join(root, 'linked')
