@@ -50,6 +50,15 @@ export async function launchDaemonChild(
     launchNonce,
     macosLoginSessionWatch
   } = options
+  const env = { ...process.env }
+  if (process.platform === 'win32' && relocatedExecPath) {
+    // The detached host outlives the desktop. Joining its Crashpad pipe pins the installed EXE.
+    for (const key of Object.keys(env)) {
+      if (key.toUpperCase() === 'CHROME_CRASHPAD_PIPE_NAME') {
+        delete env[key]
+      }
+    }
+  }
   const child = fork(
     forkEntryPath,
     [
@@ -80,7 +89,7 @@ export async function launchDaemonChild(
       ...(relocatedExecPath ? { execPath: relocatedExecPath } : {}),
       // Why: run the fork as plain Node so Electron's GPU/display init can't interfere with node-pty's posix_spawn of the spawn-helper.
       env: {
-        ...process.env,
+        ...env,
         ELECTRON_RUN_AS_NODE: '1',
         // Why: the detached plain-Node daemon has no AppEnvironment, but shell rcfiles must live outside swept tmp.
         ORCA_USER_DATA_PATH: userDataPath

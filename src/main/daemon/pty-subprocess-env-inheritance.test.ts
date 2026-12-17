@@ -265,6 +265,9 @@ describe('createPtySubprocess', () => {
     ['keeps a caller-supplied value', '/home/me/.zsh_history', '/home/me/.zsh_history']
   ])('%s', async (_name, requested, expected) => {
     spawnMock.mockReturnValue(mockPtyProcess())
+    // The zsh history wrapper is a Unix launch path, even when Vitest runs on Windows.
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')
+    Object.defineProperty(process, 'platform', { value: 'linux' })
     const saved = process.env.ORCA_HISTFILE
     process.env.ORCA_HISTFILE = '/fake/userData/terminal-history/aabbccddeeff0011/zsh_history'
 
@@ -277,6 +280,9 @@ describe('createPtySubprocess', () => {
         ...(requested === undefined ? {} : { env: { ORCA_HISTFILE: requested } })
       })
     } finally {
+      if (platform) {
+        Object.defineProperty(process, 'platform', platform)
+      }
       if (saved === undefined) {
         delete process.env.ORCA_HISTFILE
       } else {
