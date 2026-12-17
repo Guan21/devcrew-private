@@ -65,6 +65,9 @@ export function visibleCollaboration(
   const tasks = new Map(snapshot?.tasks.map((t) => [t.taskId, t]))
   return {
     ...live,
+    ...(live.ownership && !live.ownership.assignments.every((row) => tasks.has(row.taskId))
+      ? { ownership: undefined }
+      : {}),
     ...(live.dependencies &&
     !live.dependencies.links.every((link) => tasks.has(link.taskId) && tasks.has(link.dependsOn))
       ? { dependencies: undefined }

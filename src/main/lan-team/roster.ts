@@ -132,6 +132,7 @@ export function createRoster(
 
   return {
     authorize,
+    hasMember: (deviceId: string) => members.some((member) => idOf(member) === deviceId),
     invite() {
       ticket = createInvite(offer)
       return { invitation: ticket.code, expiresAt: ticket.expiresAt }

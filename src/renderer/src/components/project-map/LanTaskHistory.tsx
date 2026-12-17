@@ -21,14 +21,19 @@ export function taskUpdates(task: ProjectTaskState, events: readonly LanTaskEven
     .toReversed()
 }
 
-export function LanTaskHistory({ events }: { events: readonly LanTaskEvent[] }) {
+export function useTaskActionLabels() {
   const text = useLanText()
-  const actions = {
+  return {
     'task.started': text('Task started', '任务已开始'),
     'task.completed': text('Task completed', '任务已完成'),
     'review.requested': text('Review requested', '已发起复核'),
     'review.completed': text('Review completed', '复核已完成')
   }
+}
+
+export function LanTaskHistory({ events }: { events: readonly LanTaskEvent[] }) {
+  const text = useLanText()
+  const actions = useTaskActionLabels()
   const label = text('Recent team activity', '团队近期活动')
   return (
     <section aria-label={label} className="space-y-2">

@@ -1,3 +1,4 @@
+import { setTimeout as wait } from 'node:timers/promises'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -344,4 +345,71 @@ it('shares explicit prerequisites without changing task evidence and rejects sta
       s.collaboration?.dependencies?.revision === 2 &&
       s.collaboration.dependencies.links.length === 0
   )
+}, 60000)
+
+it('binds task ownership to authenticated devices and retires it when the grant changes', async () => {
+  const { host, member, h, m } = await pair()
+  const id = m.deviceId!,
+    hostId = h.deviceId!
+  const claim = { type: 'setOwner', ...scope(m), revision: 0, taskId: 'web', deviceId: id } as const
+  expect(h.collaboration?.ownership).toEqual({ revision: 0, assignments: [] })
+  await reject(member, { ...claim, deviceId: hostId })
+  await reject(member, { ...claim, sessionId: h.collaboration!.sessionId })
+  await reject(host, { ...claim, ...scope(h), deviceId: '0'.repeat(24) })
+  await send(member, claim)
+  const assigned = await until(host, (s) => s.collaboration?.ownership?.revision === 1)
+  expect(assigned.ownerHistory?.entries).toMatchObject([
+    { action: 'claim', operatorId: id, deviceId: id, taskId: 'web' }
+  ])
+  expect(assigned.snapshot).toEqual(h.snapshot)
+  const theirs = await until(member, (s) => s.collaboration?.ownership?.revision === 1)
+  expect(theirs).not.toHaveProperty('ownerHistory')
+  await send(member, claim)
+  await send(host, { ...claim, ...scope(h), revision: 1, deviceId: hostId })
+  const changed = await until(member, (s) => s.collaboration?.ownership?.revision === 2)
+  expect(changed.collaboration?.ownership?.assignments).toEqual([
+    { taskId: 'web', deviceId: hostId, revision: 2 }
+  ])
+  await reject(member, { ...claim, revision: 2 })
+  await reject(member, { ...claim, revision: 2, deviceId: null })
+  await send(host, { ...claim, ...scope(h), revision: 2 })
+  await until(member, (s) => s.collaboration?.ownership?.revision === 3)
+  // Pairing and permission checks use most of the eight-command window.
+  await wait(1050)
+  await send(member, { ...claim, revision: 3, deviceId: null })
+  await until(host, (s) => s.collaboration?.ownership?.revision === 4)
+  await send(member, { ...claim, revision: 4 })
+  const before = await until(host, (s) => s.collaboration?.ownership?.revision === 5)
+  expect(before.ownerHistory?.entries.map((e) => e.action)).toEqual([
+    'claim',
+    'release',
+    'transfer',
+    'transfer',
+    'claim'
+  ])
+  const paused = await send(host, { type: 'stop', teamId: h.teamId })
+  expect(paused).not.toHaveProperty('ownerHistory')
+  await until(member, (s) => s.mode === 'reconnecting')
+  const restored = await send(host, { type: 'resume', teamId: h.teamId })
+  expect(restored.ownerHistory).toEqual(before.ownerHistory)
+  await until(member, (s) => s.collaboration?.ownership?.revision === 5)
+  await reject(member, { ...claim, revision: 5, deviceId: null })
+  await send(host, { type: 'role', id, role: 'reviewer' })
+  const viewer = await until(
+    member,
+    (s) => s.role === 'reviewer' && s.collaboration?.ownership?.revision === 6
+  )
+  expect(viewer.collaboration?.ownership?.assignments).toEqual([])
+  await reject(member, { ...claim, ...scope(viewer), revision: 6 })
+  const history = (await send(host, { type: 'status' })).ownerHistory
+  expect(history?.entries[0]).toMatchObject({
+    action: 'retire',
+    previousDeviceId: id,
+    deviceId: null,
+    operatorId: null
+  })
+  await send(host, { type: 'role', id, role: 'member' })
+  const again = await until(member, (s) => s.role === 'member' && !!s.collaboration?.ownership)
+  expect(again.collaboration?.ownership).toEqual({ revision: 6, assignments: [] })
+  expect(again.recentEvents).toEqual(m.recentEvents)
 }, 60000)

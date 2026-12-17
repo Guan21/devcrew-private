@@ -1,4 +1,10 @@
 import { z } from 'zod'
+import {
+  ownerTaskId as taskId,
+  ownerDevice as device,
+  lanOwnershipState,
+  setOwner
+} from './lan-ownership'
 
 export const SHARE_DURATION_MS = 30 * 60_000
 export const ACTIVITY_TTL_MS = 45_000
@@ -29,12 +35,6 @@ export function isShareablePath(value: string): boolean {
     )
 }
 
-const device = z.string().regex(/^[0-9a-f]{24}$/)
-const taskId = z
-  .string()
-  .min(1)
-  .max(80)
-  .refine((s) => s.trim() === s && s.isWellFormed() && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(s))
 const agent = z.enum(['codex', 'claude'])
 const work = {
   taskId,
@@ -54,6 +54,7 @@ const activityBase = z.strictObject(work)
 const handoff = { taskId, targetAgent: agent, intent: z.enum(['review', 'test', 'continue']) }
 const scope = { teamId: z.uuid(), sessionId: z.uuid() }
 export const collaborationCommands = [
+  setOwner,
   z
     .strictObject({ type: z.enum(['share', 'sync']), ...scope, shareId: z.uuid(), ...work })
     .refine(validActivity),
@@ -166,6 +167,7 @@ const overlap = z.strictObject({
 })
 export type LanOverlap = z.infer<typeof overlap>
 export const collaborationView = z.strictObject({
+  ownership: lanOwnershipState.optional(),
   dependencies: lanDependencyState.optional(),
   overlaps: z.array(overlap).max(132).optional(),
   sessionId: z.uuid(),

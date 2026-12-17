@@ -456,3 +456,33 @@ it('requires native confirmation for each exact dependency decision', async () =
   await f.invoke(input)
   expect(f.first.command).toHaveBeenCalledExactlyOnceWith(input)
 })
+
+it('confirms the team, owner device, task and revision before an ownership change', async () => {
+  const f = fixture()
+  await f.finish()
+  const input = {
+    type: 'setOwner',
+    teamId: share.teamId,
+    sessionId: share.sessionId,
+    taskId: 'web',
+    deviceId: '1'.repeat(24),
+    revision: 3
+  }
+  for (const extra of [
+    { actorId: 'someone' },
+    { revision: -1 },
+    { taskId: '' },
+    { deviceId: 'bad' }
+  ]) {
+    expect((await f.invoke({ ...input, ...extra })).error).toBe('invalid')
+  }
+  expect(electron.confirm).not.toHaveBeenCalled()
+  electron.confirm.mockResolvedValueOnce({ response: 0 }).mockResolvedValueOnce({ response: 1 })
+  expect((await f.invoke(input)).error).toBe('denied')
+  expect(f.first.command).not.toHaveBeenCalled()
+  for (const part of [input.teamId, input.taskId, input.deviceId, 'revision 3']) {
+    expect(electron.confirm.mock.calls[0][1].detail).toContain(part)
+  }
+  await f.invoke({ ...input, deviceId: null })
+  expect(f.first.command).toHaveBeenCalledExactlyOnceWith({ ...input, deviceId: null })
+})

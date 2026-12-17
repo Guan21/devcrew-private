@@ -7,6 +7,7 @@ import { DEVELOPMENT_EVENT_VERSION } from '../../shared/development-event-schema
 import { startLanClient } from './client'
 import { acceptTeamChannel, TEAM_SOCKET_MAX_PAYLOAD, type TeamChannel } from './secure-socket'
 import {
+  OWNERSHIP_PROTOCOL,
   DEPENDENCY_PROTOCOL,
   answer,
   enrollmentBytes,
@@ -21,7 +22,7 @@ vi.mock('./network', () => ({
   listLanAddresses: vi.fn(() => ['127.0.0.1'])
 }))
 
-async function fixture(v3 = false) {
+async function fixture(v3: boolean | 'v4' = false) {
   vi.mocked(listLanAddresses).mockReturnValue(['127.0.0.1'])
   const address = '127.0.0.1'
   const hostKeys = generateKeyPair()
@@ -29,7 +30,9 @@ async function fixture(v3 = false) {
     host: address,
     port: 0,
     path: '/devcrew-team/v1',
-    ...(v3 ? { handleProtocols: () => DEPENDENCY_PROTOCOL } : {}),
+    ...(v3
+      ? { handleProtocols: () => (v3 === 'v4' ? OWNERSHIP_PROTOCOL : DEPENDENCY_PROTOCOL) }
+      : {}),
     perMessageDeflate: false,
     maxPayload: TEAM_SOCKET_MAX_PAYLOAD
   })
@@ -440,6 +443,57 @@ it.each(['rollback', 'revision reuse', 'cycle', 'missing state'] as const)(
         break
       case 'missing state':
         send(undefined)
+        break
+    }
+    await vi.waitFor(() =>
+      expect(client.state()).toEqual({ mode: 'disconnected', addresses: [], error: 'invalid' })
+    )
+  }
+)
+
+it.each(['rollback', 'rewrite', 'missing', 'duplicate'])(
+  'rejects v4 ownership %s without exposing unreplayed tasks',
+  async (fault) => {
+    const f = await fixture('v4')
+    const connected = f.next()
+    const client = f.start()
+    const { link, socket } = await connected
+    expect(socket.protocol).toBe(OWNERSHIP_PROTOCOL)
+    await f.approve(link, 0)
+    const assignment = { taskId: 'web', deviceId: 'a'.repeat(24), revision: 1 }
+    const sessionId = randomUUID()
+    const send = (ownership: unknown) =>
+      link.send({
+        type: 'team.live',
+        view: {
+          sessionId,
+          activity: [],
+          peers: [],
+          inbox: [],
+          overlaps: [],
+          dependencies: { revision: 0, links: [] },
+          ownership
+        }
+      })
+    const initial = { revision: 1, assignments: [assignment] }
+    send(initial)
+    await vi.waitFor(() => expect(client.state().collaboration?.sessionId).toBe(sessionId))
+    expect(client.state().collaboration?.ownership).toBeUndefined()
+    link.send(f.event(1, 'web'))
+    await vi.waitFor(() => expect(client.state().collaboration?.ownership).toEqual(initial))
+    send(initial)
+    switch (fault) {
+      case 'rollback':
+        send({ revision: 0, assignments: [] })
+        break
+      case 'rewrite':
+        send({ revision: 1, assignments: [] })
+        break
+      case 'missing':
+        send(undefined)
+        break
+      case 'duplicate':
+        send({ revision: 2, assignments: [assignment, { ...assignment, revision: 2 }] })
         break
     }
     await vi.waitFor(() =>

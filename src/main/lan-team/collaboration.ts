@@ -19,7 +19,8 @@ import {
 import type { ProjectStateSnapshot } from '../../shared/project-state/project-state'
 import type { LanRole } from '../../shared/lan-team'
 import type { TeamChannel } from './secure-socket'
-import type { PublishResult } from './protocol'
+import { supportsDependencies, supportsOverlaps, type PublishResult } from './protocol'
+import { ownershipSession, type OwnershipStore } from './ownership-session'
 
 type Peer = {
   deviceId: string
@@ -27,8 +28,7 @@ type Peer = {
   role: LanRole | 'host'
   current: () => boolean
   channel?: TeamChannel
-  supportsOverlap?: boolean
-  supportsDependencies?: boolean
+  protocol?: string
   inbox: LanHandoff[]
   share?: {
     generation: string
@@ -48,8 +48,10 @@ export function createCollaboration(
   current: () => boolean,
   snapshot: () => ProjectStateSnapshot,
   now = Date.now,
-  initialDependencies?: LanDependencyState
+  initialDependencies?: LanDependencyState,
+  owners?: OwnershipStore
 ) {
+  const ownership = owners && ownershipSession(owners, notify)
   let dependencies = initialDependencies
   const review = createOverlapReview()
   const peers = new Map<string, Peer>()
@@ -60,8 +62,13 @@ export function createCollaboration(
     const all = [...peers.values()]
     return {
       sessionId: peer.sessionId,
-      ...(dependencies && (peer === host || peer.supportsDependencies) ? { dependencies } : {}),
-      ...(peer === host || peer.supportsOverlap ? { overlaps: review.view() } : {}),
+      ...ownership?.view(peer),
+      ...(dependencies && (peer === host || supportsDependencies(peer.protocol ?? ''))
+        ? { dependencies }
+        : {}),
+      ...(peer === host || supportsOverlaps(peer.protocol ?? '')
+        ? { overlaps: review.view() }
+        : {}),
       peers: all.filter((p) => p !== peer).map((p) => p.deviceId),
       activity: all.flatMap((p) => (p.share ? [p.share.value] : [])),
       inbox: peer.inbox
@@ -69,7 +76,7 @@ export function createCollaboration(
   }
   function prune() {
     const time = now()
-    let changed = false
+    let changed = ownership?.refresh() ?? false
     for (const [id, p] of peers) {
       if (p.channel?.signal.aborted || !p.current()) {
         peers.delete(id)
@@ -145,6 +152,9 @@ export function createCollaboration(
     ) {
       return 'denied'
     }
+    if (input.type === 'setOwner') {
+      return ownership?.change(p, input) ?? 'denied'
+    }
     if (input.type === 'dismissHandoff') {
       if (!p.inbox.some((m) => m.id === input.handoffId)) {
         return 'denied'
@@ -214,13 +224,13 @@ export function createCollaboration(
   }
   return {
     apply,
-    setDependency(
-      input: LanDependencyCommand,
-      record: () => LanDependencyState | null
+    decide(
+      input: LanOverlapCommand | LanDependencyCommand,
+      record: Parameters<typeof review.decide>[1],
+      update: (input: LanDependencyCommand) => LanDependencyState | null
     ): PublishResult {
       refresh()
       if (
-        !dependencies ||
         active.aborted ||
         !peers.has(owner) ||
         input.teamId !== teamId ||
@@ -228,25 +238,19 @@ export function createCollaboration(
       ) {
         return 'denied'
       }
-      const next = record()
-      if (!next) {
-        return 'conflict'
-      }
-      if (next.revision !== dependencies.revision) {
-        dependencies = next
-        notify()
-      }
-      return 'ok'
-    },
-    decide(input: LanOverlapCommand, record: Parameters<typeof review.decide>[1]): PublishResult {
-      refresh()
-      if (
-        active.aborted ||
-        !peers.has(owner) ||
-        input.teamId !== teamId ||
-        input.sessionId !== host.sessionId
-      ) {
-        return 'denied'
+      if (input.type === 'setDependency') {
+        if (!dependencies) {
+          return 'denied'
+        }
+        const next = update(input)
+        if (!next) {
+          return 'conflict'
+        }
+        if (next.revision !== dependencies.revision) {
+          dependencies = next
+          notify()
+        }
+        return 'ok'
       }
       const result = review.decide(input, record)
       if (result === 'ok') {
@@ -263,8 +267,7 @@ export function createCollaboration(
       role: LanRole,
       channel: TeamChannel,
       isCurrent: () => boolean,
-      supportsOverlap = false,
-      supportsDependencies = false
+      protocol?: string
     ) {
       refresh()
       if (active.aborted || !isCurrent() || channel.signal.aborted || peers.has(deviceId)) {
@@ -275,8 +278,7 @@ export function createCollaboration(
         sessionId: randomUUID(),
         role,
         current: isCurrent,
-        supportsOverlap,
-        supportsDependencies,
+        protocol,
         channel,
         inbox: []
       }

@@ -168,6 +168,48 @@ Clients negotiate live v2 support before exchanging review states. A peer
 that only supports live v1 can still show its own read-only overlap hints.
 The host's audit history never travels over the LAN.
 
+## Assign or claim a task
+
+Open **Project Map → Team → Task ownership** after reporting a task.
+The owner is a paired device ID. A device label does not verify a person's
+identity. Assignment leaves task progress, execution rights and the agent's
+local workspace unchanged.
+
+- On the host, choose **Assign or transfer**, select an existing task and
+  an eligible device, and confirm the task, device and revision. The host
+  can also **Unassign** a task.
+- Members and tech leads can **Claim a task** that has no owner and
+  **Release task** for their own device. They cannot take an assigned task
+  or transfer it to another device. Reviewers can view assignments.
+- The host stores up to 64 current assignments per project, one per task.
+  Other live v4 devices receive the current assignments. Only the host
+  sees **Ownership history**, with the latest 20 changes. Each change has
+  a revision, time, task, previous and new owner, and operator for manual
+  changes. Duplicate retries of the last identical request do not create
+  another record.
+- Going offline leaves valid assignments in place. Changing membership
+  or a project-role grant retires affected assignments. Rejoining or
+  restoring a role does not reclaim them. A disconnected device clears
+  the shared view and sees current assignments after replay. If a reply
+  is lost, check the latest assignment before trying again.
+- Older live v1–v3 devices keep their previous features. They cannot see
+  assignments or receive owner-specific reminders. Check client versions
+  before relying on a reminder for a handoff.
+
+### Prerequisite updates for my tasks
+
+For example, if B-CLIENT depends on A-API and this device owns B-CLIENT,
+the Team page highlights the latest A-API task or review report among the
+last 48 team events. Expand **Update details** for the reporting device and
+event ID. Reports must match the prerequisite's project and evidence.
+This is the latest known report, which can predate the assignment. If no
+recent report matches, check the dependency status and task history.
+
+**Mark seen** applies to the current view on this device. A newer report
+appears unread. Transferring the task moves the reminder to the new owner.
+These reminders appear inside Team only. They do not inspect private work,
+send OS notifications, acknowledge a file overlap or complete a task.
+
 ## Link team tasks
 
 On the host, open **Project Map → Team → Task dependencies** after reporting

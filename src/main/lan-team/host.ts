@@ -19,12 +19,8 @@ import type {
 import { createRoster } from './roster'
 import { createLanProjection } from './projection'
 import {
-  BASE_PROTOCOL,
-  OVERLAP_PROTOCOL,
-  DEPENDENCY_PROTOCOL,
-  supportsOverlaps,
+  TEAM_PROTOCOLS,
   isLiveProtocol,
-  LIVE_PROTOCOL,
   devicePublicKey,
   principal,
   publishTask,
@@ -40,16 +36,7 @@ function listen(address: string, port: number) {
     host: address,
     port,
     path: '/devcrew-team/v1',
-    handleProtocols: (protocols) =>
-      protocols.has(DEPENDENCY_PROTOCOL)
-        ? DEPENDENCY_PROTOCOL
-        : protocols.has(OVERLAP_PROTOCOL)
-          ? OVERLAP_PROTOCOL
-          : protocols.has(LIVE_PROTOCOL)
-            ? LIVE_PROTOCOL
-            : protocols.has(BASE_PROTOCOL)
-              ? BASE_PROTOCOL
-              : false,
+    handleProtocols: (offered) => TEAM_PROTOCOLS.findLast((value) => offered.has(value)) ?? false,
     perMessageDeflate: false,
     maxPayload: TEAM_SOCKET_MAX_PAYLOAD,
     verifyClient: ({ origin, req }) =>
@@ -168,8 +155,31 @@ export async function startLanHost(
         return projection.view().snapshot!
       },
       Date.now,
-      dependencies
+      dependencies,
+      {
+        read: () => {
+          const result = journal.readLanOwnership(scope, owner)
+          if (!result) {
+            void close()
+          }
+          return result
+        },
+        write: (id, input) => {
+          if (
+            !current() ||
+            !roster ||
+            (input.deviceId &&
+              input.deviceId !== owner.clientId &&
+              !roster.hasMember(input.deviceId))
+          ) {
+            return null
+          }
+          const actor = { actorId: `node-${id}`, clientId: id }
+          return journal.recordLanOwner(scope, owner, actor, input)
+        }
+      }
     )
+    active.throwIfAborted()
     server = listen(address, config.port)
     const listening = once(server, 'listening', { signal: active })
     server.on('error', () => void close())
@@ -203,8 +213,7 @@ export async function startLanHost(
               members,
               projectId,
               isLiveProtocol(socket.protocol) ? board : undefined,
-              supportsOverlaps(socket.protocol),
-              socket.protocol === DEPENDENCY_PROTOCOL
+              socket.protocol
             )
           } finally {
             channel.close()
@@ -233,9 +242,11 @@ export async function startLanHost(
         if (!current()) {
           return 'denied' as const
         }
-        return input.type === 'setDependency'
-          ? board.setDependency(input, () => journal.recordLanDependency(scope, owner, input))
-          : board.decide(input, (decision) => journal.recordLanOverlap(scope, owner, decision))
+        return board.decide(
+          input,
+          (decision) => journal.recordLanOverlap(scope, owner, decision),
+          (link) => journal.recordLanDependency(scope, owner, link)
+        )
       },
       collaborate: (input: LanCollaborationCommand) =>
         current() ? board.apply(owner.clientId, input) : ('denied' as const),
@@ -257,6 +268,7 @@ export async function startLanHost(
           address: `${address}:${offer.port}`,
           ...devices.state(),
           collaboration: board.state(),
+          ownerHistory: journal.readLanOwnerHistory(scope, owner),
           dependencyHistory: journal.readLanDependencyHistory(scope, owner),
           overlapHistory: journal.readLanOverlapHistory(scope, owner),
           ...projection.view()

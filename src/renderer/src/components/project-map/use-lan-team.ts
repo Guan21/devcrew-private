@@ -131,7 +131,7 @@ export function useLanTeam(api: LanTeamApi) {
         }
         setState((previous) => nextView(previous, next, command.type))
         if (
-          command.type === 'publish' &&
+          (command.type === 'publish' || command.type === 'setOwner') &&
           (next.error === 'outcome_unknown' || next.error === 'unavailable')
         ) {
           setUncertainProject(projectId)
@@ -154,7 +154,7 @@ export function useLanTeam(api: LanTeamApi) {
         }
       } catch {
         if (inFlight.current === command) {
-          if (command.type === 'publish') {
+          if (command.type === 'publish' || command.type === 'setOwner') {
             setUncertainProject(projectId)
           } else if (command.type === 'handoff') {
             toast.warning(handoffUnknown)

@@ -126,8 +126,20 @@ export const BASE_PROTOCOL = 'devcrew.team.v1'
 export const LIVE_PROTOCOL = 'devcrew.team.live.v1'
 export const OVERLAP_PROTOCOL = 'devcrew.team.live.v2'
 export const DEPENDENCY_PROTOCOL = 'devcrew.team.live.v3'
+export const OWNERSHIP_PROTOCOL = 'devcrew.team.live.v4'
+// Older ws servers pick the first protocol. The current host chooses the highest shared version.
+export const TEAM_PROTOCOLS = [
+  BASE_PROTOCOL,
+  LIVE_PROTOCOL,
+  OVERLAP_PROTOCOL,
+  DEPENDENCY_PROTOCOL,
+  OWNERSHIP_PROTOCOL
+] as const
+export function supportsDependencies(value: string) {
+  return value === DEPENDENCY_PROTOCOL || value === OWNERSHIP_PROTOCOL
+}
 export function supportsOverlaps(value: string) {
-  return value === OVERLAP_PROTOCOL || value === DEPENDENCY_PROTOCOL
+  return value === OVERLAP_PROTOCOL || supportsDependencies(value)
 }
 export function isLiveProtocol(value: string) {
   return value === LIVE_PROTOCOL || supportsOverlaps(value)
@@ -139,16 +151,21 @@ export function isCurrentLiveView(
 ) {
   if (
     supportsOverlaps(protocol) !== (next.overlaps !== undefined) ||
-    (protocol === DEPENDENCY_PROTOCOL) !== (next.dependencies !== undefined) ||
+    supportsDependencies(protocol) !== (next.dependencies !== undefined) ||
+    (protocol === OWNERSHIP_PROTOCOL) !== (next.ownership !== undefined) ||
     (prior && prior.sessionId !== next.sessionId)
   ) {
     return false
   }
-  const before = prior?.dependencies
-  const after = next.dependencies
+  function advances(before?: { revision: number }, after?: { revision: number }) {
+    return (
+      !before ||
+      (after !== undefined &&
+        (after.revision > before.revision || isDeepStrictEqual(before, after)))
+    )
+  }
   return (
-    !before ||
-    (after !== undefined && (after.revision > before.revision || isDeepStrictEqual(before, after)))
+    advances(prior?.dependencies, next.dependencies) && advances(prior?.ownership, next.ownership)
   )
 }
 export const target = lanOffer.extend({ deviceName: lanLabel(48) })

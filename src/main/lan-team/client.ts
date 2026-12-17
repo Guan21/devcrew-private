@@ -70,24 +70,14 @@ export function startLanClient(
       throw new Rejected('invalid')
     }
     const url = `ws://${team.address}:${team.port}/devcrew-team/v1`
-    // Older ws hosts select the first offered protocol. Only opt in over the encrypted channel on explicit selection.
-    const ws = new WebSocket(
-      url,
-      [
-        protocol.BASE_PROTOCOL,
-        protocol.LIVE_PROTOCOL,
-        protocol.OVERLAP_PROTOCOL,
-        protocol.DEPENDENCY_PROTOCOL
-      ],
-      {
-        localAddress,
-        agent: false,
-        followRedirects: false,
-        handshakeTimeout: 6000,
-        maxPayload: TEAM_SOCKET_MAX_PAYLOAD,
-        perMessageDeflate: false
-      }
-    )
+    const ws = new WebSocket(url, [...protocol.TEAM_PROTOCOLS], {
+      localAddress,
+      agent: false,
+      followRedirects: false,
+      handshakeTimeout: 6000,
+      maxPayload: TEAM_SOCKET_MAX_PAYLOAD,
+      perMessageDeflate: false
+    })
     socket = ws
     ws.on('error', () => ws.terminate())
     await once(ws, 'open', { signal })
@@ -278,6 +268,9 @@ export function startLanClient(
         return 'conflict'
       }
       const command = parseLanCommand(input)
+      if (command?.type === 'setOwner' && !state.collaboration?.ownership) {
+        return 'denied'
+      }
       if (!command || command.type === 'decideOverlap' || command.type === 'setDependency') {
         return 'invalid'
       }

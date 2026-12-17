@@ -65,6 +65,13 @@ export function confirmation(input: LanCommand): [string, string] | null {
         `${target}Task: ${input.taskId}\nSource: ${input.agent} · ${input.phase}\n` +
           `Share status changes and only the paths listed below for up to 30 minutes. All compatible members can see these details. No file contents.\n${input.paths.join('\n') || '(no paths)'}`
       ]
+    case 'setOwner':
+      return [
+        input.deviceId
+          ? 'Set the device responsible for this task?'
+          : 'Release this task assignment?',
+        `${target}Task: ${input.taskId}\nOwner device: ${input.deviceId ?? 'Unassigned'}\nAssignment revision ${input.revision}\nCompatible members can see the owner device ID. The host records this change. This grants no execution rights.`
+      ]
     case 'setDependency':
       return [
         input.action === 'link' ? 'Add a task dependency?' : 'Remove this task dependency?',

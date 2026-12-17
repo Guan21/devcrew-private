@@ -1,3 +1,4 @@
+import type { LanOwnerHistory } from './lan-ownership'
 import type { ProjectStateSnapshot } from './project-state/project-state'
 import { z } from 'zod'
 import {
@@ -69,6 +70,7 @@ export type LanTaskEvent = {
 }
 export type LanState = {
   collaboration?: LanCollaboration
+  ownerHistory?: LanOwnerHistory
   dependencyHistory?: LanDependencyHistory
   overlapHistory?: LanOverlapHistory
   mode: 'idle' | 'hosting' | 'joining' | 'connected' | 'reconnecting' | 'disconnected'

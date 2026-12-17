@@ -1,3 +1,4 @@
+import { prepareLanOwnershipJournal } from './lan-team/ownership-journal'
 import { compareDottedVersions } from './orcad/native-host-abi'
 import { hardenSqliteDatabaseFiles } from './sqlite/harden-database-files'
 import { createTeamDeviceRegistry } from './offline-team-project-device'
@@ -63,6 +64,7 @@ export function openOfflineTeamProjectJournal(filePath: string) {
     const access = prepareTeamAccessAudit(database, memberships)
     const overlap = prepareLanOverlapAudit(database, memberships)
     const dependencies = prepareLanDependencyJournal(database, memberships)
+    const ownership = prepareLanOwnershipJournal(database, memberships)
     const nextSequence = database.prepare(`
       SELECT COALESCE(MAX(sequence), 0) + 1 AS sequence FROM team_project_events WHERE project_id = ?
     `)
@@ -260,6 +262,7 @@ export function openOfflineTeamProjectJournal(filePath: string) {
       syncLanMembers: access.syncLanMembers,
       readLanAccessHistory: access.readLanAccessHistory,
       ...dependencies,
+      ...ownership,
       recordLanOverlap: overlap.recordLanOverlap,
       readLanOverlapHistory: overlap.readLanOverlapHistory,
       isProjectRoleManaged: access.isProjectRoleManaged,

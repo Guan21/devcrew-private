@@ -673,3 +673,48 @@ it.each(['address', 'name'])(
     expect(button('Scan LAN')).toBeDefined()
   }
 )
+
+it('keeps an uncertain release visible after reconnect without retrying it', async () => {
+  const deviceId = 'a'.repeat(24)
+  const member: LanState = {
+    ...hosting,
+    teamId: crypto.randomUUID(),
+    role: 'member',
+    mode: 'connected',
+    deviceId,
+    collaboration: {
+      peers: [],
+      activity: [],
+      inbox: [],
+      sessionId: crypto.randomUUID(),
+      ownership: { revision: 1, assignments: [{ taskId: 'UI', deviceId, revision: 1 }] }
+    },
+    snapshot: {
+      ...hosting.snapshot!,
+      tasks: [
+        {
+          taskId: 'UI',
+          projectId: 'shared-map',
+          evidenceRefs: [],
+          lifecycle: 'started',
+          taskNodeId: 'ui-task',
+          changedFiles: [],
+          runs: [],
+          testResults: { passed: 0, failed: 0, skipped: 0 },
+          reviews: { requested: 0, completed: 0 },
+          observedSignals: { failedTest: false, failedRun: false, reviewRequested: false },
+          lastObservedAt: '2026-12-17T00:00:00Z'
+        }
+      ]
+    }
+  }
+  command.mockResolvedValue(member)
+  await mount()
+  command.mockResolvedValueOnce({ mode: 'reconnecting', addresses: [], error: 'outcome_unknown' })
+  await click('Release task')
+  await tick(3000)
+  expect(element.textContent).toContain('Update outcome unknown')
+  expect(command.mock.calls.filter(([input]) => input.type === 'setOwner')).toHaveLength(1)
+  await click('Dismiss warning')
+  expect(element.textContent).not.toContain('Update outcome unknown')
+})
