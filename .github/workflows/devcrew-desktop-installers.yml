@@ -180,6 +180,25 @@ jobs:
           unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
           node config/scripts/install-desktop-candidate.mjs
           node -e "if(require('./dist/installed-electron/results.json').betaIdentity!=='PASS')process.exit(1)"
+      - name: Verify installed Mac CLI, Harness preview and Team isolation
+        id: mac_preview
+        if: runner.os == 'macOS'
+        working-directory: .
+        timeout-minutes: 7
+        env:
+          ORCA_DISPOSABLE_NATIVE_UI: '1'
+        run: |
+          unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
+          node --test v/acceptance-runner/mac-preview.test.mjs > "$RUNNER_TEMP/preview-guards.log" 2>&1
+          node v/acceptance-runner/mac-preview.mjs > "$RUNNER_TEMP/preview.log" 2>&1
+      - name: Retain only the fixed Mac preview verdict
+        if: always() && runner.os == 'macOS' && steps.mac_preview.outcome != 'skipped'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mac-preview-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mac-preview.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Check Windows verifier inputs and stage the product process reader
         if: runner.os == 'Windows'
         run: |
