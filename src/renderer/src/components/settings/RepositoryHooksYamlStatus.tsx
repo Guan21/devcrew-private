@@ -1,8 +1,9 @@
 import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
-import { AlertTriangle } from 'lucide-react'
+import { useState } from 'react'
+import { AlertTriangle, Copy } from 'lucide-react'
 import type { OrcaHooks } from '../../../../shared/orca-yaml-hook-types'
 import { Button } from '../ui/button'
-import { translate } from '@/i18n/i18n'
+import { translateProjectSetting as translate } from './translate-project-setting'
 import { renderYamlScriptPreview } from './repository-hook-settings-draft'
 
 const EXAMPLE_TEMPLATE = `scripts:
@@ -142,6 +143,7 @@ export function RepositoryHooksYamlStatus({
   copiedTemplate: boolean
   onCopyTemplate: () => void
 }): React.JSX.Element {
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle')
   const copy = getYamlStateCopy(yamlState)
   const parseErrorFixes = getParseErrorFixes()
   return (
@@ -151,6 +153,26 @@ export function RepositoryHooksYamlStatus({
           {copy.heading}
         </p>
         <p className="text-xs text-muted-foreground">{copy.description}</p>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={async () => {
+            try {
+              await window.api.ui.writeClipboardText('orca.yaml')
+              setCopyStatus('copied')
+            } catch {
+              setCopyStatus('failed')
+            }
+          }}
+        >
+          <Copy className="size-3.5" />
+          {copyStatus === 'copied'
+            ? translate('auto.components.settings.RepositoryHooksSection.3149964b66', 'Copied')
+            : copyStatus === 'failed'
+              ? translate('project.yaml.retry', 'Retry copying filename')
+              : translate('project.yaml.copy', 'Copy filename')}
+        </Button>
       </div>
       {getOrcaBuildProfile() === 'corporate' ? (
         <p className="text-xs text-muted-foreground">

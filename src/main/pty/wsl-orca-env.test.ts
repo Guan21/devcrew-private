@@ -150,8 +150,11 @@ describe('addOrcaWslInteropEnv', () => {
 
   it('tags pre-translated Linux setup paths /u so WSLENV does not translate them again (#9206)', () => {
     const env: Record<string, string> = {
+      DEVCREW_ROOT_PATH: '/home/jin/repo',
       ORCA_ROOT_PATH: '/home/jin/repo',
+      DEVCREW_WORKTREE_PATH: '/home/jin/repo-worktrees/fix-1',
       ORCA_WORKTREE_PATH: '/home/jin/repo-worktrees/fix-1',
+      DEVCREW_WORKSPACE_NAME: 'fix-1',
       ORCA_WORKSPACE_NAME: 'fix-1',
       CONDUCTOR_ROOT_PATH: '/home/jin/repo',
       GHOSTX_ROOT_PATH: '/home/jin/repo'
@@ -161,20 +164,29 @@ describe('addOrcaWslInteropEnv', () => {
 
     // /u (not /p): hooks.ts already converted these to Linux paths before
     // spawn, so a /p flag would make WSLENV double-translate them.
+    expect(env.WSLENV).toContain('DEVCREW_WORKSPACE_NAME/u')
+    expect(env.WSLENV).toContain('DEVCREW_ROOT_PATH/u')
     expect(env.WSLENV).toContain('ORCA_ROOT_PATH/u')
+    expect(env.WSLENV).toContain('DEVCREW_WORKTREE_PATH/u')
     expect(env.WSLENV).toContain('ORCA_WORKTREE_PATH/u')
     expect(env.WSLENV).toContain('CONDUCTOR_ROOT_PATH/u')
     expect(env.WSLENV).toContain('GHOSTX_ROOT_PATH/u')
+    expect(env.WSLENV).not.toContain('DEVCREW_ROOT_PATH/p')
     expect(env.WSLENV).not.toContain('ORCA_ROOT_PATH/p')
+    expect(env.WSLENV).not.toContain('DEVCREW_WORKTREE_PATH/p')
     expect(env.WSLENV).not.toContain('ORCA_WORKTREE_PATH/p')
     // The value itself must stay the already-Linux path.
+    expect(env.DEVCREW_ROOT_PATH).toBe('/home/jin/repo')
     expect(env.ORCA_ROOT_PATH).toBe('/home/jin/repo')
+    expect(env.DEVCREW_WORKTREE_PATH).toBe('/home/jin/repo-worktrees/fix-1')
     expect(env.ORCA_WORKTREE_PATH).toBe('/home/jin/repo-worktrees/fix-1')
   })
 
   it('tags untranslated Windows setup paths /p so WSLENV translates them (wsl.exe shell over a Windows worktree)', () => {
     const env: Record<string, string> = {
+      DEVCREW_ROOT_PATH: 'C:\\Users\\jin\\repo',
       ORCA_ROOT_PATH: 'C:\\Users\\jin\\repo',
+      DEVCREW_WORKTREE_PATH: 'C:\\Users\\jin\\repo-worktrees\\fix-1',
       ORCA_WORKTREE_PATH: 'C:\\Users\\jin\\repo-worktrees\\fix-1',
       CONDUCTOR_ROOT_PATH: 'C:\\Users\\jin\\repo',
       GHOSTX_ROOT_PATH: 'C:\\Users\\jin\\repo'
@@ -182,11 +194,15 @@ describe('addOrcaWslInteropEnv', () => {
 
     addOrcaWslInteropEnv(env)
 
+    expect(env.WSLENV).toContain('DEVCREW_ROOT_PATH/p')
     expect(env.WSLENV).toContain('ORCA_ROOT_PATH/p')
+    expect(env.WSLENV).toContain('DEVCREW_WORKTREE_PATH/p')
     expect(env.WSLENV).toContain('ORCA_WORKTREE_PATH/p')
     expect(env.WSLENV).toContain('CONDUCTOR_ROOT_PATH/p')
     expect(env.WSLENV).toContain('GHOSTX_ROOT_PATH/p')
+    expect(env.WSLENV).not.toContain('DEVCREW_ROOT_PATH/u')
     expect(env.WSLENV).not.toContain('ORCA_ROOT_PATH/u')
+    expect(env.WSLENV).not.toContain('DEVCREW_WORKTREE_PATH/u')
     expect(env.WSLENV).not.toContain('ORCA_WORKTREE_PATH/u')
   })
 

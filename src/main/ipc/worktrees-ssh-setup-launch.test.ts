@@ -62,11 +62,6 @@ vi.mock('../effective-hook-config', async (importOriginal) =>
     (await importOriginal()) as Record<string, unknown>
   )
 )
-vi.mock('../setup-hook-env-vars', async (importOriginal) =>
-  (await import('./worktrees-test-module-mocks')).setupHookEnvVarsModuleMock(
-    (await importOriginal()) as Record<string, unknown>
-  )
-)
 vi.mock('./worktree-logic', async (importOriginal) =>
   (await import('./worktrees-test-module-mocks')).worktreeLogicModuleMock(
     (await importOriginal()) as Record<string, unknown>
@@ -195,6 +190,9 @@ describe('registerWorktreeHandlers', () => {
           runnerScriptPath:
             '/remote/repo/.git/worktrees/repo-improve-dashboard/orca/setup-runner.sh',
           envVars: expect.objectContaining({
+            DEVCREW_ROOT_PATH: '/remote/repo',
+            DEVCREW_WORKTREE_PATH: '/remote/repo-improve-dashboard',
+            DEVCREW_WORKSPACE_NAME: 'repo-improve-dashboard',
             ORCA_ROOT_PATH: '/remote/repo',
             ORCA_WORKTREE_PATH: '/remote/repo-improve-dashboard'
           }),

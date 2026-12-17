@@ -97,8 +97,10 @@ export async function initializeMainProcessI18nAndMenu(): Promise<void> {
         return
       }
       const current = store.getSettings()
-      // Why: these appearance settings are default-on, so a missing persisted value must toggle from visible -> hidden.
-      const next = getNextDefaultOnAppearanceSettingValue(current[key])
+      const next =
+        key === 'showMobileButton'
+          ? !current[key]
+          : getNextDefaultOnAppearanceSettingValue(current[key])
       store.updateSettings({ [key]: next }, { notifyListeners: true })
       rebuildAppMenu()
     },
@@ -108,7 +110,7 @@ export async function initializeMainProcessI18nAndMenu(): Promise<void> {
       return {
         showTasksButton: settings.showTasksButton !== false,
         showAutomationsButton: settings.showAutomationsButton !== false,
-        showMobileButton: settings.showMobileButton !== false,
+        showMobileButton: settings.showMobileButton === true,
         showTitlebarAppName: settings.showTitlebarAppName !== false,
         statusBarVisible: ui.statusBarVisible !== false
       }

@@ -68,11 +68,6 @@ vi.mock('../effective-hook-config', async (importOriginal) =>
     (await importOriginal()) as Record<string, unknown>
   )
 )
-vi.mock('../setup-hook-env-vars', async (importOriginal) =>
-  (await import('./worktrees-test-module-mocks')).setupHookEnvVarsModuleMock(
-    (await importOriginal()) as Record<string, unknown>
-  )
-)
 vi.mock('./worktree-logic', async (importOriginal) =>
   (await import('./worktrees-test-module-mocks')).worktreeLogicModuleMock(
     (await importOriginal()) as Record<string, unknown>
@@ -310,6 +305,9 @@ describe('registerWorktreeHandlers', () => {
       120_000,
       undefined,
       expect.objectContaining({
+        DEVCREW_ROOT_PATH: '/remote/repo',
+        DEVCREW_WORKTREE_PATH: '/remote/feature-wt',
+        DEVCREW_WORKSPACE_NAME: 'feature-wt',
         ORCA_ROOT_PATH: '/remote/repo',
         ORCA_WORKTREE_PATH: '/remote/feature-wt'
       })
@@ -624,6 +622,9 @@ describe('registerWorktreeHandlers', () => {
       120_000,
       undefined,
       expect.objectContaining({
+        DEVCREW_ROOT_PATH: 'C:\\remote\\repo',
+        DEVCREW_WORKTREE_PATH: 'C:\\remote\\feature-wt',
+        DEVCREW_WORKSPACE_NAME: 'feature-wt',
         ORCA_ROOT_PATH: 'C:\\remote\\repo',
         ORCA_WORKTREE_PATH: 'C:\\remote\\feature-wt'
       })

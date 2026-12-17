@@ -1,3 +1,5 @@
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { homedir } from 'node:os'
 import type { PersistedState } from '../../../shared/persisted-state-types'
 import type {
@@ -51,6 +53,14 @@ export type PreparedLoadedTerminalSettings = {
   osc52ClipboardNoticePending: boolean
 }
 
+function unusedLegacyRoot(root: string): boolean {
+  try {
+    return readdirSync(root).length === 0
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT'
+  }
+}
+
 export function prepareLoadedTerminalSettings(
   parsed: PersistedState,
   markNeedsSave: () => void
@@ -58,6 +68,24 @@ export function prepareLoadedTerminalSettings(
   // Merge with defaults in case new fields were added
   const homeDir = homedir()
   const defaults = getDefaultPersistedState(homeDir)
+  if (
+    parsed.settings &&
+    typeof parsed.settings === 'object' &&
+    !parsed.settings._devcrewBrandDefaultsMigrated
+  ) {
+    parsed.settings.showMobileButton = false
+    parsed.settings._devcrewBrandDefaultsMigrated = true
+    markNeedsSave()
+    const legacyRoot = join(homeDir, 'orca', 'workspaces')
+    if (
+      parsed.settings.workspaceDir === legacyRoot &&
+      parsed.repos?.length === 0 &&
+      !parsed.folderWorkspaces?.length &&
+      unusedLegacyRoot(legacyRoot)
+    ) {
+      parsed.settings.workspaceDir = defaults.settings.workspaceDir
+    }
+  }
   const migratedExternalVisibility = migrateExternalWorktreeVisibilityDefaults(
     Array.isArray(parsed.repos) ? parsed.repos : [],
     parsed.settings?.worktreeVisibilityDefaults

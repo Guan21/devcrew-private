@@ -59,8 +59,11 @@ describe('createSetupRunnerScript', () => {
       expect(result).toEqual({
         runnerScriptPath: 'C:\\repo\\.git\\worktrees\\feature\\orca\\setup-runner.cmd',
         envVars: expect.objectContaining({
+          DEVCREW_ROOT_PATH: '/test/repo',
           ORCA_ROOT_PATH: '/test/repo',
+          DEVCREW_WORKTREE_PATH: 'C:\\repo\\feature\\',
           ORCA_WORKTREE_PATH: 'C:\\repo\\feature\\',
+          DEVCREW_WORKSPACE_NAME: 'feature',
           ORCA_WORKSPACE_NAME: 'feature'
         }),
         // Why: native Windows worktrees without a configured setup shell keep the cmd runner.
@@ -107,11 +110,14 @@ describe('createSetupRunnerScript', () => {
       expect(result).toEqual({
         runnerScriptPath: 'C:\\repo\\.git\\worktrees\\feature\\orca\\setup-runner.sh',
         envVars: expect.objectContaining({
+          DEVCREW_ROOT_PATH: '/c/Users/jinwo/git/orca',
           ORCA_ROOT_PATH: '/c/Users/jinwo/git/orca',
+          DEVCREW_WORKTREE_PATH: '/c/repo/feature',
           ORCA_WORKTREE_PATH: '/c/repo/feature',
           CONDUCTOR_ROOT_PATH: '/c/Users/jinwo/git/orca',
           GHOSTX_ROOT_PATH: '/c/Users/jinwo/git/orca',
           // Why: a display name, never a path — it must survive the conversion untouched.
+          DEVCREW_WORKSPACE_NAME: 'feature',
           ORCA_WORKSPACE_NAME: 'feature'
         }),
         shell: { family: 'posix' }
@@ -171,7 +177,9 @@ describe('createSetupRunnerScript', () => {
 
       expect(result.envVars).toEqual(
         expect.objectContaining({
+          DEVCREW_ROOT_PATH: 'C:\\Users\\jinwo\\git\\orca',
           ORCA_ROOT_PATH: 'C:\\Users\\jinwo\\git\\orca',
+          DEVCREW_WORKTREE_PATH: 'C:\\repo\\feature',
           ORCA_WORKTREE_PATH: 'C:\\repo\\feature'
         })
       )
@@ -255,7 +263,9 @@ describe('createSetupRunnerScript', () => {
 
       expect(result.envVars).toEqual(
         expect.objectContaining({
+          DEVCREW_WORKTREE_PATH: '/test/repo-feature',
           ORCA_WORKTREE_PATH: '/test/repo-feature',
+          DEVCREW_WORKSPACE_NAME: 'repo-feature',
           ORCA_WORKSPACE_NAME: 'repo-feature'
         })
       )
@@ -292,8 +302,11 @@ describe('createSetupRunnerScript', () => {
         runnerScriptPath:
           '\\\\wsl.localhost\\Ubuntu\\home\\jin\\.git\\worktrees\\feature\\orca\\setup-runner.sh',
         envVars: expect.objectContaining({
+          DEVCREW_ROOT_PATH: '/mnt/c/Users/jinwo/git/orca',
           ORCA_ROOT_PATH: '/mnt/c/Users/jinwo/git/orca',
+          DEVCREW_WORKTREE_PATH: '/home/jin/feature',
           ORCA_WORKTREE_PATH: '/home/jin/feature',
+          DEVCREW_WORKSPACE_NAME: 'feature',
           ORCA_WORKSPACE_NAME: 'feature',
           CONDUCTOR_ROOT_PATH: '/mnt/c/Users/jinwo/git/orca',
           GHOSTX_ROOT_PATH: '/mnt/c/Users/jinwo/git/orca'
@@ -338,8 +351,11 @@ describe('createSetupRunnerScript', () => {
         runnerScriptPath:
           '\\\\wsl.localhost\\Ubuntu\\home\\jin\\repo\\.git\\worktrees\\feature\\orca\\setup-runner.sh',
         envVars: expect.objectContaining({
+          DEVCREW_ROOT_PATH: '/test/repo',
           ORCA_ROOT_PATH: '/test/repo',
+          DEVCREW_WORKTREE_PATH: '/home/jin/repo/feature',
           ORCA_WORKTREE_PATH: '/home/jin/repo/feature',
+          DEVCREW_WORKSPACE_NAME: 'feature',
           ORCA_WORKSPACE_NAME: 'feature',
           CONDUCTOR_ROOT_PATH: '/test/repo',
           GHOSTX_ROOT_PATH: '/test/repo'
@@ -396,7 +412,9 @@ describe('createIssueCommandRunnerScript', () => {
       expect(result).toEqual({
         runnerScriptPath: '/test/repo/.git/worktrees/feature/orca/issue-command-runner.sh',
         envVars: expect.objectContaining({
+          DEVCREW_ROOT_PATH: '/test/repo',
           ORCA_ROOT_PATH: '/test/repo',
+          DEVCREW_WORKTREE_PATH: '/test/repo-feature',
           ORCA_WORKTREE_PATH: '/test/repo-feature'
         })
       })

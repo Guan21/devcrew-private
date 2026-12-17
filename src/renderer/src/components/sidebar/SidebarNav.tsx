@@ -39,7 +39,7 @@ export function shouldShowMobileButton(
   if (buildProfile === 'corporate') {
     return false
   }
-  return settings?.showMobileButton !== false
+  return settings?.showMobileButton === true
 }
 
 export function shouldShowAutomationsButton(

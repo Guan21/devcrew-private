@@ -14,7 +14,7 @@ export { getMobileSettingsPaneSearchEntries }
 const ORCA_IOS_APP_STORE_URL = 'https://apps.apple.com/app/orca-ide/id6766130217'
 
 export function MobileSettingsPane(): React.JSX.Element {
-  const showMobileButton = useAppStore((s) => s.settings?.showMobileButton !== false)
+  const showMobileButton = useAppStore((s) => s.settings?.showMobileButton === true)
   const updateSettings = useAppStore((s) => s.updateSettings)
 
   return (

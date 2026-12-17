@@ -9,9 +9,7 @@ const landingMocks = vi.hoisted(() => ({
   state: {
     repos: [] as unknown[],
     openModal: vi.fn()
-  },
-  starState: 'not-starred' as const,
-  setStarState: vi.fn()
+  }
 }))
 
 vi.mock('../store', () => ({
@@ -21,10 +19,6 @@ vi.mock('../store', () => ({
 
 vi.mock('./landing-preflight-runtime', () => ({
   useLandingPreflightRuntime: () => ({ preflightIssues: [] })
-}))
-
-vi.mock('./landing-github-star-state', () => ({
-  useLandingOrcaStarState: () => [landingMocks.starState, landingMocks.setStarState]
 }))
 
 vi.mock('@/hooks/useShortcutLabel', () => ({
@@ -43,7 +37,6 @@ describe('Landing corporate branding', () => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true
     landingMocks.state.repos = []
     landingMocks.state.openModal.mockClear()
-    landingMocks.setStarState.mockClear()
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -55,22 +48,17 @@ describe('Landing corporate branding', () => {
     delete globalThis.__ORCA_BUILD_PROFILE__
   })
 
-  it('keeps the upstream logo and GitHub support prompt in default DevCrew', async () => {
-    await act(async () => root.render(<Landing />))
+  it.each(['default', 'corporate'] as const)(
+    'uses text-only DevCrew branding without GitHub promotion in %s',
+    async (profile) => {
+      globalThis.__ORCA_BUILD_PROFILE__ = profile
+      await act(async () => root.render(<Landing />))
 
-    expect(container.querySelector('img[alt="DevCrew logo"]')).not.toBeNull()
-    expect(container.textContent).toContain('ORCA')
-    expect(container.textContent).toContain('Star on GitHub')
-  })
-
-  it('uses text-only corporate branding and hides upstream GitHub promotion', async () => {
-    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
-    await act(async () => root.render(<Landing />))
-
-    expect(container.querySelector('img[alt="DevCrew logo"]')).toBeNull()
-    expect(container.textContent).toContain('DevCrew')
-    expect(container.textContent).not.toContain('ORCA')
-    expect(container.textContent).not.toContain('Star on GitHub')
-    expect(container.textContent).not.toContain('Open GitHub')
-  })
+      expect(container.querySelector('img')).toBeNull()
+      expect(container.querySelector('h1')?.textContent).toBe('DevCrew')
+      expect(container.textContent).not.toContain('ORCA')
+      expect(container.textContent).not.toContain('Star on GitHub')
+      expect(container.textContent).not.toContain('Open GitHub')
+    }
+  )
 })

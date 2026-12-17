@@ -1,4 +1,4 @@
-import { translate } from '@/i18n/i18n'
+import { translateProjectSetting as translate } from './translate-project-setting'
 
 const ARTIFACT_URL_TEMPLATE_TOKEN = '{{artifact_url}}'
 

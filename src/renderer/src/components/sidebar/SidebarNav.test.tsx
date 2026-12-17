@@ -271,9 +271,9 @@ describe('SidebarNav', () => {
     expect(idle?.querySelector('svg')).toBeNull()
   })
 
-  it('shows the Mobile entry by default for older settings', () => {
-    expect(shouldShowMobileButton(null)).toBe(true)
-    expect(shouldShowMobileButton({})).toBe(true)
+  it('hides the Mobile entry by default for older settings', () => {
+    expect(shouldShowMobileButton(null)).toBe(false)
+    expect(shouldShowMobileButton({})).toBe(false)
   })
 
   it('hides the Mobile entry in corporate builds', async () => {
@@ -350,6 +350,7 @@ describe('SidebarNav', () => {
   })
 
   it('updates localized labels when the language changes after mount', async () => {
+    setSidebarState({ settings: { ...getDefaultSettings('/tmp'), showMobileButton: true } })
     const container = await renderSidebarNav()
 
     expect(queryButtonByText(container, 'Automations')).not.toBeNull()
@@ -364,6 +365,7 @@ describe('SidebarNav', () => {
   })
 
   it('updates labels when pseudo-localization is enabled after mount', async () => {
+    setSidebarState({ settings: { ...getDefaultSettings('/tmp'), showMobileButton: true } })
     const container = await renderSidebarNav()
 
     await act(async () => {
@@ -375,6 +377,7 @@ describe('SidebarNav', () => {
   })
 
   it('shows the inline hide control only once a device is paired', async () => {
+    setSidebarState({ settings: { ...getDefaultSettings('/tmp'), showMobileButton: true } })
     const beforePairing = await renderSidebarNav()
     expect(queryButtonByText(beforePairing, 'DevCrew Mobile')).not.toBeNull()
     expect(beforePairing.querySelector('button[aria-label="Hide from sidebar"]')).toBeNull()
@@ -431,6 +434,7 @@ describe('SidebarNav', () => {
   })
 
   it('hides Mobile from its sidebar context menu', async () => {
+    setSidebarState({ settings: { ...getDefaultSettings('/tmp'), showMobileButton: true } })
     const container = await renderSidebarNav()
 
     const mobileMenu = getButtonByText(container, 'DevCrew Mobile').closest(
