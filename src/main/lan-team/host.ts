@@ -211,7 +211,7 @@ export async function startLanHost(
               channel,
               journal,
               members,
-              projectId,
+              scope,
               isLiveProtocol(socket.protocol) ? board : undefined,
               socket.protocol
             )
@@ -251,9 +251,7 @@ export async function startLanHost(
       collaborate: (input: LanCollaborationCommand) =>
         current() ? board.apply(owner.clientId, input) : ('denied' as const),
       publish: (input: Publish) =>
-        current()
-          ? publishTask(session.client, projectId, owner.actorId, input)
-          : ('denied' as const),
+        current() ? publishTask(session.client, scope, owner.actorId, input) : ('denied' as const),
       state(): LanState {
         if (!current()) {
           return { mode: 'disconnected', addresses: [], error: 'network' }

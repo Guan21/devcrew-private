@@ -8,7 +8,7 @@ import type {
 import type { TeamChannel } from './secure-socket'
 import type { createRoster } from './roster'
 import type { createCollaboration } from './collaboration'
-import { answer, hello, principal, publishTask, receiveWithin } from './protocol'
+import { answer, hello, principal, publishTask, receiveWithin, type teamScope } from './protocol'
 
 type Journal = ReturnType<typeof openOfflineTeamProjectJournal>
 type Roster = ReturnType<typeof createRoster>
@@ -30,10 +30,11 @@ export async function serve(
   channel: TeamChannel,
   journal: Journal,
   roster: Roster,
-  projectId: string,
+  scope: ReturnType<typeof teamScope>,
   board?: ReturnType<typeof createCollaboration>,
   protocol?: string
 ) {
+  const { projectId } = scope
   const request = hello.parse(await receiveWithin(channel))
   const role = await roster.authorize(request, channel)
   if (!role || channel.signal.aborted) {
@@ -94,14 +95,7 @@ export async function serve(
         channel.send({ type: 'result', result: board.apply(who.clientId, live.data) })
         continue
       }
-      const result = publishTask(
-        session.client,
-        projectId,
-        who.actorId,
-        update,
-        requestId,
-        requestedAt
-      )
+      const result = publishTask(session.client, scope, who.actorId, update, requestId, requestedAt)
       channel.send({ type: 'result', result })
     }
   }

@@ -34,7 +34,7 @@ async function setup() {
   const client = session!.client
   for (const taskId of ['one', 'two', 'three']) {
     expect(
-      publishTask(client, scope.projectId, host.actorId, {
+      publishTask(client, scope, host.actorId, {
         type: 'publish',
         taskId,
         action: 'task.started'
@@ -175,7 +175,7 @@ it('checks every task against validated events in this project and caps the evid
   for (let index = 0; index < 31; index++) {
     const taskId = `task-${index}`
     expect(
-      publishTask(client, scope.projectId, host.actorId, {
+      publishTask(client, scope, host.actorId, {
         type: 'publish',
         taskId,
         action: 'task.started'

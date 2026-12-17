@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { isTeamObservation, readRow, type JournalRow } from './offline-team-project-projection'
 import type { DatabaseSync } from 'node:sqlite'
 import { parseDevelopmentEvent, type DevelopmentEvent } from '../shared/development-event-schema'
+import { parseTeamDevelopmentEvent } from '../shared/team-development-event'
 import type { ReadMembership } from './offline-team-project-membership'
 
 type PublishResult =
@@ -10,6 +11,48 @@ type PublishResult =
   | { status: 'denied' | 'invalid' | 'request_conflict' | 'review_conflict' }
 
 type Member = NonNullable<ReturnType<ReadMembership>>
+
+// Only human task actions have a lossless state mapping to the existing journal.
+function readObservation(request: unknown, member: Member): DevelopmentEvent | undefined {
+  if (!request || typeof request !== 'object' || !('schemaVersion' in request)) {
+    const legacy = parseDevelopmentEvent(request)
+    return legacy.ok ? legacy.value : undefined
+  }
+  const parsed = parseTeamDevelopmentEvent(request)
+  if (!parsed.ok) {
+    return undefined
+  }
+  const { teamId, projectId, actor, eventId, taskId, eventType, timestamp, payload, ...extra } =
+    parsed.value
+  if (
+    teamId !== member.teamId ||
+    !member.role ||
+    actor.type !== 'human' ||
+    !taskId ||
+    Object.keys(extra).some((key) => key !== 'schemaVersion' && key !== 'summary')
+  ) {
+    return undefined
+  }
+  const start = eventType === 'TASK_STARTED' && Object.keys(payload).length === 0
+  const done =
+    eventType === 'TASK_STATUS_CHANGED' &&
+    payload.status === 'completed' &&
+    Object.keys(payload).length === 1
+  if (!start && !done) {
+    return undefined
+  }
+  return {
+    version: 1,
+    projectId,
+    actor: { type: 'human', id: actor.id },
+    eventId,
+    taskId,
+    occurredAt: timestamp,
+    eventType: start ? 'task.started' : 'task.completed',
+    source: 'lan-team',
+    payload: {}
+  }
+}
 
 function permitsTeamAction(member: Member, event: DevelopmentEvent) {
   if (!member.canPublish) {
@@ -83,12 +126,9 @@ export function prepareTeamActions(db: DatabaseSync, head: (project: string) => 
       if (!member?.canPublish) {
         return { status: 'denied' }
       }
-      const parsed = parseDevelopmentEvent(request)
-      if (!parsed.ok) {
-        return { status: 'invalid' }
-      }
-      const event = parsed.value
+      const event = readObservation(request, member)
       if (
+        !event ||
         event.projectId !== projectId ||
         event.actor.id !== member.actorId ||
         !isTeamObservation(event)
@@ -110,6 +150,8 @@ export function prepareTeamActions(db: DatabaseSync, head: (project: string) => 
         if (
           !current ||
           !permitsTeamAction(current, event) ||
+          current.teamId !== member.teamId ||
+          current.organizationId !== member.organizationId ||
           current.actorId !== member.actorId ||
           current.clientId !== member.clientId
         ) {

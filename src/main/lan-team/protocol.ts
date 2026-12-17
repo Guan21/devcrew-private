@@ -11,6 +11,7 @@ import {
   type LanState
 } from '../../shared/lan-team'
 import { DEVELOPMENT_EVENT_VERSION } from '../../shared/development-event-schema'
+import type { TeamDevelopmentEvent } from '../../shared/team-development-event'
 import type { OfflineTeamProjectClient } from '../offline-team-project-journal'
 import type { TeamChannel } from './secure-socket'
 
@@ -74,26 +75,40 @@ export function teamScope({ teamId, hostKey }: Pick<LanOffer, 'teamId' | 'hostKe
 }
 export function publishTask(
   client: OfflineTeamProjectClient,
-  projectId: string,
+  { projectId, teamId }: ReturnType<typeof teamScope>,
   actorId: string,
   input: Publish,
   requestId: string = randomUUID(),
   requestedAt = new Date().toISOString()
 ): PublishResult {
   const { taskId, action, reviewId } = input
-  const result = client.publish(projectId, {
-    version: DEVELOPMENT_EVENT_VERSION,
+  const identity = {
     projectId,
-    eventType: action,
     eventId: requestId,
     taskId,
-    occurredAt: requestedAt,
-    actor: { type: 'human', id: actorId },
-    source: 'lan-team',
-    payload: action.startsWith('task.')
-      ? {}
-      : { provider: 'team', reviewId: reviewId ?? requestId, status: action.slice(7) }
-  })
+    actor: { type: 'human', id: actorId }
+  } as const
+  const result = client.publish(
+    projectId,
+    action === 'task.started' || action === 'task.completed'
+      ? ({
+          ...identity,
+          teamId,
+          schemaVersion: 1,
+          timestamp: requestedAt,
+          eventType: action === 'task.started' ? 'TASK_STARTED' : 'TASK_STATUS_CHANGED',
+          summary: action === 'task.started' ? 'Task started' : 'Task completed',
+          payload: action === 'task.started' ? {} : { status: 'completed' }
+        } satisfies TeamDevelopmentEvent)
+      : {
+          ...identity,
+          version: DEVELOPMENT_EVENT_VERSION,
+          eventType: action,
+          occurredAt: requestedAt,
+          source: 'lan-team',
+          payload: { provider: 'team', reviewId: reviewId ?? requestId, status: action.slice(7) }
+        }
+  )
   switch (result.status) {
     case 'accepted':
     case 'duplicate':

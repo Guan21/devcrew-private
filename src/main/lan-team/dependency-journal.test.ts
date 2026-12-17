@@ -35,7 +35,7 @@ async function setup() {
   const client = session!.client
   const task = (taskId: string) =>
     expect(
-      publishTask(client, scope.projectId, host.actorId, {
+      publishTask(client, scope, host.actorId, {
         type: 'publish',
         taskId,
         action: 'task.started'
