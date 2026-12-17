@@ -30,11 +30,13 @@ function fixture() {
           { name: 'link', isSymlink: true, isDirectory: true }
         ]
       }
-      return ['a.ts', 'b.tsx', 'inner.ts', 'large.js', 'dupe.js'].map((name) => ({
-        name,
-        isDirectory: false,
-        isSymlink: name === 'inner.ts'
-      }))
+      return ['a.ts', 'b.tsx', 'inner.ts', 'large.js', 'dupe.js', 'schema.sql', 'linked.sql'].map(
+        (name) => ({
+          name,
+          isDirectory: false,
+          isSymlink: name === 'inner.ts' || name === 'linked.sql'
+        })
+      )
     }),
     stat: vi.fn(async ({ filePath }: { filePath: string }) => ({
       size: filePath.endsWith('large.js') ? 10 ** 7 : 40,
@@ -61,12 +63,12 @@ function fixture() {
   return {
     fs,
     parser,
-    run: (signal: AbortSignal, priority = '', excludePaths?: string[]) =>
+    run: (signal: AbortSignal, priority = '', excludePaths?: string[], contracts = false) =>
       scanArchitecture(
         '/app',
         signal,
         vi.fn(),
-        { priority, excludePaths },
+        { priority, excludePaths, contracts },
         fs,
         () => parser as unknown as Worker
       )
@@ -98,6 +100,23 @@ describe('workspace architecture scan', () => {
     expect(fs.readDir).toHaveBeenCalledTimes(2)
     expect(fs.readFile).toHaveBeenCalledTimes(3)
     expect(parser.terminate).toHaveBeenCalledOnce()
+  })
+  it('only sends SQL files to the worker after explicit opt-in and still rejects links and hidden paths', async () => {
+    const { fs, run, parser } = fixture()
+    fs.listFiles.mockResolvedValue([
+      'src/schema.sql',
+      'src/linked.sql',
+      'src/.env.sql',
+      '../other.sql',
+      '.hidden/private.sql'
+    ])
+    expect((await run(new AbortController().signal)).candidates).toBe(0)
+    expect(fs.readFile).not.toHaveBeenCalled()
+    await run(new AbortController().signal, '', undefined, true)
+    expect(fs.readFile).toHaveBeenCalledExactlyOnceWith({ filePath: '/app/src/schema.sql' })
+    expect(parser.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ path: 'src/schema.sql', contracts: true })
+    )
   })
   it('cancels the listing before a retired workspace can start reading', async () => {
     const { fs, run } = fixture()

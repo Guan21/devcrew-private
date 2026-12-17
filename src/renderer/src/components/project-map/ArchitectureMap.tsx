@@ -1,14 +1,17 @@
+import type { ContractEvent } from './contract-snapshot'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ArrowRight, FileCode2, Loader2, RefreshCw } from 'lucide-react'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { getRuntimePathBasename } from '../../../../shared/cross-platform-path'
+import { ContractChanges } from './ContractChanges'
 import { ArchitectureImpactPaths } from './ArchitectureImpactPaths'
 import { useLanText } from './LanTeamControls'
 import { scanArchitecture, type ArchitectureScan } from './architecture-scan'
 import type { ArchitectureNode } from './architecture-graph'
 
 type Props = {
+  onContracts?: (events: ContractEvent[]) => void
   renderChanges?: (scan: ArchitectureScan) => ReactNode
   root: string
   excludePaths?: string[]
@@ -17,8 +20,12 @@ type Props = {
   onExplore: (view: 'activity' | 'progress', path: string) => void
 }
 
-export function ArchitectureMap({
+export function ArchitectureMap(props: Props) {
+  return <WorkspaceArchitecture key={JSON.stringify([props.root, props.excludePaths])} {...props} />
+}
+function WorkspaceArchitecture({
   renderChanges,
+  onContracts,
   root,
   excludePaths,
   file,
@@ -27,7 +34,8 @@ export function ArchitectureMap({
 }: Props) {
   const text = useLanText()
   const [query, setQuery] = useState('')
-  const [request, refresh] = useState({ priority: '' })
+  const [request, refresh] = useState({ priority: '', contracts: false })
+  const [baseline, setBaseline] = useState<ArchitectureScan>()
   const [scan, setScan] = useState<ArchitectureScan>()
   const [progress, setProgress] = useState('')
   const [failed, setFailed] = useState(false)
@@ -37,14 +45,21 @@ export function ArchitectureMap({
     setProgress('')
     setFailed(false)
     setScan(undefined)
-    const timer = setTimeout(() => controller.abort(), 60000)
+    const timer = setTimeout(() => {
+      controller.abort()
+      setFailed(true)
+    }, 60000)
     let active = true
     void scanArchitecture(root, signal, (done, total) => setProgress(`${done} / ${total}`), {
       priority: request.priority,
+      contracts: request.contracts,
       excludePaths
     })
       .then((result) => {
         if (active && !signal.aborted) {
+          if (request.contracts) {
+            setBaseline((prior) => prior ?? result)
+          }
           setScan(result)
         }
       })
@@ -54,11 +69,6 @@ export function ArchitectureMap({
         }
       })
       .finally(() => clearTimeout(timer))
-    signal.addEventListener('abort', () => {
-      if (active) {
-        setFailed(true)
-      }
-    })
     return () => {
       active = false
       clearTimeout(timer)
@@ -98,12 +108,59 @@ export function ArchitectureMap({
           variant="outline"
           size="sm"
           disabled={!scan && !failed}
-          onClick={() => refresh({ priority: query.trim() })}
+          onClick={() => refresh({ priority: query.trim(), contracts: !!baseline })}
         >
           <RefreshCw aria-hidden="true" />
-          {text('Rescan', '重新扫描')}
+          {baseline ? text('Compare changes', '对比变更') : text('Rescan', '重新扫描')}
         </Button>
       </header>
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        {baseline ? (
+          <>
+            <span>
+              {text('Baseline captured', '基线已保存')} · {baseline.surfaces?.length ?? 0}{' '}
+              {text('files', '个文件')}
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={() => {
+                setBaseline(undefined)
+                refresh({ priority: query.trim(), contracts: false })
+              }}
+            >
+              {text('Clear baseline', '清除基线')}
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={!scan}
+              onClick={() => refresh({ priority: query.trim(), contracts: true })}
+            >
+              {text('Capture baseline', '保存基线')}
+            </Button>
+            <span>
+              {text(
+                'Compare saved JS/TS exports and SQL table definitions locally in this view.',
+                '仅在当前视图本地对比已保存的 JS/TS 导出和 SQL 表定义。'
+              )}
+            </span>
+          </>
+        )}
+      </div>
+      {baseline && scan?.surfaces && scan !== baseline && (
+        <ContractChanges
+          onContracts={onContracts}
+          baseline={baseline}
+          scan={scan}
+          onOpenFile={onOpenFile}
+        />
+      )}
       {failed ? (
         <p role="alert">
           {text(
@@ -119,10 +176,10 @@ export function ArchitectureMap({
       ) : (
         <>
           <p className="text-xs text-muted-foreground" role="status">
-            {text('Files analyzed', '已分析文件')} {ranked.length} / {scan.candidates} ·{' '}
-            {text('Links', '依赖关系')}{' '}
+            {text('Files analyzed', '已分析文件')} {scan.surfaces?.length ?? ranked.length} /{' '}
+            {scan.candidates} · {text('Links', '依赖关系')}{' '}
             {ranked.reduce((sum, node) => sum + node.dependencies.length, 0)}
-            {(scan.listingLimited || ranked.length < scan.candidates) &&
+            {(scan.listingLimited || (scan.surfaces?.length ?? ranked.length) < scan.candidates) &&
               text(
                 ' · Partial scan. Enter a path fragment and rescan to prioritize matching files.',
                 ' · 部分文件被跳过或超过限制。输入部分路径后重新扫描，可优先分析匹配文件。'

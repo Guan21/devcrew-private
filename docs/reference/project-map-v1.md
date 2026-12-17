@@ -38,6 +38,32 @@ Open **Project Map → Personal** with a local worktree or folder selected. The 
 
 In **Team**, Activity, Progress and Task evidence use only the LAN journal. The team view has no local architecture reader. Local file paths, declarations, Git cache and linked work items are never added to the journal. No new wire messages are needed.
 
+### Compare saved interfaces and tables
+
+In **Personal → Architecture**, choose **Capture baseline** before editing
+files. This opts into a new local scan of JS/TS and SQL files. Save your
+edits, then choose **Compare changes**. The comparison always uses the
+original baseline. **Clear baseline** drops the comparison and returns to
+the normal JS/TS scan. Changing workspace or leaving Personal also clears it.
+
+- For matching paths the worker compares named export declarations, function
+  signatures, interfaces, types and ordinary SQL `CREATE TABLE` definitions.
+  It ignores function bodies and comments. This is a syntactic comparison.
+  Confirm compatibility and migration effects separately.
+- Both snapshots use the scan limits below. Missing, skipped and renamed
+  files cannot establish additions or removals. Unsupported syntax, inferred
+  types, complex re-exports and some SQL dialects can limit coverage.
+  Comparison is bounded to 128 declarations per file. At most 80 changes
+  are displayed. Names and SHA-256 fingerprints of declarations are retained
+  in memory. Raw signatures remain inside the local parser worker.
+- The current JS/TS import graph shows one shortest path for each potential
+  importer of changed modules. SQL does not create JavaScript import edges.
+  No SQL executes. No database is opened.
+- **Activity** groups the latest comparison into one local `file.changed`
+  observation per affected file with its declaration count. The time is
+  the observation time. No developer, Agent, project task or Git commit is
+  inferred. These observations do not enter the LAN journal.
+
 ### Preview a local Vitest report
 
 In **Personal → Progress**, clear the file filter and choose **Choose Vitest

@@ -45,7 +45,8 @@ function traceImporters(scan: ArchitectureScan, selected: string | readonly stri
   }
   const partial =
     scan.listingLimited ||
-    scan.nodes.length < scan.candidates ||
+    scan.nodes.length + (scan.surfaces?.filter((file) => /\.sql$/i.test(file.path)).length ?? 0) <
+      scan.candidates ||
     scan.nodes.some((node) => node.incomplete || node.unresolved.length > 0)
   return { paths, count, direct, deeper, partial }
 }

@@ -13,8 +13,13 @@ export type ArchitectureNode = ParsedModule & {
   unresolved: string[]
 }
 
-export function parseModule(path: string, source: string): ParsedModule {
+export function parseModule(
+  path: string,
+  source: string,
+  inspect?: (file: ts.SourceFile) => void
+): ParsedModule {
   const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest)
+  inspect?.(file)
   const imports = new Set<string>()
   const symbols: ParsedModule['symbols'] = []
   // TypeScript attaches syntax diagnostics to parsed files outside its public declarations.

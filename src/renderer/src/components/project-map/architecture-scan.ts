@@ -1,3 +1,4 @@
+import type { ContractFile } from './contract-snapshot'
 import { joinPath } from '../../lib/path'
 import {
   buildExcludePathPrefixes,
@@ -12,6 +13,7 @@ const maxBytes = 12 * 1024 * 1024
 const maxFileBytes = 384 * 1024
 
 export type ArchitectureScan = {
+  surfaces?: ContractFile[]
   nodes: ArchitectureNode[]
   candidates: number
   listingLimited: boolean
@@ -22,15 +24,17 @@ type Fs = Pick<
   'listFiles' | 'cancelListFiles' | 'readDir' | 'readFile' | 'stat'
 >
 
-function sourcePath(path: string) {
+function sourcePath(path: string, contracts: boolean) {
   return (
     path.length <= 1024 &&
-    !/[:\\\p{Cc}]/u.test(path) &&
+    path.isWellFormed() &&
+    path.trim() === path &&
+    !/[:\\\p{Cc}\p{Cf}]/u.test(path) &&
     !path.split('/').some((part) => !part || part.startsWith('.') || /[. ]$/.test(part)) &&
     shouldIncludeQuickOpenPath(path) &&
     !/(^|\/)(dist|out|build|coverage|vendor|target)\//i.test(path) &&
     !/\.(min|d)\.[cm]?[jt]sx?$/i.test(path) &&
-    /\.[cm]?[jt]sx?$/i.test(path)
+    (/\.[cm]?[jt]sx?$/i.test(path) || (contracts && /\.sql$/i.test(path)))
   )
 }
 
@@ -68,7 +72,11 @@ export async function scanArchitecture(
   root: string,
   signal: AbortSignal,
   progress: (done: number, total: number) => void,
-  { priority = '', excludePaths }: { priority?: string; excludePaths?: string[] } = {},
+  {
+    priority = '',
+    excludePaths,
+    contracts = false
+  }: { priority?: string; excludePaths?: string[]; contracts?: boolean } = {},
   fs: Fs = window.api.fs,
   createParser = () =>
     new Worker(new URL('./architecture-parser.worker.ts', import.meta.url), { type: 'module' })
@@ -88,7 +96,9 @@ export async function scanArchitecture(
     ...new Set(
       listing
         .slice(0, maxListing)
-        .filter((path) => sourcePath(path) && !shouldExcludeQuickOpenRelPath(path, excluded))
+        .filter(
+          (path) => sourcePath(path, contracts) && !shouldExcludeQuickOpenRelPath(path, excluded)
+        )
     )
   ].sort()
   if (priority) {
@@ -99,7 +109,7 @@ export async function scanArchitecture(
   const candidates = files.length
   const listingLimited = listing.length >= maxListing
   if (!candidates) {
-    return { nodes: [], candidates, listingLimited }
+    return { nodes: [], candidates, listingLimited, ...(contracts ? { surfaces: [] } : {}) }
   }
   const parser = createParser()
   const safePath = linkFreePath(root, fs, signal)
@@ -133,7 +143,7 @@ export async function scanArchitecture(
           continue
         }
         remaining -= Math.max(0, size - stat.size)
-        parser.postMessage({ path, content: file.content })
+        parser.postMessage({ path, content: file.content, contracts })
       } catch {
         // Files can disappear or become unreadable while the workspace is changing.
         signal.throwIfAborted()
@@ -152,7 +162,13 @@ export async function scanArchitecture(
       signal.addEventListener('abort', abort, { once: true })
       parser.onerror = parser.onmessageerror = () =>
         reject(new Error('Architecture parser unavailable'))
-      parser.onmessage = ({ data }) => resolve({ nodes: data.nodes, candidates, listingLimited })
+      parser.onmessage = ({ data }) =>
+        resolve({
+          nodes: data.nodes,
+          candidates,
+          listingLimited,
+          ...(contracts ? { surfaces: data.surfaces } : {})
+        })
       progress(0, total)
       void Promise.all(Array.from({ length: 4 }, consume))
         .then(() => {

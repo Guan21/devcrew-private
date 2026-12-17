@@ -1,3 +1,5 @@
+import { ContractActivity } from './ContractActivity'
+import type { ContractEvent } from './contract-snapshot'
 import { useState, type ComponentProps } from 'react'
 import { Activity, ChartNoAxesColumn, ListChecks, Network } from 'lucide-react'
 import { Button } from '../ui/button'
@@ -31,6 +33,7 @@ export function ProjectMapViews({ workspace, initialTeamView, onTeamViewChange, 
       onTeamViewChange?.(next)
     }
   }
+  const [events, recordEvents] = useState<ContractEvent[]>([])
   const [file, setFile] = useState<string>()
   const [filter, setFilter] = useState<string>()
   const [task, setTask] = useState<string>()
@@ -96,6 +99,7 @@ export function ProjectMapViews({ workspace, initialTeamView, onTeamViewChange, 
           className="min-h-0 overflow-auto scrollbar-sleek"
         >
           <ArchitectureMap
+            onContracts={recordEvents}
             renderChanges={(scan) => (
               <WorkspaceObservations
                 {...workspace}
@@ -136,6 +140,9 @@ export function ProjectMapViews({ workspace, initialTeamView, onTeamViewChange, 
               onOpenFile={openFile}
             />
           )}
+          {workspace && openFile && name === 'activity' && (
+            <ContractActivity events={events} filter={filter} open={openFile} />
+          )}
           {workspace && !filter && name === 'progress' && view === 'progress' && (
             <LocalTestReport
               key={JSON.stringify([workspace.workspaceId, workspace.root, workspace.instanceId])}
@@ -151,18 +158,19 @@ export function ProjectMapViews({ workspace, initialTeamView, onTeamViewChange, 
               }}
             />
           )}
-          {(!report || filter || snapshot) && (
-            <ObservationMaps
-              view={name}
-              snapshot={snapshot}
-              selectedFile={filter}
-              onOpenFile={openFile}
-              onSelectTask={(taskId) => {
-                setTask(taskId)
-                setView('tasks')
-              }}
-            />
-          )}
+          {(!report || filter || snapshot) &&
+            (name !== 'activity' || !events.length || snapshot || filter) && (
+              <ObservationMaps
+                view={name}
+                snapshot={snapshot}
+                selectedFile={filter}
+                onOpenFile={openFile}
+                onSelectTask={(taskId) => {
+                  setTask(taskId)
+                  setView('tasks')
+                }}
+              />
+            )}
         </TabsContent>
       ))}
       <TabsContent value="tasks" className="min-h-0 overflow-auto scrollbar-sleek">
