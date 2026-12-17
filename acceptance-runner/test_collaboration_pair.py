@@ -261,6 +261,87 @@ class ExitChecks(unittest.TestCase):
             self.assertEqual(getattr(error.exception, "renderer_exit", None), "oom" if reason == "oom" else None)
 
 
+class DependencyChecks(unittest.TestCase):
+    def run_checks(self, bad=None):
+        sessions = {proc: str(uuid4()) for proc in (OWNER, MEMBER)}
+        project = "lan-project"
+        edge = {"taskId": "B-CLIENT", "dependsOn": "A-API"}
+        audit = []
+        steps = []
+        snapshot = {"projectId": project, "tasks": [{"taskId": task} for task in edge.values()]}
+
+        def status(proc):
+            view = {"revision": len(audit), "links": [edge] if len(audit) == 1 else []}
+            if proc == MEMBER and audit and bad == "peer":
+                view["links"] = []
+            if proc == MEMBER and bad == "sticky" and len(audit) == 2:
+                view["links"] = [edge]
+            state = {"mode": "hosting" if proc == OWNER else "connected", "teamId": TEAM,
+                     "role": "host" if proc == OWNER else "member", "deviceId": proc,
+                     "snapshot": {} if bad == "mutated" and audit else snapshot,
+                     "collaboration": {"sessionId": sessions[proc], "dependencies": view,
+                                       "peers": [MEMBER if proc == OWNER else OWNER]}}
+            if proc == OWNER or bad == "leak":
+                state["dependencyHistory"] = {"projectId": project, "entries": list(audit), "hasMore": False}
+            return state
+
+        def send(proc, kind, **fields):
+            if kind == "status":
+                return status(proc)
+            self.assertEqual(kind, "setDependency")
+            self.assertEqual(fields["teamId"], TEAM)
+            if proc != OWNER:
+                return {"error": "busy" if bad == "role" else "denied"}
+            if fields["sessionId"] != sessions[proc]:
+                return {"error": "conflict" if bad == "session" else "denied"}
+            if fields["action"] == "link" and fields["dependsOn"] == edge["taskId"]:
+                return {"error": "denied" if bad == "cycle" else "conflict"}
+            if fields["action"] == "unlink" and fields["revision"] == 0:
+                return {"error": "denied" if bad == "stale" else "conflict"}
+            if fields["action"] == "link" and audit and bad != "duplicate":
+                return status(proc)
+            row = dict(edge, revision=len(audit)+1, recordedAt=100+len(audit),
+                       operatorId=MEMBER if bad == "operator" else OWNER, action=fields["action"])
+            if bad == "extra":
+                row["path"] = "private.ts"
+            audit.insert(0, row)
+            return status(proc)
+
+        def wait(proc, predicate):
+            state = status(proc)
+            suite["require"](predicate(state))
+            return state
+
+        with patch.dict(suite["act"].__globals__, {"command": send, "until": wait}):
+            expected = suite["link_dependency"](OWNER, MEMBER, steps.append, TEAM, OWNER, MEMBER, snapshot)
+            previous = suite["pair_sessions"](OWNER, MEMBER, TEAM, OWNER, MEMBER)
+            sessions.update({proc: str(uuid4()) for proc in sessions})
+            if bad == "restart":
+                audit.clear()
+            if bad == "rewritten":
+                audit[0] = dict(audit[0], recordedAt=123)
+            suite["restore_dependency"](OWNER, MEMBER, steps.append, TEAM, OWNER, MEMBER,
+                                        snapshot, expected, previous[0])
+        self.assertEqual(steps, list(suite["DEPENDENCY_STEPS"]))
+        self.assertEqual([row["action"] for row in audit], ["unlink", "link"])
+
+    def test_host_only_links_survive_reconnect_and_can_be_removed(self):
+        self.run_checks()
+
+    def test_rejects_false_dependency_evidence(self):
+        for issue in ("role", "peer", "leak", "mutated", "duplicate", "operator", "extra",
+                      "stale", "cycle", "restart", "rewritten", "session", "sticky"):
+            with self.subTest(issue=issue), self.assertRaises(RuntimeError):
+                self.run_checks(issue)
+
+    def test_history_must_be_private_and_retired(self):
+        for state in ({"mode": "connected", "dependencyHistory": {}},
+                      {"mode": "disconnected", "collaboration": {"dependencyHistory": {}}}):
+            with self.assertRaises(RuntimeError):
+                suite["checked_reply"](state)
+        self.assertFalse(suite["cleared"]({"mode": "disconnected", "dependencyHistory": {}}))
+
+
 class CollaborationChecks(unittest.TestCase):
     def reset_pair(self, bad=None):
         self.live = {side: {"teamId": TEAM, "sessionId": str(uuid4())} for side in (OWNER, MEMBER)}

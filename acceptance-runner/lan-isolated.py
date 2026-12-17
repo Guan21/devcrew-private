@@ -21,6 +21,9 @@ DOCKER = ("/usr/bin/docker", "--host=unix:///var/run/docker.sock")
 PRIVATE = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 SHARING_STEPS = ("sharedActivity", "overlapDetected", "overlapDenied", "overlapAcknowledged",
                  "activitySync", "overlapDecisions", "targetedHandoff", "withdrawActivity")
+DEPENDENCY_STEPS = ("dependencyDenied", "dependencyLinked", "dependencyRetry", "dependencyConflict",
+                    "dependencyRestored", "dependencyStaleSession", "dependencyRemoved")
+DEPENDENCY_EDGE = {"taskId": "B-CLIENT", "dependsOn": "A-API"}
 TEAM = "Isolated team"
 SECOND = "Second team"
 DEVICE = "Test client"
@@ -154,6 +157,7 @@ def command(proc, kind, **fields):
 def contains_access(value):
     if isinstance(value, dict):
         return ("accessHistory" in value or "lastSeenAt" in value or "overlapHistory" in value
+                or "dependencyHistory" in value
                 or any(contains_access(child) for child in value.values()))
     return isinstance(value, list) and any(contains_access(item) for item in value)
 
@@ -217,7 +221,8 @@ def address(proc):
 
 def cleared(state):
     return not any(k in state for k in (
-        "snapshot", "role", "reviews", "members", "pending", "recentEvents", "collaboration", "accessHistory", "overlapHistory"))
+        "snapshot", "role", "reviews", "members", "pending", "recentEvents", "collaboration", "accessHistory",
+        "overlapHistory", "dependencyHistory"))
 
 
 ACCESS_STEPS = ("accessGranted", "accessChanged", "accessRestored", "accessRevoked")
@@ -458,12 +463,75 @@ def check_stale_sessions(host, client, team, owner, member, previous, refs):
     until(client, lambda s: s.get("collaboration", {}).get("inbox") == [])
 
 
+def check_dependencies(host, client, snapshot, audit):
+    expected = {"revision": len(audit), "links": [DEPENDENCY_EDGE] if len(audit) == 1 else []}
+    for proc in (host, client):
+        state = until(proc, lambda s: s.get("collaboration", {}).get("dependencies") == expected)
+        require(type(state["collaboration"]["dependencies"]["revision"]) is int
+                and state.get("snapshot") == snapshot)
+        if proc == host:
+            require(state.get("dependencyHistory") == {"projectId": snapshot["projectId"],
+                                                       "entries": audit, "hasMore": False})
+        else:
+            require(not contains_access(state))
+
+
+def dependency_change(host, scope, owner, action, prior):
+    state = act(host, "setDependency", **scope, **DEPENDENCY_EDGE, action=action, revision=len(prior))
+    rows = state.get("dependencyHistory", {}).get("entries")
+    require(isinstance(rows, list) and len(rows) == len(prior) + 1)
+    row = rows[0]
+    require(isinstance(row, dict) and timestamp(row.get("recordedAt")) and type(row.get("revision")) is int)
+    expected = [dict(DEPENDENCY_EDGE, revision=len(prior)+1, recordedAt=row["recordedAt"],
+                     operatorId=owner, action=action), *prior]
+    require(rows == expected)
+    return expected
+
+
+def link_dependency(host, client, step, team, owner, member, snapshot):
+    step("dependencyDenied")
+    left, right = pair_sessions(host, client, team, owner, member)
+    check_dependencies(host, client, snapshot, [])
+    packet = dict(DEPENDENCY_EDGE, action="link", revision=0)
+    require(command(client, "setDependency", **right, **packet).get("error") == "denied")
+    check_dependencies(host, client, snapshot, [])
+    step("dependencyLinked")
+    audit = dependency_change(host, left, owner, "link", [])
+    check_dependencies(host, client, snapshot, audit)
+    step("dependencyRetry")
+    act(host, "setDependency", **left, **packet)
+    check_dependencies(host, client, snapshot, audit)
+    step("dependencyConflict")
+    stale = command(host, "setDependency", **left, **DEPENDENCY_EDGE, action="unlink", revision=0)
+    require(stale.get("error") == "conflict")
+    cycle = command(host, "setDependency", **left, taskId="A-API", dependsOn="B-CLIENT",
+                    action="link", revision=1)
+    require(cycle.get("error") == "conflict")
+    check_dependencies(host, client, snapshot, audit)
+    return audit
+
+
+def restore_dependency(host, client, step, team, owner, member, snapshot, audit, previous):
+    step("dependencyRestored")
+    left, _ = pair_sessions(host, client, team, owner, member)
+    require(left != previous)
+    check_dependencies(host, client, snapshot, audit)
+    step("dependencyStaleSession")
+    stale = command(host, "setDependency", **previous, **DEPENDENCY_EDGE, action="unlink", revision=1)
+    require(stale.get("error") == "denied")
+    check_dependencies(host, client, snapshot, audit)
+    step("dependencyRemoved")
+    removed = dependency_change(host, left, owner, "unlink", audit)
+    check_dependencies(host, client, snapshot, removed)
+
+
 def queue_pair(host, client, step, agree, observation, team, owner, member):
     step("fourTasks")
     act(host, "publish", action="task.started", taskId="A-UNIT")
     act(client, "publish", action="task.started", taskId="B-INTEGRATION")
     four = agree(lambda s: set(tasks(s)) == {"A-API", "A-UNIT", "B-CLIENT", "B-INTEGRATION"})
     require(all(not t["runs"] and not t["changedFiles"] for t in tasks(four).values()))
+    dependency = link_dependency(host, client, step, team, owner, member, four["snapshot"])
     audit = share_updates(host, client, step, team, owner, member, tasks(four)["B-CLIENT"]["evidenceRefs"],
                          four["snapshot"]["projectId"])
     step("crossGuestApi")
@@ -490,7 +558,7 @@ def queue_pair(host, client, step, agree, observation, team, owner, member):
     for proc, task in ((host, "A-API"), (host, "A-UNIT"), (client, "B-INTEGRATION")):
         act(proc, "publish", action="task.completed", taskId=task)
     agree(lambda s: s["snapshot"]["summary"]["completed"] == 3)
-    return audit
+    return audit, dependency
 
 
 def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, extended=False,
@@ -580,7 +648,7 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
     agree(lambda s: set(tasks(s)) == {primary, secondary}
           and tasks(s)[secondary]["lifecycle"] == "started")
     if collaboration:
-        decisions = queue_pair(host, client, step, agree, collaboration, offer["teamId"], initial["deviceId"], device)
+        decisions, dependency = queue_pair(host, client, step, agree, collaboration, offer["teamId"], owner, device)
     step("roleDenial")
     denied = command(client, "publish", action="review.requested", taskId=primary)
     require(denied.get("error") == "denied" and denied["mode"] == "connected")
@@ -644,6 +712,7 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
     if collaboration:
         step("overlapRestored")
         restored_overlap(host, client, project, decisions)
+        restore_dependency(host, client, step, offer["teamId"], owner, device, before, dependency, previous[0])
         step("staleSessions")
         check_stale_sessions(host, client, offer["teamId"], initial["deviceId"], device,
                              previous, tasks(final_replay)[secondary]["evidenceRefs"])
