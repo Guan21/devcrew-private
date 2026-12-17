@@ -30,8 +30,8 @@ jobs:
       ORCA_BACKGROUND_LAUNCH: '1'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       ORCA_POWERSHELL_BIN: pwsh
-      ORCA_BUILD_COMMIT: 'bcd5676791bb1c52bc2209c1c7e04c7511756168'
-      PRODUCT_TREE: '452e39a65f2436dafca7e70daa9ef83767ac2c43'
+      ORCA_BUILD_COMMIT: '52402054ce59b1750bcfced668b98936efac9485'
+      PRODUCT_TREE: '8221b53d93bbc238c705208dc2531f80cacd86ed'
       TARGET: ${{ inputs.target }}
     defaults:
       run:
@@ -105,7 +105,7 @@ jobs:
         run: |
           exec > "$RUNNER_TEMP/regression.log" 2>&1
           unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
-          pnpm test src/main/computer/macos-computer-use-permissions.test.ts src/main/ipc/notifications-delivery-gating.test.ts config/scripts/internal-beta-packaging.test.mjs src/main/cli/internal-beta-registration.test.ts src/main/startup/dev-instance-identity.test.ts src/main/startup/configure-process.test.ts src/cli/runtime/beta-metadata.test.ts src/main/daemon/daemon-host-relocation.test.ts src/main/updater-release-builds.test.ts src/main/updater.build-channel-selection.test.ts src/main/updater.startup-scheduling.test.ts src/renderer/src/components/project-map/ src/renderer/src/app-shell/ProjectMapDesktopPage src/renderer/src/app-shell/project-map-navigation src/main/lan-team/ src/shared/harness/ src/cli/harness/ src/renderer/src/components/harness/ src/main/harness/ src/main/runtime/rpc/methods/orchestration/harness-pulse.test.ts src/main/runtime/runtime-rpc/runtime-rpc-local-admission.test.ts src/preload/corporate-preload-api-filter.test.ts src/main/startup/desktop-startup-ordering.test.ts --maxWorkers=1 --no-file-parallelism --exclude '**/*.electron.test.*' --reporter=json --outputFile="$RUNNER_TEMP/regression.json"
+          pnpm test src/main/computer/macos-computer-use-permissions.test.ts src/main/ipc/notifications-delivery-gating.test.ts config/scripts/internal-beta-packaging.test.mjs src/main/cli/internal-beta-registration.test.ts src/main/startup/dev-instance-identity.test.ts src/main/startup/configure-process.test.ts src/cli/runtime/beta-metadata.test.ts src/main/daemon/daemon-host-relocation.test.ts src/main/daemon/daemon-launched-child.test.ts src/main/daemon/pty-subprocess-env-inheritance.test.ts src/main/crash-reporting/crashpad-capture.test.ts src/main/updater-release-builds.test.ts src/main/updater.build-channel-selection.test.ts src/main/updater.startup-scheduling.test.ts src/renderer/src/components/project-map/ src/renderer/src/app-shell/ProjectMapDesktopPage src/renderer/src/app-shell/project-map-navigation src/main/lan-team/ src/shared/harness/ src/cli/harness/ src/renderer/src/components/harness/ src/main/harness/ src/main/runtime/rpc/methods/orchestration/harness-pulse.test.ts src/main/runtime/runtime-rpc/runtime-rpc-local-admission.test.ts src/preload/corporate-preload-api-filter.test.ts src/main/startup/desktop-startup-ordering.test.ts --maxWorkers=1 --no-file-parallelism --exclude '**/*.electron.test.*' --reporter=json --outputFile="$RUNNER_TEMP/regression.json"
       - name: Verify native Project root custody
         id: native
         run: |
@@ -180,8 +180,13 @@ jobs:
           unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
           node config/scripts/install-desktop-candidate.mjs
           node -e "if(require('./dist/installed-electron/results.json').betaIdentity!=='PASS')process.exit(1)"
-      - name: Exercise installed Harness, native approval and Project Map with offline agents
-        id: harness_entry
+      - name: Check Windows verifier inputs and stage the product process reader
+        if: runner.os == 'Windows'
+        run: |
+          unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
+          node --test --test-concurrency=1 ../v/acceptance-runner/*.test.mjs > "$RUNNER_TEMP/verifier.log" 2>&1
+          node -e "require('esbuild').buildSync({entryPoints:['src/main/windows/windows-process-table.ts'],platform:'node',format:'cjs',bundle:true,outfile:'dist/win-unpacked/resources/process-snapshot.cjs'})"
+      - name: Build Windows verifier helper
         if: runner.os == 'Windows'
         working-directory: .
         env:
@@ -189,9 +194,16 @@ jobs:
         run: |
           test "$(git -C w rev-parse HEAD)" = '6d566bd5959893b8c6e5a0e2bdb07107584c0ede'
           unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
-          node --test v/acceptance-runner/*.test.mjs > "$RUNNER_TEMP/verifier.log" 2>&1
           node w/acceptance-win-ui/build.mjs p > "$RUNNER_TEMP/harness-helper.log" 2>&1
-          node v/acceptance-runner/harness-installed.mjs > "$RUNNER_TEMP/harness-installed.log" 2>&1
+      - name: Exercise installed Harness, native approval and Project Map with offline agents
+        id: harness_entry
+        if: runner.os == 'Windows'
+        working-directory: .
+        env:
+          ORCA_DISPOSABLE_NATIVE_UI: '1'
+        run: |
+          unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
+          DEVCREW_ROLE_DIAGNOSTIC=1 node v/acceptance-runner/harness-installed.mjs > "$RUNNER_TEMP/harness-installed.log" 2>&1
       - name: Check same-version reinstall, silent uninstall and test profile retention
         id: lifecycle
         if: runner.os == 'Windows' && steps.harness_entry.outcome == 'success'
@@ -200,7 +212,7 @@ jobs:
           ORCA_DISPOSABLE_NATIVE_UI: '1'
         run: |
           unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
-          node v/acceptance-runner/beta-lifecycle.mjs > "$RUNNER_TEMP/lifecycle.log" 2>&1
+          DEVCREW_ROLE_DIAGNOSTIC=1 DEVCREW_MEASURE_RESIDUAL=1 node v/acceptance-runner/beta-lifecycle.mjs > "$RUNNER_TEMP/lifecycle.log" 2>&1
       - name: Retain fixed lifecycle verdict
         if: always() && runner.os == 'Windows' && steps.lifecycle.outcome != 'skipped'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
