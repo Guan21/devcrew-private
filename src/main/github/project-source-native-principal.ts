@@ -26,6 +26,10 @@ export class MainNativeGitHubPrincipal {
     private readonly retireAuthorities: () => void = () => {}
   ) {}
 
+  get revoked(): boolean {
+    return this.retired
+  }
+
   revoke(): void {
     if (!this.retired) {
       this.retired = true

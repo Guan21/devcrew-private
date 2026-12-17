@@ -104,6 +104,7 @@ export class MainNativeGitHubTransport {
     const start = Date.now()
     let initial: string
     let actionId: string
+    let expiresAtMs: number
     try {
       if (
         lease.operation !== operation ||
@@ -113,6 +114,7 @@ export class MainNativeGitHubTransport {
       ) {
         return { status: 'denied' }
       }
+      expiresAtMs = lease.expiresAtMs
       initial = fingerprint(lease)
       actionId = lease.actionId
       if (this.consumedActions.has(actionId) || this.consumedActions.size >= 256) {
@@ -132,13 +134,14 @@ export class MainNativeGitHubTransport {
     this.pending = controller
     const abort = (): void => controller.abort()
     lease.signal.addEventListener('abort', abort, { once: true })
+    const cancelled = (): boolean =>
+      controller.signal.aborted ||
+      epoch !== this.epoch ||
+      this.principal.revoked ||
+      Date.now() >= expiresAtMs
     const assertCurrent = (): void => {
-      if (
-        controller.signal.aborted ||
-        epoch !== this.epoch ||
-        !this.valid(lease) ||
-        fingerprint(lease) !== initial
-      ) {
+      // Lease checks can synchronously revoke authority or outlive the pinned expiry.
+      if (cancelled() || !this.valid(lease) || fingerprint(lease) !== initial || cancelled()) {
         throw new Error('AUTHORIZATION_REVOKED')
       }
     }
@@ -147,13 +150,13 @@ export class MainNativeGitHubTransport {
     try {
       assertCurrent()
       const principal = this.principal.current()
-      if (!principal) {
+      if (!principal || cancelled()) {
         return { status: 'revoked' }
       }
       const request = {
         operation,
         variables: { ...variables },
-        deadlineMs: Math.min(start + 15_000, lease.expiresAtMs),
+        deadlineMs: Math.min(start + 15_000, expiresAtMs),
         signal: controller.signal
       }
       let response: string

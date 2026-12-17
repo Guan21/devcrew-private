@@ -148,6 +148,42 @@ describe('Main native transport composition', () => {
     pending.resolve('{}')
     expect(await result).toEqual({ status: 'revoked' })
   })
+  it.each(['abort', 'transport retirement', 'principal revocation', 'expiry'] as const)(
+    'discards a parsed registration on synchronous %s during the final lease check',
+    async (cause) => {
+      const { transport, lease, principal } = fixture()
+      const controller = new AbortController()
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+      try {
+        const pending = transport.register({
+          ...lease,
+          signal: controller.signal,
+          expiresAtMs: now + 5000,
+          isCurrent: () => lease.isCurrent()
+        })
+        expect(execute).toHaveBeenCalledOnce()
+        let checks = 0
+        lease.isCurrent = () => {
+          // After the response, the transport checks both before and after parsing.
+          if (++checks === 2) {
+            if (cause === 'abort') {
+              controller.abort()
+            } else if (cause === 'transport retirement') {
+              transport.retireAll()
+            } else if (cause === 'principal revocation') {
+              principal.revoke()
+            } else {
+              clock.mockReturnValue(now + 5000)
+            }
+          }
+          return true
+        }
+        expect(await pending).toEqual({ status: 'revoked' })
+      } finally {
+        clock.mockRestore()
+      }
+    }
+  )
   it('sanitizes thrown failures and malformed responses', async () => {
     const { transport, lease } = fixture()
     execute.mockRejectedValue(new Error('token=secret raw response'))
