@@ -23,6 +23,10 @@ SHARING_STEPS = ("sharedActivity", "overlapDetected", "overlapDenied", "overlapA
                  "activitySync", "overlapDecisions", "targetedHandoff", "withdrawActivity")
 DEPENDENCY_STEPS = ("dependencyDenied", "dependencyLinked", "dependencyRetry", "dependencyConflict",
                     "dependencyRestored", "dependencyStaleSession", "dependencyRemoved")
+OWNER_STEPS = ("ownerClaim", "ownerTransfer", "ownerTakeoverDenied", "ownerRelease",
+               "ownerRetired", "ownerReviewerDenied", "ownerAssigned", "ownerRestored",
+               "ownerStaleSession")
+OWNER_TASK = "B-CLIENT"
 DEPENDENCY_EDGE = {"taskId": "B-CLIENT", "dependsOn": "A-API"}
 TEAM = "Isolated team"
 SECOND = "Second team"
@@ -157,7 +161,7 @@ def command(proc, kind, **fields):
 def contains_access(value):
     if isinstance(value, dict):
         return ("accessHistory" in value or "lastSeenAt" in value or "overlapHistory" in value
-                or "dependencyHistory" in value
+                or "dependencyHistory" in value or "ownerHistory" in value
                 or any(contains_access(child) for child in value.values()))
     return isinstance(value, list) and any(contains_access(item) for item in value)
 
@@ -222,7 +226,7 @@ def address(proc):
 def cleared(state):
     return not any(k in state for k in (
         "snapshot", "role", "reviews", "members", "pending", "recentEvents", "collaboration", "accessHistory",
-        "overlapHistory", "dependencyHistory"))
+        "overlapHistory", "dependencyHistory", "ownerHistory"))
 
 
 ACCESS_STEPS = ("accessGranted", "accessChanged", "accessRestored", "accessRevoked")
@@ -463,6 +467,81 @@ def check_stale_sessions(host, client, team, owner, member, previous, refs):
     until(client, lambda s: s.get("collaboration", {}).get("inbox") == [])
 
 
+def check_owners(host, client, snapshot, audit):
+    current = audit[0]["deviceId"] if audit else None
+    assignments = [dict(taskId=OWNER_TASK, deviceId=current, revision=len(audit))] if current else []
+    expected = {"revision": len(audit), "assignments": assignments}
+    for proc in (host, client):
+        state = until(proc, lambda s: s.get("collaboration", {}).get("ownership") == expected)
+        view = state["collaboration"]["ownership"]
+        require(type(view["revision"]) is int and state.get("snapshot") == snapshot)
+        require(all(type(row["revision"]) is int for row in view["assignments"]))
+        if proc == host:
+            history = state.get("ownerHistory")
+            require(history == {"projectId": snapshot["projectId"], "entries": audit, "hasMore": False})
+            require(history["hasMore"] is False and all(type(row["revision"]) is int
+                    and timestamp(row["recordedAt"]) for row in history["entries"]))
+        else:
+            require(not contains_access(state))
+
+
+def observe_owner(host, client, snapshot, prior, action, actor, target):
+    state = until(host, lambda s: s.get("collaboration", {}).get("ownership", {}).get("revision") == len(prior)+1)
+    rows = state.get("ownerHistory", {}).get("entries")
+    require(isinstance(rows, list) and len(rows) == len(prior)+1 and isinstance(rows[0], dict))
+    row = dict(revision=len(prior)+1, action=action, operatorId=actor, deviceId=target, taskId=OWNER_TASK,
+               previousDeviceId=prior[0]["deviceId"] if prior else None, recordedAt=rows[0].get("recordedAt"))
+    require(timestamp(row["recordedAt"]) and rows == [row, *prior])
+    check_owners(host, client, snapshot, rows)
+    return [row, *prior]
+
+
+def claim_and_transfer(host, client, step, team, owner, member, snapshot):
+    step("ownerClaim")
+    left, right = pair_sessions(host, client, team, owner, member)
+    check_owners(host, client, snapshot, [])
+    act(client, "setOwner", **right, taskId=OWNER_TASK, deviceId=member, revision=0)
+    audit = observe_owner(host, client, snapshot, [], "claim", member, member)
+    step("ownerTransfer")
+    act(host, "setOwner", **left, taskId=OWNER_TASK, deviceId=owner, revision=1)
+    audit = observe_owner(host, client, snapshot, audit, "transfer", owner, owner)
+    step("ownerTakeoverDenied")
+    denied = command(client, "setOwner", **right, taskId=OWNER_TASK, deviceId=member, revision=2)
+    require(denied.get("error") == "denied")
+    check_owners(host, client, snapshot, audit)
+    step("ownerRelease")
+    act(host, "setOwner", **left, taskId=OWNER_TASK, deviceId=member, revision=2)
+    audit = observe_owner(host, client, snapshot, audit, "transfer", owner, member)
+    act(client, "setOwner", **right, taskId=OWNER_TASK, deviceId=None, revision=3)
+    audit = observe_owner(host, client, snapshot, audit, "release", member, None)
+    act(client, "setOwner", **right, taskId=OWNER_TASK, deviceId=member, revision=4)
+    return observe_owner(host, client, snapshot, audit, "claim", member, member)
+
+
+def check_owner_retirement(host, client, step, team, owner, member, snapshot, audit):
+    step("ownerRetired")
+    left, right = pair_sessions(host, client, team, owner, member)
+    audit = observe_owner(host, client, snapshot, audit, "retire", None, None)
+    step("ownerReviewerDenied")
+    denied = command(client, "setOwner", **right, taskId=OWNER_TASK, deviceId=member, revision=6)
+    require(denied.get("error") == "denied")
+    check_owners(host, client, snapshot, audit)
+    step("ownerAssigned")
+    act(host, "setOwner", **left, taskId=OWNER_TASK, deviceId=owner, revision=6)
+    return observe_owner(host, client, snapshot, audit, "assign", owner, owner)
+
+
+def restore_owner(host, client, step, team, owner, member, snapshot, audit, previous):
+    step("ownerRestored")
+    left, _ = pair_sessions(host, client, team, owner, member)
+    require(left != previous)
+    check_owners(host, client, snapshot, audit)
+    step("ownerStaleSession")
+    stale = command(host, "setOwner", **previous, taskId=OWNER_TASK, deviceId=None, revision=len(audit))
+    require(stale.get("error") == "denied")
+    check_owners(host, client, snapshot, audit)
+
+
 def check_dependencies(host, client, snapshot, audit):
     expected = {"revision": len(audit), "links": [DEPENDENCY_EDGE] if len(audit) == 1 else []}
     for proc in (host, client):
@@ -649,6 +728,10 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
           and tasks(s)[secondary]["lifecycle"] == "started")
     if collaboration:
         decisions, dependency = queue_pair(host, client, step, agree, collaboration, offer["teamId"], owner, device)
+        # Start outside the per-session publication window used for sharing and task completion.
+        time.sleep(1.05)
+        owner_snapshot = act(host, "status")["snapshot"]
+        ownership = claim_and_transfer(host, client, step, offer["teamId"], owner, device, owner_snapshot)
     step("roleDenial")
     denied = command(client, "publish", action="review.requested", taskId=primary)
     require(denied.get("error") == "denied" and denied["mode"] == "connected")
@@ -656,6 +739,9 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
     step("roleChange" if extended else "review")
     act(host, "role", id=device, role="reviewer")
     role_seen = connected("reviewer")
+    if collaboration:
+        ownership = check_owner_retirement(host, client, step, offer["teamId"], owner, device,
+                                           owner_snapshot, ownership)
     if check_access:
         step("accessChanged")
         require(role_seen > seen)
@@ -710,6 +796,7 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
     final_replay = agree(completed)
     require(final_replay["snapshot"] == before)
     if collaboration:
+        restore_owner(host, client, step, offer["teamId"], owner, device, before, ownership, previous[0])
         step("overlapRestored")
         restored_overlap(host, client, project, decisions)
         restore_dependency(host, client, step, offer["teamId"], owner, device, before, dependency, previous[0])

@@ -84,8 +84,8 @@ jobs:
     timeout-minutes: 40
     env:
       ORCA_BACKGROUND_LAUNCH: '1'
-      PRODUCT_SHA: ${{ inputs.target == 'lan-collaboration-vm' && '1fa5da8070585c146be337589ed3ddaa17bfca2c' || 'f8b53bcc7baa19332bceb03d10ea632202b60289' }}
-      PRODUCT_TREE: ${{ inputs.target == 'lan-collaboration-vm' && 'b4465dc687addb31ba0ae1bc667875d1350eea1f' || '0c5a087c734d3180dcc846dfae1e53e7b264ddc1' }}
+      PRODUCT_SHA: ${{ inputs.target == 'lan-collaboration-vm' && 'c6f1b361184e34e584a7215f537871a049ac6741' || 'f8b53bcc7baa19332bceb03d10ea632202b60289' }}
+      PRODUCT_TREE: ${{ inputs.target == 'lan-collaboration-vm' && 'd59aaceb02234b435194f5089b7c30d2ff58f92b' || '0c5a087c734d3180dcc846dfae1e53e7b264ddc1' }}
       VM_MODE: ${{ inputs.target == 'lan-collaboration-vm' && 'collaboration' || 'desktop' }}
       QA_TCG_SINGLE: ${{ inputs.target == 'linux-recheck' && inputs.tcg_single && 'true' || 'false' }}
       QA_REQUIRE_KVM: ${{ inputs.target == 'linux-recheck' && inputs.require_kvm && 'true' || 'false' }}

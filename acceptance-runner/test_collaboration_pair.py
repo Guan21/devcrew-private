@@ -261,6 +261,104 @@ class ExitChecks(unittest.TestCase):
             self.assertEqual(getattr(error.exception, "renderer_exit", None), "oom" if reason == "oom" else None)
 
 
+class OwnershipChecks(unittest.TestCase):
+    def verify(self, fault=None):
+        sessions = {proc: str(uuid4()) for proc in (OWNER, MEMBER)}
+        snapshot = {"projectId": "project", "tasks": [{"taskId": "B-CLIENT", "lifecycle": "started"}]}
+        events, steps = [], []
+        task = "B-CLIENT"
+
+        def append(action, target, actor):
+            previous = events[0]["deviceId"] if events else None
+            events.insert(0, dict(revision=len(events)+1, taskId=task, deviceId=target,
+                                  previousDeviceId=previous, operatorId=actor, action=action,
+                                  recordedAt=100+len(events)))
+
+        def status(proc):
+            current = events[0]["deviceId"] if events else None
+            links = [dict(taskId=task, deviceId=current, revision=len(events))] if current else []
+            if proc == MEMBER and fault == "missing" and current:
+                links = []
+            if fault == "sticky" and len(events) == 4:
+                links = [dict(taskId=task, deviceId=MEMBER, revision=4)]
+            view = {"revision": len(events), "assignments": links}
+            if fault == "bool" and len(events) == 1:
+                view["revision"] = True
+            state = {"mode": "hosting" if proc == OWNER else "connected", "teamId": TEAM,
+                     "deviceId": proc, "role": "host" if proc == OWNER else "member",
+                     "snapshot": {} if fault == "mutated" and current else snapshot,
+                     "collaboration": {"sessionId": sessions[proc], "ownership": view,
+                                       "peers": [MEMBER if proc == OWNER else OWNER]}}
+            if proc == OWNER or fault == "leak":
+                rows = [dict(row) for row in events]
+                if rows and fault in ("previous", "actor", "extra", "timestamp"):
+                    key = {"previous": "previousDeviceId", "actor": "operatorId",
+                           "extra": "path", "timestamp": "recordedAt"}[fault]
+                    rows[0][key] = "unexpected"
+                state["ownerHistory"] = {"projectId": "project", "entries": rows, "hasMore": False}
+            return state
+
+        def send(proc, kind, **fields):
+            if kind == "status":
+                return status(proc)
+            self.assertEqual(kind, "setOwner")
+            self.assertEqual(fields["teamId"], TEAM)
+            self.assertEqual(fields["taskId"], task)
+            if fields["sessionId"] != sessions[proc]:
+                return {"error": "conflict" if fault == "session" else "denied"}
+            self.assertEqual(fields["revision"], len(events))
+            target = fields["deviceId"]
+            if proc == MEMBER and len(events) in (2, 6):
+                self.assertEqual(target, MEMBER)
+                return {"error": "busy" if fault == ("reviewer" if len(events) == 6 else "takeover") else "denied"}
+            action, actor, device = {
+                0: ("claim", MEMBER, MEMBER), 1: ("transfer", OWNER, OWNER),
+                2: ("transfer", OWNER, MEMBER), 3: ("release", MEMBER, None),
+                4: ("claim", MEMBER, MEMBER), 6: ("assign", OWNER, OWNER)
+            }[len(events)]
+            self.assertEqual((proc, target), (actor, device))
+            append(action, target, proc)
+            return status(proc)
+
+        def wait(proc, predicate):
+            state = status(proc)
+            suite["require"](predicate(state))
+            return state
+
+        with patch.dict(suite["act"].__globals__, {"command": send, "until": wait}):
+            args = (OWNER, MEMBER, steps.append, TEAM, OWNER, MEMBER, snapshot)
+            before = suite["claim_and_transfer"](*args)
+            self.assertEqual(len(events), 5)
+            sessions[MEMBER] = str(uuid4())
+            append("retire", None, MEMBER if fault == "false-retirement" else None)
+            expected = suite["check_owner_retirement"](*args, before)
+            previous = suite["pair_sessions"](OWNER, MEMBER, TEAM, OWNER, MEMBER)[0]
+            sessions.update({proc: str(uuid4()) for proc in sessions})
+            if fault == "rewritten":
+                events[-1]["recordedAt"] += 1
+            if fault == "lost":
+                events.clear()
+            suite["restore_owner"](*args, expected, previous)
+        self.assertEqual(steps, list(suite["OWNER_STEPS"]))
+        self.assertEqual(len(events), 7)
+
+    def test_assignment_role_retirement_and_reconnect(self):
+        self.verify()
+
+    def test_rejects_bad_owner_evidence(self):
+        for fault in ("missing", "sticky", "bool", "mutated", "leak", "previous", "actor", "extra",
+                      "timestamp", "session", "reviewer", "takeover", "false-retirement", "rewritten", "lost"):
+            with self.subTest(fault=fault), self.assertRaises(RuntimeError):
+                self.verify(fault)
+
+    def test_owner_history_never_enters_a_member_or_disconnected_view(self):
+        for state in ({"mode": "connected", "ownerHistory": {}},
+                      {"mode": "disconnected", "collaboration": {"ownerHistory": {}}}):
+            with self.assertRaises(RuntimeError):
+                suite["checked_reply"](state)
+        self.assertFalse(suite["cleared"]({"mode": "disconnected", "ownerHistory": {}}))
+
+
 class DependencyChecks(unittest.TestCase):
     def run_checks(self, bad=None):
         sessions = {proc: str(uuid4()) for proc in (OWNER, MEMBER)}

@@ -204,7 +204,8 @@ def main():
         report.update(kvmRequired=required, memoryMiBPerGuest=DESKTOP_MEMORY_MIB,
                       bootOrder="SEQUENTIAL" if sequential else "PARALLEL")
     if collaboration:
-        checks.update(dict.fromkeys(("fourTasks", *suite["DEPENDENCY_STEPS"], *suite["SHARING_STEPS"],
+        checks.update(dict.fromkeys(("fourTasks", *suite["OWNER_STEPS"], *suite["DEPENDENCY_STEPS"],
+                                     *suite["SHARING_STEPS"],
                                      "crossGuestApi",
                                      "offlineOverlap", "handoffBytes", "manualHandoff", "taskCompletion",
                                      "overlapRestored", "staleSessions", "replayedEvidence"), "NOT_RUN"))
@@ -212,7 +213,7 @@ def main():
                                handoff="TEST_CHANNEL", queueApi="GUEST_ETHERNET",
                                activity="CONTROLLER_COMMANDS", targetedHandoff="LAN_CONTROLLER",
                                overlapDecisions="HOST_CONTROLLER", taskDependencies="HOST_CONTROLLER",
-                               dependencyUi="NOT_RUN",
+                               dependencyUi="NOT_RUN", taskOwnership="LAN_CONTROLLER", ownershipUi="NOT_RUN",
                                overlapUi="NOT_RUN", desktopConsent="NOT_RUN")
     stage = "boot"
     processes = []
