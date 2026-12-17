@@ -1,3 +1,4 @@
+import { observeResidual } from './residual-observation.mjs'
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
 import {
@@ -175,12 +176,26 @@ export async function exerciseLifecycle(env, execute, timeoutMs = 60000) {
     writeFileSync(marker, token, { flag: 'wx' })
     const retained = () => assert(readFileSync(file(marker), 'utf8') === token)
     retained()
+    const observe = async (stage) => {
+      if (env.DEVCREW_MEASURE_RESIDUAL !== '1') {
+        return
+      }
+      report.observations ??= {}
+      report.observations[stage] = await observeResidual(
+        dist,
+        join(installed, exe),
+        initial.executable,
+        hash
+      )
+    }
+    await observe('beforeReinstall')
     passAndAdvance('reinstall')
     assert.equal((await execute(installer, ['/S', `/D=${installed}`])).exitCode, 0)
     passAndAdvance('reinstalled')
     assert.equal(await hash(installer), manifest.sha256)
     assert.deepEqual(await installedBytes(env, report, installed), initial)
     retained()
+    await observe('beforeUninstall')
     passAndAdvance('uninstall')
     const program = file(join(directory(installed), uninstaller))
     assert.equal((await execute(program, ['/S'])).exitCode, 0)
@@ -200,6 +215,7 @@ export async function exerciseLifecycle(env, execute, timeoutMs = 60000) {
       report.stages.removal = 'FAIL'
       report.errorCategory = 'removal'
     }
+    await observe('afterRemoval')
     step = 'retained'
     retained()
     report.stages.retained = 'PASS'

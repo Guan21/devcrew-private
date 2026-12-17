@@ -401,6 +401,11 @@ jobs:
           & $extract x -t7z -y '-odist/win-unpacked' 'dist/devcrew-beta-1.4.197-beta.1-windows-x64.exe' 'DevCrew Beta.exe' 'resources\app.asar' 'resources\source-identity.json' *> "$env:RUNNER_TEMP/inspect.log"
           if ($LASTEXITCODE -notin 0, 1) { throw 'Installer inspection failed' }
           if ((Get-FileHash -LiteralPath 'dist/win-unpacked/resources/app.asar').Hash -ne 'a803f140567c4e1a870630b18161bc885a718c9ea5d84579b4175a96bb7f0b1d') { throw 'Unexpected app archive' }
+          # Load only the pinned product process table and its packaged native reader.
+          & $extract x -t7z -y '-odist/win-unpacked' 'dist/devcrew-beta-1.4.197-beta.1-windows-x64.exe' 'resources\node_modules\@vscode\windows-process-tree\lib\*' 'resources\node_modules\@vscode\windows-process-tree\build\Release\windows_process_tree.node' 'resources\node_modules\@vscode\windows-process-tree\package.json' *> "$env:RUNNER_TEMP/reader.log"
+          if ($LASTEXITCODE -notin 0, 1) { throw 'Reader extraction failed' }
+          node -e "require('esbuild').buildSync({entryPoints:['src/main/windows/windows-process-table.ts'],platform:'node',format:'cjs',bundle:true,outfile:'dist/win-unpacked/resources/process-snapshot.cjs'})"
+          if ($LASTEXITCODE) { throw 'Reader build failed' }
           # Reuse the pinned process wrapper consumed by the Harness and lifecycle verifiers.
           if (Test-Path -LiteralPath 'out/shared') { throw 'Unexpected verifier build output' }
           & $extract x -t7z -y '-odist/win-unpacked' 'dist/devcrew-beta-1.4.197-beta.1-windows-x64.exe' 'resources\app.asar.unpacked\out\shared\child-process\*' *> "$env:RUNNER_TEMP/wrapper.log"
@@ -449,7 +454,7 @@ jobs:
           ORCA_DISPOSABLE_NATIVE_UI: '1'
         run: |
           unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
-          node v/acceptance-runner/beta-lifecycle.mjs > "$RUNNER_TEMP/lifecycle.log" 2>&1
+          DEVCREW_MEASURE_RESIDUAL=1 node v/acceptance-runner/beta-lifecycle.mjs > "$RUNNER_TEMP/lifecycle.log" 2>&1
       - name: Retain fixed lifecycle verdict
         if: always() && runner.os == 'Windows' && steps.lifecycle.outcome != 'skipped'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
