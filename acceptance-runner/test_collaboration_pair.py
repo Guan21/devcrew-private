@@ -261,12 +261,78 @@ class ExitChecks(unittest.TestCase):
             self.assertEqual(getattr(error.exception, "renderer_exit", None), "oom" if reason == "oom" else None)
 
 
+class ReportChecks(unittest.TestCase):
+    def verify(self, fault=None):
+        sessions = {proc: str(uuid4()) for proc in (OWNER, MEMBER)}
+        snapshot = {"projectId": "project", "tasks": [{"taskId": "A-API"}, {"taskId": "B-CLIENT"}]}
+        steps, rows, packets = [], [], []
+
+        def command(proc, kind, **fields):
+            if kind == "report":
+                self.assertEqual(fields.pop("teamId"), TEAM)
+                self.assertEqual(fields.pop("sessionId"), sessions[proc])
+                self.assertEqual(fields["taskId"], "A-API" if proc == OWNER else "B-CLIENT")
+                self.assertEqual(UUID(fields["eventId"]).version, 4)
+                self.assertRegex(fields["observedAt"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$")
+                item = dict(fields, deviceId=proc)
+                if item not in rows or fault == "duplicate":
+                    rows.insert(0, item)
+                packets.append(item)
+                return {}
+            self.assertEqual(kind, "status")
+            reports = [dict(row) for row in rows]
+            if reports and proc == MEMBER:
+                if fault in ("observedAt", "eventId", "deviceId", "producer", "taskId", "eventType"):
+                    reports[0][fault] = "invalid"
+                if fault == "extra":
+                    reports[0]["raw"] = "unexpected"
+                if fault == "order":
+                    reports.reverse()
+                if fault == "lost" and steps[-1] == "reportRestored":
+                    reports.pop()
+            return {"teamId": TEAM, "deviceId": proc,
+                    "snapshot": {} if rows and fault == "mutated" else snapshot,
+                    "collaboration": {"reports": reports, "sessionId": sessions[proc],
+                                      "peers": [MEMBER if proc == OWNER else OWNER]}}
+
+        def wait(proc, predicate):
+            state = command(proc, "status")
+            suite["require"](predicate(state))
+            return state
+
+        with patch.dict(suite["act"].__globals__, {"command": command, "until": wait}), \
+                patch("time.sleep") as sleep:
+            reports = suite["send_reports"](OWNER, MEMBER, steps.append, TEAM, OWNER, MEMBER, snapshot)
+            self.assertEqual(len(reports), 17)
+            self.assertEqual(len({item["eventType"] for item in rows}), 17)
+            self.assertEqual(len({item["eventId"] for item in rows}), 17)
+            self.assertEqual({item["producer"] for item in rows}, {"ci", "claude", "codex", "human"})
+            self.assertEqual([item["deviceId"] for item in packets], [OWNER, MEMBER] * 9)
+            self.assertEqual(packets[-1], packets[-3])
+            self.assertEqual(sleep.call_count, 3)
+            sessions.update({proc: str(uuid4()) for proc in sessions})
+            steps.append("reportRestored")
+            suite["check_reports"](OWNER, MEMBER, reports, snapshot)
+            self.assertEqual(steps, list(suite["REPORT_STEPS"]))
+
+    def test_both_guests_share_the_same_ordered_reports(self):
+        self.verify()
+
+    def test_rejects_corruption_duplicates_and_replay_loss(self):
+        for fault in ("eventId", "taskId", "deviceId", "producer", "eventType", "observedAt",
+                      "mutated", "extra", "duplicate", "order", "lost"):
+            with self.subTest(fault=fault), self.assertRaises(RuntimeError):
+                self.verify(fault)
+
+
 class OwnershipChecks(unittest.TestCase):
     def verify(self, fault=None):
         sessions = {proc: str(uuid4()) for proc in (OWNER, MEMBER)}
         snapshot = {"projectId": "project", "tasks": [{"taskId": "B-CLIENT", "lifecycle": "started"}]}
         events, steps = [], []
         task = "B-CLIENT"
+        activity, impacts = [], []
+        share_id = None
 
         def append(action, target, actor):
             previous = events[0]["deviceId"] if events else None
@@ -287,8 +353,23 @@ class OwnershipChecks(unittest.TestCase):
             state = {"mode": "hosting" if proc == OWNER else "connected", "teamId": TEAM,
                      "deviceId": proc, "role": "host" if proc == OWNER else "member",
                      "snapshot": {} if fault == "mutated" and current else snapshot,
-                     "collaboration": {"sessionId": sessions[proc], "ownership": view,
+                     "collaboration": {"sessionId": sessions[proc], "ownership": view, "overlaps": [],
+                                       "activity": list(activity), "impacts": [dict(row) for row in impacts],
+                                       "dependencies": {"links": [{"taskId": task, "dependsOn": "A-API"}]},
                                        "peers": [MEMBER if proc == OWNER else OWNER]}}
+            if proc == MEMBER and impacts:
+                warnings = state["collaboration"]["impacts"]
+                if fault == "no-delivery":
+                    warnings.clear()
+                elif fault == "duplicate":
+                    warnings[1]["id"] = warnings[0]["id"]
+                elif fault == "other-id":
+                    warnings[1]["id"] = str(uuid4())
+                elif fault in ("ownerId", "path", "sourceTaskId", "basis", "kind", "taskId"):
+                    warnings[0][fault] = "unexpected"
+                elif fault == "revision":
+                    warnings[0]["revision"] = False
+                warnings.reverse()
             if proc == OWNER or fault == "leak":
                 rows = [dict(row) for row in events]
                 if rows and fault in ("previous", "actor", "extra", "timestamp"):
@@ -299,7 +380,29 @@ class OwnershipChecks(unittest.TestCase):
             return state
 
         def send(proc, kind, **fields):
+            nonlocal share_id
             if kind == "status":
+                return status(proc)
+            if kind in ("share", "unshare"):
+                self.assertEqual((proc, fields["teamId"], fields["sessionId"]), (OWNER, TEAM, sessions[OWNER]))
+                self.assertEqual(len(events), 1)
+                if kind == "share":
+                    share_id = fields["shareId"]
+                    self.assertEqual(UUID(share_id).version, 4)
+                    self.assertEqual(fields["taskId"], "A-API")
+                    kinds = {"api/auth.ts": "api", "src/user.types.ts": "type",
+                             "db/migrations/001.sql": "schema", "package.json": "package"}
+                    self.assertCountEqual(fields["paths"], kinds)
+                    activity.append(dict(taskId="A-API", agent="manual", phase="working",
+                                         paths=fields["paths"], deviceId=OWNER))
+                    impacts.extend(dict(id=str(uuid4()), path=path, kind=category, basis="dependency",
+                                        sourceTaskId="A-API", taskId=task, ownerId=MEMBER,
+                                        status="open", revision=0) for path, category in kinds.items())
+                else:
+                    self.assertEqual(fields["shareId"], share_id)
+                    activity.clear()
+                    if fault != "retained":
+                        impacts.clear()
                 return status(proc)
             self.assertEqual(kind, "setOwner")
             self.assertEqual(fields["teamId"], TEAM)
@@ -348,6 +451,12 @@ class OwnershipChecks(unittest.TestCase):
     def test_rejects_bad_owner_evidence(self):
         for fault in ("missing", "sticky", "bool", "mutated", "leak", "previous", "actor", "extra",
                       "timestamp", "session", "reviewer", "takeover", "false-retirement", "rewritten", "lost"):
+            with self.subTest(fault=fault), self.assertRaises(RuntimeError):
+                self.verify(fault)
+
+    def test_rejects_misdirected_incomplete_and_stale_impacts(self):
+        for fault in ("no-delivery", "other-id", "duplicate", "ownerId", "taskId", "path",
+                      "sourceTaskId", "basis", "kind", "revision", "retained"):
             with self.subTest(fault=fault), self.assertRaises(RuntimeError):
                 self.verify(fault)
 
@@ -560,7 +669,7 @@ class CollaborationChecks(unittest.TestCase):
     def test_activity_and_session_controls(self):
         self.reset_pair()
         self.run_checks()
-        self.assertEqual(self.steps, list(suite["SHARING_STEPS"]))
+        self.assertEqual(self.steps, list(suite["ACTIVITY_STEPS"]))
         self.assertEqual(self.activity, {})
         self.assertFalse(any(self.inbox.values()))
         decisions = [(side, data["revision"], data["decision"])

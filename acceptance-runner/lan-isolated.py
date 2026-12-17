@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -19,11 +20,19 @@ STEPS = ("isolation", "hosting", "discovery", "approval", "liveTasks", "roleDeni
          "review", "reconnect", "revocation", "shutdown", "cleanup")
 DOCKER = ("/usr/bin/docker", "--host=unix:///var/run/docker.sock")
 PRIVATE = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
-SHARING_STEPS = ("sharedActivity", "overlapDetected", "overlapDenied", "overlapAcknowledged",
-                 "activitySync", "overlapDecisions", "targetedHandoff", "withdrawActivity")
+ACTIVITY_STEPS = ("sharedActivity", "overlapDetected", "overlapDenied", "overlapAcknowledged",
+                  "activitySync", "overlapDecisions", "targetedHandoff", "withdrawActivity")
+REPORT_STEPS = ("reportDelivery", "reportRetry", "reportRestored")
+SHARING_STEPS = ACTIVITY_STEPS + REPORT_STEPS
+REPORT_TYPES = ("TASK_STARTED", "TASK_STATUS_CHANGED", "PLAN_CHANGED", "SCOPE_CHANGED",
+                "FILES_CHANGED", "PUBLIC_CONTRACT_CHANGED", "IMPLEMENTATION_COMPLETED",
+                "REVIEW_REQUESTED", "REVIEW_FINDING_CREATED", "REVIEW_FINDING_RESOLVED",
+                "TEST_RESULT", "SECURITY_CHECK_RESULT", "DEPENDENCY_IMPACT",
+                "HUMAN_DECISION_REQUIRED", "HANDOFF_CREATED", "HANDOFF_ACCEPTED", "PR_READY")
 DEPENDENCY_STEPS = ("dependencyDenied", "dependencyLinked", "dependencyRetry", "dependencyConflict",
                     "dependencyRestored", "dependencyStaleSession", "dependencyRemoved")
-OWNER_STEPS = ("ownerClaim", "ownerTransfer", "ownerTakeoverDenied", "ownerRelease",
+OWNER_STEPS = ("ownerClaim", "impactOwnerDelivery", "impactWithdrawal",
+               "ownerTransfer", "ownerTakeoverDenied", "ownerRelease",
                "ownerRetired", "ownerReviewerDenied", "ownerAssigned", "ownerRestored",
                "ownerStaleSession")
 OWNER_TASK = "B-CLIENT"
@@ -496,12 +505,52 @@ def observe_owner(host, client, snapshot, prior, action, actor, target):
     return [row, *prior]
 
 
+def check_owner_impacts(host, client, step, left, owner, member, snapshot):
+    step("impactOwnerDelivery")
+    paths = {"api/auth.ts": "api", "src/user.types.ts": "type",
+             "db/migrations/001.sql": "schema", "package.json": "package"}
+    share = dict(left, shareId=str(uuid4()))
+    activity = dict(taskId=DEPENDENCY_EDGE["dependsOn"], agent="manual",
+                    phase="working", paths=list(paths))
+    act(host, "share", **share, **activity)
+    expected = {}
+    for proc in (host, client):
+        state = until(proc, lambda s: len(s.get("collaboration", {}).get("impacts", [])) == len(paths))
+        view = state["collaboration"]
+        require(state["snapshot"] == snapshot and view["activity"] == [dict(activity, deviceId=owner)])
+        require(view["overlaps"] == [] and view["dependencies"]["links"] == [DEPENDENCY_EDGE])
+        require(view["ownership"]["assignments"] == [dict(taskId=OWNER_TASK, deviceId=member, revision=1)])
+        actual = {}
+        for row in view["impacts"]:
+            path = row.get("path")
+            warning = row.get("id")
+            require(path in paths and type(row.get("revision")) is int and isinstance(warning, str)
+                    and re.fullmatch(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}", warning))
+            require(row == dict(id=warning, path=path, kind=paths[path], basis="dependency",
+                                sourceTaskId=activity["taskId"], taskId=OWNER_TASK, ownerId=member,
+                                status="open", revision=0))
+            actual[path] = warning
+        require(len(set(actual.values())) == len(paths))
+        if proc == host:
+            expected = actual
+        else:
+            require(actual == expected)
+
+    step("impactWithdrawal")
+    act(host, "unshare", **share)
+    for proc in (host, client):
+        state = until(proc, lambda s: s.get("collaboration", {}).get("impacts") == []
+                      and s["collaboration"].get("activity") == [])
+        require(state["snapshot"] == snapshot)
+
+
 def claim_and_transfer(host, client, step, team, owner, member, snapshot):
     step("ownerClaim")
     left, right = pair_sessions(host, client, team, owner, member)
     check_owners(host, client, snapshot, [])
     act(client, "setOwner", **right, taskId=OWNER_TASK, deviceId=member, revision=0)
     audit = observe_owner(host, client, snapshot, [], "claim", member, member)
+    check_owner_impacts(host, client, step, left, owner, member, snapshot)
     step("ownerTransfer")
     act(host, "setOwner", **left, taskId=OWNER_TASK, deviceId=owner, revision=1)
     audit = observe_owner(host, client, snapshot, audit, "transfer", owner, owner)
@@ -516,6 +565,38 @@ def claim_and_transfer(host, client, step, team, owner, member, snapshot):
     audit = observe_owner(host, client, snapshot, audit, "release", member, None)
     act(client, "setOwner", **right, taskId=OWNER_TASK, deviceId=member, revision=4)
     return observe_owner(host, client, snapshot, audit, "claim", member, member)
+
+
+def check_reports(host, client, expected, snapshot):
+    for proc in (host, client):
+        state = until(proc, lambda s: s.get("collaboration", {}).get("reports") == expected)
+        require(state.get("snapshot") == snapshot)
+
+
+def send_reports(host, client, step, team, owner, member, snapshot):
+    step("reportDelivery")
+    left, right = pair_sessions(host, client, team, owner, member)
+    senders = ((host, left, owner, "A-API"), (client, right, member, OWNER_TASK))
+    producers = ("human", "codex", "claude", "ci")
+    reports = []
+    check_reports(host, client, reports, snapshot)
+    for index, event in enumerate(REPORT_TYPES):
+        # Leave headroom under the session's eight writes per second, including prior ownership changes.
+        if index % 8 == 0:
+            time.sleep(1.05)
+        proc, scope, device, task = senders[index % 2]
+        packet = dict(eventId=str(uuid4()), taskId=task, eventType=event,
+                      producer=producers[index % len(producers)],
+                      observedAt=datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"))
+        act(proc, "report", **scope, **packet)
+        reports.insert(0, dict(packet, deviceId=device))
+    check_reports(host, client, reports, snapshot)
+    step("reportRetry")
+    retry = dict(reports[1])
+    require(retry.pop("deviceId") == member)
+    act(client, "report", **right, **retry)
+    check_reports(host, client, reports, snapshot)
+    return reports
 
 
 def check_owner_retirement(host, client, step, team, owner, member, snapshot, audit):
@@ -732,6 +813,7 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
         time.sleep(1.05)
         owner_snapshot = act(host, "status")["snapshot"]
         ownership = claim_and_transfer(host, client, step, offer["teamId"], owner, device, owner_snapshot)
+        reports = send_reports(host, client, step, offer["teamId"], owner, device, owner_snapshot)
     step("roleDenial")
     denied = command(client, "publish", action="review.requested", taskId=primary)
     require(denied.get("error") == "denied" and denied["mode"] == "connected")
@@ -796,6 +878,8 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
     final_replay = agree(completed)
     require(final_replay["snapshot"] == before)
     if collaboration:
+        step("reportRestored")
+        check_reports(host, client, reports, before)
         restore_owner(host, client, step, offer["teamId"], owner, device, before, ownership, previous[0])
         step("overlapRestored")
         restored_overlap(host, client, project, decisions)
