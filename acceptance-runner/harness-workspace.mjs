@@ -13,6 +13,7 @@ import { isAbsolute, join, relative, sep } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { runProcess } from './run-process.mjs'
+import { contractFile, seedContract } from './harness-contract.mjs'
 
 function inside(parent, candidate) {
   const path = relative(realpathSync.native(parent), realpathSync.native(candidate))
@@ -103,10 +104,12 @@ export async function prepareWorkspace({ page, profile, cli, root, clean, digest
     code = 'WORKSPACE_GIT'
     const repo = join(root, 'repo')
     mkdirSync(repo)
+    const editContract = seedContract(root)
     const git = join(env.ProgramFiles ?? 'C:\\Program Files', 'Git', 'cmd', 'git.exe')
     check(lstatSync(git).isFile())
     for (const args of [
       ['init', '--quiet'],
+      ['add', '--', contractFile],
       ['symbolic-ref', 'HEAD', 'refs/heads/main'],
       [
         '-c',
@@ -115,7 +118,6 @@ export async function prepareWorkspace({ page, profile, cli, root, clean, digest
         'user.email=qa@example.invalid',
         'commit',
         '--quiet',
-        '--allow-empty',
         '-m',
         'Seed disposable Harness checkout'
       ]
@@ -207,7 +209,7 @@ export async function prepareWorkspace({ page, profile, cli, root, clean, digest
     check(stat.isFile() && stat.size < 4096)
     const { run, executionDigest } = JSON.parse(readFileSync(runPath, 'utf8'))
     check(/^run_[a-zA-Z0-9_-]{1,120}$/.test(run) && /^[0-9a-f]{64}$/.test(executionDigest))
-    return { worktree, run, executionDigest }
+    return { worktree, run, executionDigest, editContract: () => editContract(tree.path) }
   } catch {
     throw Object.assign(new Error(code), { code })
   }

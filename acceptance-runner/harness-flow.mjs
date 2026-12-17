@@ -298,6 +298,7 @@ export async function exercise({
     stage,
     checkHidden,
     worktreeId,
+    editContract: connection.editContract,
     run,
     executionDigest,
     dispatches

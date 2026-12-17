@@ -12,6 +12,9 @@ export const mapStages = [
   'mapRoute',
   'mapPersonal',
   'mapArchitecture',
+  'mapContractCapture',
+  'mapContractCompare',
+  'mapContractClear',
   'mapViewTabs',
   ...views.map(([name]) => name),
   'mapTeamIdle',
@@ -25,6 +28,7 @@ export async function exerciseMap({
   stage,
   checkHidden,
   worktreeId,
+  editContract,
   run,
   executionDigest,
   dispatches
@@ -63,6 +67,34 @@ export async function exerciseMap({
     await expect(role(tabs, 'tab', 'Architecture')).toHaveAttribute('aria-selected', 'true')
     await expect(role(personal, 'tabpanel', 'Architecture')).toBeVisible()
   })
+  const architecture = role(personal, 'tabpanel', 'Architecture')
+  const capture = role(architecture, 'button', 'Capture baseline')
+  const changes = role(architecture, 'region', 'Contract changes')
+  await checkHidden()
+  await record('mapContractCapture', async () => {
+    await capture.click({ timeout: 15000 })
+    await expect(architecture).toContainText('Baseline captured', { timeout: 15000 })
+  })
+  if (!failed.includes('mapContractCapture')) {
+    await checkHidden()
+    await record('mapContractCompare', async () => {
+      editContract()
+      await role(architecture, 'button', 'Compare changes').click({ timeout: 10000 })
+      await expect(changes).toBeVisible({ timeout: 20000 })
+      const row = changes.locator('li[data-change="changed"]')
+      await expect(row).toBeVisible({ timeout: 15000 })
+      for (const value of ['Changed', 'contract.ts', 'DevCrewInstallContract']) {
+        await expect(row).toContainText(value)
+      }
+    })
+    await checkHidden()
+    await record('mapContractClear', async () => {
+      await role(architecture, 'button', 'Clear baseline').click({ timeout: 10000 })
+      await expect(architecture).not.toContainText('Baseline captured')
+      await expect(changes.locator('li[data-change="changed"]')).toHaveCount(0)
+      await expect(capture).toBeVisible()
+    })
+  }
   await record('mapViewTabs', async () => {
     for (const [, name] of views) {
       await expect(role(tabs, 'tab', name)).toBeVisible()
