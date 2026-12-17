@@ -381,7 +381,7 @@ jobs:
           cd "$RUNNER_TEMP"
           gh api repos/Guan21/devcrew-private/actions/artifacts/17079691924/zip > sealed.zip
           echo 'afd5480aead722c6f49b880d4e3b00b2a7e594ef65acf6348197805422fd781d  sealed.zip' | sha256sum -c -
-          unzip -q sealed.zip installer.bin envelope.json
+          /c/Windows/System32/tar.exe -xf sealed.zip installer.bin envelope.json
           for attempt in {1..60}; do
             ref=$(gh api "repos/Guan21/devcrew-private/actions/artifacts?name=qa-reply-$GITHUB_RUN_ID" --jq ".artifacts[] | select(.workflow_run.head_sha == \"$GITHUB_SHA\" and .size_in_bytes < 4096) | .id")
             if [[ $ref =~ ^[0-9]+$ ]]; then break; fi
@@ -389,7 +389,7 @@ jobs:
           done
           [[ $ref =~ ^[0-9]+$ ]]
           gh api "repos/Guan21/devcrew-private/actions/artifacts/$ref/zip" > reply.zip
-          unzip -p reply.zip response.txt > response.txt
+          /c/Windows/System32/tar.exe -xf reply.zip response.txt
       - name: Restore the same NSIS bytes and independently inspect the embedded files
         shell: pwsh
         run: |
