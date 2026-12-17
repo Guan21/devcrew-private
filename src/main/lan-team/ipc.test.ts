@@ -394,6 +394,44 @@ it('never sends a directed handoff without showing the device, agent, intent and
   expect(f.first.command).not.toHaveBeenCalled()
 })
 
+it('confirms report metadata and refuses extra content or a forged device', async () => {
+  const f = fixture()
+  await f.finish()
+  const input = {
+    type: 'report',
+    teamId: share.teamId,
+    sessionId: share.sessionId,
+    eventId: share.shareId,
+    taskId: 'client',
+    eventType: 'FILES_CHANGED',
+    producer: 'codex',
+    observedAt: '2026-12-17T12:00:00Z'
+  }
+  for (const change of [
+    { deviceId: 'other' },
+    { payload: { raw: 'content' } },
+    { eventType: 'unknown' }
+  ]) {
+    expect((await f.invoke({ ...input, ...change })).error).toBe('invalid')
+  }
+  expect(electron.confirm).not.toHaveBeenCalled()
+  electron.confirm.mockResolvedValueOnce({ response: 0 }).mockResolvedValueOnce({ response: 1 })
+  expect((await f.invoke(input)).error).toBe('denied')
+  expect(f.first.command).not.toHaveBeenCalled()
+  for (const part of [
+    input.teamId,
+    input.eventId,
+    input.taskId,
+    input.eventType,
+    input.producer,
+    input.observedAt
+  ]) {
+    expect(electron.confirm.mock.calls[0][1].detail).toContain(part)
+  }
+  await f.invoke(input)
+  expect(f.first.command).toHaveBeenCalledExactlyOnceWith(input)
+})
+
 it('pins overlap consent to a specific visible path, session, warning and revision', async () => {
   const f = fixture()
   await f.finish()

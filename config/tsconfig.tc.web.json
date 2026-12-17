@@ -35,6 +35,7 @@
     "../src/main/offline-team-project-event-stream.ts",
     "../src/main/offline-team-project-http-host.ts",
     "../src/main/offline-team-project-journal.ts",
+    "../src/main/team-observation-journal.ts",
     "../src/main/orcad/native-host-abi.ts",
     "../src/main/sqlite/harden-database-files.ts",
     "../src/main/offline-team-project-map-client.ts",

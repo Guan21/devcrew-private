@@ -1,5 +1,6 @@
 import { setTimeout as wait } from 'node:timers/promises'
 import { randomUUID } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -136,6 +137,123 @@ async function pair() {
   }
   return { host, member, h, m, first, second, decision }
 }
+
+it('delivers cross-path impacts and atomically journals the first host decision without paths', async () => {
+  const { host, member, h, m, first } = await pair()
+  await send(host, {
+    type: 'setOwner',
+    ...scope(h),
+    taskId: 'web',
+    deviceId: m.deviceId!,
+    revision: 0
+  })
+  await send(host, {
+    type: 'setDependency',
+    ...scope(h),
+    taskId: 'web',
+    dependsOn: 'api',
+    action: 'link',
+    revision: 0
+  })
+  const paths = ['api/login.ts', 'src/auth.types.ts', 'db/schema.sql', 'package.json']
+  const update = { ...first, shareId: randomUUID(), paths }
+  const state = await send(host, update)
+  const rows = state.collaboration!.impacts!
+  expect(rows.map((r) => r.kind).sort()).toEqual(['api', 'package', 'schema', 'type'])
+  const api = rows.find((row) => row.kind === 'api')!
+  expect(api).toMatchObject({
+    sourceTaskId: 'api',
+    taskId: 'web',
+    ownerId: m.deviceId,
+    basis: 'dependency',
+    status: 'open'
+  })
+  await until(member, (s) => s.collaboration?.impacts?.some((row) => row.id === api.id) === true)
+  const decision = {
+    type: 'decideOverlap',
+    ...scope(h),
+    warningId: api.id,
+    path: api.path,
+    revision: 0,
+    decision: 'dismissed'
+  } as const
+  await reject(member, { ...decision, ...scope(m) })
+  const db = new DatabaseSync(join(directories.get(host)!, `${h.teamId}.sqlite`))
+  try {
+    db.exec(
+      "CREATE TRIGGER fail_observation BEFORE INSERT ON team_observations BEGIN SELECT RAISE(ABORT,'test'); END"
+    )
+    await reject(host, decision)
+    expect((await send(host, { type: 'status' })).overlapHistory?.entries).toEqual([])
+    db.exec('DROP TRIGGER fail_observation')
+    await send(host, decision)
+    await send(host, decision)
+    await until(
+      member,
+      (s) =>
+        s.collaboration?.impacts?.some((row) => row.id === api.id && row.status === 'dismissed') ===
+        true
+    )
+    await send(host, { ...decision, revision: 1, decision: 'reopened' })
+    const entries = db.prepare('SELECT event_json FROM team_observations').all()
+    expect(entries).toHaveLength(1)
+    const raw = String(entries[0]!.event_json)
+    expect(raw).not.toContain(api.path)
+    expect(JSON.parse(raw)).toMatchObject({
+      eventType: 'DEPENDENCY_IMPACT',
+      correlationId: api.id,
+      payload: { ownerId: m.deviceId, kind: 'api', basis: 'dependency' }
+    })
+  } finally {
+    db.close()
+  }
+  await send(host, {
+    type: 'setOwner',
+    ...scope(h),
+    taskId: 'web',
+    deviceId: h.deviceId!,
+    revision: 1
+  })
+  await until(member, (s) => s.collaboration?.impacts?.length === 0)
+  await reject(host, { ...decision, revision: 2 })
+  await send(host, { type: 'unshare', ...scope(h), shareId: update.shareId })
+  expect((await send(host, { type: 'status' })).collaboration?.impacts).toEqual([])
+}, 60000)
+
+it('replays confirmed reports after reconnect and denies stale, conflicting and unscoped writes', async () => {
+  const { host, member, h, m } = await pair()
+  const report = {
+    type: 'report',
+    ...scope(m),
+    taskId: 'web',
+    eventId: randomUUID(),
+    eventType: 'TEST_RESULT',
+    producer: 'ci',
+    observedAt: new Date().toISOString()
+  } as const
+  await reject(member, { ...report, taskId: 'unknown' })
+  await send(member, report)
+  await send(member, report)
+  await reject(member, { ...report, eventType: 'PLAN_CHANGED' })
+  const saved = await until(host, (s) => s.collaboration?.reports?.length === 1)
+  expect(saved.collaboration!.reports![0]).toMatchObject({
+    deviceId: m.deviceId,
+    eventId: report.eventId,
+    taskId: 'web',
+    producer: 'ci'
+  })
+  await send(host, { type: 'stop', teamId: h.teamId! })
+  await until(member, (s) => s.mode === 'reconnecting')
+  await send(host, { type: 'resume', teamId: h.teamId! })
+  const resumed = await until(member, (s) => s.collaboration?.reports?.length === 1)
+  expect(resumed.collaboration!.reports).toEqual(saved.collaboration!.reports)
+  expect(resumed.snapshot).toEqual(h.snapshot)
+  await reject(member, report)
+  await send(member, { ...report, ...scope(resumed) })
+  expect((await send(host, { type: 'status' })).collaboration?.reports).toEqual(
+    saved.collaboration!.reports
+  )
+}, 60000)
 
 it('permits the current host only and rejects stale or mismatched overlap decisions', async () => {
   const { host, member, h, m, decision } = await pair()

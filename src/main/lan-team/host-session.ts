@@ -92,7 +92,10 @@ export async function serve(
         if (!live.success || !request.live || !board) {
           return
         }
-        channel.send({ type: 'result', result: board.apply(who.clientId, live.data) })
+        channel.send({
+          type: 'result',
+          result: board.apply(who.clientId, live.data, session.client)
+        })
         continue
       }
       const result = publishTask(session.client, scope, who.actorId, update, requestId, requestedAt)

@@ -1,4 +1,6 @@
-import { createOverlapReview } from './overlap-review'
+import { createOverlapReview, type ActivityShare } from './overlap-review'
+import type { createLanReports } from './task-reports'
+import type { OfflineTeamProjectClient } from '../offline-team-project-journal'
 import type {
   LanOverlapCommand,
   LanDependencyCommand,
@@ -11,7 +13,6 @@ import {
   HANDOFF_TTL_MS,
   MAX_HANDOFF_REFS,
   SHARE_DURATION_MS,
-  type LanActivity,
   type LanCollaboration,
   type LanCollaborationCommand,
   type LanHandoff
@@ -19,7 +20,7 @@ import {
 import type { ProjectStateSnapshot } from '../../shared/project-state/project-state'
 import type { LanRole } from '../../shared/lan-team'
 import type { TeamChannel } from './secure-socket'
-import { supportsDependencies, supportsOverlaps, type PublishResult } from './protocol'
+import { supportsDependencies, type PublishResult } from './protocol'
 import { ownershipSession, type OwnershipStore } from './ownership-session'
 
 type Peer = {
@@ -30,14 +31,7 @@ type Peer = {
   channel?: TeamChannel
   protocol?: string
   inbox: LanHandoff[]
-  share?: {
-    generation: string
-    id: string
-    allowed: string[]
-    end: number
-    expires: number
-    value: LanActivity
-  }
+  share?: ActivityShare
 }
 
 // The host keeps one bounded, connection-local view per authenticated device.
@@ -49,7 +43,8 @@ export function createCollaboration(
   snapshot: () => ProjectStateSnapshot,
   now = Date.now,
   initialDependencies?: LanDependencyState,
-  owners?: OwnershipStore
+  owners?: OwnershipStore,
+  reports?: ReturnType<typeof createLanReports>
 ) {
   const ownership = owners && ownershipSession(owners, notify)
   let dependencies = initialDependencies
@@ -66,9 +61,8 @@ export function createCollaboration(
       ...(dependencies && (peer === host || supportsDependencies(peer.protocol ?? ''))
         ? { dependencies }
         : {}),
-      ...(peer === host || supportsOverlaps(peer.protocol ?? '')
-        ? { overlaps: review.view() }
-        : {}),
+      ...review.view(peer),
+      ...reports?.view(peer),
       peers: all.filter((p) => p !== peer).map((p) => p.deviceId),
       activity: all.flatMap((p) => (p.share ? [p.share.value] : [])),
       inbox: peer.inbox
@@ -99,7 +93,10 @@ export function createCollaboration(
   }
   let scheduled = false
   function notify() {
-    review.reconcile([...peers.values()].flatMap((p) => (p.share ? [p.share] : [])))
+    review.reconcile(
+      [...peers.values()].flatMap((p) => (p.share ? [p.share] : [])),
+      view(host)
+    )
     if (scheduled || active.aborted) {
       return
     }
@@ -140,7 +137,11 @@ export function createCollaboration(
     { once: true }
   )
 
-  function apply(id: string, input: LanCollaborationCommand): PublishResult {
+  function apply(
+    id: string,
+    input: LanCollaborationCommand,
+    client?: OfflineTeamProjectClient
+  ): PublishResult {
     refresh()
     const p = peers.get(id)
     if (
@@ -166,11 +167,14 @@ export function createCollaboration(
       }
       p.share = undefined
     } else {
-      if (p.role === 'reviewer') {
-        return 'denied'
-      }
       const task = snapshot().tasks.find((t) => t.taskId === input.taskId)
       if (!task?.evidenceRefs.length) {
+        return 'denied'
+      }
+      if (input.type === 'report') {
+        return reports?.append(p, input, client, notify) ?? 'denied'
+      }
+      if (p.role === 'reviewer') {
         return 'denied'
       }
       const time = now()

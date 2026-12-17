@@ -12,7 +12,8 @@ export async function serveOfflineTeamProjectPublish(
   request: IncomingMessage,
   response: ServerResponse,
   client: OfflineTeamProjectClient,
-  projectId: string
+  projectId: string,
+  kind: 'action' | 'observation' = 'action'
 ): Promise<void> {
   if (request.method !== 'POST') {
     response.writeHead(405, { Allow: 'POST' }).end()
@@ -53,7 +54,10 @@ export async function serveOfflineTeamProjectPublish(
     response.writeHead(400).end()
     return
   }
-  const result = client.publish(projectId, payload)
+  const result =
+    kind === 'observation'
+      ? client.appendObservation(projectId, payload)
+      : client.publish(projectId, payload)
   const status = {
     accepted: 201,
     duplicate: 200,

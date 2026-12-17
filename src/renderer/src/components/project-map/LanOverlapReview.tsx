@@ -1,6 +1,7 @@
 import {
   lanOverlaps,
   MAX_LAN_OVERLAP_DECISIONS,
+  type LanImpactWarning,
   type LanOverlap,
   type LanOverlapCommand,
   type LanOverlapHistory
@@ -8,6 +9,7 @@ import {
 import type { LanCommand, LanState } from '../../../../shared/lan-team'
 import { Button } from '../ui/button'
 import { AccessTime } from './LanAccessHistory'
+import { ImpactExplanation, LanChangeImpacts } from './LanChangeImpacts'
 import { useLanText } from './LanTeamControls'
 
 type Props = {
@@ -40,7 +42,9 @@ function History({ history }: { history: LanOverlapHistory }) {
   }
   return (
     <details data-overlap-history className="min-w-0 space-y-1 text-xs">
-      <summary className="cursor-pointer">{text('Overlap history', '重叠处理记录')}</summary>
+      <summary className="cursor-pointer">
+        {text('Overlap and impact history', '重叠与影响处理记录')}
+      </summary>
       <p className="text-muted-foreground">
         {text(
           'The host records decisions without file paths.',
@@ -89,14 +93,15 @@ function History({ history }: { history: LanOverlapHistory }) {
 }
 
 type Decision = LanOverlapCommand['decision']
+type WarningRow = LanOverlap | LanImpactWarning
 
 function Warning({
   row,
   decide,
   busy
 }: {
-  row: LanOverlap
-  decide?: (row: LanOverlap, action: Decision) => void
+  row: WarningRow
+  decide?: (row: WarningRow, action: Decision) => void
   busy: boolean
 }) {
   const text = useLanText()
@@ -105,8 +110,10 @@ function Warning({
     <div
       role="group"
       aria-label={row.path}
-      data-overlap-id={row.id}
-      data-overlap-status={row.status}
+      data-overlap-id={'participants' in row ? row.id : undefined}
+      data-overlap-status={'participants' in row ? row.status : undefined}
+      data-impact-id={'sourceTaskId' in row ? row.id : undefined}
+      data-impact-status={'sourceTaskId' in row ? row.status : undefined}
       className="space-y-1 py-2"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-1">
@@ -119,14 +126,18 @@ function Warning({
           </span>
         )}
       </div>
-      {row.participants.map((p) => (
-        <p key={p.deviceId} className="break-all">
-          <bdi className="font-medium">{p.taskId}</bdi> ·{' '}
-          <span className="text-muted-foreground">
-            {text('Device', '设备')} <code>{p.deviceId}</code>
-          </span>
-        </p>
-      ))}
+      {'participants' in row ? (
+        row.participants.map((p) => (
+          <p key={p.deviceId} className="break-all">
+            <bdi className="font-medium">{p.taskId}</bdi> ·{' '}
+            <span className="text-muted-foreground">
+              {text('Device', '设备')} <code>{p.deviceId}</code>
+            </span>
+          </p>
+        ))
+      ) : (
+        <ImpactExplanation row={row} />
+      )}
       <p className="break-all text-muted-foreground">
         {text('Warning', '提示')} · <code className="select-text">{row.id}</code> · v{row.revision}
       </p>
@@ -230,7 +241,7 @@ export function LanOverlapReview({ state, busy, send }: Props) {
   const history = hostOverlapHistory(state)
   const decide =
     state.mode === 'hosting' && state.role === 'host'
-      ? (row: LanOverlap, decision: Decision) =>
+      ? (row: WarningRow, decision: Decision) =>
           void send({
             type: 'decideOverlap',
             teamId,
@@ -241,7 +252,7 @@ export function LanOverlapReview({ state, busy, send }: Props) {
             path: row.path
           })
       : undefined
-  const item = (row: LanOverlap) => <Warning key={row.id} row={row} busy={busy} decide={decide} />
+  const item = (row: WarningRow) => <Warning key={row.id} row={row} busy={busy} decide={decide} />
   return (
     <>
       {open.length > 0 && (
@@ -263,6 +274,7 @@ export function LanOverlapReview({ state, busy, send }: Props) {
           </div>
         </details>
       )}
+      <LanChangeImpacts state={state} scopedTasks={scopedTasks} renderWarning={item} />
       {history && <History key={history.projectId} history={history} />}
     </>
   )

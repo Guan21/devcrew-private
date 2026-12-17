@@ -1,6 +1,6 @@
 import type { LanOwnerCommand, LanOwnershipState } from '../../shared/lan-ownership'
 import type { LanRole } from '../../shared/lan-team'
-import { OWNERSHIP_PROTOCOL, type PublishResult } from './protocol'
+import { supportsOwnership, type PublishResult } from './protocol'
 
 export type OwnershipStore = {
   read: () => LanOwnershipState | undefined
@@ -23,7 +23,7 @@ export function ownershipSession(store: OwnershipStore, notify: () => void) {
   return {
     refresh,
     view(peer: { role: LanRole | 'host'; protocol?: string }) {
-      return peer.role === 'host' || peer.protocol === OWNERSHIP_PROTOCOL
+      return peer.role === 'host' || supportsOwnership(peer.protocol ?? '')
         ? { ownership: state }
         : {}
     },
@@ -38,7 +38,7 @@ export function ownershipSession(store: OwnershipStore, notify: () => void) {
       if (peer.role !== 'host') {
         const held = state.assignments.find((row) => row.taskId === input.taskId)
         if (
-          peer.protocol !== OWNERSHIP_PROTOCOL ||
+          !supportsOwnership(peer.protocol ?? '') ||
           (input.deviceId && input.deviceId !== id) ||
           (held && held.deviceId !== id)
         ) {

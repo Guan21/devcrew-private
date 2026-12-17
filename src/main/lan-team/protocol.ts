@@ -142,16 +142,21 @@ export const LIVE_PROTOCOL = 'devcrew.team.live.v1'
 export const OVERLAP_PROTOCOL = 'devcrew.team.live.v2'
 export const DEPENDENCY_PROTOCOL = 'devcrew.team.live.v3'
 export const OWNERSHIP_PROTOCOL = 'devcrew.team.live.v4'
+export const IMPACT_PROTOCOL = 'devcrew.team.live.v5'
 // Older ws servers pick the first protocol. The current host chooses the highest shared version.
 export const TEAM_PROTOCOLS = [
   BASE_PROTOCOL,
   LIVE_PROTOCOL,
   OVERLAP_PROTOCOL,
   DEPENDENCY_PROTOCOL,
-  OWNERSHIP_PROTOCOL
+  OWNERSHIP_PROTOCOL,
+  IMPACT_PROTOCOL
 ] as const
+export function supportsOwnership(value: string) {
+  return value === OWNERSHIP_PROTOCOL || value === IMPACT_PROTOCOL
+}
 export function supportsDependencies(value: string) {
-  return value === DEPENDENCY_PROTOCOL || value === OWNERSHIP_PROTOCOL
+  return value === DEPENDENCY_PROTOCOL || supportsOwnership(value)
 }
 export function supportsOverlaps(value: string) {
   return value === OVERLAP_PROTOCOL || supportsDependencies(value)
@@ -167,7 +172,9 @@ export function isCurrentLiveView(
   if (
     supportsOverlaps(protocol) !== (next.overlaps !== undefined) ||
     supportsDependencies(protocol) !== (next.dependencies !== undefined) ||
-    (protocol === OWNERSHIP_PROTOCOL) !== (next.ownership !== undefined) ||
+    supportsOwnership(protocol) !== (next.ownership !== undefined) ||
+    (protocol === IMPACT_PROTOCOL) !== (next.impacts !== undefined) ||
+    (protocol === IMPACT_PROTOCOL) !== (next.reports !== undefined) ||
     (prior && prior.sessionId !== next.sessionId)
   ) {
     return false

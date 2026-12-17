@@ -97,7 +97,8 @@ export function prepareLanOverlapAudit(
   function record(
     scope: TeamProjectScope,
     host: ProjectPrincipal,
-    input: Request
+    input: Request,
+    onFirstDecision?: (saved: LanOverlapDecision) => void
   ): LanOverlapDecision | null {
     if (!authorized(scope, host)) {
       return null
@@ -125,16 +126,21 @@ export function prepareLanOverlapAudit(
     if ((previous?.revision ?? 0) !== revision || !allows(previous, decision)) {
       return null
     }
-    return decode(
+    const saved = decode(
       append.get(projectId, warningId, revision + 1, decision, host.clientId, Date.now(), json)!
     )
+    if (!previous) {
+      onFirstDecision?.(saved)
+    }
+    return saved
   }
 
   return {
     recordLanOverlap(
       scope: TeamProjectScope,
       host: ProjectPrincipal,
-      input: Request
+      input: Request,
+      onFirstDecision?: (saved: LanOverlapDecision) => void
     ): LanOverlapDecision | null {
       const parsed = request.safeParse(input)
       if (!parsed.success) {
@@ -143,7 +149,7 @@ export function prepareLanOverlapAudit(
       try {
         db.exec('BEGIN IMMEDIATE')
         try {
-          const saved = record(scope, host, parsed.data)
+          const saved = record(scope, host, parsed.data, onFirstDecision)
           db.exec('COMMIT')
           return saved
         } catch (error) {

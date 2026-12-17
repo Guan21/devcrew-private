@@ -12,6 +12,7 @@ import { prepareTeamAccessAudit } from './offline-team-project-access-audit'
 import type { ProjectPrincipal, TeamRole } from './offline-team-project-membership'
 import { applyTeamEvent, readRow, type JournalRow } from './offline-team-project-projection'
 import { prepareTeamActions } from './offline-team-project-actions'
+import { prepareTeamObservations } from './team-observation-journal'
 import { projectActivityGraphState } from '../shared/project-state/project-state'
 
 import {
@@ -71,6 +72,7 @@ export function openOfflineTeamProjectJournal(filePath: string) {
     // A cursor from a longer journal would silently skip new events after a restore.
     const head = (projectId: string) => Number(nextSequence.get(projectId)?.sequence) - 1
     const actions = prepareTeamActions(database, head)
+    const connectObservations = prepareTeamObservations(database)
     const readBatch = database.prepare(`
       SELECT sequence, actor_id, request_id, request_json, event_json FROM team_project_events
       WHERE project_id = ? AND sequence > ? ORDER BY sequence LIMIT ?
@@ -130,10 +132,7 @@ export function openOfflineTeamProjectJournal(filePath: string) {
     const clientMethods = {
       connect(readMembership: ReadMembership) {
         const authorize: ReadMembership = (projectId) => {
-          if (lifetime.signal.aborted) {
-            return undefined
-          }
-          const membership = readMembership(projectId)
+          const membership = lifetime.signal.aborted ? undefined : readMembership(projectId)
           return membership?.projectId === projectId && membership.actorId && membership.clientId
             ? membership
             : undefined
@@ -163,6 +162,7 @@ export function openOfflineTeamProjectJournal(filePath: string) {
             access.setRole(authorize, projectId, subject, role),
           publish: (projectId: string, request: unknown) =>
             actions.publish(authorize, projectId, request),
+          ...connectObservations(authorize),
           pull(projectId: string, afterSequence: number) {
             return authorize(projectId) &&
               isCursor(afterSequence) &&

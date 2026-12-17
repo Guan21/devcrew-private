@@ -268,6 +268,9 @@ export function startLanClient(
         return 'conflict'
       }
       const command = parseLanCommand(input)
+      if (command?.type === 'report' && !state.collaboration?.reports) {
+        return 'denied'
+      }
       if (command?.type === 'setOwner' && !state.collaboration?.ownership) {
         return 'denied'
       }

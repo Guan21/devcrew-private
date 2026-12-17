@@ -54,6 +54,11 @@ export function confirmation(input: LanCommand): [string, string] | null {
         'Forget this LAN team permanently?',
         `${target}Stop networking and remove this profile’s team link. If you host the team, its history stays on disk but the old team will no longer be available.`
       ]
+    case 'report':
+      return [
+        'Save a report for the LAN team?',
+        `${target}Task: ${input.taskId}\nReport: ${input.eventType}\nReported source: ${input.producer}\nTime: ${input.observedAt}\nEvent ID: ${input.eventId}\nThe host saves this report with your device ID. Team members can read it. Task status stays unchanged.`
+      ]
     case 'publish':
       return [
         'Share this manual task update?',
@@ -79,8 +84,8 @@ export function confirmation(input: LanCommand): [string, string] | null {
       ]
     case 'decideOverlap':
       return [
-        'Record a file overlap decision?',
-        `${target}Path: ${input.path}\nDecision: ${input.decision}\nWarning: ${input.warningId} · revision ${input.revision}\nThe host stores task IDs and the decision, without the path. This does not block work.`
+        'Record this change warning decision?',
+        `${target}Path: ${input.path}\nDecision: ${input.decision}\nWarning: ${input.warningId} · revision ${input.revision}\nThe host saves task IDs and the decision. For dependency warnings, it also saves the owner device ID and impact category. The path stays out of the history.`
       ]
     case 'handoff':
       return [

@@ -11,6 +11,8 @@ import {
 import { advertiseTeam, isOnLan, listLanAddresses } from './network'
 import { acceptTeamChannel, TEAM_SOCKET_MAX_PAYLOAD } from './secure-socket'
 import { createCollaboration } from './collaboration'
+import { createLanReports } from './task-reports'
+import { recordImpactObservation } from './overlap-review'
 import type {
   LanCollaborationCommand,
   LanOverlapCommand,
@@ -177,7 +179,8 @@ export async function startLanHost(
           const actor = { actorId: `node-${id}`, clientId: id }
           return journal.recordLanOwner(scope, owner, actor, input)
         }
-      }
+      },
+      createLanReports(scope, session.client)
     )
     active.throwIfAborted()
     server = listen(address, config.port)
@@ -244,12 +247,21 @@ export async function startLanHost(
         }
         return board.decide(
           input,
-          (decision) => journal.recordLanOverlap(scope, owner, decision),
+          (decision, impact) =>
+            journal.recordLanOverlap(
+              scope,
+              owner,
+              decision,
+              impact
+                ? (saved) =>
+                    recordImpactObservation(session.client, scope, owner.actorId, impact, saved)
+                : undefined
+            ),
           (link) => journal.recordLanDependency(scope, owner, link)
         )
       },
       collaborate: (input: LanCollaborationCommand) =>
-        current() ? board.apply(owner.clientId, input) : ('denied' as const),
+        current() ? board.apply(owner.clientId, input, session.client) : ('denied' as const),
       publish: (input: Publish) =>
         current() ? publishTask(session.client, scope, owner.actorId, input) : ('denied' as const),
       state(): LanState {

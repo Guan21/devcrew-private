@@ -11,6 +11,7 @@ import { LanPrerequisiteUpdates } from './LanPrerequisiteUpdates'
 import { LanOwners } from './LanOwners'
 import { LanDependencies } from './LanDependencies'
 import { LanHandoffs } from './LanHandoffs'
+import { LanTeamReports } from './LanTeamReports'
 
 function TeamMap({ snapshot, recentEvents }: Pick<LanState, 'snapshot' | 'recentEvents'>) {
   const [choice, remember] = useState<{ projectId: string; view: TeamView }>()
@@ -75,8 +76,8 @@ export function LanTeamPage({ api, workspace }: { api: LanTeamApi; workspace?: M
     expired: text('Invite expired', '邀请码已过期'),
     storage: text('Cannot access team storage', '无法访问团队存储'),
     outcome_unknown: text(
-      'Update outcome unknown. Check task ownership or Task evidence before sending again.',
-      '更新结果未知。请在重新发送前核对任务负责人或任务证据。'
+      'Update outcome unknown. Check task reports, ownership or evidence before sending again.',
+      '更新结果未知。请在重新发送前核对任务上报记录、负责人或任务证据。'
     ),
     conflict: text('Conflict. Check the latest team state.', '操作冲突，请核对最新团队状态。')
   }
@@ -216,6 +217,7 @@ export function LanTeamPage({ api, workspace }: { api: LanTeamApi; workspace?: M
       {active && snapshot && state.collaboration && (
         <div key={binding}>
           <LanPrerequisiteUpdates state={state} />
+          <LanTeamReports key={role} state={state} send={send} busy={busy} />
           <LanCollaboration state={state} workspace={workspace} busy={busy} send={send} />
           <LanOwners state={state} busy={busy} send={send} />
           <LanDependencies state={state} busy={busy} send={send} />

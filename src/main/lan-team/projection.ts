@@ -65,6 +65,14 @@ export function visibleCollaboration(
   const tasks = new Map(snapshot?.tasks.map((t) => [t.taskId, t]))
   return {
     ...live,
+    ...(live.reports ? { reports: live.reports.filter((row) => tasks.has(row.taskId)) } : {}),
+    ...(live.impacts
+      ? {
+          impacts: live.impacts.filter(
+            (row) => tasks.has(row.taskId) && tasks.has(row.sourceTaskId)
+          )
+        }
+      : {}),
     ...(live.ownership && !live.ownership.assignments.every((row) => tasks.has(row.taskId))
       ? { ownership: undefined }
       : {}),

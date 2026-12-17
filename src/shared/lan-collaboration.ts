@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { TEAM_EVENT_TYPES } from './team-development-event'
 import {
   ownerTaskId as taskId,
   ownerDevice as device,
@@ -53,8 +54,18 @@ function validActivity(value: z.infer<typeof activityBase>) {
 const activityBase = z.strictObject(work)
 const handoff = { taskId, targetAgent: agent, intent: z.enum(['review', 'test', 'continue']) }
 const scope = { teamId: z.uuid(), sessionId: z.uuid() }
+const reportFields = {
+  eventId: z.uuid(),
+  taskId,
+  eventType: z.enum(TEAM_EVENT_TYPES),
+  producer: z.enum(['human', 'codex', 'claude', 'ci']),
+  observedAt: z.iso.datetime().max(40)
+}
+export const lanReport = z.strictObject({ ...reportFields, deviceId: device })
+export type LanReport = z.infer<typeof lanReport>
 export const collaborationCommands = [
   setOwner,
+  z.strictObject({ type: z.literal('report'), ...scope, ...reportFields }),
   z
     .strictObject({ type: z.enum(['share', 'sync']), ...scope, shareId: z.uuid(), ...work })
     .refine(validActivity),
@@ -166,7 +177,20 @@ const overlap = z.strictObject({
   recordedAt: z.number().int().positive().optional()
 })
 export type LanOverlap = z.infer<typeof overlap>
+const impact = overlap.omit({ participants: true }).extend({
+  sourceTaskId: taskId,
+  taskId,
+  ownerId: device,
+  kind: z.enum(['module', 'api', 'type', 'schema', 'package', 'dependency']),
+  basis: z.enum(['directory', 'dependency'])
+})
+export type LanImpactWarning = z.infer<typeof impact>
 export const collaborationView = z.strictObject({
+  reports: z.array(lanReport).max(48).optional(),
+  impacts: z
+    .array(impact)
+    .max(64 * MAX_SHARED_PATHS)
+    .optional(),
   ownership: lanOwnershipState.optional(),
   dependencies: lanDependencyState.optional(),
   overlaps: z.array(overlap).max(132).optional(),
