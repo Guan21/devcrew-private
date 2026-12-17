@@ -1,0 +1,146 @@
+import { realpathSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { join, relative } from 'node:path'
+
+// Diagnostic hints only. Never use a command line to authorize a process action.
+function role(command) {
+  if (!command || typeof command !== 'string') {
+    return 'unknown'
+  }
+  const kind = /(?:^|[\s"])--type=([^"\s]+)/.exec(command)?.[1]
+  switch (kind) {
+    case 'crashpad-handler':
+      return 'crashpad'
+    case 'utility':
+      return 'utility'
+    case 'renderer':
+      return 'renderer'
+    case 'gpu-process':
+      return 'gpu'
+  }
+  if (/\bdaemon-entry\.(?:c?js|mjs)\b/i.test(command) && command.includes('--pid-record')) {
+    return 'daemon'
+  }
+  if (/[\\/]out[\\/]cli[\\/]index\.js\b/i.test(command)) {
+    return 'cli'
+  }
+  if (/parcel-watcher-process|parcel-watcher-entry/i.test(command)) {
+    return 'watcher'
+  }
+  if (/session-scanner/i.test(command)) {
+    return 'scanner'
+  }
+  if (/plugin-host-entry/.test(command)) {
+    return 'plugin'
+  }
+  if (/--user-data-dir=/.test(command)) {
+    return 'profile'
+  }
+  return 'unknown'
+}
+
+export function createRoleSampler(reader, exe, relocated) {
+  let initial
+  return async () => {
+    try {
+      if (
+        !reader.isWindowsProcessTableAvailable() ||
+        !reader.isWindowsProcessStartTimeAvailable()
+      ) {
+        return { status: 'unavailable' }
+      }
+      const table = await reader.readWindowsProcessTableFresh()
+      if (!table.some((row) => row.pid === process.pid)) {
+        return { status: 'unavailable' }
+      }
+      const rows = table.filter((row) => row.name.toLowerCase() === 'devcrew beta.exe')
+      if (rows.length > 32) {
+        return { status: 'unavailable' }
+      }
+      const summary = {
+        status: 'observed',
+        installed: [],
+        relocated: [],
+        unverified: 0,
+        matchedInitial: 0
+      }
+      const current = new Set()
+      for (const row of rows) {
+        const image = await reader.readWindowsProcessImageSnapshot(row.pid, row.creationTimeMs)
+        if (
+          image.status !== 'available' ||
+          !Number.isSafeInteger(row.creationTimeMs) ||
+          image.pid !== row.pid ||
+          image.creationTimeMs !== row.creationTimeMs
+        ) {
+          summary.unverified++
+          continue
+        }
+        if (relative(exe, image.imagePath) === '') {
+          const identity = `${row.pid}:${row.creationTimeMs}`
+          current.add(identity)
+          if (initial?.has(identity)) {
+            summary.matchedInitial++
+          }
+          summary.installed.push(role(row.command))
+        } else if (relative(relocated, image.imagePath) === '') {
+          summary.relocated.push(role(row.command))
+        }
+      }
+      initial ??= current
+      return summary
+    } catch {
+      return { status: 'unavailable' }
+    }
+  }
+}
+
+// Invoked only in the two existing synthetic, isolated Windows verification programs.
+export function candidateSampler(dist, executable) {
+  const env = process.env
+  if (
+    process.platform !== 'win32' ||
+    env.DEVCREW_ROLE_DIAGNOSTIC !== '1' ||
+    env.GITHUB_ACTIONS !== 'true' ||
+    env.GITHUB_EVENT_NAME !== 'workflow_dispatch' ||
+    env.GITHUB_REPOSITORY !== 'Guan21/devcrew-private' ||
+    env.GITHUB_REF !== 'refs/heads/ci/devcrew-internal-beta-20261216' ||
+    env.RUNNER_ENVIRONMENT !== 'github-hosted' ||
+    env.ORCA_DISPOSABLE_NATIVE_UI !== '1' ||
+    env.ORCA_BACKGROUND_LAUNCH !== '1' ||
+    !env.LOCALAPPDATA ||
+    !env.RUNNER_TEMP
+  ) {
+    return null
+  }
+  try {
+    if (
+      relative(
+        join(
+          realpathSync.native(env.RUNNER_TEMP),
+          'devcrew-installed-candidate',
+          'DevCrew Beta.exe'
+        ),
+        executable
+      ) !== ''
+    ) {
+      return null
+    }
+    const reader = createRequire(import.meta.url)(
+      join(dist, 'win-unpacked', 'resources', 'process-snapshot.cjs')
+    )
+    return createRoleSampler(
+      reader,
+      executable,
+      join(
+        realpathSync.native(env.LOCALAPPDATA),
+        'DevCrew Beta',
+        'daemon-host',
+        '1.4.197-beta.1',
+        'DevCrew Beta.exe'
+      )
+    )
+  } catch {
+    return async () => ({ status: 'unavailable' })
+  }
+}

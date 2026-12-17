@@ -1,3 +1,4 @@
+import { candidateSampler } from './candidate-roles.mjs'
 import { exercise, marker, stageNames as workflowStages } from './harness-flow.mjs'
 import { publicCode, runtimeFault } from './harness-checks.mjs'
 import { runProcess } from './run-process.mjs'
@@ -175,6 +176,7 @@ async function capture(cdp) {
 }
 
 const role = (owner, type, name) => owner.getByRole(type, { name, exact: true })
+let sampleRoles
 let executable
 async function run() {
   let electron
@@ -208,6 +210,10 @@ async function run() {
     )
     assert.equal(entries.length, 1)
     executable = join(installation, entries[0].name)
+    sampleRoles = candidateSampler(join(workspace, 'dist'), executable)
+    if (sampleRoles) {
+      report.roles = { beforeLaunch: await sampleRoles() }
+    }
     profile = mkdtempSync(join(temp, 'harness-ui-'))
     root = mkdtempSync(join(temp, 'harness-steps-'))
   })
@@ -280,6 +286,9 @@ async function run() {
     },
     120000
   )
+  if (sampleRoles) {
+    report.roles.afterOnboarding = await sampleRoles()
+  }
   const screenshot = async () => {
     const cdp = await page.context().newCDPSession(page)
     try {
@@ -408,7 +417,13 @@ try {
     }
   }
   if (app && child) {
+    if (sampleRoles) {
+      report.roles.beforeQuit = await sampleRoles()
+    }
     await stage('shutdown', shutdown, 65000).catch(() => {})
+    if (sampleRoles) {
+      report.roles.afterQuit = await sampleRoles()
+    }
   }
   if (!report.errorCategory && stageNames.every((name) => report.stages[name] === 'PASS')) {
     report.status = 'PASS_INSTALLED_FIXTURE'

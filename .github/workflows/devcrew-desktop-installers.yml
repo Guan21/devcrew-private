@@ -445,7 +445,7 @@ jobs:
           ORCA_DISPOSABLE_NATIVE_UI: '1'
         run: |
           unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
-          node v/acceptance-runner/harness-installed.mjs > "$RUNNER_TEMP/harness-installed.log" 2>&1
+          DEVCREW_ROLE_DIAGNOSTIC=1 node v/acceptance-runner/harness-installed.mjs > "$RUNNER_TEMP/harness-installed.log" 2>&1
       - name: Check same-version reinstall, silent uninstall and test profile retention
         id: lifecycle
         if: runner.os == 'Windows' && steps.harness_entry.outcome == 'success'
@@ -454,7 +454,7 @@ jobs:
           ORCA_DISPOSABLE_NATIVE_UI: '1'
         run: |
           unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
-          DEVCREW_MEASURE_RESIDUAL=1 node v/acceptance-runner/beta-lifecycle.mjs > "$RUNNER_TEMP/lifecycle.log" 2>&1
+          DEVCREW_ROLE_DIAGNOSTIC=1 DEVCREW_MEASURE_RESIDUAL=1 node v/acceptance-runner/beta-lifecycle.mjs > "$RUNNER_TEMP/lifecycle.log" 2>&1
       - name: Retain fixed lifecycle verdict
         if: always() && runner.os == 'Windows' && steps.lifecycle.outcome != 'skipped'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

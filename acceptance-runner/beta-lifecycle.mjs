@@ -1,3 +1,4 @@
+import { candidateSampler } from './candidate-roles.mjs'
 import { observeResidual } from './residual-observation.mjs'
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
@@ -176,9 +177,14 @@ export async function exerciseLifecycle(env, execute, timeoutMs = 60000) {
     writeFileSync(marker, token, { flag: 'wx' })
     const retained = () => assert(readFileSync(file(marker), 'utf8') === token)
     retained()
+    const roles = candidateSampler(dist, join(installed, exe))
     const observe = async (stage) => {
       if (env.DEVCREW_MEASURE_RESIDUAL !== '1') {
         return
+      }
+      if (roles) {
+        report.roles ??= {}
+        report.roles[stage] = await roles()
       }
       report.observations ??= {}
       report.observations[stage] = await observeResidual(
