@@ -62,6 +62,7 @@ it('follows file edges to exact task evidence and returns without scanning again
   fireEvent.click(screen.getByRole('button', { name: 'b.ts' }))
   fireEvent.click(screen.getByRole('button', { name: 'Related tasks' }))
   expect(screen.getByText('0 / 1')).toBeTruthy()
+  expect(screen.queryByText('Local test report')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'b' }))
   expect(screen.getByRole('heading', { name: 'b' })).toBeTruthy()
   tab('Activity')
@@ -76,6 +77,7 @@ it('keeps the team journal independent of any personal source scan', () => {
   expect(screen.queryByRole('tab', { name: 'Architecture' })).toBeNull()
   tab('Progress')
   expect(screen.getByText('0 / 2')).toBeTruthy()
+  expect(screen.queryByText('Local test report')).toBeNull()
   expect(scanArchitecture).not.toHaveBeenCalled()
 })
 it('discards an in-flight scan when leaving the local workspace and rejects foreign observations', async () => {
@@ -89,4 +91,12 @@ it('discards an in-flight scan when leaving the local workspace and rejects fore
   expect(signal?.aborted).toBe(true)
   expect(screen.queryByText('a.ts')).toBeNull()
   expect(screen.queryByRole('tab', { name: 'Architecture' })).toBeNull()
+})
+
+it('offers a local test report only on unfiltered Personal progress', async () => {
+  vi.mocked(scanArchitecture).mockResolvedValue(graph)
+  render(<ProjectMapViews workspace={workspace} />)
+  await screen.findByText('login')
+  tab('Progress')
+  expect(screen.getByText('Local test report')).toBeTruthy()
 })

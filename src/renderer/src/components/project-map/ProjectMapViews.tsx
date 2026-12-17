@@ -7,6 +7,7 @@ import { useLanText } from './LanTeamControls'
 import { ArchitectureMap } from './ArchitectureMap'
 import { useHarnessSnapshots } from '../harness/map-snapshots'
 import { HarnessObservations } from './HarnessObservations'
+import { LocalTestReport } from './LocalTestReport'
 import { ObservationMaps } from './ObservationMaps'
 import { WorkspaceObservations } from './WorkspaceObservations'
 import type { MapWorkspace } from './map-workspace'
@@ -133,6 +134,11 @@ export function ProjectMapViews({ workspace, initialTeamView, onTeamViewChange, 
               view={name}
               selectedFile={filter}
               onOpenFile={openFile}
+            />
+          )}
+          {workspace && !filter && name === 'progress' && view === 'progress' && (
+            <LocalTestReport
+              key={JSON.stringify([workspace.workspaceId, workspace.root, workspace.instanceId])}
             />
           )}
           {report && !filter && (
