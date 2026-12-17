@@ -21,7 +21,7 @@ export { getSetupGuideSidebarEntryReady, shouldShowSetupGuideEntry } from './Set
 export function shouldShowMobileButton(
   settings: Partial<Pick<GlobalSettings, 'showMobileButton'>> | null | undefined
 ): boolean {
-  return settings?.showMobileButton !== false
+  return settings?.showMobileButton === true
 }
 
 export function shouldShowAutomationsButton(

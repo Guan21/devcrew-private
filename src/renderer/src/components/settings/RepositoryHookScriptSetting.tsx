@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Plus } from 'lucide-react'
 import { Button } from '../ui/button'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip'
-import { translate } from '@/i18n/i18n'
+import { translateProjectSetting as translate } from './translate-project-setting'
 import { getRepositoryHookScriptTextareaRows } from '@/lib/script-textarea-rows'
 import type {
   LocalCommandSourcePolicyNotice,
@@ -12,21 +12,21 @@ import type {
 function getEnvVars(): { name: string; description: string }[] {
   return [
     {
-      name: '$ORCA_ROOT_PATH',
+      name: '$DEVCREW_ROOT_PATH',
       description: translate(
         'auto.components.settings.RepositoryHooksSection.30952c4aa4',
         'Path to the main repo checkout. Useful for copying shared files, like .env, into a worktree.'
       )
     },
     {
-      name: '$ORCA_WORKTREE_PATH',
+      name: '$DEVCREW_WORKTREE_PATH',
       description: translate(
         'auto.components.settings.RepositoryHooksSection.54c73d88d0',
         'Path to the worktree being created. Setup commands run from this directory.'
       )
     },
     {
-      name: '$ORCA_WORKSPACE_NAME',
+      name: '$DEVCREW_WORKSPACE_NAME',
       description: translate(
         'auto.components.settings.RepositoryHooksSection.0fa21e19ec',
         'Name of the workspace, usually based on the branch name.'

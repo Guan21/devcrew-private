@@ -16,7 +16,7 @@ const ORCA_ANDROID_APK_URL =
   'https://github.com/stablyai/orca/releases/download/mobile-android-v0.0.48/app-release.apk'
 
 export function MobileSettingsPane(): React.JSX.Element {
-  const showMobileButton = useAppStore((s) => s.settings?.showMobileButton !== false)
+  const showMobileButton = useAppStore((s) => s.settings?.showMobileButton === true)
   const updateSettings = useAppStore((s) => s.updateSettings)
 
   return (

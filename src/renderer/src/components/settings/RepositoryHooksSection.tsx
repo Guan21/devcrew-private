@@ -11,7 +11,7 @@ import type { Repo } from '../../../../shared/repo-types'
 import { getRepoExecutionHostId, parseExecutionHostId } from '../../../../shared/execution-host'
 import { resolveHookCommandSourcePolicy } from '../../../../shared/hook-command-source-policy'
 import { useAppStore } from '@/store'
-import { translate } from '@/i18n/i18n'
+import { translateProjectSetting as translate } from './translate-project-setting'
 import { SearchableSetting } from './SearchableSetting'
 import { getRepositoryLocalCommandsSectionId } from './repository-settings-targets'
 import {

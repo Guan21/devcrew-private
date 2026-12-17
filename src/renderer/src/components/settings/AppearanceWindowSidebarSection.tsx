@@ -302,9 +302,9 @@ export function AppearanceWindowSidebarSection({
                         'auto.components.settings.AppearancePane.61d842eca0',
                         'Show the Orca Mobile shortcut in the sidebar. It remains available from Toolbox.'
                       )}
-                      checked={settings.showMobileButton !== false}
+                      checked={settings.showMobileButton === true}
                       onChange={() =>
-                        updateSettings({ showMobileButton: !(settings.showMobileButton !== false) })
+                        updateSettings({ showMobileButton: !settings.showMobileButton })
                       }
                     />
                   </SearchableSetting>
