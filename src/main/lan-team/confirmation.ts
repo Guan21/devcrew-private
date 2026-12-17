@@ -65,6 +65,11 @@ export function confirmation(input: LanCommand): [string, string] | null {
         `${target}Task: ${input.taskId}\nSource: ${input.agent} · ${input.phase}\n` +
           `Share status changes and only the paths listed below for up to 30 minutes. All compatible members can see these details. No file contents.\n${input.paths.join('\n') || '(no paths)'}`
       ]
+    case 'setDependency':
+      return [
+        input.action === 'link' ? 'Add a task dependency?' : 'Remove this task dependency?',
+        `${target}Task: ${input.taskId}\nPrerequisite: ${input.dependsOn}\nAction: ${input.action} · revision ${input.revision}\nThe host records this decision. Compatible team members can see active links. Task status will not change.`
+      ]
     case 'decideOverlap':
       return [
         'Record a file overlap decision?',

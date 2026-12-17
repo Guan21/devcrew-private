@@ -8,7 +8,8 @@ import {
   SHARE_DURATION_MS,
   type LanCollaboration
 } from '../../shared/lan-collaboration'
-import { createCollaboration, visibleCollaboration } from './collaboration'
+import { createCollaboration } from './collaboration'
+import { visibleCollaboration } from './projection'
 
 function setup() {
   const teamId = randomUUID()
@@ -134,4 +135,13 @@ it('bounds inboxes, validates task evidence and expires handoffs', async () => {
   expect(f.view().inbox).toEqual([])
   f.channel.abort()
   expect(f.transfer()).toBe('denied')
+})
+
+it('withholds the entire dependency snapshot until both ends have replayed', () => {
+  const f = setup()
+  const dependencies = { revision: 1, links: [{ taskId: 'queue', dependsOn: 'new' }] }
+  const live = { ...f.board.state()!, dependencies }
+  expect(visibleCollaboration(live, f.snapshot).dependencies).toBeUndefined()
+  f.snapshot.tasks.push({ ...f.snapshot.tasks[0], taskId: 'new' })
+  expect(visibleCollaboration(live, f.snapshot).dependencies).toEqual(dependencies)
 })

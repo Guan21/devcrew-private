@@ -7,6 +7,7 @@ import { LanTeamActivity, LanTeamInvite } from './LanTeamActivity'
 import { ProjectMapViews, type TeamView } from './ProjectMapViews'
 import type { MapWorkspace } from './map-workspace'
 import { LanCollaboration } from './LanCollaboration'
+import { LanDependencies } from './LanDependencies'
 import { LanHandoffs } from './LanHandoffs'
 
 function TeamMap({ snapshot, recentEvents }: Pick<LanState, 'snapshot' | 'recentEvents'>) {
@@ -213,6 +214,7 @@ export function LanTeamPage({ api, workspace }: { api: LanTeamApi; workspace?: M
       {active && snapshot && state.collaboration && (
         <div key={binding}>
           <LanCollaboration state={state} workspace={workspace} busy={busy} send={send} />
+          <LanDependencies state={state} busy={busy} send={send} />
           <LanHandoffs state={state} busy={busy} send={send} />
         </div>
       )}

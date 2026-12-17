@@ -1,3 +1,5 @@
+import type { ProjectStateSnapshot } from '../../shared/project-state/project-state'
+import type { LanCollaboration } from '../../shared/lan-collaboration'
 import { createActivityGraph } from '../../shared/activity-graph/activity-graph-reducer'
 import { getNodesByType } from '../../shared/activity-graph/activity-graph-query'
 import { getProjectTaskContext } from '../../shared/project-state/project-task-context'
@@ -53,5 +55,30 @@ export function createLanProjection(projectId: string) {
       }
       return cached
     }
+  }
+}
+
+export function visibleCollaboration(
+  live: LanCollaboration,
+  snapshot: ProjectStateSnapshot | undefined
+) {
+  const tasks = new Map(snapshot?.tasks.map((t) => [t.taskId, t]))
+  return {
+    ...live,
+    ...(live.dependencies &&
+    !live.dependencies.links.every((link) => tasks.has(link.taskId) && tasks.has(link.dependsOn))
+      ? { dependencies: undefined }
+      : {}),
+    ...(live.overlaps
+      ? {
+          overlaps: live.overlaps.filter((row) =>
+            row.participants.every((p) => tasks.has(p.taskId))
+          )
+        }
+      : {}),
+    activity: live.activity.filter((item) => tasks.has(item.taskId)),
+    inbox: live.inbox.filter((item) =>
+      item.refs.every((ref) => tasks.get(item.taskId)?.evidenceRefs.includes(ref))
+    )
   }
 }

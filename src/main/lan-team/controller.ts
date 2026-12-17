@@ -222,7 +222,7 @@ export function createLanController(
       }
       return state()
     }
-    if (input.type === 'decideOverlap') {
+    if (input.type === 'decideOverlap' || input.type === 'setDependency') {
       const result = host?.decide(input) ?? 'denied'
       return result === 'ok' ? state() : { ...state(), error: result }
     }

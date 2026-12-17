@@ -425,3 +425,34 @@ it('pins overlap consent to a specific visible path, session, warning and revisi
   await f.invoke(input)
   expect(f.first.command).toHaveBeenCalledExactlyOnceWith(input)
 })
+
+it('requires native confirmation for each exact dependency decision', async () => {
+  const f = fixture()
+  await f.finish()
+  const input = {
+    type: 'setDependency',
+    teamId: share.teamId,
+    sessionId: share.sessionId,
+    taskId: 'client',
+    dependsOn: 'service',
+    action: 'link',
+    revision: 2
+  }
+  for (const extra of [
+    { operatorId: 'other' },
+    { revision: -1 },
+    { dependsOn: 'client' },
+    { action: 'replace' }
+  ]) {
+    expect((await f.invoke({ ...input, ...extra })).error).toBe('invalid')
+  }
+  expect(electron.confirm).not.toHaveBeenCalled()
+  electron.confirm.mockResolvedValueOnce({ response: 0 }).mockResolvedValueOnce({ response: 1 })
+  expect((await f.invoke(input)).error).toBe('denied')
+  expect(f.first.command).not.toHaveBeenCalled()
+  for (const part of [input.teamId, input.taskId, input.dependsOn, 'revision 2', input.action]) {
+    expect(electron.confirm.mock.calls[0][1].detail).toContain(part)
+  }
+  await f.invoke(input)
+  expect(f.first.command).toHaveBeenCalledExactlyOnceWith(input)
+})

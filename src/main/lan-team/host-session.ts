@@ -32,7 +32,8 @@ export async function serve(
   roster: Roster,
   projectId: string,
   board?: ReturnType<typeof createCollaboration>,
-  supportsOverlap = false
+  supportsOverlap = false,
+  supportsDependencies = false
 ) {
   const request = hello.parse(await receiveWithin(channel))
   const role = await roster.authorize(request, channel)
@@ -70,7 +71,8 @@ export async function serve(
       role,
       channel,
       stream.isCurrent,
-      supportsOverlap && !!request.overlap
+      supportsOverlap && !!request.overlap,
+      supportsDependencies && !!request.overlap
     )
   }
   const writes = async () => {

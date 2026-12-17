@@ -3,6 +3,9 @@ import { z } from 'zod'
 import {
   collaborationCommands,
   decideOverlap,
+  setDependency,
+  type LanDependencyCommand,
+  type LanDependencyHistory,
   type LanOverlapCommand,
   type LanOverlapHistory,
   type LanCollaboration,
@@ -40,6 +43,7 @@ export const MAX_LAN_PROJECTS = 4
 export type LanCommand =
   | LanCollaborationCommand
   | LanOverlapCommand
+  | LanDependencyCommand
   | { type: 'park' | 'select'; teamId: string }
   | { type: 'status' | 'discover' | 'invite' }
   | { type: 'stop' | 'resume' | 'leave'; teamId?: string }
@@ -65,6 +69,7 @@ export type LanTaskEvent = {
 }
 export type LanState = {
   collaboration?: LanCollaboration
+  dependencyHistory?: LanDependencyHistory
   overlapHistory?: LanOverlapHistory
   mode: 'idle' | 'hosting' | 'joining' | 'connected' | 'reconnecting' | 'disconnected'
   addresses: string[]
@@ -117,6 +122,7 @@ export const lanOffer = z.strictObject({
 })
 const commands = z.discriminatedUnion('type', [
   ...collaborationCommands,
+  setDependency,
   decideOverlap,
   z.strictObject({ type: z.enum(['park', 'select']), teamId: z.uuid() }),
   z.strictObject({ type: z.enum(['status', 'discover', 'invite']) }),

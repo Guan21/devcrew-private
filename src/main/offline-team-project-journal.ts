@@ -5,6 +5,7 @@ import { isAbsolute } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as wait } from 'node:timers/promises'
 import { createActivityGraph } from '../shared/activity-graph/activity-graph-reducer'
+import { prepareLanDependencyJournal } from './lan-team/dependency-journal'
 import { prepareLanOverlapAudit } from './lan-team/overlap-audit'
 import { prepareTeamAccessAudit } from './offline-team-project-access-audit'
 import type { ProjectPrincipal, TeamRole } from './offline-team-project-membership'
@@ -61,6 +62,7 @@ export function openOfflineTeamProjectJournal(filePath: string) {
     const devices = createTeamDeviceRegistry(database)
     const access = prepareTeamAccessAudit(database, memberships)
     const overlap = prepareLanOverlapAudit(database, memberships)
+    const dependencies = prepareLanDependencyJournal(database, memberships)
     const nextSequence = database.prepare(`
       SELECT COALESCE(MAX(sequence), 0) + 1 AS sequence FROM team_project_events WHERE project_id = ?
     `)
@@ -257,6 +259,7 @@ export function openOfflineTeamProjectJournal(filePath: string) {
       setProjectRole: access.setProjectRole,
       syncLanMembers: access.syncLanMembers,
       readLanAccessHistory: access.readLanAccessHistory,
+      ...dependencies,
       recordLanOverlap: overlap.recordLanOverlap,
       readLanOverlapHistory: overlap.readLanOverlapHistory,
       isProjectRoleManaged: access.isProjectRoleManaged,

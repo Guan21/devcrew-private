@@ -292,3 +292,56 @@ it('never reuses a decision for a new grant with an identical share ID and task'
   await reject(host, ack)
   expect((await send(host, { type: 'status' })).overlapHistory).toEqual(receipt)
 }, 60000)
+
+it('shares explicit prerequisites without changing task evidence and rejects stale writes across reconnect', async () => {
+  const { host, member, h, m, decision } = await pair()
+  const edge = { taskId: 'web', dependsOn: 'api' }
+  const link = { ...scope(h), ...edge, type: 'setDependency', revision: 0, action: 'link' } as const
+  expect(h.collaboration?.dependencies).toEqual({ revision: 0, links: [] })
+  await reject(member, { ...link, ...scope(m) })
+  await reject(host, { ...link, teamId: randomUUID() })
+  await reject(host, { ...link, dependsOn: 'absent' })
+  const saved = await send(host, link)
+  expect(saved.dependencyHistory?.entries).toMatchObject([
+    { ...edge, revision: 1, action: 'link', operatorId: h.deviceId }
+  ])
+  expect((await send(host, link)).dependencyHistory).toEqual(saved.dependencyHistory)
+  const guest = await until(member, (s) => s.collaboration?.dependencies?.revision === 1)
+  expect(guest.collaboration?.dependencies?.links).toEqual([edge])
+  expect(guest.snapshot).toEqual(m.snapshot)
+  expect(guest.recentEvents).toEqual(m.recentEvents)
+  expect(guest).not.toHaveProperty('dependencyHistory')
+  await reject(host, { ...link, taskId: 'api', dependsOn: 'web', revision: 1 })
+  await send(host, decision)
+  expect((await send(host, { type: 'status' })).collaboration?.dependencies).toEqual({
+    revision: 1,
+    links: [edge]
+  })
+  const teamId = link.teamId
+  const paused = await send(host, { type: 'stop', teamId })
+  expect(paused).not.toHaveProperty('dependencyHistory')
+  const offline = await until(member, (s) => s.mode === 'reconnecting')
+  expect(offline.collaboration).toBeUndefined()
+  const resumed = await send(host, { type: 'resume', teamId })
+  expect(resumed.dependencyHistory).toEqual(saved.dependencyHistory)
+  expect(resumed.collaboration?.dependencies).toEqual(saved.collaboration?.dependencies)
+  const rejoined = await until(member, (s) => s.collaboration?.dependencies?.revision === 1)
+  expect(rejoined.collaboration?.sessionId).not.toBe(m.collaboration?.sessionId)
+  await reject(host, { ...link, action: 'unlink', revision: 1 })
+  await reject(host, { ...link, ...scope(resumed), action: 'unlink' })
+  await send(host, { type: 'publish', action: 'task.completed', taskId: 'api' })
+  await until(
+    member,
+    (s) =>
+      s.snapshot?.tasks.find((t) => t.taskId === 'api')?.lifecycle === 'completed' &&
+      s.collaboration?.dependencies?.links.length === 1
+  )
+  const removed = await send(host, { ...link, ...scope(resumed), action: 'unlink', revision: 1 })
+  expect(removed.dependencyHistory?.entries.map((e) => e.action)).toEqual(['unlink', 'link'])
+  await until(
+    member,
+    (s) =>
+      s.collaboration?.dependencies?.revision === 2 &&
+      s.collaboration.dependencies.links.length === 0
+  )
+}, 60000)

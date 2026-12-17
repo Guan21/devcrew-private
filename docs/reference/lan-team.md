@@ -168,6 +168,33 @@ Clients negotiate live v2 support before exchanging review states. A peer
 that only supports live v1 can still show its own read-only overlap hints.
 The host's audit history never travels over the LAN.
 
+## Link team tasks
+
+On the host, open **Project Map → Team → Task dependencies** after reporting
+at least two team tasks. Choose **New dependency**. Select the dependent
+task first and its prerequisite second. For example, if the client needs
+the API, choose the client task first. Select **Link tasks** and check the
+team, direction and revision in the native confirmation. To undo a link,
+choose **Remove dependency** and confirm.
+
+- All connected live v3 participants see the current links. The status
+  follows each prerequisite's reported lifecycle. An unknown or pending
+  prerequisite does not block work. Completing a prerequisite does not
+  complete or schedule another task.
+- Only the hosting device can change links. The host rejects missing tasks,
+  self-links, duplicate edges, cycles and obsolete revisions or sessions.
+  There can be up to 64 active links per project. A retry of the latest
+  identical decision at the same revision is idempotent.
+- **Dependency history** shows the host's latest 20 changes, including
+  task IDs, revision, action, device and time. Use non-sensitive task IDs.
+  The host saves changes and current links together in the project journal.
+  These records contain no file contents or chat. They do not add a task,
+  review, or execution event to the task counts.
+- While disconnected the shared view clears. Links return with the task
+  evidence after reconnecting. A client that negotiates live v1 or v2 keeps
+  its previous features and cannot display these links. The absence of this
+  section on an older device does not establish that a task has no dependencies.
+
 ## Hand off an existing task
 
 Choose **New handoff**, the task, an online device, Codex or Claude Code and

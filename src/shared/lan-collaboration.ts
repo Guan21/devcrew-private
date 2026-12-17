@@ -71,6 +71,68 @@ const delivery = z.strictObject({
   refs: z.array(z.uuid()).min(1).max(MAX_HANDOFF_REFS),
   createdAt: z.number().int().positive()
 })
+export const MAX_LAN_DEPENDENCIES = 64
+export const MAX_LAN_DEPENDENCY_HISTORY = 20
+const edge = z.strictObject({ taskId, dependsOn: taskId })
+const revision = z.number().int().nonnegative()
+export const setDependency = edge
+  .extend({
+    type: z.literal('setDependency'),
+    ...scope,
+    revision,
+    action: z.enum(['link', 'unlink'])
+  })
+  .refine((link) => link.taskId !== link.dependsOn)
+export type LanDependencyCommand = z.infer<typeof setDependency>
+export type LanDependencyHistory = {
+  projectId: string
+  entries: (Pick<LanDependencyCommand, 'revision' | 'taskId' | 'dependsOn' | 'action'> & {
+    operatorId: string
+    recordedAt: number
+  })[]
+  hasMore: boolean
+}
+export const lanDependencyState = z
+  .strictObject({
+    revision,
+    links: z.array(edge).max(MAX_LAN_DEPENDENCIES)
+  })
+  .refine(({ revision, links }) => {
+    if (links.length > revision || links.length > MAX_LAN_DEPENDENCIES) {
+      return false
+    }
+    const outgoing = new Map<string, Set<string>>()
+    for (const { taskId, dependsOn } of links) {
+      const targets = outgoing.get(taskId) ?? new Set<string>()
+      if (targets.has(dependsOn)) {
+        return false
+      }
+      targets.add(dependsOn)
+      outgoing.set(taskId, targets)
+    }
+    const visiting = new Set<string>(),
+      done = new Set<string>()
+    function cycle(id: string): boolean {
+      if (visiting.has(id)) {
+        return true
+      }
+      if (done.has(id)) {
+        return false
+      }
+      visiting.add(id)
+      for (const next of outgoing.get(id) ?? []) {
+        if (cycle(next)) {
+          return true
+        }
+      }
+      visiting.delete(id)
+      done.add(id)
+      return false
+    }
+    return !Array.from(outgoing.keys()).some(cycle)
+  })
+export type LanDependencyState = z.infer<typeof lanDependencyState>
+
 export const MAX_LAN_OVERLAP_DECISIONS = 20
 export const decideOverlap = z.strictObject({
   type: z.literal('decideOverlap'),
@@ -104,6 +166,7 @@ const overlap = z.strictObject({
 })
 export type LanOverlap = z.infer<typeof overlap>
 export const collaborationView = z.strictObject({
+  dependencies: lanDependencyState.optional(),
   overlaps: z.array(overlap).max(132).optional(),
   sessionId: z.uuid(),
   peers: z.array(device).max(32),

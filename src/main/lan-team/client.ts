@@ -8,9 +8,8 @@ import { parseLanCommand, type LanState } from '../../shared/lan-team'
 import type { LanCollaboration, LanCollaborationCommand } from '../../shared/lan-collaboration'
 import type { LanIdentity, LanSaved } from './identity'
 import { Rejected, challengeBytes, signWithin } from './client-proof'
-import { visibleCollaboration } from './collaboration'
 import { isOnLan, listLanAddresses } from './network'
-import { createLanProjection } from './projection'
+import { createLanProjection, visibleCollaboration } from './projection'
 import * as protocol from './protocol'
 import type { Failure, Publish, PublishResult } from './protocol'
 import { connectTeamChannel, TEAM_SOCKET_MAX_PAYLOAD, type TeamChannel } from './secure-socket'
@@ -74,7 +73,12 @@ export function startLanClient(
     // Older ws hosts select the first offered protocol. Only opt in over the encrypted channel on explicit selection.
     const ws = new WebSocket(
       url,
-      [protocol.BASE_PROTOCOL, protocol.LIVE_PROTOCOL, protocol.OVERLAP_PROTOCOL],
+      [
+        protocol.BASE_PROTOCOL,
+        protocol.LIVE_PROTOCOL,
+        protocol.OVERLAP_PROTOCOL,
+        protocol.DEPENDENCY_PROTOCOL
+      ],
       {
         localAddress,
         agent: false,
@@ -130,7 +134,7 @@ export function startLanClient(
         protocol.hello.parse({
           type: 'hello',
           ...(protocol.isLiveProtocol(ws.protocol) ? { live: true } : {}),
-          ...(ws.protocol === protocol.OVERLAP_PROTOCOL ? { overlap: true } : {}),
+          ...(protocol.supportsOverlaps(ws.protocol) ? { overlap: true } : {}),
           teamId: team.teamId,
           name: team.deviceName,
           publicKey: identity.publicKey,
@@ -184,10 +188,7 @@ export function startLanClient(
           (frame as { type?: string } | null)?.type === 'team.live'
         ) {
           const next = protocol.liveFrame.parse(frame).view
-          if (
-            (ws.protocol === protocol.OVERLAP_PROTOCOL) !== (next.overlaps !== undefined) ||
-            (live && live.sessionId !== next.sessionId)
-          ) {
+          if (!protocol.isCurrentLiveView(ws.protocol, live, next)) {
             throw new Rejected('invalid')
           }
           live = next
@@ -277,7 +278,7 @@ export function startLanClient(
         return 'conflict'
       }
       const command = parseLanCommand(input)
-      if (!command || command.type === 'decideOverlap') {
+      if (!command || command.type === 'decideOverlap' || command.type === 'setDependency') {
         return 'invalid'
       }
       if (

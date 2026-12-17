@@ -1,6 +1,7 @@
+import { isDeepStrictEqual } from 'node:util'
 import { createHash, createPublicKey, randomBytes, randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { collaborationView } from '../../shared/lan-collaboration'
+import { collaborationView, type LanCollaboration } from '../../shared/lan-collaboration'
 import {
   lanOffer,
   lanLabel,
@@ -124,8 +125,31 @@ export function enrollmentBytes(
 export const BASE_PROTOCOL = 'devcrew.team.v1'
 export const LIVE_PROTOCOL = 'devcrew.team.live.v1'
 export const OVERLAP_PROTOCOL = 'devcrew.team.live.v2'
+export const DEPENDENCY_PROTOCOL = 'devcrew.team.live.v3'
+export function supportsOverlaps(value: string) {
+  return value === OVERLAP_PROTOCOL || value === DEPENDENCY_PROTOCOL
+}
 export function isLiveProtocol(value: string) {
-  return value === LIVE_PROTOCOL || value === OVERLAP_PROTOCOL
+  return value === LIVE_PROTOCOL || supportsOverlaps(value)
+}
+export function isCurrentLiveView(
+  protocol: string,
+  prior: LanCollaboration | undefined,
+  next: LanCollaboration
+) {
+  if (
+    supportsOverlaps(protocol) !== (next.overlaps !== undefined) ||
+    (protocol === DEPENDENCY_PROTOCOL) !== (next.dependencies !== undefined) ||
+    (prior && prior.sessionId !== next.sessionId)
+  ) {
+    return false
+  }
+  const before = prior?.dependencies
+  const after = next.dependencies
+  return (
+    !before ||
+    (after !== undefined && (after.revision > before.revision || isDeepStrictEqual(before, after)))
+  )
 }
 export const target = lanOffer.extend({ deviceName: lanLabel(48) })
 export const liveFrame = z.strictObject({ type: z.literal('team.live'), view: collaborationView })

@@ -6,7 +6,14 @@ import { generateKeyPair, publicKeyToBase64 } from '../../shared/e2ee-crypto'
 import { DEVELOPMENT_EVENT_VERSION } from '../../shared/development-event-schema'
 import { startLanClient } from './client'
 import { acceptTeamChannel, TEAM_SOCKET_MAX_PAYLOAD, type TeamChannel } from './secure-socket'
-import { answer, enrollmentBytes, hello, principal, teamScope } from './protocol'
+import {
+  DEPENDENCY_PROTOCOL,
+  answer,
+  enrollmentBytes,
+  hello,
+  principal,
+  teamScope
+} from './protocol'
 import { isOnLan, listLanAddresses } from './network'
 
 vi.mock('./network', () => ({
@@ -14,7 +21,7 @@ vi.mock('./network', () => ({
   listLanAddresses: vi.fn(() => ['127.0.0.1'])
 }))
 
-async function fixture() {
+async function fixture(v3 = false) {
   vi.mocked(listLanAddresses).mockReturnValue(['127.0.0.1'])
   const address = '127.0.0.1'
   const hostKeys = generateKeyPair()
@@ -22,6 +29,7 @@ async function fixture() {
     host: address,
     port: 0,
     path: '/devcrew-team/v1',
+    ...(v3 ? { handleProtocols: () => DEPENDENCY_PROTOCOL } : {}),
     perMessageDeflate: false,
     maxPayload: TEAM_SOCKET_MAX_PAYLOAD
   })
@@ -395,3 +403,47 @@ it('marks a missing acknowledgement unknown after the reply deadline', async () 
     vi.useRealTimers()
   }
 })
+
+it.each(['rollback', 'revision reuse', 'cycle', 'missing state'] as const)(
+  'clears a v3 view on dependency %s',
+  async (fault) => {
+    const f = await fixture(true)
+    const connected = f.next()
+    const client = f.start()
+    const { link, request, socket } = await connected
+    expect(socket.protocol).toBe(DEPENDENCY_PROTOCOL)
+    expect(request.overlap).toBe(true)
+    await f.approve(link, 2)
+    const edge = { taskId: 'web', dependsOn: 'api' }
+    const reverse = { taskId: 'api', dependsOn: 'web' }
+    const sessionId = randomUUID()
+    const send = (dependencies: unknown) =>
+      link.send({
+        type: 'team.live',
+        view: { sessionId, activity: [], peers: [], overlaps: [], inbox: [], dependencies }
+      })
+    const first = { revision: 1, links: [edge] }
+    send(first)
+    link.send(f.event(1, 'api'))
+    link.send(f.event(2, 'web'))
+    await vi.waitFor(() => expect(client.state().collaboration?.dependencies).toEqual(first))
+    send(first)
+    switch (fault) {
+      case 'rollback':
+        send({ revision: 0, links: [] })
+        break
+      case 'revision reuse':
+        send({ revision: 1, links: [reverse] })
+        break
+      case 'cycle':
+        send({ revision: 2, links: [edge, reverse] })
+        break
+      case 'missing state':
+        send(undefined)
+        break
+    }
+    await vi.waitFor(() =>
+      expect(client.state()).toEqual({ mode: 'disconnected', addresses: [], error: 'invalid' })
+    )
+  }
+)

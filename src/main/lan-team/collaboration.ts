@@ -1,5 +1,9 @@
 import { createOverlapReview } from './overlap-review'
-import type { LanOverlapCommand } from '../../shared/lan-collaboration'
+import type {
+  LanOverlapCommand,
+  LanDependencyCommand,
+  LanDependencyState
+} from '../../shared/lan-collaboration'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import {
@@ -24,6 +28,7 @@ type Peer = {
   current: () => boolean
   channel?: TeamChannel
   supportsOverlap?: boolean
+  supportsDependencies?: boolean
   inbox: LanHandoff[]
   share?: {
     generation: string
@@ -35,27 +40,6 @@ type Peer = {
   }
 }
 
-export function visibleCollaboration(
-  live: LanCollaboration,
-  snapshot: ProjectStateSnapshot | undefined
-) {
-  const tasks = new Map(snapshot?.tasks.map((t) => [t.taskId, t]))
-  return {
-    ...live,
-    ...(live.overlaps
-      ? {
-          overlaps: live.overlaps.filter((row) =>
-            row.participants.every((p) => tasks.has(p.taskId))
-          )
-        }
-      : {}),
-    activity: live.activity.filter((item) => tasks.has(item.taskId)),
-    inbox: live.inbox.filter((item) =>
-      item.refs.every((ref) => tasks.get(item.taskId)?.evidenceRefs.includes(ref))
-    )
-  }
-}
-
 // The host keeps one bounded, connection-local view per authenticated device.
 export function createCollaboration(
   teamId: string,
@@ -63,8 +47,10 @@ export function createCollaboration(
   active: AbortSignal,
   current: () => boolean,
   snapshot: () => ProjectStateSnapshot,
-  now = Date.now
+  now = Date.now,
+  initialDependencies?: LanDependencyState
 ) {
+  let dependencies = initialDependencies
   const review = createOverlapReview()
   const peers = new Map<string, Peer>()
   const host: Peer = { deviceId: owner, sessionId: randomUUID(), role: 'host', current, inbox: [] }
@@ -74,6 +60,7 @@ export function createCollaboration(
     const all = [...peers.values()]
     return {
       sessionId: peer.sessionId,
+      ...(dependencies && (peer === host || peer.supportsDependencies) ? { dependencies } : {}),
       ...(peer === host || peer.supportsOverlap ? { overlaps: review.view() } : {}),
       peers: all.filter((p) => p !== peer).map((p) => p.deviceId),
       activity: all.flatMap((p) => (p.share ? [p.share.value] : [])),
@@ -227,6 +214,30 @@ export function createCollaboration(
   }
   return {
     apply,
+    setDependency(
+      input: LanDependencyCommand,
+      record: () => LanDependencyState | null
+    ): PublishResult {
+      refresh()
+      if (
+        !dependencies ||
+        active.aborted ||
+        !peers.has(owner) ||
+        input.teamId !== teamId ||
+        input.sessionId !== host.sessionId
+      ) {
+        return 'denied'
+      }
+      const next = record()
+      if (!next) {
+        return 'conflict'
+      }
+      if (next.revision !== dependencies.revision) {
+        dependencies = next
+        notify()
+      }
+      return 'ok'
+    },
     decide(input: LanOverlapCommand, record: Parameters<typeof review.decide>[1]): PublishResult {
       refresh()
       if (
@@ -252,7 +263,8 @@ export function createCollaboration(
       role: LanRole,
       channel: TeamChannel,
       isCurrent: () => boolean,
-      supportsOverlap = false
+      supportsOverlap = false,
+      supportsDependencies = false
     ) {
       refresh()
       if (active.aborted || !isCurrent() || channel.signal.aborted || peers.has(deviceId)) {
@@ -264,6 +276,7 @@ export function createCollaboration(
         role,
         current: isCurrent,
         supportsOverlap,
+        supportsDependencies,
         channel,
         inbox: []
       }
