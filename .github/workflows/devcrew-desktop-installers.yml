@@ -88,7 +88,17 @@ jobs:
             ditto "$root/mount/$app" "$root/installed/$app"
             hdiutil detach "$root/mount" >/dev/null
             codesign --verify --deep --strict "$root/installed/$app"
-            node acceptance-runner/beta-upgrade.mjs "$phase" >"$root/$phase.log" 2>&1
+            if [[ "$phase" == replacement ]]; then
+              python3 acceptance-runner/mac-upgrade-observe.py &
+              observer=$!
+            fi
+            rc=0
+            node acceptance-runner/beta-upgrade.mjs "$phase" >"$root/$phase.log" 2>&1 || rc=$?
+            if [[ "$phase" == replacement ]]; then
+              touch "$root/probe-complete"
+              wait "$observer" || echo "Mac observations unavailable"
+            fi
+            if [[ "$rc" != 0 ]]; then exit "$rc"; fi
           done
       - name: Reopen Beta 2 and check the restored preferences
         shell: bash

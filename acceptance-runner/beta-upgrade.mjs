@@ -136,6 +136,7 @@ async function exercise(env, phase) {
   })
   const req = createRequire(join(temp, 'probe', 'package.json'))
   let app
+  let probe = 'prepare'
   try {
     if (phase === 'previous') {
       await step('source', async () => {
@@ -152,21 +153,27 @@ async function exercise(env, phase) {
       })
     }
     await step(phase, async () => {
+      probe = 'verifyInstalled'
       assert(lstatSync(executablePath).isFile())
       assert.equal(relative(executablePath, realpathSync.native(executablePath)), '')
       await checkInstalled(resources, candidate(target, version))
       const { _electron } = req('@playwright/test')
+      probe = 'electronLaunch'
       app = await _electron.launch({
         executablePath,
         args: [`--user-data-dir=${profile}`, '--lang=en-US'],
         env: clean,
         timeout: 75000
       })
+      probe = 'firstWindow'
       const page = await app.firstWindow({ timeout: 60000 })
+      probe = 'renderer'
       await page.waitForLoadState('domcontentloaded')
+      probe = 'settingsBridge'
       await page.waitForFunction(() => typeof window.api?.settings?.get === 'function', null, {
         timeout: 45000
       })
+      probe = 'desktopIdentity'
       const proof = await app.evaluate(
         ({ app, BrowserWindow }, args) => {
           const windows = BrowserWindow.getAllWindows()
@@ -187,6 +194,7 @@ async function exercise(env, phase) {
       )
       assertHidden(proof)
     })
+    probe = 'profile'
     const page = await app.firstWindow()
     const settings = () =>
       page.evaluate(async () => {
@@ -249,8 +257,17 @@ async function exercise(env, phase) {
     } else {
       report.status = 'PARTIAL'
     }
-  } catch {
+  } catch (error) {
     report.status = 'FAIL'
+    report.failure = {
+      probe,
+      category: /timed out|timeout/i.test(String(error))
+        ? 'timeout'
+        : error instanceof assert.AssertionError
+          ? 'assertion'
+          : 'runtime',
+      keychain: /SecKeychain|SecItemCopyMatching|keychain access/i.test(String(error))
+    }
     process.exitCode = 1
   } finally {
     writeFileSync(resultPath, JSON.stringify(report, null, 2))
