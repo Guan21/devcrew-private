@@ -10,6 +10,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { dirname, join, win32 as winPath } from 'node:path'
+import { BETA_PRODUCT_NAME, isInternalBeta } from '../../shared/internal-beta'
 import { getAppEnvironment } from '../../shared/app-environment'
 import type { ProcessLivenessVerdict } from './daemon-incarnation-evidence-types'
 import { parseDaemonPidFile } from './daemon-pid-file-parse'
@@ -235,7 +236,7 @@ function hostRootDir(): string {
   const localAppData = process.env.LOCALAPPDATA
   const base =
     typeof localAppData === 'string' && localAppData.length > 0
-      ? join(localAppData, LOCAL_HOST_ROOT_NAME)
+      ? join(localAppData, isInternalBeta() ? BETA_PRODUCT_NAME : LOCAL_HOST_ROOT_NAME)
       : getAppEnvironment().getPath('userData')
   return join(base, HOST_SUBDIR)
 }

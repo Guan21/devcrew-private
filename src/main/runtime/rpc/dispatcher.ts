@@ -26,7 +26,7 @@ import { invokeDispatcherUnaryMethod } from './dispatcher-unary-method-invocatio
 
 export type DispatcherOptions = { runtime: OrcaRuntimeService; methods?: readonly RpcAnyMethod[] }
 
-type DispatchCallOptions = RpcDispatchStreamingOptions
+type DispatchCallOptions = RpcDispatchStreamingOptions & { authenticatedLocalSocket?: true }
 
 export class RpcDispatcher {
   private readonly runtime: OrcaRuntimeService
@@ -91,6 +91,7 @@ export class RpcDispatcher {
         params: parsedParams.value,
         context: {
           runtime: this.runtime,
+          authenticatedLocalSocket: options?.authenticatedLocalSocket,
           signal: options?.signal,
           connectionId: options?.connectionId,
           requestId: request.id,

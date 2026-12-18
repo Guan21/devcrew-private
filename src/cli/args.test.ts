@@ -3,6 +3,10 @@ import { describe, expect, it } from 'vitest'
 import type { CommandSpec } from './args'
 import { COMMAND_SPECS } from './specs'
 import {
+  AGENT_NOT_ALLOWED_BY_ORG_POLICY,
+  PERMISSION_BYPASS_NOT_ALLOWED_BY_ORG_POLICY
+} from '../shared/corporate-build-profile'
+import {
   REPEATED_FLAG_SEPARATOR,
   findCommandSpec,
   normalizeCommandPositionals,
@@ -12,6 +16,17 @@ import {
 } from './args'
 
 describe('parseArgs', () => {
+  it.each(['environment', 'pairing-code'])(
+    'rejects Corporate Skills remote target --%s before dispatch',
+    (flag) => {
+      const parsed = parseArgs(['skills', 'list', `--${flag}`, 'remote-target'])
+      expect(() => validateCommandAndFlags(COMMAND_SPECS, parsed, 'corporate')).toThrow(
+        'Remote Skills targets'
+      )
+      expect(() => validateCommandAndFlags(COMMAND_SPECS, parsed, 'default')).not.toThrow()
+    }
+  )
+
   it('keeps an empty string as a flag value', () => {
     const parsed = parseArgs(['computer', 'set-value', '--value', '', '--json'])
 
@@ -301,6 +316,102 @@ describe('validateCommandAndFlags', () => {
     expect(() => validateCommandAndFlags(specs, parsed)).toThrow(
       'Unknown flag --bogus for command: demo'
     )
+  })
+
+  it.each([
+    ['skills update', ['skills', 'update']],
+    ['emulator tap', ['emulator', 'tap', '0.5', '0.5']],
+    ['computer list-apps', ['computer', 'list-apps']],
+    ['serve', ['serve']]
+  ])('rejects corporate-disabled CLI command %s before execution', (_label, argv) => {
+    const parsed = normalizeCommandPositionals(COMMAND_SPECS, parseArgs(argv))
+
+    expect(() => validateCommandAndFlags(COMMAND_SPECS, parsed, 'corporate')).toThrow(
+      `Command unavailable in corporate build: ${parsed.commandPath.join(' ')}`
+    )
+  })
+
+  it.each([
+    ['worktree agent', ['worktree', 'create', '--name', 'feature', '--agent', 'cursor']],
+    [
+      'automation provider',
+      [
+        'automations',
+        'create',
+        '--name',
+        'Daily',
+        '--trigger',
+        'daily',
+        '--prompt',
+        'Review',
+        '--provider',
+        'opencode'
+      ]
+    ],
+    [
+      'terminal raw agent command',
+      ['terminal', 'create', '--worktree', 'active', '--command', 'opencode --session old']
+    ]
+  ])('rejects corporate unsupported CLI agent launch via %s', (_label, argv) => {
+    const parsed = normalizeCommandPositionals(COMMAND_SPECS, parseArgs(argv))
+
+    expect(() => validateCommandAndFlags(COMMAND_SPECS, parsed, 'corporate')).toThrow(
+      AGENT_NOT_ALLOWED_BY_ORG_POLICY
+    )
+  })
+
+  it.each([
+    [
+      'Claude raw command',
+      [
+        'terminal',
+        'create',
+        '--worktree',
+        'active',
+        '--command',
+        'claude --dangerously-skip-permissions'
+      ]
+    ],
+    [
+      'Codex shell-wrapped command',
+      [
+        'terminal',
+        'create',
+        '--worktree',
+        'active',
+        '--command',
+        'bash -lc "codex --dangerously-bypass-approvals-and-sandbox"'
+      ]
+    ],
+    [
+      'Claude permission mode',
+      [
+        'terminal',
+        'create',
+        '--worktree',
+        'active',
+        '--command',
+        'claude --permission-mode bypassPermissions'
+      ]
+    ],
+    [
+      'Codex full-access semantics',
+      [
+        'terminal',
+        'create',
+        '--worktree',
+        'active',
+        '--command',
+        'codex --sandbox danger-full-access --ask-for-approval never'
+      ]
+    ]
+  ])('rejects corporate permission bypass CLI launch via %s', (_label, argv) => {
+    const parsed = normalizeCommandPositionals(COMMAND_SPECS, parseArgs(argv))
+
+    expect(() => validateCommandAndFlags(COMMAND_SPECS, parsed, 'corporate')).toThrow(
+      PERMISSION_BYPASS_NOT_ALLOWED_BY_ORG_POLICY
+    )
+    expect(() => validateCommandAndFlags(COMMAND_SPECS, parsed, 'default')).not.toThrow()
   })
 
   it('enumerates valid flags and suggests a near-miss on unknown-flag errors', () => {

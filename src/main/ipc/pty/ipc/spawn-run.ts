@@ -9,6 +9,7 @@ import { commitPtyIpcSpawn } from './spawn-commit'
 import { createPtyIpcSpawnState, type PtyIpcSpawnState } from './spawn-state'
 import { triggerPtySpawnPushTargetMaterialization } from './spawn-push-target-materialization'
 import type { PtySpawnIpcArgs, PtySpawnIpcDeps } from './spawn-types'
+import { captureNativeRunLaunch } from '../../../run-project-assignment/native-run-admission'
 
 function releaseAbandonedAgentTeamsLeader(ctx: PtyIpcSpawnState): void {
   if (!ctx.agentTeamsLeaderHandle) {
@@ -33,11 +34,12 @@ function restoreProvisionalPtySize(ctx: PtyIpcSpawnState): void {
 export async function runPtyIpcSpawn(deps: PtySpawnIpcDeps, args: PtySpawnIpcArgs) {
   triggerPtySpawnPushTargetMaterialization(deps, args)
   const ctx = createPtyIpcSpawnState(deps, args)
-  const early = await beginPtyIpcSpawn(ctx)
-  if (early) {
-    return early
-  }
+  const nativeLaunch = captureNativeRunLaunch(deps.runtime, args)
   try {
+    const early = await beginPtyIpcSpawn(ctx)
+    if (early) {
+      return early
+    }
     await preparePtyIpcSpawnPreflight(ctx)
     await assemblePtyIpcSpawnEnv(ctx)
     const earlyReserved = await buildPtyIpcSpawnOptions(ctx).catch((error: unknown) => {
@@ -53,7 +55,17 @@ export async function runPtyIpcSpawn(deps: PtySpawnIpcDeps, args: PtySpawnIpcArg
       return earlyReserved
     }
     await executePtyIpcSpawn(ctx)
-    return await commitPtyIpcSpawn(ctx)
+    const committed = await commitPtyIpcSpawn(ctx)
+    nativeLaunch?.complete({
+      ptyId: ctx.result.id,
+      incarnationId: ctx.result.incarnationId,
+      cwd: ctx.cwd,
+      worktreeId: args.worktreeId,
+      connectionId: args.connectionId,
+      wslDistro: ctx.result.wslDistro,
+      adopted: Boolean(ctx.preAdoptedStablePane || ctx.stablePaneOwner || ctx.result.isReattach)
+    })
+    return committed
   } catch (err) {
     releaseAbandonedAgentTeamsLeader(ctx)
     if (ctx.preSpawnHiddenMarkId !== null) {
@@ -75,6 +87,7 @@ export async function runPtyIpcSpawn(deps: PtySpawnIpcDeps, args: PtySpawnIpcArg
     rejectPaneSpawnReservation(ctx.paneSpawnReservationKey, ctx.paneSpawnReservation, err)
     throw err
   } finally {
+    nativeLaunch?.discard()
     ctx.releaseWorktreeSpawn?.()
     ctx.finishTerminalInstall()
   }

@@ -68,8 +68,47 @@ describe('openComputerUsePermissions', () => {
   })
 
   afterEach(() => {
+    vi.unstubAllGlobals()
     vi.useRealTimers()
     setPlatform(originalPlatform)
+  })
+
+  it.each(['', 'com.stablyai.orca.computer-use'])(
+    'refuses a foreign or missing Beta helper ID %s',
+    async (id) => {
+      vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+      resolveHelperAppPathMock.mockReturnValue(helperAppPath)
+      vi.mocked(execFileSync).mockReturnValue(id)
+      await expect(resetComputerUsePermissions()).rejects.toThrow(/Beta/)
+      expect(spawnSync).not.toHaveBeenCalledWith(
+        '/usr/bin/tccutil',
+        expect.anything(),
+        expect.anything()
+      )
+      expect(spawnSync).not.toHaveBeenCalledWith(
+        '/usr/bin/pkill',
+        expect.anything(),
+        expect.anything()
+      )
+    }
+  )
+  it('limits an explicit Beta reset to its own bundle without terminating shared helpers', async () => {
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+    resolveHelperAppPathMock.mockReturnValue(helperAppPath)
+    vi.mocked(execFileSync).mockReturnValue('dev.devcrew.beta.computer-use')
+    await expect(resetComputerUsePermissions()).resolves.toMatchObject({
+      bundleId: 'dev.devcrew.beta.computer-use'
+    })
+    expect(spawnSync).not.toHaveBeenCalledWith(
+      '/usr/bin/pkill',
+      expect.anything(),
+      expect.anything()
+    )
+    expect(spawnSync).toHaveBeenCalledWith(
+      '/usr/bin/tccutil',
+      ['reset', 'ScreenCapture', 'dev.devcrew.beta.computer-use'],
+      expect.anything()
+    )
   })
 
   it('does not launch the setup helper when all permissions are granted', async () => {
@@ -108,7 +147,7 @@ describe('openComputerUsePermissions', () => {
         { id: 'accessibility', status: 'granted' },
         { id: 'screenshots', status: 'not-granted' }
       ],
-      nextStep: 'Grant Screen Recording to Orca Computer Use, then retry get-app-state.'
+      nextStep: 'Grant Screen Recording to DevCrew Computer Use, then retry get-app-state.'
     })
     expect(spawnSync).toHaveBeenCalledWith(
       '/usr/bin/pkill',
@@ -141,7 +180,7 @@ describe('openComputerUsePermissions', () => {
         { id: 'accessibility', status: 'not-granted' },
         { id: 'screenshots', status: 'not-granted' }
       ],
-      nextStep: 'Grant Accessibility to Orca Computer Use, then retry get-app-state.'
+      nextStep: 'Grant Accessibility to DevCrew Computer Use, then retry get-app-state.'
     })
     expect(spawn).toHaveBeenCalledWith(
       '/usr/bin/open',
@@ -164,7 +203,7 @@ describe('openComputerUsePermissions', () => {
         { id: 'accessibility', status: 'granted' },
         { id: 'screenshots', status: 'not-granted' }
       ],
-      nextStep: 'Grant Screen Recording to Orca Computer Use, then retry get-app-state.'
+      nextStep: 'Grant Screen Recording to DevCrew Computer Use, then retry get-app-state.'
     })
     expect(spawn).toHaveBeenCalledWith(
       '/usr/bin/open',
@@ -194,9 +233,7 @@ describe('openComputerUsePermissions', () => {
   it('throws when the helper app is missing on macOS', async () => {
     resolveHelperAppPathMock.mockReturnValue(null)
 
-    await expect(openComputerUsePermissions()).rejects.toThrow(
-      'Orca Computer Use.app was not found'
-    )
+    await expect(openComputerUsePermissions()).rejects.toThrow('DevCrew Computer Use was not found')
   })
 
   it('throws when the helper executable is missing during setup', async () => {

@@ -1,3 +1,4 @@
+import { observeSessionNativeTurn } from '../../../../../run-project-assignment/session-native-execution'
 import type { OrcaRuntimeService } from '../../../../orca-runtime'
 import type { OrchestrationDb } from '../../../../orchestration/db'
 import type { RunRow, TaskRow } from '../../../../orchestration/types'
@@ -77,6 +78,11 @@ export async function deliverAndSettleWorkerStartReadiness(args: {
     ? { verdict: 'observed' }
     : await observeWorkerTurnStart({ runtime, terminalHandle, prompt: promptDelivery })
   const deliveredPrompt = turnStart.prompt ?? promptDelivery
+  observeSessionNativeTurn(
+    runtime,
+    args.dispatchId,
+    structuredSession ? undefined : deliveredPrompt
+  )
   monitorWorkerSetup({
     runtime,
     db,

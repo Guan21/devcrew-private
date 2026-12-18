@@ -37,6 +37,7 @@ type AgentPromptVerificationOptions = {
   /** Accept only a turn start reserved for this request. */
   acceptTurnStart?: (evidence: AgentPromptTurnStartEvidence) => boolean
   /** Hook evidence is valid only when the baseline was captured before this request's Enter. */
+  allowLifecycleEvidence?: boolean
   allowHookEvidence?: boolean
   /** Existing-turn output proves legacy delivery, but not a durable new-turn receipt. */
   allowOutputEvidence?: boolean
@@ -100,7 +101,8 @@ export async function verifyAgentPromptSubmission(
         current,
         options.acceptTurnStart,
         options.allowHookEvidence,
-        options.allowOutputEvidence
+        options.allowOutputEvidence,
+        options.allowLifecycleEvidence
       )
     ) {
       return
@@ -117,7 +119,8 @@ export async function verifyAgentPromptSubmission(
       current,
       options.acceptTurnStart,
       options.allowHookEvidence,
-      options.allowOutputEvidence
+      options.allowOutputEvidence,
+      options.allowLifecycleEvidence
     )
   ) {
     return
@@ -130,9 +133,10 @@ function agentPromptEffectAccepted(
   current: AgentPromptActivity,
   acceptTurnStart?: (evidence: AgentPromptTurnStartEvidence) => boolean,
   allowHookEvidence = true,
-  allowOutputEvidence = true
+  allowOutputEvidence = true,
+  allowLifecycleEvidence = true
 ): boolean {
-  if (current.workingSequence > baseline.workingSequence) {
+  if (allowLifecycleEvidence && current.workingSequence > baseline.workingSequence) {
     return (
       acceptTurnStart?.({
         kind: 'lifecycle',

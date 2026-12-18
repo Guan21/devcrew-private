@@ -1,3 +1,4 @@
+import { recordSessionNativeAttempt } from '../../../../../run-project-assignment/session-native-execution'
 import type { OrcaRuntimeService } from '../../../../orca-runtime'
 import type { OrchestrationDb } from '../../../../orchestration/db'
 import type { RunRow, TaskRow } from '../../../../orchestration/types'
@@ -202,6 +203,16 @@ export async function startLocalWorker(args: {
       effects,
       setupState: setupReceipt.state,
       terminalOwnership: params.terminal ? 'external' : 'created'
+    })
+
+    recordSessionNativeAttempt(runtime, {
+      runId: run.id,
+      taskId: task.id,
+      dispatchId: started.dispatch.id,
+      terminalHandle,
+      created: !params.terminal,
+      structured: !!structuredSession,
+      requestId: orchestrationMutation?.requestId ?? started.dispatch.id
     })
 
     return await deliverAndSettleWorkerStartReadiness({

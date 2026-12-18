@@ -1,6 +1,9 @@
+import { runProjectAssignmentApi } from './api/run-project-assignment-bridge'
+import { harnessControlApi } from './api/harness-control-bridge'
+import { sessionNativeExecutionApi } from './api/session-native-execution-bridge'
 import { contextBridge, ipcRenderer } from 'electron'
-import { electronAPI } from '@electron-toolkit/preload'
 import type { PreloadApi } from './api-types'
+import { filterPreloadApiForBuildProfile } from './corporate-preload-api-filter'
 import {
   installBrowserFindListener,
   installNativeFileDropHandlers
@@ -14,6 +17,7 @@ import { gitBashApi } from './api/git-bash-bridge'
 import { pluginsApi } from './api/plugins-bridge'
 import { reposApi } from './api/repos-bridge'
 import { projectsApi } from './api/projects-bridge'
+import { projectSourceApi } from './api/project-source-bridge'
 import { projectGroupsApi } from './api/project-groups-bridge'
 import { folderWorkspacesApi } from './api/folder-workspaces-bridge'
 import { sparsePresetsApi } from './api/sparse-presets-bridge'
@@ -98,7 +102,7 @@ const telemetryAcknowledgeBannerApi: PreloadApi['telemetryAcknowledgeBanner'] = 
 const telemetryGetConsentStateApi: PreloadApi['telemetryGetConsentState'] = () =>
   ipcRenderer.invoke('telemetry:getConsentState')
 
-const api = {
+const rawApi = {
   app: appApi,
   orcaProfiles: orcaProfilesApi,
   platform: platformApi,
@@ -108,6 +112,10 @@ const api = {
   plugins: pluginsApi,
   repos: reposApi,
   projects: projectsApi,
+  projectSource: projectSourceApi,
+  runProjectAssignment: runProjectAssignmentApi,
+  harnessControl: harnessControlApi,
+  sessionNativeExecution: sessionNativeExecutionApi,
   projectGroups: projectGroupsApi,
   folderWorkspaces: folderWorkspacesApi,
   sparsePresets: sparsePresetsApi,
@@ -183,15 +191,15 @@ const api = {
   agentStatus: agentStatusApi,
   speech: speechApi
 } satisfies PreloadApi
+const api = filterPreloadApiForBuildProfile(rawApi)
 
 if (process.contextIsolated) {
   try {
-    contextBridge.exposeInMainWorld('electron', electronAPI)
     contextBridge.exposeInMainWorld('api', api)
   } catch (error) {
-    console.error(error)
+    console.error('[preload] Failed to expose window.api through contextBridge.', error)
+    throw error
   }
 } else {
-  window.electron = electronAPI
   window.api = api
 }

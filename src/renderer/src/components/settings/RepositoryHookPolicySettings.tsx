@@ -5,7 +5,7 @@ import type {
   SetupAgentStartupPolicy,
   SetupRunPolicy
 } from '../../../../shared/orca-yaml-hook-types'
-import { translate } from '@/i18n/i18n'
+import { translateProjectSetting as translate } from './translate-project-setting'
 import { matchesSettingsSearch } from './settings-search'
 import { SettingsSwitch } from './SettingsFormControls'
 import { RepositoryHooksYamlStatus } from './RepositoryHooksYamlStatus'

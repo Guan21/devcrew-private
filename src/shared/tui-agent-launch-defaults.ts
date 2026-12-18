@@ -1,10 +1,21 @@
 import { isTuiAgent } from './tui-agent-config'
 import { YOLO_TUI_AGENT_ARGS, YOLO_TUI_AGENT_ENV } from './tui-agent-permissions'
 import type { TuiAgent } from './tui-agent'
+import {
+  areAgentArgsAllowedForBuildProfile,
+  getOrcaBuildProfile,
+  resolveAgentArgsForBuildProfile,
+  type OrcaBuildProfile
+} from './corporate-build-profile'
 
 const UNSUPPORTED_TUI_AGENT_ARGS: Partial<Record<TuiAgent, readonly string[]>> = {
   opencode: ['--dangerously-skip-permissions'],
   kilo: ['--dangerously-skip-permissions']
+}
+
+const CORPORATE_LEGACY_GENERATED_AGENT_DEFAULT_ARGS: Partial<Record<TuiAgent, string>> = {
+  claude: YOLO_TUI_AGENT_ARGS.claude,
+  codex: YOLO_TUI_AGENT_ARGS.codex
 }
 
 export const DEFAULT_TUI_AGENT_ARGS: Partial<Record<TuiAgent, string>> = YOLO_TUI_AGENT_ARGS
@@ -31,6 +42,28 @@ function sanitizeTuiAgentLaunchArgs(agent: TuiAgent, args: string): string {
   // Why: a few agents have removed, relocated, or never exposed Claude-style
   // skip-permission flags on the interactive TUI command Orca launches.
   return unsupportedArgs.reduce((next, arg) => next.replace(argPattern(arg), ' '), args).trim()
+}
+
+export function hasLegacyGeneratedTuiAgentDefaultArgsForBuildProfile(
+  agent: TuiAgent,
+  value: unknown,
+  profile: OrcaBuildProfile = getOrcaBuildProfile()
+): boolean {
+  return (
+    profile === 'corporate' &&
+    typeof value === 'string' &&
+    value.trim() === CORPORATE_LEGACY_GENERATED_AGENT_DEFAULT_ARGS[agent]
+  )
+}
+
+export function sanitizeLegacyGeneratedTuiAgentDefaultArgsForBuildProfile(
+  agent: TuiAgent,
+  args: string,
+  profile: OrcaBuildProfile = getOrcaBuildProfile()
+): string {
+  return hasLegacyGeneratedTuiAgentDefaultArgsForBuildProfile(agent, args, profile)
+    ? ''
+    : args.trim()
 }
 
 export function normalizeTuiAgentArgsRecord(value: unknown): Partial<Record<TuiAgent, string>> {
@@ -81,16 +114,28 @@ export function getTuiAgentDefaultEnv(agent: TuiAgent): Record<string, string> {
 
 export function resolveTuiAgentLaunchArgs(
   agent: TuiAgent,
-  configuredArgs: Partial<Record<TuiAgent, string>> | null | undefined
+  configuredArgs: Partial<Record<TuiAgent, string>> | null | undefined,
+  profile: OrcaBuildProfile = getOrcaBuildProfile()
 ): string {
   if (
     configuredArgs &&
     Object.hasOwn(configuredArgs, agent) &&
     typeof configuredArgs[agent] === 'string'
   ) {
-    return configuredArgs[agent] ?? ''
+    return resolveAgentArgsForBuildProfile(
+      agent,
+      sanitizeLegacyGeneratedTuiAgentDefaultArgsForBuildProfile(
+        agent,
+        configuredArgs[agent],
+        profile
+      ),
+      profile
+    )
   }
-  return getTuiAgentDefaultArgs(agent)
+  const defaultArgs = getTuiAgentDefaultArgs(agent)
+  return areAgentArgsAllowedForBuildProfile(agent, defaultArgs, profile)
+    ? resolveAgentArgsForBuildProfile(agent, defaultArgs, profile)
+    : resolveAgentArgsForBuildProfile(agent, '', profile)
 }
 
 export function resolveTuiAgentLaunchEnv(

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { spawnProcess } from '../../shared/child-process/run-process'
+import type * as CodexProcessTeardown from './codex-app-server-process-teardown'
 import {
   isCodexAppServerRequestError,
   openCodexAppServerConnection,
@@ -11,6 +12,27 @@ import {
   type CodexAppServerConnectionHandlers
 } from './codex-app-server-connection'
 import { isCodexAppServerUnsupportedError } from './codex-app-server-session'
+
+const fakeChildren = vi.hoisted(() => new WeakSet<object>())
+
+vi.mock('./codex-app-server-process-teardown', async (importOriginal) => {
+  const actual = await importOriginal<typeof CodexProcessTeardown>()
+  return {
+    ...actual,
+    terminateCodexAppServerProcessTree: (
+      ...args: Parameters<typeof actual.terminateCodexAppServerProcessTree>
+    ) => {
+      const [child] = args
+      if (!fakeChildren.has(child)) {
+        return actual.terminateCodexAppServerProcessTree(...args)
+      }
+      // Fake handles exercise connection lifecycle, not native process-tree termination.
+      child.kill('SIGSTOP')
+      child.kill('SIGKILL')
+      return Promise.resolve(true)
+    }
+  }
+})
 
 const originalCodexHome = process.env.CODEX_HOME
 
@@ -86,6 +108,7 @@ function stubChild(options: { exitOnStdinEnd?: boolean } = {}): {
   written: Record<string, unknown>[]
 } {
   const child = new EventEmitter() as StubChild
+  fakeChildren.add(child)
   child.stdout = new PassThrough()
   child.stderr = new PassThrough()
   child.stdin = new PassThrough()

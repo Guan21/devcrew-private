@@ -12,11 +12,10 @@ import { OrchestrationPane } from './OrchestrationPane'
 import { getOrchestrationPaneSearchEntries } from './orchestration-search'
 import { matchesSettingsSearch } from './settings-search'
 
-const INSTALL_COMMAND =
-  'npx skills add https://github.com/stablyai/orca --skill orchestration --global'
+const TEST_SKILLS_REPOSITORY_URL = 'https://github.example.test/devcrew/skills'
+const INSTALL_COMMAND = `npx skills add ${TEST_SKILLS_REPOSITORY_URL} --skill orchestration --global`
 const UPDATE_COMMAND = INSTALL_COMMAND
-const WINDOWS_INSTALL_COMMAND =
-  'cmd.exe /d /s /c "where.exe npx >nul 2>nul & if errorlevel 1 (echo ERROR: npx was not found. Install Node.js LTS from https://nodejs.org/ to get npx. & echo Then close this terminal and start skill setup again - a new terminal picks up the updated PATH. & exit /b 1) else (npx skills add https://github.com/stablyai/orca --skill orchestration --global)"'
+const WINDOWS_INSTALL_COMMAND = `cmd.exe /d /s /c "where.exe npx >nul 2>nul & if errorlevel 1 (echo ERROR: npx was not found. Install Node.js LTS from https://nodejs.org/ to get npx. & echo Then close this terminal and start skill setup again - a new terminal picks up the updated PATH. & exit /b 1) else (${INSTALL_COMMAND})"`
 
 const mocks = vi.hoisted(() => ({
   dialogProps: [] as Record<string, unknown>[],
@@ -24,6 +23,10 @@ const mocks = vi.hoisted(() => ({
   skillInstalled: true,
   updateSettings: vi.fn()
 }))
+
+vi.hoisted(() => {
+  process.env.ORCA_SKILLS_REPOSITORY_URL = 'https://github.example.test/devcrew/skills'
+})
 
 vi.mock('./AgentSkillSetupPanel', () => ({
   AgentSkillSetupPanel: (
@@ -129,6 +132,7 @@ async function renderPane(
 
 describe('OrchestrationPane', () => {
   beforeEach(() => {
+    process.env.ORCA_SKILLS_REPOSITORY_URL = TEST_SKILLS_REPOSITORY_URL
     useAppStore.setState({ settingsSearchQuery: '' })
     Object.defineProperty(window, 'api', {
       configurable: true,
@@ -167,6 +171,8 @@ describe('OrchestrationPane', () => {
     mocks.panelProps.length = 0
     mocks.skillInstalled = true
     mocks.updateSettings.mockReset()
+    delete process.env.ORCA_SKILLS_REPOSITORY_URL
+    delete globalThis.__ORCA_BUILD_PROFILE__
     delete (globalThis as { __ORCA_WEB_CLIENT__?: boolean }).__ORCA_WEB_CLIENT__
   })
 
@@ -190,6 +196,15 @@ describe('OrchestrationPane', () => {
     }
     expect(markup).toMatch(/<button\b[^>]*>[\s\S]*?Update[\s\S]*?<\/button>/)
     expect(markup).toContain('Re-check')
+  })
+
+  it('does not mount the remote install command dialog in Corporate', () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+    mocks.skillInstalled = false
+    const markup = renderToStaticMarkup(<OrchestrationPane {...getPaneProps()} />)
+    expect(markup).not.toContain('Copy install command')
+    expect(mocks.dialogProps).toEqual([])
+    expect(mocks.panelProps.at(-1)?.bundledSkillName).toBe('orchestration')
   })
 
   it('renders nested worker depth as an unbounded positive whole-number input', () => {

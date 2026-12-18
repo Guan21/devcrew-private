@@ -44,6 +44,8 @@ import {
   stopSyntheticTitleSpinnerTimer
 } from './synthetic-title-runtime'
 import { requireMainWindowServices } from './main-window-service-readiness'
+import { attachRunProjectAssignment } from '../run-project-assignment/bootstrap'
+import { attachHarnessControl } from '../harness/ipc'
 
 const TRAY_CREATE_FALLBACK_MS = 12_000
 const AGENT_STATE_CRASH_BREADCRUMB_MIN_INTERVAL_MS = 30_000
@@ -93,6 +95,7 @@ export function openMainWindow(options: { revealOnDidFinishLoad?: boolean } = {}
       noteWindowsInstallDirAclProbePending()
     }
   }
+  state.projectSourceBootstrap?.retireMainWindow()
   const window = createMainWindow(store, {
     getIsQuitting: () => state.isQuitting,
     onQuitAborted: () => {
@@ -150,6 +153,8 @@ export function openMainWindow(options: { revealOnDidFinishLoad?: boolean } = {}
     }
   })
   recordCrashBreadcrumb('main_window_created')
+  state.projectSourceBootstrap?.attachMainWindow(window)
+  attachRunProjectAssignment(window)
   logStartupMilestone('window-created')
   const createTray = createSystemTrayDeferred(window, () => logStartupMilestone('tray-created'))
   window.once('ready-to-show', () => {
@@ -182,6 +187,21 @@ export function openMainWindow(options: { revealOnDidFinishLoad?: boolean } = {}
       recordCrashBreadcrumb('renderer_reload_requested', { ignoreCache })
   })
   state.mainWindow = window
+  const { activeOrcaProfile, runtime, runtimeRpc } = state
+  attachHarnessControl(
+    window,
+    () =>
+      !state.isServeMode &&
+      state.mainWindow === window &&
+      state.store === store &&
+      activeOrcaProfile !== null &&
+      state.activeOrcaProfile === activeOrcaProfile &&
+      runtime !== null &&
+      state.runtime === runtime &&
+      runtimeRpc !== null &&
+      state.runtimeRpc === runtimeRpc,
+    () => state.isQuitting
+  )
   window.on('show', resumeSyntheticTitleSpinnerTimer)
   window.on('restore', resumeSyntheticTitleSpinnerTimer)
   window.on('hide', stopSyntheticTitleSpinnerTimer)

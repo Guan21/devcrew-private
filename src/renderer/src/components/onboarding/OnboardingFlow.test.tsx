@@ -27,6 +27,7 @@ describe('OnboardingFlow', () => {
 
   afterEach(() => {
     useAppStore.setState(useAppStore.getInitialState(), true)
+    delete globalThis.__ORCA_BUILD_PROFILE__
     vi.unstubAllGlobals()
   })
 
@@ -40,11 +41,11 @@ describe('OnboardingFlow', () => {
     })
 
     expect(html).toContain('Set up notifications')
-    expect(html).not.toContain('Set up Orca for agents')
-    expect(html).not.toContain('Explore Orca')
+    expect(html).not.toContain('Set up DevCrew for agents')
+    expect(html).not.toContain('Explore DevCrew')
     expect(html).not.toContain('Take the tour')
     expect(html).toContain('Add your first project')
-    expect(html).not.toContain('Point Orca at some code')
+    expect(html).not.toContain('Point DevCrew at some code')
   })
 
   it.each([
@@ -65,8 +66,8 @@ describe('OnboardingFlow', () => {
       })
 
       expect(html).toContain(title)
-      expect(html).not.toContain('Set up Orca for agents')
-      expect(html).not.toContain('Explore Orca')
+      expect(html).not.toContain('Set up DevCrew for agents')
+      expect(html).not.toContain('Explore DevCrew')
     }
   )
 
@@ -88,8 +89,8 @@ describe('OnboardingFlow', () => {
       })
 
       expect(html).toContain(title)
-      expect(html).not.toContain('Set up Orca for agents')
-      expect(html).not.toContain('Explore Orca')
+      expect(html).not.toContain('Set up DevCrew for agents')
+      expect(html).not.toContain('Explore DevCrew')
     }
   )
 
@@ -177,7 +178,7 @@ describe('OnboardingFlow', () => {
     expect(html).toContain('Add your first project')
     expect(html).not.toContain('Set up GitHub tasks')
     expect(html).not.toContain('Connect your task sources')
-    expect(html).not.toContain('Point Orca at some code')
+    expect(html).not.toContain('Point DevCrew at some code')
     // Why: with both integrations (gh installed) and Windows terminal (Mac)
     // skipped, the stepper shows only the three real steps — no dead dots.
     expect(html).toContain('3 of 3')
@@ -226,6 +227,20 @@ describe('OnboardingFlow', () => {
     expect(html).toContain('h-7 w-auto shrink-0 invert dark:invert-0')
     expect(html).not.toContain('min-h-screen')
     expect(html).not.toContain('background-color:#12181e')
+  })
+
+  it('uses the corporate product name in onboarding chrome and agent copy', () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+
+    const html = renderOnboardingFlow({
+      onboarding: getDefaultOnboardingState(),
+      onOnboardingChange: vi.fn()
+    })
+
+    expect(html).toContain('DevCrew')
+    expect(html).toContain('Welcome to DevCrew')
+    expect(html).toContain('Claude Code and Codex')
+    expect(html).not.toContain('Orca works with every CLI agent')
   })
 
   it('renders concise skip confirmation copy', () => {

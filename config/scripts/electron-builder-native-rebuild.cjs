@@ -19,6 +19,17 @@ function runElectronBuilderNativeRebuild(context, runner = execFileSync, runtime
     cwd: projectDir,
     stdio: 'inherit'
   })
+  if (['win32', 'darwin'].includes(readPlatformName(context?.platform))) {
+    runner(
+      process.execPath,
+      [
+        'config/scripts/build-session-project-root.mjs',
+        `--platform=${readPlatformName(context.platform)}`,
+        `--arch=${readArchName(context.arch)}`
+      ],
+      { cwd: projectDir, stdio: 'inherit', windowsHide: true }
+    )
+  }
 
   // Why: returning false tells electron-builder that native deps were handled
   // externally, avoiding its all-module rebuild of optional cpu-features.

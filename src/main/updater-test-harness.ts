@@ -1,100 +1,22 @@
 import { afterAll, vi } from 'vitest'
-import type { Mock } from 'vitest'
 import { clearTrackedRealTimers, trackRealTimers } from './updater-test-timer-tracking'
+import type {
+  AppMock,
+  AutoUpdaterMock,
+  LinuxPackageType,
+  UpdaterMocks,
+  UpdaterModuleFactories
+} from './updater-test-harness-types'
 
-/** Loose spy signature for the electron/electron-updater calls the suites only assert on. */
-type UpdaterSpy = Mock<(...args: unknown[]) => unknown>
-type LinuxPackageType = 'deb' | 'rpm' | 'non-root' | 'unusable'
+export type { UpdaterMocks }
 
-type AutoUpdaterMock = {
-  autoDownload: boolean
-  autoInstallOnAppQuit: boolean
-  autoRunAppAfterInstall: boolean
-  allowPrerelease: boolean
-  allowDowngrade: boolean
-  disableDifferentialDownload: boolean
-  logger: { error: (message: unknown) => void } | undefined
-  on: Mock<(event: string, handler: (...args: unknown[]) => void) => AutoUpdaterMock>
-  checkForUpdates: UpdaterSpy
-  downloadUpdate: UpdaterSpy
-  quitAndInstall: UpdaterSpy
-  setFeedURL: UpdaterSpy
-  updateConfigPath: string | undefined
-  emit: (event: string, ...args: unknown[]) => void
-  reset: () => void
-}
-
-type AppMock = {
-  isPackaged: boolean
-  getVersion: Mock<() => string>
-  on: Mock<(event: string, handler: (...args: unknown[]) => void) => AppMock>
-  emit: (event: string, ...args: unknown[]) => void
-  quit: UpdaterSpy
-}
-
-type UpdaterModuleFactories = {
-  electron: () => {
-    app: AppMock
-    BrowserWindow: { getAllWindows: Mock<() => unknown[]> }
-    autoUpdater: { on: UpdaterSpy }
-    powerMonitor: { on: UpdaterSpy }
-    shell: { showItemInFolder: UpdaterSpy }
-    net: { fetch: UpdaterSpy }
-  }
-  electronUpdater: () => { autoUpdater: AutoUpdaterMock }
-  electronUpdaterLoader: () => { loadElectronAutoUpdater: () => AutoUpdaterMock }
-  electronToolkitUtils: () => { is: { dev: boolean } }
-  ipcPty: () => { killAllPty: UpdaterSpy }
-  linuxUpdatePackageType: () => {
-    getLinuxPackageType: Mock<() => LinuxPackageType>
-    getLinuxRootPackageType: Mock<() => 'deb' | 'rpm' | null>
-    isExternallyManagedLinuxInstall: Mock<() => boolean>
-  }
-  updaterLifecycleDiagnostics: () => { recordUpdaterLifecycle: UpdaterSpy }
-  updaterChangelog: () => { fetchChangelog: UpdaterSpy }
-  updaterNudge: () => { fetchNudge: UpdaterSpy; shouldApplyNudge: UpdaterSpy }
-  updateInstallExitWatchdog: () => {
-    armUpdateInstallExitWatchdog: UpdaterSpy
-    disarmUpdateInstallExitWatchdog: UpdaterSpy
-  }
-  updaterPrereleaseFeed: () => {
-    fetchNewerReleaseTagsWithReadiness: (...args: unknown[]) => Promise<unknown>
-    getReleaseDownloadUrl: (tag: string) => string
-  }
-  localBuildSwitch: () => { chooseLocalBuild: UpdaterSpy }
-  localBuildFeedServer: () => { startLocalBuildFeed: UpdaterSpy }
-}
-
-export type UpdaterMocks = {
-  appMock: AppMock
-  browserWindowMock: { getAllWindows: Mock<() => unknown[]> }
-  nativeUpdaterMock: { on: UpdaterSpy }
-  autoUpdaterMock: AutoUpdaterMock
-  isMock: { dev: boolean }
-  killAllPtyMock: UpdaterSpy
-  powerMonitorOnMock: UpdaterSpy
-  getLinuxPackageTypeMock: Mock<() => LinuxPackageType>
-  getLinuxRootPackageTypeMock: Mock<() => 'deb' | 'rpm' | null>
-  isExternallyManagedLinuxInstallMock: Mock<() => boolean>
-  recordUpdaterLifecycleMock: UpdaterSpy
-  fetchChangelogMock: UpdaterSpy
-  fetchNudgeMock: UpdaterSpy
-  shouldApplyNudgeMock: UpdaterSpy
-  armExitWatchdogMock: UpdaterSpy
-  disarmExitWatchdogMock: UpdaterSpy
-  fetchNewerReleaseTagsMock: UpdaterSpy
-  chooseLocalBuildMock: UpdaterSpy
-  startLocalBuildFeedMock: UpdaterSpy
-  closeLocalBuildFeedMock: UpdaterSpy
-  moduleFactories: UpdaterModuleFactories
-  resetUpdaterMocks: () => void
-}
+const TEST_RELEASE_LATEST_FEED_URL = 'https://updates.example.test/releases/latest/download'
 
 // Why: macOS keeps the restart advice because quitting does re-stage a Squirrel update.
 export const PRE_COMMIT_INSTALL_FAILURE =
   process.platform === 'darwin'
-    ? 'Could not restart to install the update. Quit and reopen Orca, then try again.'
-    : 'Could not start the update installer. Orca remains open.'
+    ? 'Could not restart to install the update. Quit and reopen DevCrew, then try again.'
+    : 'Could not start the update installer. DevCrew remains open.'
 
 /**
  * Builds the electron/electron-updater mock graph `updater.ts` runs against, plus the module
@@ -227,6 +149,8 @@ export function createUpdaterMocks(): UpdaterMocks {
   const chooseLocalBuildMock = vi.fn()
   const startLocalBuildFeedMock = vi.fn()
   const closeLocalBuildFeedMock = vi.fn()
+  const listReleaseBuildsMock = vi.fn()
+  const resolveTargetBuildMock = vi.fn()
 
   /** One factory per module `updater.ts` pulls in; test files pass these to their own `vi.mock`. */
   const moduleFactories: UpdaterModuleFactories = {
@@ -263,20 +187,33 @@ export function createUpdaterMocks(): UpdaterMocks {
           : result
       },
       getReleaseDownloadUrl: (tag: string) =>
-        `https://github.com/stablyai/orca/releases/download/${tag}`
+        `https://updates.example.test/releases/download/${tag}`
     }),
     localBuildSwitch: () => ({ chooseLocalBuild: chooseLocalBuildMock }),
-    localBuildFeedServer: () => ({ startLocalBuildFeed: startLocalBuildFeedMock })
+    localBuildFeedServer: () => ({ startLocalBuildFeed: startLocalBuildFeedMock }),
+    updaterReleaseBuilds: () => ({
+      listReleaseBuilds: listReleaseBuildsMock,
+      resolveTargetBuild: resolveTargetBuildMock
+    })
   }
 
   /** Shared `beforeEach` body: fresh module registry plus every mock back to its default. */
   const resetUpdaterMocks = () => {
+    // #90 removed updater public fallbacks. Tests that exercise updater behavior
+    // must opt in with explicit non-production endpoints instead of depending on
+    // a packaged default.
+    process.env.ORCA_RELEASE_LATEST_FEED_URL =
+      'https://updates.example.test/releases/latest/download'
+    process.env.ORCA_RELEASE_DOWNLOAD_BASE_URL =
+      'https://updates.example.test/releases/download'
+    process.env.ORCA_RELEASE_ATOM_FEED_URL = 'https://updates.example.test/releases.atom'
     vi.clearAllTimers()
     vi.useRealTimers()
     // Why: the generation fence only ignores a stale instance's spy calls; this cancels the real
     // timers it left armed so it never runs at all.
     clearTrackedRealTimers()
     vi.resetModules()
+    process.env.ORCA_RELEASE_LATEST_FEED_URL = TEST_RELEASE_LATEST_FEED_URL
     autoUpdaterMock.reset()
     nativeUpdaterMock.on.mockReset()
     browserWindowMock.getAllWindows.mockReset()
@@ -301,6 +238,8 @@ export function createUpdaterMocks(): UpdaterMocks {
     fetchChangelogMock.mockReset().mockResolvedValue(null)
     fetchNewerReleaseTagsMock.mockReset().mockResolvedValue([])
     chooseLocalBuildMock.mockReset()
+    listReleaseBuildsMock.mockReset().mockResolvedValue([])
+    resolveTargetBuildMock.mockReset()
     closeLocalBuildFeedMock.mockReset()
     startLocalBuildFeedMock.mockReset().mockResolvedValue({
       url: 'http://127.0.0.1:1234/token/',
@@ -338,6 +277,8 @@ export function createUpdaterMocks(): UpdaterMocks {
     chooseLocalBuildMock,
     startLocalBuildFeedMock,
     closeLocalBuildFeedMock,
+    listReleaseBuildsMock,
+    resolveTargetBuildMock,
     moduleFactories,
     resetUpdaterMocks
   }

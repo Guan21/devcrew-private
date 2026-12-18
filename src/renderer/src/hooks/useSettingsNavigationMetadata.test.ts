@@ -1,8 +1,13 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import {
+  getSettingsSectionSearchEntries,
+  matchesSettingsSearch
+} from '../components/settings/settings-search'
 import { buildSettingsNavigationMetadata } from './useSettingsNavigationMetadata'
 import type { Repo } from '../../../shared/repo-types'
+import type { OrcaBuildProfile } from '../../../shared/corporate-build-profile'
 
 const repo = {
   id: 'repo-1',
@@ -19,6 +24,7 @@ function ids(
     isWebClient?: boolean
     isDev?: boolean
     isLinearConnected?: boolean
+    buildProfile?: OrcaBuildProfile
   } = {}
 ): string[] {
   return buildSettingsNavigationMetadata({
@@ -27,6 +33,7 @@ function ids(
     isWebClient: args.isWebClient ?? false,
     isDev: args.isDev ?? false,
     isLinearConnected: args.isLinearConnected ?? false,
+    buildProfile: args.buildProfile ?? 'default',
     repos: [repo]
   }).map((section) => section.id)
 }
@@ -121,7 +128,7 @@ describe('settings navigation metadata', () => {
     expect(workflowIds.slice(0, 3)).toEqual(['automations', 'artifacts', 'share-skills'])
   })
 
-  it('places the Orca account in Set Up on desktop only', () => {
+  it('places the DevCrew account in Set Up on desktop only', () => {
     const desktopSections = buildSettingsNavigationMetadata({
       isMac: false,
       isWindows: false,
@@ -131,8 +138,33 @@ describe('settings navigation metadata', () => {
     const account = desktopSections.find((section) => section.id === 'orca-account')
 
     expect(account?.group).toBe('setup')
-    expect(account?.searchEntries[0]?.title).toBe('Orca account')
+    expect(account?.searchEntries[0]?.title).toBe('DevCrew account')
     expect(ids({ isWebClient: true })).not.toContain('orca-account')
+  })
+
+  it('filters upstream account and mobile setup surfaces from corporate metadata', () => {
+    const corporateIds = ids({ buildProfile: 'corporate' })
+
+    expect(corporateIds).not.toContain('orca-account')
+    expect(corporateIds).not.toContain('mobile')
+    expect(corporateIds).toContain('accounts')
+  })
+
+  it('omits unsupported provider-specific Stats search metadata in corporate builds', () => {
+    const sections = buildSettingsNavigationMetadata({
+      isMac: false,
+      isWindows: false,
+      isWebClient: false,
+      buildProfile: 'corporate',
+      repos: [repo]
+    })
+    const stats = sections.find((section) => section.id === 'stats')
+
+    expect(stats).toBeDefined()
+    expect(matchesSettingsSearch('Claude', getSettingsSectionSearchEntries(stats!))).toBe(true)
+    expect(matchesSettingsSearch('Codex', getSettingsSectionSearchEntries(stats!))).toBe(true)
+    expect(matchesSettingsSearch('OpenCode', getSettingsSectionSearchEntries(stats!))).toBe(false)
+    expect(matchesSettingsSearch('Grok', getSettingsSectionSearchEntries(stats!))).toBe(false)
   })
 
   it('puts web-safe AI capability panes at the top while hiding desktop-only panes', () => {
@@ -404,6 +436,23 @@ describe('settings navigation metadata', () => {
   it('keeps macOS permissions mac-only', () => {
     expect(ids({ isMac: false })).not.toContain('developer-permissions')
     expect(ids({ isMac: true })).toContain('developer-permissions')
+  })
+
+  it('filters disabled capability surfaces from corporate metadata', () => {
+    const corporateIds = ids({ buildProfile: 'corporate', isMac: true })
+
+    expect(corporateIds).toContain('agents')
+    expect(corporateIds).toContain('accounts')
+    expect(corporateIds).toContain('terminal')
+    expect(corporateIds).toContain('git')
+    expect(corporateIds).not.toContain('mobile')
+    expect(corporateIds).not.toContain('computer-use')
+    expect(corporateIds).not.toContain('voice')
+    expect(corporateIds).not.toContain('mobile-emulator')
+    expect(corporateIds).not.toContain('share-skills')
+    expect(corporateIds).not.toContain('ssh')
+    expect(corporateIds).not.toContain('servers')
+    expect(corporateIds).not.toContain('plugins')
   })
 
   it('does not import Settings page or pane UI modules from the metadata hook', () => {

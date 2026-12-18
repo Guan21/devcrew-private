@@ -1,7 +1,9 @@
-import { AlertTriangle } from 'lucide-react'
+import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
+import { useState } from 'react'
+import { AlertTriangle, Copy } from 'lucide-react'
 import type { OrcaHooks } from '../../../../shared/orca-yaml-hook-types'
 import { Button } from '../ui/button'
-import { translate } from '@/i18n/i18n'
+import { translateProjectSetting as translate } from './translate-project-setting'
 import { renderYamlScriptPreview } from './repository-hook-settings-draft'
 
 const EXAMPLE_TEMPLATE = `scripts:
@@ -49,7 +51,7 @@ function getYamlStateCopy(yamlState: string): { heading: string; description: st
         ),
         description: translate(
           'auto.components.settings.RepositoryHooksSection.aba825233f',
-          'The file contains configuration keys that this version of Orca does not recognize. You may need to update Orca, or check the file for typos.'
+          'The file contains configuration keys that this version of DevCrew does not recognize. You may need to update DevCrew, or check the file for typos.'
         )
       }
     case 'invalid':
@@ -60,7 +62,7 @@ function getYamlStateCopy(yamlState: string): { heading: string; description: st
         ),
         description: translate(
           'auto.components.settings.RepositoryHooksSection.0cc712b823',
-          'The core configuration file exists in the repo root, but Orca could not parse the supported hook definitions yet.'
+          'The core configuration file exists in the repo root, but DevCrew could not parse the supported hook definitions yet.'
         )
       }
     default:
@@ -141,6 +143,7 @@ export function RepositoryHooksYamlStatus({
   copiedTemplate: boolean
   onCopyTemplate: () => void
 }): React.JSX.Element {
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle')
   const copy = getYamlStateCopy(yamlState)
   const parseErrorFixes = getParseErrorFixes()
   return (
@@ -150,7 +153,35 @@ export function RepositoryHooksYamlStatus({
           {copy.heading}
         </p>
         <p className="text-xs text-muted-foreground">{copy.description}</p>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={async () => {
+            try {
+              await window.api.ui.writeClipboardText('orca.yaml')
+              setCopyStatus('copied')
+            } catch {
+              setCopyStatus('failed')
+            }
+          }}
+        >
+          <Copy className="size-3.5" />
+          {copyStatus === 'copied'
+            ? translate('auto.components.settings.RepositoryHooksSection.3149964b66', 'Copied')
+            : copyStatus === 'failed'
+              ? translate('project.yaml.retry', 'Retry copying filename')
+              : translate('project.yaml.copy', 'Copy filename')}
+        </Button>
       </div>
+      {getOrcaBuildProfile() === 'corporate' ? (
+        <p className="text-xs text-muted-foreground">
+          {translate(
+            'corporate.config.compatibility',
+            'DevCrew project configuration uses orca.yaml for compatibility. Existing configuration files and workspaces stay in place.'
+          )}
+        </p>
+      ) : null}
       {yamlState === 'loaded' ? (
         <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-lg border border-border/50 bg-muted/30 p-3 font-mono text-[11.5px] leading-5 text-foreground">
           {renderYamlScriptPreview(yamlHooks)}
@@ -163,7 +194,7 @@ export function RepositoryHooksYamlStatus({
               <p>
                 {translate(
                   'auto.components.settings.RepositoryHooksSection.af49e2a19e',
-                  'The file is present, but Orca could not find valid `scripts` or `issueCommand` definitions.'
+                  'The file is present, but DevCrew could not find valid `scripts` or `issueCommand` definitions.'
                 )}
               </p>
               <ol className="space-y-1.5 pl-4 text-[11.5px]">

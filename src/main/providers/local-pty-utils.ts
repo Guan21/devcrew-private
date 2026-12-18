@@ -148,6 +148,7 @@ export type ShellSpawnParams = {
 }
 
 export type ShellSpawnResult = {
+  effectiveCwd?: string
   process: pty.IPty
   shellPath: string
   /** False when a wrapper owns the reported status, so no exit code or signal
@@ -198,6 +199,7 @@ function spawnWindowsFallbackChain(
       return {
         process: proc,
         shellPath: attempt.shellPath,
+        effectiveCwd: attempt.effectiveCwd,
         startupCommandDeliveredInShellArgs: attempt.startupCommandDeliveredInShellArgs
       }
     } catch {
@@ -243,6 +245,7 @@ export function spawnShellWithFallback(params: ShellSpawnParams): ShellSpawnResu
           ...windowsConptyDllOptions()
         }),
         shellPath,
+        effectiveCwd: cwd,
         reportsChildExitStatus: hostReportsChildExitStatus(wrapped.file)
       }
     } catch (err) {
@@ -297,6 +300,7 @@ export function spawnShellWithFallback(params: ShellSpawnParams): ShellSpawnResu
         return {
           process: proc,
           shellPath: fallback,
+          effectiveCwd: cwd,
           reportsChildExitStatus: hostReportsChildExitStatus(wrapped.file)
         }
       } catch {

@@ -14,6 +14,7 @@ const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..')
 
 const CANONICAL_GUIDE_NAMES = [
   'computer-use',
+  'devcrew-harness-builder',
   'linear-tickets',
   'orca-cli',
   'orca-emulator',
@@ -27,6 +28,7 @@ const CANONICAL_GUIDE_NAMES = [
 // a compatibility ledger: add entries for renames, but never remove them.
 const GUIDE_ALIASES = {
   'computer-use': [],
+  'devcrew-harness-builder': [],
   'linear-tickets': [],
   'orca-cli': [],
   'orca-emulator': [],

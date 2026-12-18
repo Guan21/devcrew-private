@@ -12,6 +12,7 @@ const {
   resolveAgentForegroundProcessMock,
   readWindowsPtyJobProcessIdsMock,
   killWithDescendantSweepMock,
+  terminatePtyJobMock,
   isWslAvailableAsyncMock,
   wslUncDirectoryExistsMock,
   createShellPromptReadinessProbeMock
@@ -26,6 +27,7 @@ const {
   resolveAgentForegroundProcessMock: vi.fn(),
   readWindowsPtyJobProcessIdsMock: vi.fn(),
   killWithDescendantSweepMock: vi.fn(),
+  terminatePtyJobMock: vi.fn(),
   isWslAvailableAsyncMock: vi.fn(),
   wslUncDirectoryExistsMock: vi.fn(),
   createShellPromptReadinessProbeMock: vi.fn()
@@ -60,6 +62,14 @@ vi.mock('./macos-tcc-login-shell', async (importOriginal) => ({
 
 vi.mock('../pty-descendant-termination', () => ({
   killWithDescendantSweep: killWithDescendantSweepMock
+}))
+
+vi.mock('../pty/posix-pty-process-groups', () => ({
+  forceKillPosixPtyProcessGroups: (_pid: number, fallback: () => void) => fallback()
+}))
+
+vi.mock('../windows/windows-pty-job', () => ({
+  terminatePtyJob: terminatePtyJobMock
 }))
 
 // Resolve PowerShell family names to deterministic absolute paths (the fs mock
@@ -115,6 +125,7 @@ vi.mock('../shell-prompt-readiness-probe', () => ({
 }))
 
 import { LocalPtyProvider } from './local-pty-provider'
+import * as localState from './local-pty-provider-state'
 import {
   applyLocalPtyProviderMockDefaults,
   createLocalPtyMockProcess,
@@ -130,6 +141,7 @@ describe('LocalPtyProvider', () => {
   installLocalPtyProviderEnvSandbox()
 
   beforeEach(() => {
+    terminatePtyJobMock.mockReset()
     applyLocalPtyProviderMockDefaults({
       existsSyncMock,
       statSyncMock,
@@ -449,5 +461,433 @@ describe('LocalPtyProvider', () => {
       expect(spawnMock).toHaveBeenCalledOnce()
       expect(committed).toHaveBeenCalledOnce()
     })
+
+    it.each(['commit', 'publication', 'data-listener', 'exit-listener'] as const)(
+      'rolls back a Windows PTY when %s throws and permits a fresh same-id spawn',
+      async (stage) => {
+        Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' })
+        const id = 'failed-activation-session'
+        const failure = new Error(`failed ${stage}`)
+        const destroy = vi.fn()
+        const failedProc = Object.assign(mockProc, { destroy })
+        const disposeData = vi.fn()
+        failedProc.onData.mockReturnValue({ dispose: disposeData })
+        if (stage === 'publication') {
+          provider.configure({
+            onSpawned: () => {
+              throw failure
+            }
+          })
+        } else if (stage === 'data-listener') {
+          failedProc.onData.mockImplementationOnce(() => {
+            throw failure
+          })
+        } else if (stage === 'exit-listener') {
+          failedProc.onExit.mockImplementationOnce(() => {
+            throw failure
+          })
+        }
+
+        await expect(
+          provider.spawn({
+            cols: 80,
+            rows: 24,
+            sessionId: id,
+            cwd: 'C:\\repo',
+            worktreeId: 'failed-worktree',
+            onPtySpawnCommitted:
+              stage === 'commit'
+                ? () => {
+                    throw failure
+                  }
+                : undefined
+          })
+        ).rejects.toBe(failure)
+
+        expect(failedProc.kill.mock.calls.length + destroy.mock.calls.length).toBe(1)
+        expect(provider.hasPty(id)).toBe(false)
+        for (const state of [
+          localState.ptyIncarnations,
+          localState.ptyPhysicalExits,
+          localState.ptyReportsChildExitStatus,
+          localState.ptyInitialCwd,
+          localState.ptyWorktreeId,
+          localState.ptyWslDistroById,
+          localState.ptyDisposables,
+          localState.ptyExitDisposables,
+          localState.ptyCleanupCallbacks,
+          localState.startupIngressByPty
+        ]) {
+          expect(state.has(id)).toBe(false)
+        }
+        if (stage === 'exit-listener') {
+          expect(disposeData).toHaveBeenCalledOnce()
+        }
+        provider.configure({})
+        const replacement = createLocalPtyMockProcess({ get: () => undefined, set: () => {} })
+        spawnMock.mockReturnValueOnce(replacement)
+        const retry = await provider.spawn({ cols: 80, rows: 24, sessionId: id })
+        expect(retry.id).toBe(id)
+        expect(retry.isReattach).toBeUndefined()
+        expect(provider.getPtyProcess(id)).toBe(replacement)
+      }
+    )
+
+    it('keeps late failed-activation callbacks from changing a replacement incarnation', async () => {
+      Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' })
+      const id = 'replacement-after-activation-failure'
+      const failure = new Error('exit listener registration failed after subscribing')
+      let lateData!: (data: string) => void
+      let lateExit!: (info: { exitCode: number }) => void
+      const disposeData = vi.fn()
+      mockProc.onData.mockImplementationOnce((cb) => {
+        lateData = cb
+        return { dispose: disposeData }
+      })
+      mockProc.onExit.mockImplementationOnce((cb) => {
+        lateExit = cb
+        throw failure
+      })
+      mockProc.kill.mockImplementationOnce(() => {
+        lateData('reentrant close bytes')
+        lateExit({ exitCode: -1 })
+      })
+      const onData = vi.fn()
+      const onExit = vi.fn()
+      provider.configure({ onData, onExit })
+      await expect(provider.spawn({ cols: 80, rows: 24, sessionId: id })).rejects.toBe(failure)
+      const replacement = createLocalPtyMockProcess({ get: () => undefined, set: () => {} })
+      spawnMock.mockReturnValueOnce(replacement)
+      const result = await provider.spawn({ cols: 80, rows: 24, sessionId: id })
+      const physicalExit = localState.ptyPhysicalExits.get(id)
+      const physicalExitMarked = vi.spyOn(physicalExit!, 'markExited')
+
+      lateData('late failed-owner bytes')
+      lateExit({ exitCode: 0 })
+
+      expect(disposeData).toHaveBeenCalledOnce()
+      expect(provider.getPtyProcess(id)).toBe(replacement)
+      expect(localState.ptyIncarnations.get(id)).toBe(result.incarnationId)
+      expect(localState.ptyPhysicalExits.get(id)).toBe(physicalExit)
+      expect(physicalExitMarked).not.toHaveBeenCalled()
+      expect(onData).not.toHaveBeenCalled()
+      expect(onExit).not.toHaveBeenCalled()
+      expect(replacement.kill).not.toHaveBeenCalled()
+    })
+
+    it('neutralizes POSIX close-time signals after failed activation termination', async () => {
+      const failure = new Error('publication failed')
+      const rootKill = mockProc.kill
+      const destroy = vi.fn(() => {
+        mockProc.kill()
+      })
+      Object.assign(mockProc, { destroy })
+      provider.configure({
+        onSpawned: () => {
+          throw failure
+        }
+      })
+
+      await expect(
+        provider.spawn({
+          cols: 80,
+          rows: 24,
+          sessionId: 'failed-posix-activation'
+        })
+      ).rejects.toBe(failure)
+
+      expect(rootKill).toHaveBeenCalledOnce()
+      expect(destroy).toHaveBeenCalledOnce()
+      mockProc.kill()
+      expect(rootKill).toHaveBeenCalledOnce()
+      expect(provider.hasPty('failed-posix-activation')).toBe(false)
+    })
+
+    it.each(['dispose', 'kill'] as const)(
+      'preserves the spawn error when %s and cleanup diagnostics also throw',
+      async (stage) => {
+        Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' })
+        const failure = new Error('activation failed')
+        const cleanupFailure = new Error('secondary cleanup failed')
+        const log = vi.spyOn(console, 'error').mockImplementation(() => {
+          throw cleanupFailure
+        })
+        if (stage === 'dispose') {
+          mockProc.onData.mockReturnValueOnce({
+            dispose: () => {
+              throw cleanupFailure
+            }
+          })
+          mockProc.onExit.mockImplementationOnce(() => {
+            throw failure
+          })
+        } else {
+          mockProc.kill.mockImplementationOnce(() => {
+            throw cleanupFailure
+          })
+          provider.configure({
+            onSpawned: () => {
+              throw failure
+            }
+          })
+        }
+        try {
+          await expect(
+            provider.spawn({
+              cols: 80,
+              rows: 24,
+              sessionId: 'cleanup-failure-session'
+            })
+          ).rejects.toBe(failure)
+          expect(provider.hasPty('cleanup-failure-session')).toBe(false)
+          expect(localState.ptyDisposables.has('cleanup-failure-session')).toBe(false)
+          expect(localState.ptyPhysicalExits.has('cleanup-failure-session')).toBe(false)
+          expect(localState.startupIngressByPty.has('cleanup-failure-session')).toBe(false)
+        } finally {
+          log.mockRestore()
+        }
+      }
+    )
+
+    it.each(['terminated', 'unavailable', 'throws'] as const)(
+      'keeps deferred Windows rollback failure bound to the old process (%s)',
+      async (outcome) => {
+        Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' })
+        const failure = new Error('publication failed')
+        const nativeFailure = new Error('deferred close failed')
+        let deferredError: ((error: unknown) => void) | undefined
+        mockProc.kill.mockImplementationOnce((...args: unknown[]) => {
+          deferredError = args[1] as typeof deferredError
+        })
+        provider.configure({
+          onSpawned: () => {
+            throw failure
+          }
+        })
+        await expect(
+          provider.spawn({ cols: 80, rows: 24, sessionId: 'deferred-old-owner' })
+        ).rejects.toBe(failure)
+        const oldProc = mockProc
+        const replacement = createLocalPtyMockProcess({ get: () => undefined, set: () => {} })
+        spawnMock.mockReturnValueOnce(replacement)
+        provider.configure({ onSpawned: undefined })
+        await provider.spawn({ cols: 80, rows: 24, sessionId: 'deferred-old-owner' })
+        terminatePtyJobMock.mockImplementationOnce(() => {
+          if (outcome === 'throws') {
+            throw new Error('fallback unavailable')
+          }
+          return outcome
+        })
+        expect(deferredError).toBeTypeOf('function')
+        const log = vi.spyOn(console, 'error')
+        deferredError!(nativeFailure)
+        deferredError!(nativeFailure)
+        const { rollbackLocalPtySpawn } = await import('./local-pty-termination')
+        rollbackLocalPtySpawn('deferred-old-owner', 'old-incarnation', oldProc, {
+          physicallyExited: false
+        })
+        expect(terminatePtyJobMock).toHaveBeenCalledExactlyOnceWith(oldProc)
+        expect(oldProc.kill).toHaveBeenCalledOnce()
+        expect(replacement.kill).not.toHaveBeenCalled()
+        expect(provider.getPtyProcess('deferred-old-owner')).toBe(replacement)
+        expect(localState.ptyPhysicalExits.has('deferred-old-owner')).toBe(true)
+        expect(log).toHaveBeenCalledExactlyOnceWith(
+          '[pty] failed-spawn termination failed',
+          expect.objectContaining({ error: nativeFailure, id: 'deferred-old-owner' })
+        )
+        log.mockRestore()
+      }
+    )
+
+    it.each(['terminated', 'unavailable', 'throws'] as const)(
+      'attempts only owned-job fallback after Windows rollback kill fails (%s)',
+      async (outcome) => {
+        Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' })
+        const failure = new Error('publication failed')
+        const killFailure = new Error('native close rejected')
+        const destroy = vi.fn()
+        Object.assign(mockProc, { destroy })
+        mockProc.kill.mockImplementationOnce(() => {
+          throw killFailure
+        })
+        terminatePtyJobMock.mockImplementationOnce(() => {
+          if (outcome === 'throws') {
+            throw new Error('job diagnostic failed')
+          }
+          return outcome
+        })
+        provider.configure({
+          onSpawned: () => {
+            throw failure
+          }
+        })
+
+        await expect(
+          provider.spawn({ cols: 80, rows: 24, sessionId: 'failed-job-fallback' })
+        ).rejects.toBe(failure)
+
+        expect(terminatePtyJobMock).toHaveBeenCalledExactlyOnceWith(mockProc)
+        expect(mockProc.kill).toHaveBeenCalledOnce()
+        expect(destroy).not.toHaveBeenCalled()
+        expect(provider.hasPty('failed-job-fallback')).toBe(false)
+      }
+    )
+
+    it.each(['win32', 'linux'])(
+      'does not close or signal again after synchronous physical exit on %s',
+      async (platform) => {
+        Object.defineProperty(process, 'platform', { configurable: true, value: platform })
+        const failure = new Error('registration failed after synchronous exit')
+        const rootKill = mockProc.kill
+        const destroy = vi.fn(() => {
+          if (platform !== 'win32') {
+            mockProc.kill()
+          }
+        })
+        Object.assign(mockProc, { destroy })
+        mockProc.onExit.mockImplementationOnce((cb) => {
+          cb({ exitCode: 0 })
+          throw failure
+        })
+
+        await expect(
+          provider.spawn({
+            cols: 80,
+            rows: 24,
+            sessionId: 'synchronous-exit-session'
+          })
+        ).rejects.toBe(failure)
+
+        expect(destroy).toHaveBeenCalledOnce()
+        expect(rootKill).not.toHaveBeenCalled()
+        expect(provider.hasPty('synchronous-exit-session')).toBe(false)
+        expect(localState.ptyExitDisposables.has('synchronous-exit-session')).toBe(false)
+      }
+    )
+
+    it('releases the native handle when synchronous physical-exit disposal throws', async () => {
+      Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' })
+      const failure = new Error('exit disposal failed')
+      const destroy = vi.fn()
+      Object.assign(mockProc, { destroy })
+      mockProc.onData.mockReturnValueOnce({
+        dispose: () => {
+          throw failure
+        }
+      })
+      mockProc.onExit.mockImplementationOnce((cb) => {
+        cb({ exitCode: 0 })
+        return { dispose: vi.fn() }
+      })
+
+      await expect(
+        provider.spawn({
+          cols: 80,
+          rows: 24,
+          sessionId: 'sync-exit-disposal-failure'
+        })
+      ).rejects.toBe(failure)
+
+      expect(destroy).toHaveBeenCalledOnce()
+      expect(mockProc.kill).not.toHaveBeenCalled()
+      expect(provider.hasPty('sync-exit-disposal-failure')).toBe(false)
+      expect(localState.startupIngressByPty.has('sync-exit-disposal-failure')).toBe(false)
+    })
+
+    it('drains held startup bytes once on natural exit without accepting late data', async () => {
+      const onData = vi.fn()
+      provider.onData(onData)
+      const { id } = await provider.spawn({
+        cols: 80,
+        rows: 24,
+        startupIngress: {
+          colors: { foreground: '#2e3434', background: '#ffffff' },
+          deadlineMs: 5_000
+        }
+      })
+      const acceptData = mockProc.onData.mock.calls[0][0]
+      const partialQuery = '\x1b]10;'
+      acceptData(partialQuery)
+      expect(onData).not.toHaveBeenCalled()
+
+      exitCb?.({ exitCode: 0 })
+      acceptData('late bytes')
+
+      expect(onData).toHaveBeenCalledExactlyOnceWith({ id, data: partialQuery })
+      expect(provider.hasPty(id)).toBe(false)
+    })
+
+    it('handles disposer reentry into natural exit only once', async () => {
+      Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' })
+      let savedExit!: (info: { exitCode: number }) => void
+      const destroy = vi.fn()
+      Object.assign(mockProc, { destroy })
+      mockProc.onData.mockReturnValueOnce({ dispose: () => savedExit({ exitCode: -1 }) })
+      mockProc.onExit.mockImplementationOnce((cb) => {
+        savedExit = cb
+        return { dispose: vi.fn() }
+      })
+      const onExit = vi.fn()
+      const firstListener = vi.fn()
+      const lastListener = vi.fn()
+      provider.configure({ onExit })
+      provider.onExit(firstListener)
+      provider.onExit(lastListener)
+      const { id, incarnationId } = await provider.spawn({ cols: 80, rows: 24 })
+
+      expect(() => savedExit({ exitCode: 0 })).not.toThrow()
+
+      const cause = { kind: 'exited', exitCode: 0 }
+      expect(destroy).toHaveBeenCalledOnce()
+      expect(onExit).toHaveBeenCalledExactlyOnceWith(id, 0, incarnationId, cause)
+      expect(firstListener).toHaveBeenCalledExactlyOnceWith({ id, code: 0, incarnationId, cause })
+      expect(lastListener).toHaveBeenCalledExactlyOnceWith({ id, code: 0, incarnationId, cause })
+      expect(provider.hasPty(id)).toBe(false)
+    })
+
+    it.each(['dispose', 'publication', 'listener'] as const)(
+      'completes natural-exit lifecycle fanout when %s throws',
+      async (stage) => {
+        const failure = new Error(`natural-exit ${stage} failed`)
+        const destroy = vi.fn()
+        Object.assign(mockProc, { destroy })
+        if (stage === 'dispose') {
+          mockProc.onData.mockReturnValueOnce({
+            dispose: () => {
+              throw failure
+            }
+          })
+        }
+        const onExit = vi.fn(() => {
+          if (stage === 'publication') {
+            throw failure
+          }
+        })
+        const firstListener = vi.fn(() => {
+          if (stage === 'listener') {
+            throw failure
+          }
+        })
+        const lastListener = vi.fn()
+        provider.configure({ onExit })
+        provider.onExit(firstListener)
+        provider.onExit(lastListener)
+        const { id, incarnationId } = await provider.spawn({ cols: 80, rows: 24 })
+
+        expect(() => exitCb?.({ exitCode: 0 })).toThrow(failure)
+
+        const cause = { kind: 'exited', exitCode: 0 }
+        expect(onExit).toHaveBeenCalledExactlyOnceWith(id, 0, incarnationId, cause)
+        expect(firstListener).toHaveBeenCalledExactlyOnceWith({ id, code: 0, incarnationId, cause })
+        expect(lastListener).toHaveBeenCalledExactlyOnceWith({ id, code: 0, incarnationId, cause })
+        expect(destroy).toHaveBeenCalledOnce()
+        expect(provider.hasPty(id)).toBe(false)
+        expect(localState.ptyIncarnations.has(id)).toBe(false)
+        expect(localState.ptyDisposables.has(id)).toBe(false)
+        expect(localState.ptyExitDisposables.has(id)).toBe(false)
+        expect(localState.ptyPhysicalExits.has(id)).toBe(false)
+        expect(localState.startupIngressByPty.has(id)).toBe(false)
+      }
+    )
   })
 })

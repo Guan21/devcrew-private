@@ -5,6 +5,7 @@ import {
   CLI_PREREQUISITE_REGISTRATION_TOAST,
   CLI_PREREQUISITE_REGISTRATION_TOAST_DESCRIPTION,
   ensureOrcaCliAvailableForAgentSkillTerminal,
+  getAgentSkillCliPrerequisiteNotice,
   isOrcaCliAvailableOnPath
 } from './agent-skill-cli-prerequisite'
 
@@ -35,10 +36,28 @@ function cliStatus(overrides: Partial<CliInstallStatus> = {}): CliInstallStatus 
 }
 
 describe('isOrcaCliAvailableOnPath', () => {
+  afterEach(() => {
+    delete globalThis.__ORCA_BUILD_PROFILE__
+  })
+
   it('requires the installed CLI command to be visible on PATH', () => {
     expect(isOrcaCliAvailableOnPath(cliStatus())).toBe(true)
     expect(isOrcaCliAvailableOnPath(cliStatus({ pathConfigured: false }))).toBe(false)
     expect(isOrcaCliAvailableOnPath(cliStatus({ state: 'not_installed' }))).toBe(false)
+  })
+
+  it('uses corporate product wording while preserving the literal orca CLI command', () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+
+    expect(getAgentSkillCliPrerequisiteNotice()).toBe(
+      'Before opening setup, DevCrew may show a system prompt to register the `orca` CLI command on PATH.'
+    )
+  })
+
+  it('keeps default prerequisite wording outside corporate builds', () => {
+    expect(getAgentSkillCliPrerequisiteNotice()).toBe(
+      'Before opening setup, DevCrew may show a system prompt to register the `orca` CLI command on PATH.'
+    )
   })
 })
 
@@ -87,7 +106,7 @@ describe('ensureOrcaCliAvailableForAgentSkillTerminal', () => {
     const initial = cliStatus({
       platform: 'win32',
       pathConfigured: null,
-      detail: 'Orca could not read the Windows user PATH registry value.'
+      detail: 'DevCrew could not read the Windows user PATH registry value.'
     })
     const install = vi.fn()
     vi.stubGlobal('window', {

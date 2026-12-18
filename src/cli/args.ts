@@ -1,12 +1,18 @@
 import { RuntimeClientError } from './runtime/types'
 import { unknownCommandData, unknownFlagData } from './command-suggestion'
 import { specPaths, type CommandSpec } from './command-spec'
+import { validateAgentLaunchPolicyForCli } from './args-agent-launch-policy'
 import {
   CLI_BOOLEAN_FLAGS,
   CLI_GLOBAL_FLAGS,
   CLI_GLOBAL_VALUE_FLAGS,
   findCliCommandIndex
 } from '../shared/cli-argument-boundary'
+import {
+  getOrcaBuildProfile,
+  isCliCommandEnabledForBuildProfile,
+  type OrcaBuildProfile
+} from '../shared/corporate-build-profile'
 
 export { specPaths }
 export type { CommandSpec }
@@ -103,6 +109,7 @@ export function supportsBrowserPageFlag(commandPath: string[]): boolean {
     [
       'account',
       'artifacts',
+      'harness',
       'automations',
       'project',
       'repo',
@@ -138,7 +145,7 @@ export function effectiveAllowedFlags(spec: CommandSpec): string[] {
   }
   return [
     ...new Set([
-      ...GLOBAL_FLAGS,
+      ...GLOBAL_FLAGS.filter((flag) => spec.path[0] !== 'harness' || !GLOBAL_VALUE_FLAGS.has(flag)),
       ...spec.allowedFlags,
       ...(supportsBrowserPageFlag(spec.path) ? ['page'] : [])
     ])
@@ -151,6 +158,7 @@ export function isCommandGroup(commandPath: string[]): boolean {
       [
         'account',
         'artifacts',
+        'harness',
         'automations',
         'project',
         'host',
@@ -227,13 +235,23 @@ export function findCommandSpec(
   return specs.find((spec) => specPaths(spec).some((candidate) => matches(candidate, commandPath)))
 }
 
-export function validateCommandAndFlags(specs: CommandSpec[], parsed: ParsedArgs): void {
+export function validateCommandAndFlags(
+  specs: CommandSpec[],
+  parsed: ParsedArgs,
+  profile: OrcaBuildProfile = getOrcaBuildProfile()
+): void {
   const spec = findCommandSpec(specs, parsed.commandPath)
   if (!spec) {
     throw new RuntimeClientError(
       'invalid_argument',
       `Unknown command: ${parsed.commandPath.join(' ')}`,
       unknownCommandData(specs, parsed.commandPath)
+    )
+  }
+  if (!isCliCommandEnabledForBuildProfile(spec.path, profile)) {
+    throw new RuntimeClientError(
+      'invalid_argument',
+      `Command unavailable in corporate build: ${spec.path.join(' ')}`
     )
   }
 
@@ -249,6 +267,12 @@ export function validateCommandAndFlags(specs: CommandSpec[], parsed: ParsedArgs
   const pageAllowed = supportsBrowserPageFlag(spec.path)
   for (const [flag, value] of parsed.flags) {
     const isGlobalFlag = GLOBAL_FLAGS.includes(flag)
+    if (profile === 'corporate' && spec.path[0] === 'skills' && GLOBAL_VALUE_FLAGS.has(flag)) {
+      throw new RuntimeClientError(
+        'invalid_argument',
+        'Remote Skills targets require Corporate authorization. Run Skills on this device without --environment or --pairing-code.'
+      )
+    }
     if (GLOBAL_VALUE_FLAGS.has(flag) && (typeof value !== 'string' || value.length === 0)) {
       throw new RuntimeClientError('invalid_argument', `Flag --${flag} requires a value.`)
     }
@@ -260,4 +284,5 @@ export function validateCommandAndFlags(specs: CommandSpec[], parsed: ParsedArgs
       )
     }
   }
+  validateAgentLaunchPolicyForCli(spec, parsed.flags, profile)
 }

@@ -1,4 +1,14 @@
 {
+  "corporate": {
+    "cli": {
+      "registrationPrompt": "DevCrew needs to register its CLI on PATH.",
+      "registrationPromptDescription": "Approve the system prompt so skill setup can use the DevCrew CLI command."
+    },
+    "skills": {
+      "bundled": "Install trusted bundled skills on this device without downloading packages. WSL and SSH installation is unavailable. Existing skill names are retained for compatibility.",
+      "restricted": "This skill requires an external service or download that is unavailable without administrator authorization."
+    }
+  },
   "agentsSidebarIntro": {
     "migrated": {
       "action": "Open Agents"
@@ -11,12 +21,21 @@
       "title": "Meet your Agents tab"
     }
   },
+  "app": {
+    "recoverableError": {
+      "productRootDescription": "The app shell could not finish rendering. Retry to remount it, or relaunch the application if the error persists.",
+      "rootDescription": "The app shell could not finish rendering. Retry to remount it, or relaunch DevCrew if the error persists.",
+      "rootTitle": "DevCrew hit a renderer error.",
+      "webTitle": "DevCrew web hit a renderer error."
+    }
+  },
   "auto": {
     "App": {
       "1b9d9d065f": "settings",
       "332dbfa497": "Workspace uploaded",
       "3443924e91": "automations",
       "4f08ae8311": "tasks",
+      "5096cbbc86": "DevCrew",
       "62ca9895a7": "space",
       "844eb0f4f4": "activity",
       "9f0152563e": "mobile",
@@ -76,7 +95,7 @@
         "0e587e31fb": "yaml",
         "2132b670da": "both",
         "7711ad5122": "Local setup command",
-        "addHostHint": "Register another machine or Orca server",
+        "addHostHint": "Register another machine or DevCrew server",
         "cloneDestinationPlaceholder": "/parent/directory/on/host",
         "cloneHostSetup": "Clone",
         "cloneProjectOnHost": "Clone project",
@@ -199,13 +218,16 @@
         },
         "ActivityScopeFilterControls": {
           "hiddenCount": "{{value0}} hidden"
+        },
+        "ActivityTitlebarControls": {
+          "f915168c8e": "unread"
         }
       },
       "artifacts": {
         "ArtifactsPage": {
           "openArtifact": "Open artifact",
           "signInCopy": "Sign in to view and manage artifacts shared through your account.",
-          "signInHeading": "Sign in to Orca"
+          "signInHeading": "Sign in to DevCrew"
         },
         "artifact-publish-flow": {
           "5cb4f5ec36": "Copy link"
@@ -314,12 +336,14 @@
             "a3508d7e6e": "{{value0}} annotation{{value1}} ready. Select another element or copy all feedback.",
             "a5dcd0fd1d": "confirming",
             "b2856516e2": "Can't load this page",
+            "b5b87d6cbb": "Open Link In DevCrew Browser",
             "c6be71329e": "Refresh",
             "c8bc7f1f9e": "requested",
             "da68d35f7b": "Open failed page in default browser",
             "db325a7eeb": "Can't reach {{value0}}",
             "e72dfa268a": "annotate",
-            "e7ca5a098c": "success"
+            "e7ca5a098c": "success",
+            "openLinkInAppBrowser": "Open Link In App Browser"
           },
           "BrowserToolbarMenu": {
             "6aa42813e4": "Imported {{value0}} cookies from {{value1}}{{value2}}."
@@ -340,7 +364,7 @@
         "report": {
           "CrashReportDialog": {
             "56a3dfa283": "Failed to send crash report.",
-            "835037edc9": "· Orca",
+            "835037edc9": "· DevCrew",
             "b175e90213": "No crash report is available.",
             "b2e36f53a1": "Failed to send crash report. Diagnostic ticket {{value0}} was uploaded but not linked."
           }
@@ -434,6 +458,9 @@
             "0418f9becc": "open",
             "379d776971": "typing",
             "d20ccf1e61": "done"
+          },
+          "FeatureTipsModal": {
+            "ce13a742d0": "Registered `orca` in PATH."
           }
         },
         "wall": {
@@ -470,7 +497,7 @@
                 }
               },
               "steps": {
-                "description": "Enable agents to manage and coordinate Orca workspaces to execute larger tasks.",
+                "description": "Enable agents to manage and coordinate DevCrew workspaces to execute larger tasks.",
                 "name": "Orchestration",
                 "subtitle": "Orchestration"
               },
@@ -581,7 +608,8 @@
             "c3b81ddea2": "DRAFT_ISSUE"
           },
           "ProjectViewWrapper": {
-            "1bf8c01c8b": "Switch to a Table view to work with this project in Orca."
+            "1bf8c01c8b": "Switch to a Table view to work with this project in DevCrew.",
+            "4d2a77a119": "File feature request"
           }
         }
       },
@@ -602,6 +630,40 @@
             "surfaces": {
               "2c4b1c2c08": "number",
               "7616c986c6": "Open {{value0}} issues"
+            }
+          }
+        }
+      },
+      "link": {
+        "routing": {
+          "preference": {
+            "dialog": {
+              "app": {
+                "button": "Open in app",
+                "note": "The app browser can use imported cookies for logged-in sites."
+              },
+              "keep": {
+                "app": {
+                  "button": "Keep in app"
+                },
+                "orca": {
+                  "button": "Keep DevCrew"
+                },
+                "title": "Keep terminal links in DevCrew's browser?"
+              },
+              "orca": {
+                "button": "Open in DevCrew",
+                "note": "DevCrew can use imported cookies for logged-in sites."
+              },
+              "shortcut": {
+                "note": {
+                  "app": {
+                    "prefix": "When links open in the app,"
+                  },
+                  "prefix": "When links open in DevCrew,"
+                }
+              },
+              "title": "Open terminal links in DevCrew's browser?"
             }
           }
         }
@@ -645,24 +707,34 @@
         }
       },
       "onboarding": {
+        "AgentStep": {
+          "69af7e9c1c": "isn't on your PATH yet. DevCrew will set it as your default and you can install it any time."
+        },
         "IntegrationsStep": {
           "93f0c49ad1": "not-authenticated",
           "a3bcf13694": "connected",
           "a74c6d6b18": "not-installed"
         },
         "NotificationStep": {
-          "2c47f5465f": "Turn on Allow notifications for Orca in System Settings. This step updates automatically once enabled.",
+          "2c47f5465f": "Turn on Allow notifications for {{productName}} in System Settings. This step updates automatically once enabled.",
           "8124d085a6": "Open Mac Settings",
           "94562ba367": "macOS is asking for permission. Click Allow in the dialog and this step updates automatically.",
-          "aa36281b00": "Open System Settings and make sure Orca is allowed to send notifications.",
-          "d2dba86837": "Allow Orca in macOS"
+          "aa36281b00": "Open System Settings and make sure DevCrew is allowed to send notifications.",
+          "d2dba86837": "Allow DevCrew in macOS"
         },
         "OnboardingFlow": {
+          "1b5e182e9f": "Welcome to DevCrew",
+          "277ba45540": "DevCrew onboarding",
+          "322fc50a18": "DevCrew works with every CLI agent. Choose the one you'll reach for most. Switch any time.",
           "35bbaf5ae0": "notifications",
           "984338477a": "theme",
+          "a249f81538": "DevCrew",
           "a5e5da02f7": "integrations",
           "c47e1bd149": "agent",
-          "ff92d15436": "Orca will notify you know when agents are done or need help."
+          "corporateAgentSubtitle": "DevCrew supports Claude Code and Codex. Choose the one you'll reach for most.",
+          "ff92d15436": "DevCrew will notify you know when agents are done or need help.",
+          "productOnboardingLabel": "{{productDisplayName}} onboarding",
+          "productWelcome": "Welcome to {{productDisplayName}}"
         },
         "ThemeStep": {
           "ad19e5c916": "Importing…"
@@ -675,6 +747,46 @@
               }
             }
           }
+        }
+      },
+      "projectPulse": {
+        "item": {
+          "agentCompleted": "{{value0}} completed",
+          "agentCompletedSummary": "Agent {{value0}} completed work.",
+          "agentFailed": "{{value0}} failed",
+          "agentFailedSummary": "Agent {{value0}} failed.",
+          "agentStarted": "{{value0}} started",
+          "agentStartedSummary": "Agent {{value0}} started work.",
+          "commitCreated": "Commit {{value0}} created",
+          "commitCreatedSummary": "Commit created.",
+          "completedTask": "Completed task",
+          "completedTaskWithId": "Completed {{value0}}",
+          "fileChangeSummary": "{{value0}} file.",
+          "fileChanged": "{{value0}} changed",
+          "fileRenamedFrom": "Renamed from {{value0}}.",
+          "prCreated": "{{value0}} created",
+          "prCreatedSummary": "{{value0}} pull request created.",
+          "reviewCompleted": "Review completed for {{value0}}",
+          "reviewCompletedSummary": "{{value0}} review completed.",
+          "reviewRequested": "Review requested for {{value0}}",
+          "reviewRequestedSummary": "{{value0}} review requested.",
+          "startedTask": "Started task",
+          "startedTaskWithId": "Started {{value0}}",
+          "taskCompleted": "Task completed.",
+          "taskWorkStarted": "Task work started.",
+          "testCountSummary": "{{value0}} passed, {{value1}} failed",
+          "testRunCompletedSummary": "Test run completed.",
+          "testsFailed": "Tests failed",
+          "testsPassed": "Tests passed",
+          "testsSkipped": "Tests skipped"
+        }
+      },
+      "reviewQueue": {
+        "evidence": {
+          "testsUnknown": "No test result yet"
+        },
+        "page": {
+          "pending": "Pending human"
         }
       },
       "right": {
@@ -778,7 +890,9 @@
           "FileExplorerRow": {
             "128a99ed5e": "Unassigned",
             "2de3b21934": "markdown",
-            "3161c4e425": "folder"
+            "3161c4e425": "folder",
+            "dd112c81d2": "Open in DevCrew Browser",
+            "openInAppBrowser": "Open in app browser"
           },
           "FileExplorerToolbar": {
             "693cbeadd0": "Search"
@@ -839,10 +953,10 @@
             "tooManyChanges": "Too many changes detected. Only the first {{value0}} changes are shown."
           },
           "SourceControlAgentActionDialogForm": {
-            "1bb611240f": "Use {basePrompt} for Orca's default prompt.",
+            "1bb611240f": "Use {basePrompt} for DevCrew's default prompt.",
             "3e8f21954f": "error",
             "74168d7ada": "idle",
-            "d8f40128ee": "{basePrompt} is Orca's default prompt."
+            "d8f40128ee": "{basePrompt} is DevCrew's default prompt."
           },
           "activity": {
             "bar": {
@@ -890,7 +1004,7 @@
                   "title": "{{provider}} authentication failed"
                 },
                 "auth_required": {
-                  "body": "{{provider}} must be connected in this environment before Orca can create a {{reviewLabel}}.",
+                  "body": "{{provider}} must be connected in this environment before DevCrew can create a {{reviewLabel}}.",
                   "title": "Connect {{provider}}"
                 },
                 "base_missing": {
@@ -898,7 +1012,7 @@
                   "title": "Base branch not on remote"
                 },
                 "cli": {
-                  "body": "Orca could not run {{provider}} CLI in this environment. Set it up here, then retry.",
+                  "body": "DevCrew could not run {{provider}} CLI in this environment. Set it up here, then retry.",
                   "title": "{{provider}} CLI unavailable"
                 },
                 "default_branch": {
@@ -914,7 +1028,7 @@
                   "title": "Commit changes first"
                 },
                 "fork": {
-                  "body": "Orca cannot create a {{reviewLabel}} from this fork head here.",
+                  "body": "DevCrew cannot create a {{reviewLabel}} from this fork head here.",
                   "title": "Fork head unsupported"
                 },
                 "needs_sync": {
@@ -935,7 +1049,7 @@
                 },
                 "skipped": {
                   "archived": {
-                    "body": "This repository is archived, so Orca is not refreshing {{reviewLabel}} status.",
+                    "body": "This repository is archived, so DevCrew is not refreshing {{reviewLabel}} status.",
                     "title": "Repository archived"
                   },
                   "bare": {
@@ -943,20 +1057,20 @@
                     "title": "Bare repository"
                   },
                   "disconnected": {
-                    "body": "This repository's execution host is disconnected, so Orca cannot refresh {{reviewLabel}} status.",
+                    "body": "This repository's execution host is disconnected, so DevCrew cannot refresh {{reviewLabel}} status.",
                     "title": "Host disconnected"
                   },
                   "not_git": {
-                    "body": "Orca could not treat this folder as a Git repository for {{reviewLabel}} status.",
+                    "body": "DevCrew could not treat this folder as a Git repository for {{reviewLabel}} status.",
                     "title": "Not a Git repository"
                   },
                   "remote": {
-                    "body": "Orca could not refresh {{reviewLabel}} status for this remote context. Retry after the host is available.",
+                    "body": "DevCrew could not refresh {{reviewLabel}} status for this remote context. Retry after the host is available.",
                     "title": "Remote-only context"
                   }
                 },
                 "unsupported": {
-                  "body": "This repository provider does not support creating a {{reviewLabel}} from Orca.",
+                  "body": "This repository provider does not support creating a {{reviewLabel}} from DevCrew.",
                   "title": "{{reviewLabelCap}} not supported here"
                 }
               }
@@ -1053,7 +1167,7 @@
           "1fd1b1b6b4": "Cookie not set",
           "3455cf43fa": "Claude login.",
           "350b2a1aa7": "Use your current",
-          "4e32e030b2": "Stored locally. Orca sends it only to platform.minimax.io for usage refreshes.",
+          "4e32e030b2": "Stored locally. DevCrew sends it only to platform.minimax.io for usage refreshes.",
           "566d9a99ab": "_token=…; minimax_group_id_v2=…",
           "5e08b0fe57": "Stored locally and sent only to platform.minimax.io for usage refreshes.",
           "79418c782a": "Open platform.minimax.io/console/usage in your browser, sign in, then copy the Cookie request header from DevTools (Network → any remains request → Cookie).",
@@ -1087,14 +1201,16 @@
           "9b175d0f5e": "Pre-selected agent when opening a new workspace.",
           "c8794e622e": "Detected",
           "db9e9e5887": "Customize command",
-          "df123171d1": "Not installed"
+          "df123171d1": "Not installed",
+          "e8da2af684": "Available to install",
+          "f9f127d664": "Override the binary path or name, and edit the default launch arguments or environment for this agent."
         },
         "AppearancePane": {
-          "0f28e7b30c": "Choose how Orca looks in the app window.",
-          "2df8f79aa5": "Show Orca in the titlebar.",
-          "42554f615f": "Choose the font used by the Orca interface.",
+          "0f28e7b30c": "Choose how DevCrew looks in the app window.",
+          "2df8f79aa5": "Show {{productName}} in the titlebar.",
+          "42554f615f": "Choose the font used by the DevCrew interface.",
           "4de76f6902": "Control what appears in the application titlebar.",
-          "5db6ba961f": "Show the Orca Mobile button at the top of the left sidebar.",
+          "5db6ba961f": "Show the DevCrew Mobile button at the top of the left sidebar.",
           "622e1c3465": "Scale the entire application interface.",
           "661942ab7f": "Show the Tasks button at the top of the left sidebar.",
           "6a272ca553": "Titlebar",
@@ -1108,12 +1224,13 @@
           "workspaceCardLayoutGuidance": "Managed from the workspace sidebar."
         },
         "AutoRenameBranchFromWorkSetting": {
+          "5d569f5199": ". DevCrew generates only the final segment, like",
           "ef787db0e3": "Auto-Rename Branch"
         },
         "AutoRenameBranchPromptEditor": {
           "0691753cf2": "Unsaved changes",
           "182d419b97": "built-in branch-name prompt",
-          "2f5dc661fe": "Appended to Orca's",
+          "2f5dc661fe": "Appended to DevCrew's",
           "39278f4411": "; your branch prefix setting still applies.",
           "4416b25d29": "Prefer domain nouns from the task, avoid ticket IDs, and keep names reviewer-friendly.",
           "54ac229ad4": "Saving...",
@@ -1121,7 +1238,7 @@
           "63121132c0": "Discard",
           "7d6176f506": "Prompt",
           "af0831a590": "Saved",
-          "af2d9a2cc6": ". Orca generates only the final segment, like",
+          "af2d9a2cc6": ". DevCrew generates only the final segment, like",
           "ebb942a2ec": "fix-login-flow"
         },
         "BrowserPane": {
@@ -1135,16 +1252,21 @@
           "e44c5d681e": "From"
         },
         "CliSection": {
+          "36a6f919ba": "Give agents DevCrew-aware workspace, terminal, and progress workflows.",
           "4c7e3e4c5f": "install",
           "5d432fe44d": "installed",
+          "6930feda9e": "Use DevCrew from your terminal to open the app, manage worktrees, and interact with DevCrew terminals.",
           "8a9b784c60": "stale",
           "8d96213669": "remove",
+          "a030816e3e": "This removes the shell command symlink. DevCrew itself remains installed.",
+          "cliSkillCorporateDescription": "Enables agents to use {{productName}} workspace, terminal, and progress commands.",
           "cliSkillTerminalAria": "CLI skill install terminal",
-          "cliSkillTerminalTitle": "CLI skill setup"
+          "cliSkillTerminalTitle": "CLI skill setup",
+          "e8012c03a1": "Enables agents to use DevCrew workspace, terminal, and progress commands."
         },
         "CliSkillRuntimeSetup": {
           "04325573f8": "WSL",
-          "0c9f3cf9da": "Choose where Orca checks and installs global agent skills.",
+          "0c9f3cf9da": "Choose where DevCrew checks and installs global agent skills.",
           "7c776ff9d8": "wsl",
           "a58ba464ad": "Skill location",
           "f00d6aa9b5": "WSL is not available on this machine."
@@ -1203,7 +1325,7 @@
           "a0832ccdb1": "downloaded"
         },
         "GeneralWorkspaceSettingsSection": {
-          "externalWorktreesDescription": "Choose whether worktrees created outside Orca appear by default.",
+          "externalWorktreesDescription": "Choose whether worktrees created outside DevCrew appear by default.",
           "hide": "Hide",
           "show": "Show"
         },
@@ -1211,7 +1333,7 @@
           "f35007e6e8": "git-username"
         },
         "GrokAccountsSection": {
-          "c3d4e5f6a7": "Signed in. Orca only reads that file on disk — run grok login again if usage fails.",
+          "c3d4e5f6a7": "Signed in. DevCrew only reads that file on disk — run grok login again if usage fails.",
           "d4e5f6a7b8": "Session expired — run grok login in a terminal to refresh."
         },
         "IntegrationsPane": {
@@ -1222,7 +1344,7 @@
           "0879860c58": "Pull requests and build statuses via Bitbucket Cloud API tokens.",
           "09285e9fe6": "The GitHub CLI is installed but not authenticated. Run this command in a terminal:",
           "15cf990798": "Not authenticated",
-          "1a62c295c6": "Gitea credentials are configured but could not authenticate. Check the token, API base URL, and repository permissions, then restart Orca if environment variables changed.",
+          "1a62c295c6": "Gitea credentials are configured but could not authenticate. Check the token, API base URL, and repository permissions, then restart DevCrew if environment variables changed.",
           "1fac9b4910": "{{value0}} · Pull requests and commit statuses",
           "2122e15517": "Each connected Linear workspace has one key stored by the active runtime. Full-access keys can cover all teams the key owner can access; restricted keys can be replaced any time.",
           "264a9b6128": "Linear",
@@ -1233,7 +1355,7 @@
           "35a3379372": "Install the GitLab CLI to enable merge requests, issues, and pipelines.",
           "3614887c40": "checking",
           "399cf46867": "Install GitHub CLI",
-          "3c3cf05c63": "Bitbucket credentials are configured but could not authenticate. Check the token and repository permissions, then restart Orca if environment variables changed.",
+          "3c3cf05c63": "Bitbucket credentials are configured but could not authenticate. Check the token and repository permissions, then restart DevCrew if environment variables changed.",
           "44cde4aa01": "ORCA_BITBUCKET_API_TOKEN",
           "45bf5e6e4b": "Auth failed",
           "4831ba1083": "Re-check",
@@ -1243,7 +1365,7 @@
           "4ee74d1470": "Set",
           "51000487c4": "gh auth login",
           "513abfe47d": "GitLab",
-          "5a1f86225a": "only when Orca cannot derive the API URL from the remote.",
+          "5a1f86225a": "only when DevCrew cannot derive the API URL from the remote.",
           "5ee6ef6405": "ORCA_AZURE_DEVOPS_TOKEN",
           "5efce6953d": "Azure DevOps",
           "6193444689": "ORCA_GITEA_API_BASE_URL",
@@ -1254,12 +1376,12 @@
           "67a9f26a80": ". Set",
           "6bd148dcb5": "Pull requests and commit statuses via the Gitea REST API.",
           "6e0ff3403e": "ORCA_BITBUCKET_ACCESS_TOKEN",
-          "6f317f5132": "only when Orca cannot derive the API base URL from the git remote.",
+          "6f317f5132": "only when DevCrew cannot derive the API base URL from the git remote.",
           "70c5f74f36": "GitHub",
           "8489c0aa49": "Bitbucket",
           "8e078e480c": "Disconnect {{value0}}",
           "8f960935c1": "ORCA_AZURE_DEVOPS_ACCESS_TOKEN",
-          "953b7bf6f7": "Azure DevOps credentials are configured but could not authenticate. Check the token, API base URL, and repository permissions, then restart Orca if environment variables changed.",
+          "953b7bf6f7": "Azure DevOps credentials are configured but could not authenticate. Check the token, API base URL, and repository permissions, then restart DevCrew if environment variables changed.",
           "95b9a87e7e": "Test",
           "9707523939": "Pull requests and build statuses",
           "98ded79cd7": "{{value0}} workspace{{value1}} connected",
@@ -1298,11 +1420,11 @@
         },
         "MobileEmulatorAgentControlRow": {
           "1861982430": "Failed to load CLI status.",
-          "cdeaed9e37": "Registered the Orca CLI in PATH."
+          "cdeaed9e37": "Registered the DevCrew CLI in PATH."
         },
         "MobileEmulatorSdkStatus": {
           "536026130e": "Emulator SDKs",
-          "dde0ec1cd8": "Toolchains Orca uses to run emulators. Android works on any OS via the Android SDK; iOS Simulators need Xcode on macOS."
+          "dde0ec1cd8": "Toolchains DevCrew uses to run emulators. Android works on any OS via the Android SDK; iOS Simulators need Xcode on macOS."
         },
         "MobileNetworkInterfaceSection": {
           "1dc87a7fbc": "Tailscale",
@@ -1311,10 +1433,10 @@
           "39fad211d9": "Connect outside your Wi-Fi with a tailnet",
           "406a35121c": "Network Interface",
           "51d29927eb": "Install",
-          "63d5e4ae1e": "Regenerate the QR code and scan it from the Orca mobile app.",
+          "63d5e4ae1e": "Regenerate the QR code and scan it from the DevCrew mobile app.",
           "668016be7a": "on your computer and phone.",
           "87985ba6f5": "In this Network Interface menu, choose the Tailscale address, usually a 100.x.y.z IP.",
-          "9fc5d203ff": "Orca Mobile connects directly to this computer. To use it away from the same LAN, put your computer and phone on the same private overlay network, then generate the QR code with that network address selected.",
+          "9fc5d203ff": "DevCrew Mobile connects directly to this computer. To use it away from the same LAN, put your computer and phone on the same private overlay network, then generate the QR code with that network address selected.",
           "a9db5d771d": "Refresh network interfaces",
           "c541f67790": "Generate QR Code",
           "d536b5e20d": "Choose which network address to advertise in the QR code. Use your LAN address for same-network pairing, or an overlay network address (Tailscale, ZeroTier) for cross-network access."
@@ -1323,7 +1445,7 @@
           "relayDegradedNotice": "Relay couldn’t be reached — this code only works on your LAN or Tailscale. Regenerate to try again."
         },
         "MobileRelayBetaAvailability": {
-          "about": "About the Orca Relay beta",
+          "about": "About the DevCrew Relay beta",
           "androidApk": "Android APK",
           "availability": "Available on",
           "beta": "Beta",
@@ -1340,13 +1462,14 @@
           "signIn": "Sign in",
           "signInPrompt": "Sign in on this desktop to connect from anywhere",
           "standby": "Standby — no relay devices",
-          "title": "Orca Relay",
+          "title": "DevCrew Relay",
           "unavailable": "Unavailable"
         },
         "MobileSettingsPane": {
           "9a3c280e49": "GitHub Releases",
           "b0088412a1": "or the Android APK from",
-          "c8491c17ef": "Control Orca from your phone by scanning a QR code. Beta / early preview - expect bugs and breaking changes. Get the iOS app from the"
+          "c8491c17ef": "Control DevCrew from your phone by scanning a QR code. Beta / early preview - expect bugs and breaking changes. Get the iOS app from the",
+          "androidApkLabel": "Android APK"
         },
         "NotificationsPane": {
           "274af61bc0": "system",
@@ -1422,10 +1545,10 @@
           "54ebacc600": "Server name",
           "55fcc964cd": "on the server and paste the printed pairing URL.",
           "7b5986c8df": "Saved {{value0}}. Use Active Server to switch when ready.",
-          "8cf8790697": "Saved servers route this browser through a paired Orca runtime.",
+          "8cf8790697": "Saved servers route this browser through a paired DevCrew runtime.",
           "960e901ae4": "orca serve --pairing-address <host>",
           "9bc9b83474": "Pairing code",
-          "9f7665a01b": "Removing the active server first switches Orca back to Local desktop. Existing host sessions are left alone.",
+          "9f7665a01b": "Removing the active server first switches DevCrew back to Local desktop. Existing host sessions are left alone.",
           "b2fda48c39": "Removing the active server disconnects this browser from that host. Existing host sessions are left alone.",
           "c3d772c514": "orca://pair?code=...",
           "e038625857": "Dev box",
@@ -1445,10 +1568,12 @@
           "2309068a6f": "destructive",
           "23931df7e8": "Remote Hosts",
           "23c6874fdf": "AI Capabilities",
+          "8acf3f22e0": "DevCrew stats plus Claude, Codex, OpenCode token analytics and Grok subscription usage.",
           "8bd117d669": "Interface",
           "9abb9be3bc": "Set Up",
           "dd72ed437a": "Choose which task providers appear in the Tasks page and sidebar.",
           "e1578cd4bc": "Workflows",
+          "linearDescription": "How Linear works in DevCrew, setup checklist, agent skill, and example prompts.",
           "mobile_group": "Mobile"
         },
         "SettingsFormControls": {
@@ -1463,14 +1588,14 @@
         },
         "SshPane": {
           "94c5284560": "Targets",
-          "a7d28dff81": "Add a remote host to connect to it in Orca."
+          "a7d28dff81": "Add a remote host to connect to it in DevCrew."
         },
         "SshTargetCard": {
           "47e94bd6ba": "connected",
           "f0871e6bfb": "connect"
         },
         "SshTargetForm": {
-          "137e88ce8d": "Remote terminals keep running after Orca disconnects from this host.",
+          "137e88ce8d": "Remote terminals keep running after DevCrew disconnects from this host.",
           "29af933cd5": "New SSH Target",
           "4a342f44c1": "Advanced Connection",
           "92f80edbfd": "Remote Terminal Persistence",
@@ -1526,13 +1651,14 @@
         "WslCliRegistration": {
           "41a1480d3e": "install",
           "7c3bb36706": "remove",
+          "d8216eb22e": "This removes the WSL shell command. DevCrew itself remains installed on Windows.",
           "e2b0ee267f": "stale"
         },
         "agent-awake-copy": {
           "95d3031db2": "Keeps this computer and display awake while agents are working. Lid-close behavior follows this device's power settings.",
-          "a42f6fbdd8": "Keeps this computer and display awake while agents are working. Orca also asks this device to stay awake when the lid is closed, subject to its power policy.",
+          "a42f6fbdd8": "Keeps this computer and display awake while agents are working. DevCrew also asks this device to stay awake when the lid is closed, subject to its power policy.",
           "e5995ce268": "Keep computer awake while agents are working",
-          "modeDescriptionDefault": "Choose On, Agent, or Off. Agent mode stays awake while agents are working. Orca also asks this device to stay awake when the lid is closed, subject to its power policy.",
+          "modeDescriptionDefault": "Choose On, Agent, or Off. Agent mode stays awake while agents are working. {{value0}} also asks this device to stay awake when the lid is closed, subject to its power policy.",
           "modeDescriptionWindows": "Choose On, Agent, or Off. Agent mode stays awake while agents are working; lid-close behavior follows this device's power settings.",
           "modeTitle": "Keep computer awake"
         },
@@ -1542,7 +1668,7 @@
         },
         "agent-status-hooks-copy": {
           "7707c15abb": "Agent status hooks",
-          "a68a642835": "Shows working, waiting, and done states in Orca. Turn off to remove Orca-managed hooks and stop reinstalling them."
+          "a68a642835": "Shows working, waiting, and done states in {{value0}}. Turn off to remove {{value0}}-managed hooks and stop reinstalling them."
         },
         "agents": {
           "search": {
@@ -1588,8 +1714,14 @@
             "ff8de8a2ad": "display"
           }
         },
+        "appearance": {
+          "search": {
+            "0709c794f7": "Choose how DevCrew looks in the app window.",
+            "07c7c38fac": "Choose the font used by the DevCrew interface."
+          }
+        },
         "artifacts": {
-          "account": "Orca account",
+          "account": "DevCrew account",
           "connected": "Connected",
           "enable": "Enable Artifacts",
           "enableDescription": "Add Artifacts to the sidebar so you can open and delete shared files.",
@@ -1610,6 +1742,11 @@
             "dialog": {
               "remoteRuntime": "Bitbucket credentials saved here are stored on this local machine only. Set ORCA_BITBUCKET_* environment variables on the remote runtime instead."
             }
+          }
+        },
+        "browser": {
+          "search": {
+            "060ac1fcba": "Import cookies from Chrome, Edge, or other browsers to use existing logins inside DevCrew."
           }
         },
         "computerUseSkillRuntime": {
@@ -1650,6 +1787,7 @@
             "5baf51c4d9": "open claude",
             "5d9ba08673": "copilot",
             "5fdf1dc2d1": "omp",
+            "79ff46776e": "Check for app updates and install a newer DevCrew version.",
             "8436ff6f8e": "Proxy Bypass Rules",
             "882c4896fd": "opencode",
             "8ea37a05bc": "agent",
@@ -1660,9 +1798,10 @@
             "c61b14be7c": "grok",
             "db11502270": "Default Agent",
             "e2da948f59": "Pre-select an AI coding agent in the new-workspace composer.",
-            "e3b1d42f95": "Proxy URL for Orca network requests and local terminal children.",
+            "e3b1d42f95": "Proxy URL for DevCrew network requests and local terminal children.",
             "e55d62dfa4": "launchpad",
             "eb8946b2c9": "Hosts that should bypass the configured HTTP proxy.",
+            "externalWorktreesDescription": "Choose whether worktrees created outside DevCrew appear by default.",
             "f472e97440": "aider"
           }
         },
@@ -1708,6 +1847,9 @@
             }
           }
         },
+        "orcaAccount": {
+          "title": "DevCrew Account"
+        },
         "providerAccountScope": {
           "localMac": "Local Mac"
         },
@@ -1725,7 +1867,7 @@
           "environments": {
             "search": {
               "3517fb2ec0": "Active Server",
-              "4575341c77": "Choose local desktop, add a saved remote Orca server, or generate a pairing URL."
+              "4575341c77": "Choose local desktop, add a saved remote DevCrew server, or generate a pairing URL."
             }
           }
         },
@@ -1744,6 +1886,14 @@
           }
         },
         "terminal": {
+          "search": {
+            "warp_import": {
+              "description": "Import Warp themes as DevCrew terminal themes."
+            },
+            "yaml_import": {
+              "description": "Import theme YAML files as DevCrew terminal themes."
+            }
+          },
           "windows": {
             "search": {
               "02c772582a": "linux",
@@ -1785,6 +1935,13 @@
           "over_limit_other": "Importing these themes would exceed the {{value0}} custom terminal theme limit. Deselect {{value1}} new themes and try again."
         }
       },
+      "setup": {
+        "guide": {
+          "SetupGuideModal": {
+            "3598a3ca0c": "Finish the core workflows that make DevCrew useful for parallel agent work."
+          }
+        }
+      },
       "shared": {
         "useDaemonActions": {
           "28c8e53176": "This force-quits every running terminal pane across all workspaces. Any unsaved work in those sessions is lost. The daemon itself keeps running, and new terminals can be opened immediately. This can't be undone.",
@@ -1811,7 +1968,7 @@
           "sshPersistenceDefault": "Remote terminals on this host stay alive until you end them or reset the relay."
         },
         "AddRepoHostSelector": {
-          "addRemoteHostTooltip": "Choose SSH for a machine you can log into, or remote server for an Orca server.",
+          "addRemoteHostTooltip": "Choose SSH for a machine you can log into, or remote server for a DevCrew server.",
           "local": "Local",
           "runtime": "Server",
           "ssh": "SSH"
@@ -1840,7 +1997,7 @@
           "63f36455cc": "Reconnect"
         },
         "LinearAgentSkillSetupPrompt": {
-          "missingBoth": "Orca CLI and Linear agent skill are missing.",
+          "missingBoth": "DevCrew CLI and Linear agent skill are missing.",
           "panelDescription": "Install the host agent skill for linked Linear task handoffs.",
           "panelTitle": "Linear agent skill"
         },
@@ -1854,7 +2011,7 @@
         "ProjectGroupDeleteDialog": {
           "897e5d3d4c": "Delete Group and Remove Projects",
           "9be10d49ea": "and ungroup its projects.",
-          "eeabb8e8e4": "Remove {{value0}} contained {{value1}} from Orca"
+          "eeabb8e8e4": "Remove {{value0}} contained {{value1}} from DevCrew"
         },
         "ProjectOrderManualDefaultNotice": {
           "822ff300ad": "Dismiss",
@@ -1881,7 +2038,15 @@
           "9c95e1ce91": "Agents"
         },
         "SidebarSettingsHelpMenu": {
-          "d396773ef0": "checking"
+          "4e8f5710d3": "Couldn't restart DevCrew.",
+          "5161eef55d": "Restarting DevCrew…",
+          "ad3d3ed7f1": "Restart DevCrew",
+          "d396773ef0": "checking",
+          "5687ab246a": "GitHub",
+          "5f83d86d92": "Changelog",
+          "c4f8e1b72a": "X",
+          "cdc87f897e": "Docs",
+          "eb9884e55b": "Discord"
         },
         "SidebarToolbar": {
           "19e32d0e5f": "Open folder picker to add a project",
@@ -1911,8 +2076,12 @@
           "ca74db7550": "Project on SSH host"
         },
         "WorktreeCardMeta": {
+          "2c67730e07": "Open in DevCrew",
           "ae76907ca6": "Unlink {{value0}}",
-          "eace1d2cf6": "neutral"
+          "eace1d2cf6": "neutral",
+          "openInApp": "Open in app",
+          "openInAppBrowser": "Open in app browser",
+          "openInOrcaBrowser": "Open in DevCrew browser"
         },
         "WorktreeCardMetadataStatusBadges": {
           "29df45afa2": "MR"
@@ -1969,8 +2138,8 @@
                 "0e0379f24a_other": "{{count}} branches kept",
                 "6310412304_one": "Review {{count}} Branch",
                 "6310412304_other": "Review {{count}} Branches",
-                "a3cdd9d9e6_one": "Git kept {{count}} local branch because it may contain unmerged commits. Kept branches do not retain workspace folders; their commits remain in the repository. Orca may continue freeing workspace disk space in the background.",
-                "a3cdd9d9e6_other": "Git kept {{count}} local branches because they may contain unmerged commits. Kept branches do not retain workspace folders; their commits remain in the repository. Orca may continue freeing workspace disk space in the background.",
+                "a3cdd9d9e6_one": "Git kept {{count}} local branch because it may contain unmerged commits. Kept branches do not retain workspace folders; their commits remain in the repository. DevCrew may continue freeing workspace disk space in the background.",
+                "a3cdd9d9e6_other": "Git kept {{count}} local branches because they may contain unmerged commits. Kept branches do not retain workspace folders; their commits remain in the repository. DevCrew may continue freeing workspace disk space in the background.",
                 "cea24c2b7d_one": "{{count}} workspace removed",
                 "cea24c2b7d_other": "{{count}} workspaces removed",
                 "d42f1f14e0_one": "Retry {{count}} Branch",
@@ -1978,6 +2147,16 @@
               }
             }
           }
+        },
+        "SidebarFeedbackDialog": {
+          "26108d3699": "Join Discord",
+          "3460258a54": "Follow on X",
+          "5b120b9634": "Submit anonymously",
+          "8de03e23c5": "Submit with your typed feedback only, or connect `gh` to include GitHub identity.",
+          "9b33530b3d": "Other ways to reach us",
+          "c9e5ea0791": "GitHub:",
+          "d20439c560": "Checking GitHub identity…",
+          "d245c4ef6c": "GitHub issues"
         }
       },
       "skills": {
@@ -2028,18 +2207,18 @@
           "linkCopied": "Share link copied"
         },
         "SkillInstallDialog": {
-          "4a00d133c5": "Orca verifies access and package identity before changing the selected machine."
+          "4a00d133c5": "DevCrew verifies access and package identity before changing the selected machine."
         },
         "SkillInstallManagementDialog": {
-          "070654c6d1": "Orca will preserve them unless you explicitly discard the local changes.",
+          "070654c6d1": "DevCrew will preserve them unless you explicitly discard the local changes.",
           "1c9e7f420a": "Installed bundle skills",
           "2ae587d39c": "Retry incomplete coverage",
           "34c2ef9e71": "Install {{count}} skills",
-          "3677ae58e7": "Update, roll back, or safely remove versions installed by Orca.",
+          "3677ae58e7": "Update, roll back, or safely remove versions installed by DevCrew.",
           "44d118a8f7": "Manage installed skills",
           "470d8d2476": "Confirm remove",
           "561e49ccd1": "Install selected version",
-          "64c71cf7b9": "No Orca-managed skill installs were found on this machine.",
+          "64c71cf7b9": "No DevCrew-managed skill installs were found on this machine.",
           "74b70892ea": "Local files were modified",
           "86ed219b55": "Choose a version",
           "9c04bd0120": "Installed version",
@@ -2076,7 +2255,7 @@
           "descriptionV2": "Review the exact files, then publish an immutable version behind an unlisted link.",
           "newVersionDescription": "Review the exact files, then publish an immutable version to the existing Cloud package.",
           "peopleRequired": "Select at least one teammate.",
-          "readyDescription": "Recipients authenticate with Orca before they can inspect or install it.",
+          "readyDescription": "Recipients authenticate with DevCrew before they can inspect or install it.",
           "readyDescriptionV2": "Anyone with this unlisted link can inspect and install the skills."
         },
         "SkillShareReviewContent": {
@@ -2177,6 +2356,9 @@
           "eb6a066185": "claude",
           "eee19cfade": "overview"
         },
+        "UsageOverviewPane": {
+          "60002bb22f": "No local Claude, Codex, or OpenCode usage found yet. The overview will populate after the next agent session writes token logs."
+        },
         "UsageSessionsTable": {
           "01476891c7": "Last active",
           "0f03975d59": "Events",
@@ -2188,6 +2370,11 @@
           "e0b988599d": "Total",
           "f6a2c8d019": "Model",
           "faf3444859": "Input"
+        },
+        "stats": {
+          "search": {
+            "26bb901fcd": "DevCrew stats plus Claude, Codex, OpenCode token analytics and Grok subscription usage."
+          }
         },
         "usage": {
           "overview": {
@@ -2207,10 +2394,10 @@
           "ResourceUsageStatusSegment": {
             "1b24a32d3a": "Memory",
             "4bb076fa89": "Kill",
-            "6449a95c78": "How much of this machine's physical RAM the Orca-tracked processes are sitting on.",
+            "6449a95c78": "How much of this machine's physical RAM the DevCrew-tracked processes are sitting on.",
             "6d9793d4bc": "Resource Manager - Terminals",
             "996295bff2": "orphan terminal",
-            "9e2525c89f": "Resident memory held by Orca plus the processes under each worktree's terminals.",
+            "9e2525c89f": "Resident memory held by DevCrew plus the processes under each worktree's terminals.",
             "e7ccce7e87": "of system RAM"
           },
           "SshStatusSegment": {
@@ -2438,7 +2625,7 @@
             "3eed73394f": "Your keyboard is paused"
           },
           "TerminalRemoteRuntimeReconnectBanner": {
-            "retryingBody": "Orca will retry for up to one minute. This terminal will resume if the connection returns."
+            "retryingBody": "DevCrew will retry for up to one minute. This terminal will resume if the connection returns."
           },
           "TerminalSshReconnectOverlay": {
             "connectButton": "Connect",
@@ -2450,6 +2637,9 @@
                 "29c031b49a": "Uploading {{value0}} file{{value1}} to runtime…"
               }
             }
+          },
+          "TerminalErrorToast": {
+            "a7e2fd2699": "file an issue"
           }
         },
         "quick": {
@@ -2511,11 +2701,11 @@
             "d1094dd529": "Needs review",
             "d3eef9463d": "No inactive workspaces to delete.",
             "dba753e94f": "to delete",
-            "e0b5a4deaa": "Review inactive workspaces before deleting their local files and Orca state.",
+            "e0b5a4deaa": "Review inactive workspaces before deleting their local files and DevCrew state.",
             "e94b1f8bb4": "Clear filters",
             "ee81adfcef": "View",
             "efb3843e75": "Filter and sort workspaces",
-            "f637f63882": "Resource Manager counts {{value0}}; this list found {{value1}}. That counter reads Orca's activity record alone, while this scan also checks each workspace's git history and skips disconnected remotes.",
+            "f637f63882": "Resource Manager counts {{value0}}; this list found {{value1}}. That counter reads DevCrew's activity record alone, while this scan also checks each workspace's git history and skips disconnected remotes.",
             "f68d538c63": "No workspaces in this cleanup set.",
             "fc49f79434": "mixed",
             "gitFilter": "Git",
@@ -2535,20 +2725,39 @@
       }
     },
     "hooks": {
+      "ipc": {
+        "events": {
+          "browserStateIpcBridge": {
+            "docPreviewLinkFailed": "Could not open this link in DevCrew Browser.",
+            "docPreviewLinkFailedApp": "Could not open this link in the app browser."
+          }
+        }
+      },
       "useIpcEvents": {
         "60428567b4": "Local terminal reveal is unavailable while a remote runtime is active",
         "f6300deb8b": "New Browser Tab"
       },
       "useSettingsNavigationMetadata": {
-        "5235c215ca": "Choose which task providers appear in the Tasks page and sidebar."
+        "5235c215ca": "Choose which task providers appear in the Tasks page and sidebar.",
+        "b351014180": "DevCrew stats plus Claude, Codex, OpenCode token analytics and Grok subscription usage.",
+        "linearDescription": "How Linear works in DevCrew, setup checklist, agent skill, and example prompts."
       }
     },
     "lib": {
+      "agent": {
+        "skill": {
+          "cli": {
+            "prerequisite": {
+              "windowsPathUnknown": "DevCrew could not check your Windows user PATH"
+            }
+          }
+        }
+      },
       "browser": {
         "cookie": {
           "import": {
             "toast": {
-              "googleCookiesSkipped": "Google cookies were not imported. Open a browser in Orca on {{value0}} with this profile, then sign into Google."
+              "googleCookiesSkipped": "Google cookies were not imported. Open a browser in DevCrew on {{value0}} with this profile, then sign into Google."
             }
           }
         }
@@ -2590,7 +2799,7 @@
           "4e6496f3d2": "{{value0}} deleted, branch kept",
           "670864ab52": "Keeping local {{value0}} up to date",
           "889487d8bb": "Dismiss",
-          "d1d78a7baa": "Git could not safely delete branch \"{{value0}}\"{{value1}}, so Orca kept it to avoid losing local commits.",
+          "d1d78a7baa": "Git could not safely delete branch \"{{value0}}\"{{value1}}, so DevCrew kept it to avoid losing local commits.",
           "f4503ca505": "Open Settings > Git and try again.",
           "fa9299a66f": "Your new worktree is current, but local {{value0}} is {{value1}} {{value2}} behind. AI diffs may miss recent commits."
         }
@@ -2661,8 +2870,8 @@
     "onboarding": {
       "integrations": {
         "capabilities": {
-          "browseIssues": "Browse GitHub issues and pull requests in the Tasks view without leaving Orca",
-          "managePullRequests": "Read, comment on, and merge pull requests without leaving Orca",
+          "browseIssues": "Browse GitHub issues and pull requests in the Tasks view without leaving DevCrew",
+          "managePullRequests": "Read, comment on, and merge pull requests without leaving DevCrew",
           "reviewStatus": "See issue state, review status, and CI checks on every worktree",
           "startWorkspaceFromIssue": "Start a workspace from any GitHub issue or pull request, prefilled with its title and context"
         }
@@ -2734,18 +2943,51 @@
       "map": "Agent Map"
     }
   },
+  "menu": {
+    "exploreOrca": "Explore DevCrew",
+    "gettingStarted": "Getting Started with DevCrew",
+    "showMobileButton": "Show DevCrew Mobile Button"
+  },
+  "rendererRecovery": {
+    "crashLoopDetail": "DevCrew tried to recover {{recoveryCount}} times in a row without success.",
+    "genericDetail": "This is often a graphics-driver or installation problem. Reload to try again, or quit and relaunch DevCrew.",
+    "productCrashLoopDetail": "{{productName}} tried to recover {{recoveryCount}} times in a row without success.",
+    "productGenericDetail": "This is often a graphics-driver or installation problem. Reload to try again, or quit and relaunch the application.",
+    "productStalledDetail": "{{productName}} reloaded the window after a crash, but it never finished loading.",
+    "productTitle": "{{productName}} keeps failing to load",
+    "stalledDetail": "DevCrew reloaded the window after a crash, but it never finished loading.",
+    "title": "DevCrew keeps failing to load"
+  },
   "runtimeRpc": {
     "startupFailure": {
+      "detail": "DevCrew will continue to work, but commands such as orca status, orca terminal, and orchestration are unavailable for this session.\n\n{{guidance}}\n\nCause: {{cause}}",
       "guidance": {
-        "addressInUse": "Another process may be holding the port. Restart Orca to try again.",
-        "invalidPath": "Orca's data folder may be missing, moved, or at a path that is too long. Restore it or use a shorter path, then restart Orca.",
-        "permissionDenied": "Orca couldn't write its runtime file. Check permissions on Orca's data folder, then restart.",
-        "storageUnavailable": "Your disk may be full or read-only. Free up space, then restart Orca.",
-        "unknown": "Restart Orca to try again."
-      }
+        "addressInUse": "Another process may be holding the port. Restart DevCrew to try again.",
+        "invalidPath": "DevCrew's data folder may be missing, moved, or at a path that is too long. Restore it or use a shorter path, then restart DevCrew.",
+        "permissionDenied": "DevCrew couldn't write its runtime file. Check permissions on DevCrew's data folder, then restart.",
+        "storageUnavailable": "Your disk may be full or read-only. Free up space, then restart DevCrew.",
+        "unknown": "Restart DevCrew to try again."
+      },
+      "message": "DevCrew couldn't start its local command transport.",
+      "productDetail": "{{productName}} will continue to work, but commands such as orca status, orca terminal, and orchestration are unavailable for this session.\n\n{{guidance}}\n\nCause: {{cause}}",
+      "productMessage": "{{productName}} couldn't start its local command transport.",
+      "productTitle": "{{productName}} CLI unavailable",
+      "title": "DevCrew CLI unavailable"
     }
   },
   "settings": {
+    "appearance": {
+      "language": {
+        "description": "Choose the language used by the DevCrew interface."
+      },
+      "menuBarIcon": {
+        "description": "Keep a DevCrew shortcut and activity indicator in the macOS menu bar."
+      },
+      "statusBar": {
+        "sshToggleDescription": "Show configured SSH and remote DevCrew hosts when any are available.",
+        "sshToggleDescriptionCorporate": "Show configured SSH and remote hosts when any are available."
+      }
+    },
     "browser": {
       "clientHostedRemote": {
         "description": "Render remote workspace pages on this desktop; network traffic still goes through the remote host. Applies to new pages only.",
@@ -2759,6 +3001,14 @@
         "title": "Browse through SSH workspace hosts"
       }
     }
+  },
+  "tray": {
+    "activityWaiting": "DevCrew - activity waiting",
+    "minimizeNotice": {
+      "body": "DevCrew is still running in the system tray"
+    },
+    "openOrca": "Open DevCrew",
+    "openProduct": "Open {{productName}}"
   },
   "worktreeJumpPalette": {
     "filter": {

@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { i18n } from '@/i18n/i18n'
 import { getTerminalPaneSearchEntries } from './terminal-search'
 import { getAppearancePaneSearchEntries, getSidebarEntries } from './appearance-search'
 import {
@@ -8,6 +9,20 @@ import {
 import { matchesSettingsSearch } from './settings-search'
 
 describe('getTerminalPaneSearchEntries', () => {
+  afterEach(async () => {
+    delete globalThis.__ORCA_BUILD_PROFILE__
+    await i18n.changeLanguage('en')
+  })
+
+  it('omits the translated mobile entry in corporate Appearance search', async () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+    await i18n.changeLanguage('fr')
+
+    const entries = getAppearancePaneSearchEntries()
+
+    expect(entries.some((entry) => entry.title.includes('Mobile'))).toBe(false)
+  })
+
   it('includes the Windows right-click setting on Windows', () => {
     const entries = getTerminalPaneSearchEntries({ isWindows: true, isMac: false })
     expect(entries.some((entry) => entry.title === 'Right-click to paste')).toBe(true)
@@ -182,6 +197,16 @@ describe('getTerminalPaneSearchEntries', () => {
     expect(macEntries.some((entry) => entry.title === 'Show Menu Bar Icon')).toBe(true)
     expect(otherEntries.some((entry) => entry.title === 'Show Menu Bar Icon')).toBe(false)
     expect(matchesSettingsSearch('status item', macEntries)).toBe(true)
+  })
+
+  it('omits App Icon entries from corporate Appearance search', () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+    const entries = getAppearancePaneSearchEntries()
+
+    expect(entries.some((entry) => entry.title === 'App Icon')).toBe(false)
+    expect(entries.some((entry) => entry.title === 'Show DevCrew Mobile Button')).toBe(false)
+    expect(matchesSettingsSearch('watercolor', entries)).toBe(false)
+    expect(matchesSettingsSearch('mobile', entries)).toBe(false)
   })
 
   it('keeps sidebar shortcut restore settings in the Appearance search index', () => {

@@ -1,13 +1,13 @@
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getDefaultSettings } from '../../../../shared/constants'
 import type { GlobalSettings } from '../../../../shared/global-settings-types'
 import type { TuiAgent } from '../../../../shared/tui-agent'
 import { AGENT_CATALOG } from '@/lib/agent-catalog'
 import { useAppStore } from '../../store'
 import { getAgentGeneratedTabTitlesTitle } from './agent-generated-tab-title-copy'
-import { getAgentStatusHooksTitle } from './agent-status-hooks-copy'
+import { getAgentStatusHooksDescription, getAgentStatusHooksTitle } from './agent-status-hooks-copy'
 import { getAgentAwakeDescription, getAgentAwakeTitle } from './agent-awake-copy'
 import { AgentAwakeSetting } from './AgentAwakeSetting'
 import { AgentRuntimeSetting } from './AgentRuntimeSetting'
@@ -150,6 +150,7 @@ function findSegmentedControl(node: unknown, ariaLabel: string): ReactElementLik
 
 describe('AgentsPane', () => {
   beforeEach(() => {
+    delete globalThis.__ORCA_BUILD_PROFILE__
     detectedAgentsMock.detectedIds = ['claude']
     detectedAgentsMock.isLoading = false
     detectedAgentsMock.detectionFailed = false
@@ -165,10 +166,22 @@ describe('AgentsPane', () => {
     } as never)
   })
 
+  afterEach(() => {
+    delete globalThis.__ORCA_BUILD_PROFILE__
+  })
+
   it('detects agents locally when no active remote server is set', () => {
     renderPane(getDefaultSettings('/tmp'))
 
     expect(detectedAgentsMock.lastTarget).toEqual({ kind: 'local' })
+  })
+
+  it('uses corporate product identity in visible agent settings copy', () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+
+    expect(getAgentStatusHooksDescription()).toContain('DevCrew-managed hooks')
+    expect(getAgentAwakeDescription()).toContain('DevCrew also asks this device')
+    expect(getAgentStatusHooksDescription()).not.toContain('Orca-managed hooks')
   })
 
   it('scopes agent detection to the active remote server', () => {
@@ -245,7 +258,7 @@ describe('AgentsPane', () => {
     expect(markup).not.toContain('aria-label="Agent runtime"')
     expect(markup).toContain('Keep computer awake')
     expect(markup).toContain(
-      'Choose On, Agent, or Off. Agent mode stays awake while agents are working. Orca also asks this device to stay awake when the lid is closed, subject to its power policy.'
+      'Choose On, Agent, or Off. Agent mode stays awake while agents are working. DevCrew also asks this device to stay awake when the lid is closed, subject to its power policy.'
     )
     expect(markup).toContain('role="radiogroup"')
     expect(markup).toContain('>Agent<')
@@ -461,6 +474,36 @@ describe('AgentsPane', () => {
     expect(markup).not.toContain('Hidden from launch and default choices.')
     expect(markup).not.toContain('aria-label="Enable Claude"')
     expect(markup).not.toContain('aria-label="Disable Claude"')
+  })
+
+  it('hides unsupported agents and dangerous launch controls in corporate builds', () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+    detectedAgentsMock.detectedIds = ['claude', 'codex', 'gemini']
+
+    const markup = renderPane(getDefaultSettings('/tmp'))
+
+    expect(markup).toContain('Claude Code')
+    expect(markup).toContain('Codex')
+    expect(markup).not.toContain('Gemini')
+    expect(markup).not.toContain('Available to install')
+    expect(markup).not.toContain('Agent Permissions')
+    expect(markup).not.toContain('Yolo')
+    expect(markup).not.toContain('Arguments')
+    expect(markup).not.toContain('dangerously')
+  })
+
+  it('describes undetected corporate agents as setup-required instead of installable', () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+    detectedAgentsMock.detectedIds = ['claude']
+
+    const markup = renderPane(getDefaultSettings('/tmp'))
+
+    expect(markup).toContain('Claude Code')
+    expect(markup).toContain('Codex')
+    expect(markup).toContain('Setup required')
+    expect(markup).not.toContain('Available to install')
+    expect(markup).not.toContain('title="Install"')
+    expect(markup).not.toContain('Gemini')
   })
 
   it('only toggles agent availability when the segmented value changes', () => {

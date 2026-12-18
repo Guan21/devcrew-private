@@ -9,6 +9,20 @@ auto-update and across a crash of the main process.
 Read this before changing the copy plan, the host exe name, the LOCALAPPDATA layout, or
 `config/nsis/orca-installer-hooks.nsh`.
 
+## Detached host and desktop Crashpad lifetime
+
+The relocated Windows daemon can survive the desktop. On that fork only,
+remove the desktop's `CHROME_CRASHPAD_PIPE_NAME` from the child environment.
+Otherwise Electron running as Node can attach to the desktop Crashpad
+handler, which runs from the install directory. In the Windows Beta
+uninstall check that handler stayed alive after the main process exited
+and the installed executable remained in place.
+
+The desktop and its normal children keep their crash handling. The relocated
+daemon no longer participates in the desktop's Crashpad session. Leave
+the fallback launch, non-Windows launches and normal terminal reattachment
+unchanged. Never retire terminals based on the executable name.
+
 ## What the relocation actually escapes
 
 The killer is **electron-builder's process sweep, matched on image path** — not file deletion.

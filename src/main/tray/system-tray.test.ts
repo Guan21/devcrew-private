@@ -149,6 +149,7 @@ function flushTraySceneMutation(): void {
 }
 
 beforeEach(() => {
+  delete globalThis.__ORCA_BUILD_PROFILE__
   vi.useFakeTimers()
   trayInstances.length = 0
   menuFromTemplateMock.mockClear()
@@ -186,6 +187,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  delete globalThis.__ORCA_BUILD_PROFILE__
   setPlatform(originalPlatform)
   vi.useRealTimers()
   vi.restoreAllMocks()
@@ -201,8 +203,8 @@ describe('createSystemTray', () => {
 
     expect(trayInstances).toHaveLength(1)
     expect(trayInstances[0].image).toBe(resizedImage)
-    expect(trayInstances[0].setToolTip).toHaveBeenCalledWith('Orca')
-    expect(builtMenuItems().map((item) => item.label)).toEqual(['Open Orca', undefined, 'Quit'])
+    expect(trayInstances[0].setToolTip).toHaveBeenCalledWith('DevCrew')
+    expect(builtMenuItems().map((item) => item.label)).toEqual(['Open DevCrew', undefined, 'Quit'])
     const clickHandler = trayInstances[0].on.mock.calls.find((call) => call[0] === 'click')?.[1]
     expect(clickHandler).toBeTypeOf('function')
 
@@ -228,7 +230,7 @@ describe('createSystemTray', () => {
       dataURL: 'data:image/png;base64,mac-retina'
     })
     expect(builtMenuItems().map((item) => item.label)).toEqual([
-      'Open Orca',
+      'Open DevCrew',
       undefined,
       'Settings',
       'Check for Updates...',
@@ -239,7 +241,7 @@ describe('createSystemTray', () => {
     expect(nativeThemeMock.on).toHaveBeenCalledWith('updated', expect.any(Function))
 
     for (const [label, callback] of [
-      ['Open Orca', options.onOpen],
+      ['Open DevCrew', options.onOpen],
       ['Settings', options.onOpenSettings],
       ['Check for Updates...', options.onCheckForUpdates],
       ['Quit', options.onQuit]
@@ -249,6 +251,40 @@ describe('createSystemTray', () => {
         ?.click?.()
       expect(callback).toHaveBeenCalledOnce()
     }
+  })
+
+  it('uses corporate macOS menu bar template assets for corporate builds', async () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+    setPlatform('darwin')
+    const { createSystemTray } = await loadModule()
+    const options = createOptions()
+
+    createSystemTray(options)
+
+    expect(createFromPathMock).toHaveBeenNthCalledWith(
+      1,
+      expect.stringMatching(/resources\/tray\/corporate-menu-barTemplate\.png$/)
+    )
+    expect(createFromPathMock).toHaveBeenNthCalledWith(
+      2,
+      expect.stringMatching(/resources\/tray\/corporate-menu-barTemplate@2x\.png$/)
+    )
+    expect(builtMenuItems().map((item) => item.label)).toContain('Open DevCrew')
+    expect(builtMenuItems().map((item) => item.label)).not.toContain('Check for Updates...')
+    builtMenuItems().forEach((item) => item.click?.())
+    expect(options.onCheckForUpdates).not.toHaveBeenCalled()
+  })
+
+  it('uses the corporate product display name for production tray copy', async () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+    setPlatform('win32')
+    const { createSystemTray } = await loadModule()
+    const options = createOptions()
+
+    createSystemTray(options)
+
+    expect(trayInstances[0].setToolTip).toHaveBeenCalledWith('DevCrew')
+    expect(builtMenuItems().map((item) => item.label)).toEqual(['Open DevCrew', undefined, 'Quit'])
   })
 
   it('does not create a blank macOS item when the template asset fails to load', async () => {
@@ -291,9 +327,9 @@ describe('dev instance indicator', () => {
     expect(devBadgeImage.setTemplateImage).toHaveBeenCalledWith(true)
     expect(trayInstances[0].image).toBe(devBadgeImage)
     expect(trayInstances[0].setTitle).not.toHaveBeenCalled()
-    expect(trayInstances[0].setToolTip).toHaveBeenCalledWith('Orca DEV (my-branch)')
+    expect(trayInstances[0].setToolTip).toHaveBeenCalledWith('DevCrew DEV (my-branch)')
     expect(builtMenuItems()[0]).toMatchObject({
-      label: 'Orca DEV (my-branch)',
+      label: 'DevCrew DEV (my-branch)',
       enabled: false
     })
   })
@@ -331,8 +367,8 @@ describe('dev instance indicator', () => {
 
     createSystemTray(createOptions({ isDevInstance: true }))
 
-    expect(trayInstances[0].setToolTip).toHaveBeenCalledWith('Orca DEV')
-    expect(builtMenuItems()[0]).toMatchObject({ label: 'Orca DEV', enabled: false })
+    expect(trayInstances[0].setToolTip).toHaveBeenCalledWith('DevCrew DEV')
+    expect(builtMenuItems()[0]).toMatchObject({ label: 'DevCrew DEV', enabled: false })
   })
 
   it('keeps the DEV marker in the tooltip across the attention toggle', async () => {
@@ -344,10 +380,10 @@ describe('dev instance indicator', () => {
 
     setTrayAttention(true)
     flushTraySceneMutation()
-    expect(created.setToolTip).toHaveBeenCalledWith('Orca DEV (my-branch) - activity waiting')
+    expect(created.setToolTip).toHaveBeenCalledWith('DevCrew DEV (my-branch) - activity waiting')
     setTrayAttention(false)
     flushTraySceneMutation()
-    expect(created.setToolTip).toHaveBeenLastCalledWith('Orca DEV (my-branch)')
+    expect(created.setToolTip).toHaveBeenLastCalledWith('DevCrew DEV (my-branch)')
   })
 
   it('marks the Windows tooltip without badging the icon', async () => {
@@ -356,9 +392,12 @@ describe('dev instance indicator', () => {
 
     createSystemTray(createOptions({ isDevInstance: true, devInstanceLabel: 'my-branch' }))
 
-    expect(trayInstances[0].setToolTip).toHaveBeenCalledWith('Orca DEV (my-branch)')
+    expect(trayInstances[0].setToolTip).toHaveBeenCalledWith('DevCrew DEV (my-branch)')
     expect(stampDevBadgeMock).not.toHaveBeenCalled()
-    expect(builtMenuItems()[0]).toMatchObject({ label: 'Orca DEV (my-branch)', enabled: false })
+    expect(builtMenuItems()[0]).toMatchObject({
+      label: 'DevCrew DEV (my-branch)',
+      enabled: false
+    })
   })
 
   it('adds no DEV marker for production instances', async () => {
@@ -369,7 +408,7 @@ describe('dev instance indicator', () => {
 
     expect(stampDevBadgeMock).not.toHaveBeenCalled()
     expect(trayInstances[0].image).toBe(baseMacImage)
-    expect(builtMenuItems()[0].label).toBe('Open Orca')
+    expect(builtMenuItems()[0].label).toBe('Open DevCrew')
   })
 })
 
@@ -428,13 +467,13 @@ describe('setTrayAttention', () => {
     })
     expect(attentionImage.setTemplateImage).toHaveBeenCalledWith(false)
     expect(created.setImage).toHaveBeenCalledWith(attentionImage)
-    expect(created.setToolTip).toHaveBeenCalledWith('Orca - activity waiting')
+    expect(created.setToolTip).toHaveBeenCalledWith('DevCrew - activity waiting')
 
     setTrayAttention(false)
     flushTraySceneMutation()
     expect(baseMacImage.setTemplateImage).toHaveBeenLastCalledWith(true)
     expect(created.setImage).toHaveBeenLastCalledWith(baseMacImage)
-    expect(created.setToolTip).toHaveBeenLastCalledWith('Orca')
+    expect(created.setToolTip).toHaveBeenLastCalledWith('DevCrew')
   })
 
   it('recomposes active macOS attention when the system appearance changes', async () => {
@@ -600,7 +639,7 @@ describe('macOS hardening', () => {
     setTrayAttention(true)
     expect(() => flushTraySceneMutation()).not.toThrow()
     expect(created.setImage).toHaveBeenLastCalledWith(baseMacImage)
-    expect(created.setToolTip).toHaveBeenLastCalledWith('Orca')
+    expect(created.setToolTip).toHaveBeenLastCalledWith('DevCrew')
     expect(warn).toHaveBeenCalledWith(
       '[system-tray] macOS attention icon failed; showing plain icon',
       expect.any(Error)

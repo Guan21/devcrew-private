@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   openSettingsPage: vi.fn(),
   openSettingsTarget: vi.fn(),
   appRestart: vi.fn(),
+  getCorporateSupportConfig: vi.fn(),
   updaterCheck: vi.fn(),
   shellOpenUrl: vi.fn(),
   useShortcutKeyDetails: vi.fn(),
@@ -136,7 +137,8 @@ function installWindowApi(): void {
   Object.assign(window, {
     api: {
       app: {
-        restart: mocks.appRestart
+        restart: mocks.appRestart,
+        getCorporateSupportConfig: mocks.getCorporateSupportConfig
       },
       shell: {
         openUrl: mocks.shellOpenUrl
@@ -172,8 +174,13 @@ function findMenuItem(container: HTMLElement, label: string): HTMLButtonElement 
 describe('SidebarSettingsHelpMenu', () => {
   beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true
+    delete globalThis.__ORCA_BUILD_PROFILE__
     vi.clearAllMocks()
     installWindowApi()
+    mocks.getCorporateSupportConfig.mockResolvedValue({
+      bugTrackerUrl: null,
+      supportSlackUrl: null
+    })
     mocks.useShortcutKeyDetails.mockReturnValue({ keys: ['⌘', ','], doubleTap: false })
     updateStatus = { state: 'idle' }
     mocks.setupProgress = {
@@ -185,6 +192,7 @@ describe('SidebarSettingsHelpMenu', () => {
   })
 
   afterEach(() => {
+    delete globalThis.__ORCA_BUILD_PROFILE__
     roots.splice(0).forEach((root) => {
       act(() => root.unmount())
     })
@@ -241,47 +249,71 @@ describe('SidebarSettingsHelpMenu', () => {
     expect(html).toContain('Onboarding')
   })
 
-  it('renders Restart Orca by default', () => {
+  it('renders Restart DevCrew by default', () => {
     const html = renderToStaticMarkup(<SidebarSettingsHelpMenu />)
-    expect(html).toContain('Restart Orca')
+    expect(html).toContain('Restart DevCrew')
   })
 
-  it('renders Docs link', () => {
+  it('does not render legacy public help links', () => {
     const html = renderToStaticMarkup(<SidebarSettingsHelpMenu />)
-    expect(html).toContain('Docs')
+    expect(html).not.toContain('Docs')
+    expect(html).not.toContain('Changelog')
+    expect(html).not.toContain('GitHub')
+    expect(html).not.toContain('Discord')
+    expect(html).not.toContain('>X<')
   })
 
-  it('renders Changelog link', () => {
+  it('hides upstream help and community links and uses corporate restart copy in corporate builds', () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+
     const html = renderToStaticMarkup(<SidebarSettingsHelpMenu />)
-    expect(html).toContain('Changelog')
+
+    expect(html).toContain('Restart application')
+    expect(html).not.toContain('Check for Updates')
+    expect(html).not.toContain('Docs')
+    expect(html).not.toContain('Restart DevCrew')
+    expect(html).not.toContain('Discord')
+    expect(html).not.toContain('>X<')
+    expect(html).not.toContain('GitHub')
+    expect(html).not.toContain('Send Feedback')
+    expect(html).not.toContain('Changelog')
   })
 
-  it('renders GitHub link', () => {
-    const html = renderToStaticMarkup(<SidebarSettingsHelpMenu />)
-    expect(html).toContain('GitHub')
-  })
+  it('does not expose updater actions in corporate builds', async () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
 
-  it('renders Discord link', () => {
-    const html = renderToStaticMarkup(<SidebarSettingsHelpMenu />)
-    expect(html).toContain('Discord')
-    expect(html).toContain('viewBox="0 0 20 20"')
-    expect(html).toContain('M16.0742 4.45014C14.9244 3.92097 13.7106 3.54556 12.4638 3.3335')
-  })
-
-  it('opens Discord invite through the shell bridge', async () => {
     const container = await renderMenu()
-    const discordButton = findMenuItem(container, 'Discord')
 
-    await act(async () => {
-      discordButton.click()
+    expect(
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="menu-item"]')).some(
+        (element) => element.textContent?.includes('Check for Updates')
+      )
+    ).toBe(false)
+    expect(mocks.updaterCheck).not.toHaveBeenCalled()
+  })
+
+  it('renders configured corporate support actions only after administrator configuration', async () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+    mocks.getCorporateSupportConfig.mockResolvedValue({
+      bugTrackerUrl: 'https://github.enterprise.example/team/project/issues/new',
+      supportSlackUrl: 'https://team.slack.example/archives/support'
     })
 
-    expect(mocks.shellOpenUrl).toHaveBeenCalledWith('https://discord.gg/fzjDKHxv8Q')
-  })
+    const container = await renderMenu()
+    await act(async () => {
+      await Promise.resolve()
+    })
 
-  it('renders X link', () => {
-    const html = renderToStaticMarkup(<SidebarSettingsHelpMenu />)
-    expect(html).toContain('>X<')
+    const reportBug = findMenuItem(container, 'Report Bug')
+    const teamSupport = findMenuItem(container, 'Team Support')
+    await act(async () => {
+      reportBug.click()
+      teamSupport.click()
+    })
+    expect(mocks.shellOpenUrl).toHaveBeenCalledWith(
+      'https://github.enterprise.example/team/project/issues/new'
+    )
+    expect(mocks.shellOpenUrl).toHaveBeenCalledWith('https://team.slack.example/archives/support')
   })
 
   it('renders Check for Updates menu item', () => {

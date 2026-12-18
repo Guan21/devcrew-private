@@ -8,6 +8,8 @@ const RIGHT_SIDEBAR_SUPPRESSED_VIEWS = new Set<ActiveView>([
   'settings',
   'tasks',
   'activity',
+  'project-map',
+  'review',
   'automations',
   'space',
   'skills',

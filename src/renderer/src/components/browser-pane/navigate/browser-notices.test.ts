@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
   formatByteCount,
   formatDownloadFinishedNotice,
@@ -11,6 +11,10 @@ import {
 import { BROWSER_GUEST_RECOVERY_ERROR_CODE } from '../host-guest/browser-page-guest-recovery'
 
 describe('browser notice formatting', () => {
+  afterEach(() => {
+    delete (globalThis as { __ORCA_BUILD_PROFILE__?: unknown }).__ORCA_BUILD_PROFILE__
+  })
+
   it('formats denied permissions with safe copy', () => {
     expect(
       formatPermissionNotice({
@@ -18,14 +22,14 @@ describe('browser notice formatting', () => {
         permission: 'media',
         origin: 'https://example.com'
       })
-    ).toBe('https://example.com asked for camera or microphone access, and Orca denied it.')
+    ).toBe('https://example.com asked for camera or microphone access, and DevCrew denied it.')
     expect(
       formatPermissionNotice({
         browserPageId: 'browser-1',
         permission: 'geolocation',
         origin: 'unknown'
       })
-    ).toBe('this page asked for your location, and Orca denied it.')
+    ).toBe('this page asked for your location, and DevCrew denied it.')
   })
 
   it('names the storage permission in words rather than its raw token', () => {
@@ -36,7 +40,7 @@ describe('browser notice formatting', () => {
     })
     expect(notice).not.toContain('top-level-storage-access')
     expect(notice).toBe(
-      'https://example.com asked for cookie access on behalf of an embedded site, and Orca denied it.'
+      'https://example.com asked for cookie access on behalf of an embedded site, and DevCrew denied it.'
     )
   })
 
@@ -46,7 +50,7 @@ describe('browser notice formatting', () => {
     ['display-capture', 'permission to capture your screen'],
     ['window-management', 'screen information and multi-screen window placement'],
     ['keyboardLock', 'permission to capture keyboard input'],
-    ['openExternal', 'permission to open a link outside Orca'],
+    ['openExternal', 'permission to open a link outside DevCrew'],
     ['fileSystem', 'access to your files or folders'],
     ['hid', 'access to a connected human interface device'],
     ['usb', 'access to a USB device'],
@@ -62,7 +66,7 @@ describe('browser notice formatting', () => {
         permission,
         origin: 'https://example.com'
       })
-    ).toBe(`https://example.com asked for ${description}, and Orca denied it.`)
+    ).toBe(`https://example.com asked for ${description}, and DevCrew denied it.`)
   })
 
   // Pin the raw-token fallback for permissions Chromium adds later.
@@ -73,7 +77,7 @@ describe('browser notice formatting', () => {
         permission: 'some-future-permission',
         origin: 'https://example.com'
       })
-    ).toBe('https://example.com asked for some-future-permission, and Orca denied it.')
+    ).toBe('https://example.com asked for some-future-permission, and DevCrew denied it.')
   })
 
   it('formats popup outcomes', () => {
@@ -99,7 +103,7 @@ describe('browser notice formatting', () => {
         origin: 'unknown',
         action: 'blocked'
       })
-    ).toBe('A site tried to open a popup Orca does not support here.')
+    ).toBe('A site tried to open a popup DevCrew does not support here.')
   })
 
   it('formats download completion and byte counts', () => {
@@ -201,13 +205,40 @@ describe('browser notice formatting', () => {
       "The certificate for localhost:3443 isn't valid at the current date and time."
     )
     expect(formatLoadFailureDescription(loadError(-202), meta)).toBe(
-      "Orca doesn't trust the authority that issued the certificate for localhost:3443."
+      "DevCrew doesn't trust the authority that issued the certificate for localhost:3443."
     )
     expect(formatLoadFailureDescription(loadError(-208), meta)).toBe(
-      "Orca couldn't verify the certificate for localhost:3443."
+      "DevCrew couldn't verify the certificate for localhost:3443."
     )
     expect(isCertificateLoadError(loadError(-219))).toBe(true)
     expect(isCertificateLoadError(loadError(-215))).toBe(false)
     expect(formatLoadFailureRecoveryHint(meta, loadError(-202))).toBeNull()
+  })
+
+  it('uses the corporate product name throughout browser runtime notices', () => {
+    ;(globalThis as { __ORCA_BUILD_PROFILE__?: 'corporate' }).__ORCA_BUILD_PROFILE__ = 'corporate'
+
+    expect(
+      formatPermissionNotice({
+        browserPageId: 'browser-1',
+        permission: 'openExternal',
+        origin: 'https://example.com'
+      })
+    ).toBe(
+      'https://example.com asked for permission to open a link outside DevCrew, and DevCrew denied it.'
+    )
+    expect(
+      formatPopupNotice({ browserPageId: 'browser-1', origin: 'unknown', action: 'blocked' })
+    ).toBe('A site tried to open a popup DevCrew does not support here.')
+    expect(
+      formatLoadFailureDescription(
+        {
+          code: -202,
+          description: 'certificate error',
+          validatedUrl: 'https://localhost:3443/'
+        },
+        { host: 'localhost:3443', isLocalhostLike: true }
+      )
+    ).toBe("DevCrew doesn't trust the authority that issued the certificate for localhost:3443.")
   })
 })

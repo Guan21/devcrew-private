@@ -306,7 +306,7 @@ describe('LocalPtyProvider', () => {
       vi.useFakeTimers()
       try {
         let forceAttempts = 0
-        const killSpy = vi.fn((signal: string) => {
+        const killSpy = vi.fn((signal?: string) => {
           if (signal === 'SIGKILL' && forceAttempts++ === 0) {
             throw new Error('transient force-kill failure')
           }

@@ -240,6 +240,7 @@ describe('AppearancePane', () => {
 
   afterEach(() => {
     delete (window as unknown as { api?: unknown }).api
+    delete globalThis.__ORCA_BUILD_PROFILE__
   })
 
   it('shows language as a primary interface control without opening Advanced', async () => {
@@ -444,6 +445,24 @@ describe('AppearancePane', () => {
     ).toBeTruthy()
   })
 
+  it('hides the App Icon selector in corporate builds', async () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+    mocks.state.settingsSearchQuery = ''
+    const container = await renderAppearancePane(getDefaultSettings('/tmp'))
+
+    expect(container.querySelector<HTMLImageElement>('img[alt="Selected app icon"]')).toBeNull()
+    expect(container.textContent).not.toContain('App Icon')
+  })
+
+  it('hides the DevCrew Mobile sidebar control in corporate builds', async () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+    mocks.state.settingsSearchQuery = 'mobile'
+    const container = await renderAppearancePane(getDefaultSettings('/tmp'))
+
+    expect(container.textContent).not.toContain('DevCrew Mobile')
+    expect(container.querySelector('button[aria-label="Show DevCrew Mobile Button"]')).toBeNull()
+  })
+
   it('reveals an advanced sidebar control when its search matches, even though it is hidden by default', async () => {
     // The Show Tasks Button toggle lives behind the Window & Sidebar Advanced
     // disclosure; with no search it stays collapsed, but a matching query must
@@ -551,6 +570,89 @@ describe('AppearancePane', () => {
 
     expect(mocks.state.recordFeatureInteraction).toHaveBeenCalledWith('usage-tracking')
     expect(mocks.state.toggleStatusBarItem).toHaveBeenCalledWith('minimax')
+  })
+
+  it('does not expose unsupported provider status bar controls in corporate builds', async () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+    mocks.state.availableStatusBarToggles = [
+      {
+        id: 'claude',
+        title: 'Claude Usage',
+        description: 'Show Claude token and cost usage in the status bar.',
+        toggleDescription: 'Show Claude token and cost usage for the active workspace.',
+        keywords: ['status bar', 'claude', 'usage']
+      },
+      {
+        id: 'codex',
+        title: 'Codex Usage',
+        description: 'Show Codex token and cost usage in the status bar.',
+        toggleDescription: 'Show Codex token and cost usage for the active workspace.',
+        keywords: ['status bar', 'codex', 'usage']
+      },
+      {
+        id: 'gemini',
+        title: 'Gemini Usage',
+        description: 'Show Gemini token and cost usage in the status bar.',
+        toggleDescription: 'Show Gemini token and cost usage for the active workspace.',
+        keywords: ['status bar', 'gemini', 'usage']
+      },
+      {
+        id: 'opencode-go',
+        title: 'OpenCode Go Usage',
+        description: 'Show OpenCode Go token and cost usage in the status bar.',
+        toggleDescription: 'Show OpenCode Go token and cost usage for the active workspace.',
+        keywords: ['status bar', 'opencode', 'usage']
+      },
+      {
+        id: 'minimax',
+        title: 'MiniMax Usage',
+        description: 'Show MiniMax subscription usage in the status bar.',
+        toggleDescription: 'Show MiniMax subscription usage for the active workspace.',
+        keywords: ['status bar', 'minimax', 'usage']
+      },
+      {
+        id: 'antigravity',
+        title: 'Antigravity Usage',
+        description: 'Show Antigravity subscription usage in the status bar.',
+        toggleDescription: 'Show Antigravity subscription usage for the active workspace.',
+        keywords: ['status bar', 'antigravity', 'usage']
+      },
+      {
+        id: 'kimi',
+        title: 'Kimi Usage',
+        description: 'Show Kimi subscription usage in the status bar.',
+        toggleDescription: 'Show Kimi subscription usage for the active workspace.',
+        keywords: ['status bar', 'kimi', 'usage']
+      },
+      {
+        id: 'grok',
+        title: 'Grok Usage',
+        description: 'Show Grok usage in the status bar.',
+        toggleDescription: 'Show Grok usage for the active workspace.',
+        keywords: ['status bar', 'grok', 'usage']
+      }
+    ]
+    mocks.state.settingsSearchQuery = 'usage'
+
+    const container = await renderAppearancePane(getDefaultSettings('/tmp'))
+
+    expect(
+      container.querySelector('button[role="switch"][aria-label="Claude Usage"]')
+    ).not.toBeNull()
+    expect(
+      container.querySelector('button[role="switch"][aria-label="Codex Usage"]')
+    ).not.toBeNull()
+    for (const provider of [
+      'Gemini Usage',
+      'OpenCode Go Usage',
+      'MiniMax Usage',
+      'Antigravity Usage',
+      'Kimi Usage',
+      'Grok Usage'
+    ]) {
+      expect(container.querySelector(`button[role="switch"][aria-label="${provider}"]`)).toBeNull()
+      expect(container.textContent).not.toContain(provider)
+    }
   })
 
   it('records Antigravity status bar toggles as usage tracking interactions', async () => {

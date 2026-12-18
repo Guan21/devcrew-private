@@ -17,7 +17,8 @@ import {
   createBootstrapFatalExitBanner
 } from '../build-plugins/bootstrap-fatal-exit-banner'
 import { createRequire } from 'node:module'
-import { electronViteConfig } from '../../electron.vite.config'
+import { electronViteConfig, resolveOrcaBuildProfileLiteral } from '../../electron.vite.config'
+import { transformProductDisplayNameHtml } from '../build-plugins/product-display-name-html'
 import { BOOTSTRAP_FATAL_EXIT_GUARD_KEY } from '../../src/main/startup/bootstrap-fatal-exit-guard'
 
 const targetConfig = readFileSync('config/electron-vite-target.config.cts', 'utf8')
@@ -126,6 +127,45 @@ describe('Electron Vite output contract', () => {
     expect(electronViteConfig.preload?.build?.externalizeDeps?.exclude).toContain('zod')
   })
 
+  it('pins the corporate build profile into every Electron bundle target', () => {
+    expect(resolveOrcaBuildProfileLiteral({ ORCA_BUILD_PROFILE: 'corporate' })).toBe('"corporate"')
+    expect(resolveOrcaBuildProfileLiteral({ ORCA_BUILD_PROFILE: 'default' })).toBe('"default"')
+    expect(resolveOrcaBuildProfileLiteral({})).toBe('"default"')
+    expect(electronViteConfig.main?.define).toHaveProperty('globalThis.__ORCA_BUILD_PROFILE__')
+    expect(electronViteConfig.preload?.define).toHaveProperty('globalThis.__ORCA_BUILD_PROFILE__')
+    expect(electronViteConfig.renderer?.define).toHaveProperty('globalThis.__ORCA_BUILD_PROFILE__')
+  })
+
+  it('defaults isolated native admission off and keeps its marker Main-only', () => {
+    expect(electronViteConfig.main?.define).toHaveProperty(
+      'globalThis.__ORCA_ISOLATED_NATIVE_BUILD__',
+      'null'
+    )
+    expect(electronViteConfig.preload?.define).not.toHaveProperty(
+      'globalThis.__ORCA_ISOLATED_NATIVE_BUILD__'
+    )
+    expect(electronViteConfig.renderer?.define).not.toHaveProperty(
+      'globalThis.__ORCA_ISOLATED_NATIVE_BUILD__'
+    )
+  })
+
+  it('rewrites all static renderer HTML titles for corporate builds without changing defaults', () => {
+    const defaultHtml = [
+      '<title>DevCrew</title>',
+      '<title>DevCrew Web</title>',
+      '<title>Orca Agent Dashboard</title>'
+    ].join('\n')
+    const corporateHtml = transformProductDisplayNameHtml(defaultHtml, 'DevCrew')
+
+    expect(transformProductDisplayNameHtml(defaultHtml, 'DevCrew')).toContain(
+      '<title>DevCrew</title>'
+    )
+    expect(corporateHtml).toContain('<title>DevCrew</title>')
+    expect(corporateHtml).toContain('<title>DevCrew Web</title>')
+    expect(corporateHtml).toContain('<title>DevCrew - Agent Dashboard</title>')
+    expect(corporateHtml).not.toContain('<title>Orca')
+  })
+
   it('exits when a static import fails before source error guards load', () => {
     const processMock = new EventEmitter() as EventEmitter & {
       exit: (code: number) => void
@@ -229,7 +269,7 @@ describe('Electron Vite output contract', () => {
     expect(targetConfig).toContain('Object.hasOwn(configByTarget, target)')
   })
 
-  it('gives the dev terminal daemon helper the TCC identity watched by Orca', () => {
+  it('gives the dev terminal daemon helper the TCC identity watched by DevCrew', () => {
     // Asserted on the values rather than the source text: the ids moved into
     // dev-electron-bundle-identity.mjs so every dev bundle signs to one cdhash.
     expect(DEV_HELPER_BUNDLE_ID).toBe(`${DEV_BUNDLE_ID}.helper`)

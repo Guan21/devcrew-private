@@ -181,6 +181,7 @@ afterEach(() => vi.unstubAllEnvs())
 
 describe('createOrFocusDashboardPopout', () => {
   beforeEach(() => {
+    delete globalThis.__ORCA_BUILD_PROFILE__
     instances.length = 0
     isMock.dev = false
     vi.stubEnv('ELECTRON_RENDERER_URL', '')
@@ -188,6 +189,7 @@ describe('createOrFocusDashboardPopout', () => {
   })
 
   afterEach(() => {
+    delete globalThis.__ORCA_BUILD_PROFILE__
     // Reset the module-level singleton between tests.
     closeDashboardPopout()
     vi.unstubAllEnvs()
@@ -199,13 +201,15 @@ describe('createOrFocusDashboardPopout', () => {
 
     expect(instances).toHaveLength(1)
     const opts = instances[0].options
-    expect(opts.title).toBe('Orca Agent Dashboard')
+    expect(opts.title).toBe('DevCrew - Agent Dashboard')
     expect(opts.minWidth).toBe(480)
     expect(opts.minHeight).toBe(360)
     // Native frame: neither a custom titleBarStyle nor frame:false is set.
     expect(opts.titleBarStyle).toBeUndefined()
     expect(opts.frame).toBeUndefined()
     expect(opts.backgroundColor).toBe('#0a0a0a') // dark theme mock
+    expect(opts.webPreferences?.contextIsolation).toBe(true)
+    expect(opts.webPreferences?.nodeIntegration).toBe(false)
     expect(opts.webPreferences?.sandbox).toBe(true)
     expect(opts.webPreferences?.partition).toBe('orca-dashboard-popout')
     expect(opts.webPreferences?.webviewTag).toBe(false)
@@ -225,6 +229,14 @@ describe('createOrFocusDashboardPopout', () => {
     expect(permissionCallback).toHaveBeenCalledWith(false)
     expect(session.setPermissionCheckHandler.mock.calls[0][0]()).toBe(false)
     expect(sendToTrustedUIRendererMock).toHaveBeenCalledWith('dashboard:popoutOpenChanged', true)
+  })
+
+  it('uses the corporate product name in the native pop-out title', () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+
+    createOrFocusDashboardPopout(makeStore() as never)
+
+    expect(instances[0].options.title).toBe('DevCrew - Agent Dashboard')
   })
 
   it('shows the window on ready-to-show', () => {

@@ -3,6 +3,7 @@ import { PhysicalExitTracker } from '../../shared/physical-exit-tracker'
 import { killWithDescendantSweep } from '../pty-descendant-termination'
 import { forceKillPosixPtyProcessGroups } from '../pty/posix-pty-process-groups'
 import { terminatePtyJob } from '../windows/windows-pty-job'
+import { terminateFailedWindowsPty } from './local-pty-failed-spawn-termination'
 import {
   clearLocalPtyForceKillTimer,
   clearPtyState,
@@ -11,11 +12,13 @@ import {
   ptyAgentSessionIds,
   ptyForceKillTimers,
   ptyPhysicalExits,
+  ptyIncarnations,
   ptyProcesses,
   ptyShutdownOperations,
   ptyTerminationMode,
   ptyLoadGeneration,
   runPtyCleanup,
+  startupIngressByPty,
   type PtyShutdownOperation
 } from './local-pty-provider-state'
 import {
@@ -101,6 +104,50 @@ export function destroyPtyProcess(proc: pty.IPty, options: { alreadyKilled?: boo
     ;(proc as unknown as { destroy?: () => void }).destroy?.()
   } catch {
     /* swallow — already torn down */
+  }
+}
+
+export function rollbackLocalPtySpawn(
+  id: string,
+  incarnationId: string,
+  proc: pty.IPty,
+  options: { physicallyExited: boolean }
+): void {
+  const cleanupFailures: unknown[] = []
+  if (ptyProcesses.get(id) === proc && ptyIncarnations.get(id) === incarnationId) {
+    const ingress = startupIngressByPty.get(id)
+    // Why: disposal and native close can synchronously reenter callbacks from the failed owner.
+    ptyProcesses.delete(id)
+    ptyIncarnations.delete(id)
+    startupIngressByPty.delete(id)
+    try {
+      clearPtyState(id)
+    } catch (error) {
+      cleanupFailures.push(error)
+    }
+    try {
+      ingress?.drainAndClose()
+    } catch (error) {
+      cleanupFailures.push(error)
+    }
+  }
+  if (!options.physicallyExited) {
+    try {
+      if (process.platform === 'win32') {
+        terminateFailedWindowsPty(id, incarnationId, proc)
+      } else {
+        killLocalPtyProcess(proc, true)
+      }
+    } catch (error) {
+      cleanupFailures.push(error)
+    }
+    destroyPtyProcess(proc, { alreadyKilled: true })
+  }
+  if (cleanupFailures.length > 0) {
+    console.error('[pty] failed-spawn cleanup encountered errors', {
+      id,
+      cleanupFailures
+    })
   }
 }
 

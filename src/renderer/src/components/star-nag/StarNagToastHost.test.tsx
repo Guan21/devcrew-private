@@ -78,6 +78,7 @@ describe('StarNagToastHost', () => {
   let toastIdCounter = 0
 
   beforeEach(() => {
+    delete globalThis.__ORCA_BUILD_PROFILE__
     customToastMock.mockReset()
     customToastMock.mockImplementation(() => `toast-${++toastIdCounter}`)
     toastDismissMock.mockReset()
@@ -105,6 +106,7 @@ describe('StarNagToastHost', () => {
   })
 
   afterEach(() => {
+    delete globalThis.__ORCA_BUILD_PROFILE__
     if (root) {
       act(() => root?.unmount())
     }
@@ -113,6 +115,16 @@ describe('StarNagToastHost', () => {
     root = null
     container = null
     toastContainer = null
+  })
+
+  it('does not subscribe or show upstream star prompts in corporate builds', () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+
+    ;({ root, container } = renderHost())
+
+    expect(starNag.onShow).not.toHaveBeenCalled()
+    expect(starNag.onHide).not.toHaveBeenCalled()
+    expect(customToastMock).not.toHaveBeenCalled()
   })
 
   it('renders exact onboarding toast copy and confirms only after direct star succeeds', async () => {
@@ -125,7 +137,7 @@ describe('StarNagToastHost', () => {
 
     expect(toastContainer.textContent).toContain('Onboarding completed!')
     expect(toastContainer.textContent).toContain(
-      'If you’re enjoying Orca so far, a GitHub star helps other developers discover it.'
+      'If you’re enjoying DevCrew so far, a GitHub star helps other developers discover it.'
     )
     expect(toastContainer.textContent).toContain('Star on GitHub')
     expect((customToastMock.mock.calls[0][1] as CustomToastOptions).dismissible).toBe(false)
@@ -142,7 +154,7 @@ describe('StarNagToastHost', () => {
     expect(toastContainer.textContent).toContain('Starred — thank you!')
   })
 
-  it('opens GitHub fallback without calling direct star success path', async () => {
+  it('resolves web fallback without opening a legacy public repository', async () => {
     ;({ root, container } = renderHost())
 
     act(() => showCallback?.({ mode: 'web', surface: 'toast' }))
@@ -159,7 +171,7 @@ describe('StarNagToastHost', () => {
       button?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    expect(shell.openUrl).toHaveBeenCalledWith('https://github.com/stablyai/orca')
+    expect(shell.openUrl).not.toHaveBeenCalled()
     expect(starNag.openWeb).toHaveBeenCalledTimes(1)
     expect(starNag.starOrca).not.toHaveBeenCalled()
     expect(toastContainer.textContent).toContain('GitHub opened')

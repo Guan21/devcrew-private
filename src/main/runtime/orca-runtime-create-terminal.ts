@@ -4,6 +4,11 @@ import * as dependencies from './orca-runtime-create-terminal-dependencies'
 import { createDesktopTerminal } from './orca-runtime-create-terminal-desktop'
 import { buildRuntimeAgentTeamsLaunchPlan } from './orca-runtime-agent-teams-launch-plan'
 import { createPtySpawnCommitReporter } from './orca-runtime-report-pty-spawn-commit'
+import * as pane from './orca-runtime-create-terminal-pane-identity'
+import { resolveAgentLaunchForBuildProfile } from '../../shared/corporate-build-profile'
+import { captureNativeBackgroundLaunch } from '../run-project-assignment/native-run-background-launch'
+import { assertSessionNativeOperationLaunchCurrent } from '../run-project-assignment/session-native-operation-capture'
+import { mergeTerminalEnvDeletionKeys as mergeEnvKeys } from './runtime-agent-launch-resolution'
 
 export class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTerminalCreateDeduplication {
   async createTerminal(
@@ -23,40 +28,28 @@ export class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTerminalCreate
         (!requiresRendererFocus && opts.rendererBacked !== true) ||
         availableAuthoritativeWindow === null)
     if (shouldCreateInBackground) {
+      assertSessionNativeOperationLaunchCurrent(this, opts.preAllocatedHandle)
       if (!this.ptyController?.spawn) {
         throw new Error('runtime_unavailable')
       }
       const workspace = await this.resolveTerminalWorkspaceLaunchScope(worktreeSelector)
+      assertSessionNativeOperationLaunchCurrent(this, opts.preAllocatedHandle)
       const launchOpts = await this.resolveAgentTerminalCreateOptions(workspace, opts)
+      assertSessionNativeOperationLaunchCurrent(this, opts.preAllocatedHandle)
       const reportPtySpawnCommitted = createPtySpawnCommitReporter(launchOpts.onPtySpawnCommitted)
       const cwd =
         this.resolveWorkspaceTerminalStartupCwd(workspace, launchOpts.cwd) ?? workspace.path
       let preAllocatedHandle =
         launchOpts.preAllocatedHandle ?? this.createPreAllocatedTerminalHandle()
-      const hintedTabId = launchOpts.tabId?.trim()
-      const canAdoptPaneIdentity =
-        hintedTabId !== undefined &&
-        dependencies.isValidHostTerminalTabId(hintedTabId) &&
-        launchOpts.leafId !== undefined &&
-        dependencies.isTerminalLeafId(launchOpts.leafId)
-      let tabId = canAdoptPaneIdentity ? (hintedTabId as string) : dependencies.randomUUID()
-      let leafId = canAdoptPaneIdentity ? (launchOpts.leafId as string) : dependencies.randomUUID()
-      let paneKey = dependencies.makePaneKey(tabId, leafId)
-      const claimedStablePaneCreate = this.ptyController.claimStablePaneCreate?.({
-        worktreeId: workspace.id,
-        connectionId: workspace.connectionId,
-        tabId,
-        leafId
-      })
-      let stablePaneCreateReleased = false
-      const releaseStablePaneCreate = (): void => {
-        if (stablePaneCreateReleased) {
-          return
-        }
-        stablePaneCreateReleased = true
-        claimedStablePaneCreate?.()
-      }
+      assertSessionNativeOperationLaunchCurrent(this, opts.preAllocatedHandle, preAllocatedHandle)
+      let { tabId, leafId, paneKey } = pane.resolveTerminalPaneIdentity(launchOpts)
+      const releasePane = pane.claimTerminalPane(this.ptyController, workspace, tabId, leafId)
+      let nativeLaunch: ReturnType<typeof captureNativeBackgroundLaunch>
       try {
+        nativeLaunch = captureNativeBackgroundLaunch(this, workspace, cwd, {
+          handle: preAllocatedHandle,
+          paneKey
+        })
         if (launchOpts.signal?.aborted) {
           throw new Error('client_disconnected')
         }
@@ -70,6 +63,7 @@ export class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTerminalCreate
           tabId,
           leafId
         })
+        nativeLaunch?.assertCurrent()
         const launchToken = launchOpts.launchConfig
           ? (launchOpts.launchToken ?? dependencies.randomUUID())
           : undefined
@@ -78,32 +72,26 @@ export class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTerminalCreate
           ...(launchToken ? { ORCA_AGENT_LAUNCH_TOKEN: launchToken } : {})
         }
         const claudeAgentTeamsMode = this.store?.getSettings?.().claudeAgentTeamsMode
-        let agentTeamsPlan: Awaited<ReturnType<typeof dependencies.buildClaudeAgentTeamsLaunchPlan>>
-        let sequencedStartupCommand: string | undefined
-        let effectiveLaunchConfig = launchOpts.launchConfig
-        try {
-          const agentTeams = await buildRuntimeAgentTeamsLaunchPlan({
-            launchConfig: launchOpts.launchConfig,
-            command: launchOpts.command,
-            claudeAgentTeamsSourceCommand: launchOpts.claudeAgentTeamsSourceCommand,
-            claudeAgentTeamsMode,
-            baseEnv: { ...process.env, ...baseEnv },
-            adoptedBeforeLaunch,
-            createTeamEnv: (shimDir, shimBin) =>
-              this.claudeAgentTeams.createLaunchEnv({
-                leaderHandle: preAllocatedHandle,
-                baseEnv: { ...process.env, ...baseEnv },
-                shimDir,
-                shimBin
-              }).env
-          })
-          agentTeamsPlan = agentTeams.plan
-          sequencedStartupCommand = agentTeams.sequencedStartupCommand
-          effectiveLaunchConfig = agentTeams.effectiveLaunchConfig
-        } catch (error) {
-          releaseStablePaneCreate?.()
-          throw error
-        }
+        const {
+          plan: agentTeamsPlan,
+          sequencedStartupCommand,
+          effectiveLaunchConfig
+        } = await buildRuntimeAgentTeamsLaunchPlan({
+          launchConfig: launchOpts.launchConfig,
+          command: launchOpts.command,
+          claudeAgentTeamsSourceCommand: launchOpts.claudeAgentTeamsSourceCommand,
+          claudeAgentTeamsMode,
+          baseEnv: { ...process.env, ...baseEnv },
+          adoptedBeforeLaunch,
+          createTeamEnv: (shimDir, shimBin) =>
+            this.claudeAgentTeams.createLaunchEnv({
+              leaderHandle: preAllocatedHandle,
+              baseEnv: { ...process.env, ...baseEnv },
+              shimDir,
+              shimBin
+            }).env
+        })
+        nativeLaunch?.assertCurrent()
         const env = this.buildTerminalWorkspaceEnv(
           workspace,
           {
@@ -122,23 +110,34 @@ export class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTerminalCreate
         if (launchOpts.signal?.aborted) {
           throw new Error('client_disconnected')
         }
+        const { command } = resolveAgentLaunchForBuildProfile({
+          command: sequencedStartupCommand
+            ? launchOpts.command
+            : (agentTeamsPlan?.command ?? launchOpts.command),
+          launchAgent: launchOpts.launchAgent
+        })
+        const envToDelete = mergeEnvKeys(launchOpts.envToDelete, agentTeamsPlan?.envToDelete)
+        nativeLaunch?.assertBeforeSpawn({
+          ...launchOpts,
+          command,
+          env,
+          envToDelete,
+          launchConfig: effectiveLaunchConfig,
+          sequencedStartupCommand,
+          adoptedBeforeLaunch
+        })
         let result: Awaited<ReturnType<NonNullable<dependencies.RuntimePtyController['spawn']>>>
         try {
           result = await this.ptyController.spawn({
             cols: 120,
             rows: 40,
             cwd,
-            command: sequencedStartupCommand
-              ? launchOpts.command
-              : (agentTeamsPlan?.command ?? launchOpts.command),
+            command,
             launchAgent: launchOpts.launchAgent,
             commandDelivery: 'provider',
             startupCommandDelivery: launchOpts.startupCommandDelivery,
             env,
-            envToDelete: dependencies.mergeTerminalEnvDeletionKeys(
-              launchOpts.envToDelete,
-              agentTeamsPlan?.envToDelete
-            ),
+            envToDelete,
             resumeProviderSession: launchOpts.resumeProviderSession,
             telemetry: launchOpts.telemetry,
             connectionId: workspace.connectionId,
@@ -173,7 +172,7 @@ export class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTerminalCreate
             persistHostSessionBinding: true
           })
         } finally {
-          releaseStablePaneCreate?.()
+          releasePane()
         }
         if (!result.stablePaneOwner) {
           reportPtySpawnCommitted()
@@ -276,6 +275,7 @@ export class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTerminalCreate
         } else if (presentation !== 'background') {
           warning = dependencies.createTerminalRevealWarning(handle)
         }
+        nativeLaunch?.complete(result, handle, Boolean(adoptedBeforeLaunch))
         return {
           handle,
           tabId,
@@ -293,7 +293,8 @@ export class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTerminalCreate
           ...(warning ? { warning } : {})
         }
       } finally {
-        releaseStablePaneCreate()
+        nativeLaunch?.discard()
+        releasePane()
       }
     }
     return createDesktopTerminal(this, worktreeSelector, opts, presentation, rendererWindow)

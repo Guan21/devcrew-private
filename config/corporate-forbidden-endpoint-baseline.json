@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "issue": "#90",
+  "auditBaseline": "company-work@4e11e8a9e6bdb3f43dc4b20bd1b483c44839e733",
+  "reason": "Temporary exact baseline for #91 while #90 removes known legacy Corporate egress endpoints. Do not add entries except to track already-known #90 remediation scope.",
+  "violations": []
+}

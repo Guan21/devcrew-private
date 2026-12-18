@@ -3,8 +3,8 @@ import { Check, ExternalLink, Loader2, Star, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { translate } from '@/i18n/i18n'
+import { isCapabilityEnabledForBuildProfile } from '../../../../shared/corporate-build-profile'
 
-const ORCA_REPO_URL = 'https://github.com/stablyai/orca'
 type StarNagMode = 'gh' | 'web'
 type StarNagToastStatus = 'idle' | 'busy' | 'starred' | 'opened'
 
@@ -48,15 +48,9 @@ function StarNagToast({
     setStatus('busy')
     setDismissSuppressed(true)
     if (mode === 'web') {
-      try {
-        await window.api.shell.openUrl(ORCA_REPO_URL)
-        await window.api.starNag.openWeb()
-        markResolved()
-        setStatus('opened')
-      } catch {
-        setDismissSuppressed(false)
-        setStatus('idle')
-      }
+      await window.api.starNag.openWeb()
+      markResolved()
+      setStatus('opened')
       return
     }
     let ok = false
@@ -122,7 +116,7 @@ function StarNagToast({
           <p className="text-sm leading-5 text-muted-foreground">
             {translate(
               'auto.components.star.nag.StarNagToastHost.body',
-              'If you’re enjoying Orca so far, a GitHub star helps other developers discover it.'
+              'If you’re enjoying DevCrew so far, a GitHub star helps other developers discover it.'
             )}
           </p>
         </div>
@@ -168,7 +162,14 @@ function StarNagToast({
   )
 }
 
-export function StarNagToastHost(): null {
+export function StarNagToastHost(): React.JSX.Element | null {
+  if (!isCapabilityEnabledForBuildProfile('star-nag')) {
+    return null
+  }
+  return <StarNagToastHostContent />
+}
+
+function StarNagToastHostContent(): null {
   const activeToastIdRef = useRef<string | number | null>(null)
   const activeToastResolvedRef = useRef<(() => void) | null>(null)
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
   createAutoSaveDelayDraftState,
   getDesktopPlatformFromUserAgent,
@@ -9,6 +9,10 @@ import {
   updateAutoSaveDelayDraftState
 } from './GeneralPane'
 import { matchesSettingsSearch } from './settings-search'
+
+afterEach(() => {
+  delete globalThis.__ORCA_BUILD_PROFILE__
+})
 
 describe('GeneralPane auto-save delay drafts', () => {
   it('keeps a committed draft tied to the current persisted source while settings save is pending', () => {
@@ -115,6 +119,37 @@ describe('GeneralPane search entries', () => {
     expect(matchesSettingsSearch('default project runtime', entries)).toBe(false)
     expect(matchesSettingsSearch('windows host', entries)).toBe(false)
     expect(matchesSettingsSearch('wsl', entries)).toBe(false)
+  })
+
+  it('omits updater search entries in corporate builds', () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+
+    const entries = getGeneralPaneSearchEntries()
+
+    expect(matchesSettingsSearch('check for updates', entries)).toBe(false)
+    expect(matchesSettingsSearch('release notes', entries)).toBe(false)
+  })
+
+  it('uses corporate product wording for CLI search copy while preserving the literal orca command', () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+
+    const entries = getGeneralPaneSearchEntries()
+    const cliEntry = entries.find((entry) => entry.targetSectionId === 'cli')
+    const skillEntry = entries.find((entry) => entry.title === 'Agent skill')
+
+    expect(cliEntry?.title).toContain('DevCrew')
+    expect(cliEntry?.description).toContain('orca')
+    expect(cliEntry?.description).not.toContain('DevCrew CLI')
+    expect(skillEntry?.description).toContain('DevCrew')
+    expect(skillEntry?.description).toContain('orca')
+  })
+
+  it('keeps default DevCrew CLI search wording outside corporate builds', () => {
+    const entries = getGeneralPaneSearchEntries()
+    const cliEntry = entries.find((entry) => entry.targetSectionId === 'cli')
+
+    expect(cliEntry?.title).toBe('DevCrew CLI')
+    expect(cliEntry?.description).toBe('Register or remove the `orca` command for DevCrew.')
   })
 })
 

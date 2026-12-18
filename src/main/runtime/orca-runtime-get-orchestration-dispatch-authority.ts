@@ -17,6 +17,7 @@ import { getAppEnvironment } from '../../shared/app-environment'
 import type { FleetAgentStatusEvidence } from '../../shared/orchestration-fleet-agent-status-evidence'
 import { readOrchestrationFleetAgentStatusSnapshot } from './orchestration-fleet-agent-status-snapshot'
 import { resolveStructuredWorkerAuthority } from './structured-worker-authority'
+import { invalidateNativeRunAdmissions } from '../run-project-assignment/native-run-admission'
 
 export class OrcaRuntimeWithGetOrchestrationDispatchAuthority extends OrcaRuntimeWithVerifyOrchestrationCompatibilityCaller {
   /** Every pane key this PTY could be addressed by, including restored receipts. */
@@ -96,6 +97,7 @@ export class OrcaRuntimeWithGetOrchestrationDispatchAuthority extends OrcaRuntim
   }
 
   protected retirePtyAgentLaunchAuthority(ptyId: string): void {
+    invalidateNativeRunAdmissions(this, ptyId)
     const pty = this.ptysById.get(ptyId)
     if (!pty) {
       return

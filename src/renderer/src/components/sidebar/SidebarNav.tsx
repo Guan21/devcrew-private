@@ -1,5 +1,15 @@
 import React from 'react'
-import { BookOpen, CalendarClock, EyeOff, Files, Search, Smartphone } from 'lucide-react'
+import {
+  Activity,
+  BookOpen,
+  CalendarClock,
+  ClipboardCheck,
+  EyeOff,
+  Files,
+  FolderKanban,
+  Search,
+  Smartphone
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useAppStore } from '@/store'
 import { cn } from '@/lib/utils'
@@ -14,14 +24,22 @@ import { SidebarTaskNavButton } from './SidebarTaskNavButton'
 import { HideSidebarMenu } from './sidebar-nav-controls'
 import { translate } from '@/i18n/i18n'
 import { lazyWithRetry } from '@/lib/lazy-with-retry'
+import {
+  getOrcaBuildProfile,
+  type OrcaBuildProfile
+} from '../../../../shared/corporate-build-profile'
 import type { GlobalSettings } from '../../../../shared/global-settings-types'
 
 export { getSetupGuideSidebarEntryReady, shouldShowSetupGuideEntry } from './SetupGuideSidebarEntry'
 
 export function shouldShowMobileButton(
-  settings: Partial<Pick<GlobalSettings, 'showMobileButton'>> | null | undefined
+  settings: Partial<Pick<GlobalSettings, 'showMobileButton'>> | null | undefined,
+  buildProfile: OrcaBuildProfile = getOrcaBuildProfile()
 ): boolean {
-  return settings?.showMobileButton !== false
+  if (buildProfile === 'corporate') {
+    return false
+  }
+  return settings?.showMobileButton === true
 }
 
 export function shouldShowAutomationsButton(
@@ -55,6 +73,9 @@ const SidebarNav = React.memo(function SidebarNav() {
   // translate() preserves Orca's pseudo-localization behavior.
   useTranslation()
   const worktreePaletteShortcutCombos = useShortcutKeyComboDetails('worktree.palette')
+  const openActivityPage = useAppStore((s) => s.openActivityPage)
+  const openProjectMapPage = useAppStore((s) => s.openProjectMapPage)
+  const openReviewQueuePage = useAppStore((s) => s.openReviewQueuePage)
   const openAutomationsPage = useAppStore((s) => s.openAutomationsPage)
   const openMobilePage = useAppStore((s) => s.openMobilePage)
   const openArtifactsPage = useAppStore((s) => s.openArtifactsPage)
@@ -68,6 +89,9 @@ const SidebarNav = React.memo(function SidebarNav() {
   const showArtifactsButton = useAppStore((s) => shouldShowArtifactsButton(s.settings))
   const showSkillsButton = useAppStore((s) => shouldShowSkillsButton(s.settings))
   const automationsActive = activeView === 'automations'
+  const activityActive = activeView === 'activity'
+  const projectMapActive = activeView === 'project-map'
+  const reviewActive = activeView === 'review'
   const mobileActive = activeView === 'mobile'
   const artifactsActive = activeView === 'artifacts'
   const skillsActive = activeView === 'skills'
@@ -121,6 +145,68 @@ const SidebarNav = React.memo(function SidebarNav() {
       </button>
       <SetupGuideSidebarEntry />
       <SidebarTaskNavButton />
+      <button
+        type="button"
+        onClick={openProjectMapPage}
+        aria-current={projectMapActive ? 'page' : undefined}
+        className={cn(
+          'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] font-medium tracking-tight transition-colors',
+          projectMapActive
+            ? 'bg-worktree-sidebar-accent text-worktree-sidebar-accent-foreground'
+            : 'text-worktree-sidebar-foreground/60 hover:bg-worktree-sidebar-foreground/8'
+        )}
+      >
+        <FolderKanban
+          className={cn(
+            'size-4 shrink-0',
+            !projectMapActive && 'text-worktree-sidebar-foreground/30'
+          )}
+        />
+        <span className="flex-1">
+          {translate('auto.components.sidebar.SidebarNav.projectMap', 'Project Map')}
+        </span>
+      </button>
+      <button
+        type="button"
+        onClick={openActivityPage}
+        aria-current={activityActive ? 'page' : undefined}
+        className={cn(
+          'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] font-medium tracking-tight transition-colors',
+          activityActive
+            ? 'bg-worktree-sidebar-accent text-worktree-sidebar-accent-foreground'
+            : 'text-worktree-sidebar-foreground/60 hover:bg-worktree-sidebar-foreground/8'
+        )}
+      >
+        <Activity
+          className={cn(
+            'size-4 shrink-0',
+            !activityActive && 'text-worktree-sidebar-foreground/30'
+          )}
+          strokeWidth={activityActive ? 2.25 : 1.75}
+        />
+        <span className="flex-1">
+          {translate('auto.components.sidebar.SidebarNav.projectPulse', 'Project Pulse')}
+        </span>
+      </button>
+      <button
+        type="button"
+        onClick={openReviewQueuePage}
+        aria-current={reviewActive ? 'page' : undefined}
+        className={cn(
+          'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] font-medium tracking-tight transition-colors',
+          reviewActive
+            ? 'bg-worktree-sidebar-accent text-worktree-sidebar-accent-foreground'
+            : 'text-worktree-sidebar-foreground/60 hover:bg-worktree-sidebar-foreground/8'
+        )}
+      >
+        <ClipboardCheck
+          className={cn('size-4 shrink-0', !reviewActive && 'text-worktree-sidebar-foreground/30')}
+          strokeWidth={reviewActive ? 2.25 : 1.75}
+        />
+        <span className="flex-1">
+          {translate('auto.components.sidebar.SidebarNav.reviewQueue', 'Review Queue')}
+        </span>
+      </button>
       {showArtifactsButton ? (
         <ContextMenu>
           <ContextMenuTrigger asChild>
@@ -241,7 +327,7 @@ const SidebarNav = React.memo(function SidebarNav() {
                   strokeWidth={mobileActive ? 2.25 : 1.75}
                 />
                 <span className="min-w-0 flex-1 truncate">
-                  {translate('auto.components.sidebar.SidebarNav.1b5c41caee', 'Orca Mobile')}
+                  {translate('auto.components.sidebar.SidebarNav.1b5c41caee', 'DevCrew Mobile')}
                 </span>
                 {mobileOnboardingBadge.visible ? (
                   <span className="shrink-0 rounded-full bg-primary px-1.5 py-px text-[10px] font-semibold text-primary-foreground">

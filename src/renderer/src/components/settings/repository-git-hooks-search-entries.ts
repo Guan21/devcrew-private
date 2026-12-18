@@ -1,6 +1,6 @@
 import type { Repo } from '../../../../shared/repo-types'
 import type { SettingsSearchEntry } from './settings-search'
-import { translate } from '@/i18n/i18n'
+import { translateProjectSetting as translate } from './translate-project-setting'
 import { translateSearchKeyword } from './settings-search-keywords'
 
 export function getRepositoryGitHooksSearchEntries(repo: Repo): SettingsSearchEntry[] {

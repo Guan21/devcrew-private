@@ -13,6 +13,20 @@ export type HandlerGroup = {
 // real exports by handler-group-manifest.test.ts, so drift fails CI, not dispatch.
 export const HANDLER_GROUPS: readonly HandlerGroup[] = [
   {
+    name: 'harness',
+    keys: [
+      'harness create',
+      'harness connect',
+      'harness plan',
+      'harness apply',
+      'harness supervise',
+      'harness status',
+      'harness report',
+      'harness resume'
+    ],
+    load: async () => (await import('./handlers/harness.js')).HARNESS_HANDLERS
+  },
+  {
     name: 'core',
     keys: ['claude-teams', 'open', 'serve', 'status'],
     load: async () => (await import('./handlers/core.js')).CORE_HANDLERS

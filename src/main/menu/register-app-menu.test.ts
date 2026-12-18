@@ -24,7 +24,7 @@ vi.mock('electron', () => ({
     sendActionToFirstResponder: sendActionToFirstResponderMock
   },
   app: {
-    name: 'Orca'
+    name: 'DevCrew'
   },
   webContents: {
     getFocusedWebContents: getFocusedWebContentsMock
@@ -72,6 +72,25 @@ function getSubmenu(
 }
 
 describe('registerAppMenu', () => {
+  it('routes native source selection to the actual invoking window', () => {
+    const onSelectProjectSource = vi.fn()
+    registerAppMenu({ ...buildMenuOptions(), onSelectProjectSource })
+    const item = getSubmenu(getTemplate(), 'View').find(
+      (entry) => entry.label === 'Select GitHub Project Source...'
+    )!
+    const window = { id: 7 } as Electron.BaseWindow
+    item.click!(null as never, window, {} as never)
+    expect(onSelectProjectSource).toHaveBeenCalledWith(window)
+  })
+  it('omits source selection in Corporate menus', () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+    registerAppMenu({ ...buildMenuOptions(), onSelectProjectSource: vi.fn() })
+    expect(
+      getSubmenu(getTemplate(), 'View').find(
+        (entry) => entry.label === 'Select GitHub Project Source...'
+      )
+    ).toBeUndefined()
+  })
   it('toggles missing default-on appearance settings from visible to hidden', () => {
     expect(getNextDefaultOnAppearanceSettingValue(undefined)).toBe(false)
     expect(getNextDefaultOnAppearanceSettingValue(true)).toBe(false)
@@ -79,6 +98,7 @@ describe('registerAppMenu', () => {
   })
 
   beforeEach(() => {
+    delete globalThis.__ORCA_BUILD_PROFILE__
     buildFromTemplateMock.mockReset()
     setApplicationMenuMock.mockReset()
     getFocusedWindowMock.mockReset()
@@ -88,6 +108,7 @@ describe('registerAppMenu', () => {
   })
 
   afterEach(() => {
+    delete globalThis.__ORCA_BUILD_PROFILE__
     vi.restoreAllMocks()
   })
 
@@ -164,7 +185,7 @@ describe('registerAppMenu', () => {
     // Why: Check for Updates lives under the app-name menu on macOS and
     // under Help on Windows/Linux. The click behavior must be identical
     // either way.
-    const parentLabel = isMac ? 'Orca' : 'Help'
+    const parentLabel = isMac ? 'DevCrew' : 'Help'
     const item = getSubmenu(getTemplate(), parentLabel).find(
       (entry) => entry.label === 'Check for Updates...'
     )
@@ -232,10 +253,85 @@ describe('registerAppMenu', () => {
     expect(paletteItem?.accelerator).toBeUndefined()
   })
 
+  it('hides unavailable tour and mobile menu entries in corporate builds', () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+    registerAppMenu(buildMenuOptions())
+
+    const helpSubmenu = getSubmenu(getTemplate(), 'Help')
+    const appearanceSubmenu = getSubmenu(getSubmenu(getTemplate(), 'View'), 'Appearance')
+
+    expect(helpSubmenu).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ label: 'Explore DevCrew' })])
+    )
+    expect(helpSubmenu).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ label: 'Explore DevCrew' })])
+    )
+    expect(helpSubmenu).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ label: 'Getting Started with DevCrew' })])
+    )
+    expect(appearanceSubmenu).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ label: 'Show DevCrew Mobile Button' })])
+    )
+    expect(helpSubmenu).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ label: 'Check for Updates...' })])
+    )
+  })
+
+  it('uses corporate labels for macOS app menu roles while preserving native roles', () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+    registerAppMenu({ ...buildMenuOptions(), appMenuLabel: 'DevCrew' })
+
+    const appSubmenu = getSubmenu(getTemplate(), 'DevCrew')
+
+    expect(appSubmenu).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ role: 'about', label: 'About DevCrew' }),
+        expect.objectContaining({ role: 'hide', label: 'Hide DevCrew' }),
+        expect.objectContaining({ role: 'quit', label: 'Quit DevCrew' })
+      ])
+    )
+  })
+
+  it('keeps default macOS app menu role labels delegated to Electron', () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
+    registerAppMenu(buildMenuOptions())
+
+    const appSubmenu = getSubmenu(getTemplate(), 'DevCrew')
+
+    expect(appSubmenu).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ role: 'about' }),
+        expect.objectContaining({ role: 'hide' }),
+        expect.objectContaining({ role: 'quit' })
+      ])
+    )
+    expect(appSubmenu.find((item) => item.role === 'about')?.label).toBeUndefined()
+    expect(appSubmenu.find((item) => item.role === 'hide')?.label).toBeUndefined()
+    expect(appSubmenu.find((item) => item.role === 'quit')?.label).toBeUndefined()
+  })
+
+  it.each(['darwin', 'linux', 'win32'] as const)(
+    'hides Check for Updates in corporate app menus on %s',
+    (platform) => {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
+      globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+      registerAppMenu(buildMenuOptions())
+
+      const template = getTemplate()
+      const appSubmenu = platform === 'darwin' ? getSubmenu(template, 'DevCrew') : []
+      const helpSubmenu = getSubmenu(template, 'Help')
+
+      expect([...appSubmenu, ...helpSubmenu]).not.toEqual(
+        expect.arrayContaining([expect.objectContaining({ label: 'Check for Updates...' })])
+      )
+    }
+  )
+
   // Why: pin the platform on every case — CI runs this suite on Linux only, so an
   // unpinned test leaves the other platforms' branches entirely uncovered.
   it.each(['darwin', 'linux', 'win32'] as const)(
-    'routes Edit > Paste through Orca coordinated paste ownership on %s',
+    'routes Edit > Paste through DevCrew coordinated paste ownership on %s',
     (platform) => {
       vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
       const send = vi.fn()
@@ -300,7 +396,7 @@ describe('registerAppMenu', () => {
   })
 
   it.each(['darwin', 'linux', 'win32'] as const)(
-    'routes Edit selection actions through the focused Orca window on %s',
+    'routes Edit selection actions through the focused DevCrew window on %s',
     (platform) => {
       vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
       const send = vi.fn()
@@ -374,10 +470,10 @@ describe('registerAppMenu', () => {
     registerAppMenu(buildMenuOptions())
 
     const template = getTemplate()
-    // Why: no redundant app-named "Orca" menu should exist on non-mac — the
+    // Why: no redundant app-named DevCrew menu should exist on non-mac — the
     // app-menu contents (Settings, Exit, Check for Updates, About) have been
     // redistributed so users see them in File / Help instead.
-    expect(template.find((item) => item.label === 'Orca')).toBeUndefined()
+    expect(template.find((item) => item.label === 'DevCrew')).toBeUndefined()
 
     const fileLabels = getSubmenu(template, 'File').map((item) => item.label)
     expect(fileLabels).not.toContain(`Export as PDF...\t${isMac ? '⌘⇧E' : 'Ctrl+Shift+E'}`)
@@ -390,8 +486,8 @@ describe('registerAppMenu', () => {
     expect(helpLabels).toEqual(
       expect.arrayContaining([
         'Report Crash...',
-        'Getting Started with Orca',
-        'Explore Orca',
+        'Getting Started with DevCrew',
+        'Explore DevCrew',
         'Check for Updates...'
       ])
     )
@@ -401,7 +497,7 @@ describe('registerAppMenu', () => {
     registerAppMenu(buildMenuOptions())
 
     const template = getTemplate()
-    const appSubmenu = getSubmenu(template, 'Orca')
+    const appSubmenu = getSubmenu(template, 'DevCrew')
     const appLabels = appSubmenu.map((item) => item.label)
     expect(appLabels).toEqual(
       expect.arrayContaining(['Check for Updates...', `Settings\t${isMac ? '⌘,' : 'Ctrl+,'}`])
@@ -413,17 +509,17 @@ describe('registerAppMenu', () => {
     expect(helpLabels).toEqual([
       'Report Crash...',
       undefined,
-      'Explore Orca',
-      'Getting Started with Orca'
+      'Explore DevCrew',
+      'Getting Started with DevCrew'
     ])
   })
 
-  it('routes Getting Started with Orca through its callback', () => {
+  it('routes Getting Started with DevCrew through its callback', () => {
     const options = buildMenuOptions()
     registerAppMenu(options)
 
     const setupGuideItem = getSubmenu(getTemplate(), 'Help').find(
-      (entry) => entry.label === 'Getting Started with Orca'
+      (entry) => entry.label === 'Getting Started with DevCrew'
     )
     expect(setupGuideItem?.accelerator).toBeUndefined()
 
@@ -439,7 +535,7 @@ describe('registerAppMenu', () => {
     registerAppMenu(options)
 
     const featureTourItem = getSubmenu(getTemplate(), 'Help').find(
-      (entry) => entry.label === 'Explore Orca'
+      (entry) => entry.label === 'Explore DevCrew'
     )
     expect(featureTourItem?.accelerator).toBeUndefined()
 
@@ -492,7 +588,7 @@ describe('registerAppMenu', () => {
     expect(automationsItem?.type).toBe('checkbox')
     expect(automationsItem?.checked).toBe(false)
 
-    const mobileItem = appearanceSubmenu.find((item) => item.label === 'Show Orca Mobile Button')
+    const mobileItem = appearanceSubmenu.find((item) => item.label === 'Show DevCrew Mobile Button')
     expect(mobileItem?.type).toBe('checkbox')
     expect(mobileItem?.checked).toBe(true)
 
@@ -518,7 +614,7 @@ describe('registerAppMenu', () => {
       .find((item) => item.label === 'Show Automations Button')
       ?.click?.({} as never, {} as never, {} as never)
     appearanceSubmenu
-      .find((item) => item.label === 'Show Orca Mobile Button')
+      .find((item) => item.label === 'Show DevCrew Mobile Button')
       ?.click?.({} as never, {} as never, {} as never)
     appearanceSubmenu
       .find((item) => item.label === 'Show Titlebar App Name')

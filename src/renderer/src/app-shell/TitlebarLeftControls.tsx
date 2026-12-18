@@ -17,6 +17,8 @@ import { useShortcutLabel } from '../hooks/useShortcutLabel'
 import { useAppStore } from '../store'
 import { hasCustomTitleBar, isMac } from './app-window-chrome'
 import type { AppChromeLayout } from './use-app-chrome-layout'
+import { getProductDisplayName } from '../../../shared/product-display-name'
+import { getOrcaBuildProfile } from '../../../shared/corporate-build-profile'
 
 /**
  * The titlebar's left cluster: window chrome padding, app name, sidebar toggle, and the
@@ -24,6 +26,10 @@ import type { AppChromeLayout } from './use-app-chrome-layout'
  * header so the agent badge popover isn't duplicated.
  */
 export function TitlebarLeftControls({ layout }: { layout: AppChromeLayout }): React.JSX.Element {
+  const productDisplayName = getProductDisplayName()
+  const showProductLogo = getOrcaBuildProfile() !== 'corporate'
+  const showCustomChromeProductName =
+    hasCustomTitleBar && !showProductLogo && layout.showSidebar && layout.showTitlebarAppName
   const toggleSidebar = useAppStore((s) => s.toggleSidebar)
   const updateSettings = useAppStore((s) => s.updateSettings)
   const canGoBackWorktree = useAppStore(canGoBackWorktreeHistory)
@@ -45,9 +51,11 @@ export function TitlebarLeftControls({ layout }: { layout: AppChromeLayout }): R
         {isMac && !layout.isFullScreen ? (
           <div className="titlebar-traffic-light-pad" />
         ) : hasCustomTitleBar ? (
-          /* Why: Windows/Linux remove the native title bar, so render the logo plus a ··· button that pops the application menu (as Alt does). */
+          /* Why: Windows/Linux remove the native title bar, so render the app-menu button that pops the application menu (as Alt does). */
           <>
-            <img src={logo} alt="" aria-hidden className="titlebar-logo" />
+            {showProductLogo ? (
+              <img src={logo} alt="" aria-hidden className="titlebar-logo" />
+            ) : null}
             <Tooltip>
               <TooltipTrigger asChild>
                 <button
@@ -62,6 +70,24 @@ export function TitlebarLeftControls({ layout }: { layout: AppChromeLayout }): R
                 {translate('auto.App.8b0b8eb54f', 'Application menu')}
               </TooltipContent>
             </Tooltip>
+            {showCustomChromeProductName ? (
+              <ContextMenu>
+                <ContextMenuTrigger asChild>
+                  <div className="titlebar-app-name" aria-label={productDisplayName}>
+                    <span className="titlebar-app-name-main">{productDisplayName}</span>
+                  </div>
+                </ContextMenuTrigger>
+                <ContextMenuContent>
+                  <ContextMenuItem
+                    onSelect={() => {
+                      void updateSettings({ showTitlebarAppName: false })
+                    }}
+                  >
+                    {translate('auto.App.e81217c1b7', 'Hide App Name')}
+                  </ContextMenuItem>
+                </ContextMenuContent>
+              </ContextMenu>
+            ) : null}
           </>
         ) : (
           <div className="pl-2" />
@@ -69,13 +95,8 @@ export function TitlebarLeftControls({ layout }: { layout: AppChromeLayout }): R
         {layout.showSidebar && !hasCustomTitleBar && layout.showTitlebarAppName && (
           <ContextMenu>
             <ContextMenuTrigger asChild>
-              <div
-                className="titlebar-app-name"
-                aria-label={translate('auto.App.5096cbbc86', 'Orca')}
-              >
-                <span className="titlebar-app-name-main">
-                  {translate('auto.App.5096cbbc86', 'Orca')}
-                </span>
+              <div className="titlebar-app-name" aria-label={productDisplayName}>
+                <span className="titlebar-app-name-main">{productDisplayName}</span>
               </div>
             </ContextMenuTrigger>
             <ContextMenuContent>

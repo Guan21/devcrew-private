@@ -4,8 +4,8 @@ const HANDSHAKE_TIMEOUT_MS = 15_000
 
 export async function initializeCodexAppServerConnection(
   connection: CodexAppServerConnection
-): Promise<void> {
-  await connection.request(
+): Promise<unknown> {
+  const initialized = await connection.request(
     'initialize',
     {
       clientInfo: { name: 'orca_desktop', title: 'Orca', version: '0.0.0' },
@@ -19,4 +19,5 @@ export async function initializeCodexAppServerConnection(
     { timeoutMs: HANDSHAKE_TIMEOUT_MS }
   )
   connection.notify('initialized')
+  return initialized
 }

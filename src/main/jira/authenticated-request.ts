@@ -1,4 +1,5 @@
 import { ensureElectronProxyFromEnvironment } from '../network/proxy-settings'
+import { assertCorporateIntegrationAllowed } from '../../shared/corporate-integration-policy'
 import { getMainHttpClient } from '../network/http-client'
 import { withSpan } from '../observability/tracer'
 import type { JiraAuthType, JiraSite } from '../../shared/jira-types'
@@ -8,7 +9,7 @@ import type { JiraAuthType, JiraSite } from '../../shared/jira-types'
 // Electron's net.fetch sends a Chrome UA, so issue search/create/update/comment
 // all 403'd while GET calls (connect, /myself) passed. A non-browser UA is the
 // reliable fix; X-Atlassian-Token: no-check is not honored for this case.
-const JIRA_API_USER_AGENT = 'Orca'
+const JIRA_API_USER_AGENT = 'DevCrew'
 
 export type JiraClientForSite = {
   site: JiraSite
@@ -54,6 +55,7 @@ function describeErrorCause(error: unknown): string | undefined {
 }
 
 async function jiraFetch(url: string, init: RequestInit): Promise<Response> {
+  assertCorporateIntegrationAllowed('jira')
   return withSpan(
     'jira.request',
     async (span) => {

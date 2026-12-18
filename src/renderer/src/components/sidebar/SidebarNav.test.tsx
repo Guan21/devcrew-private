@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
   openTaskPage: vi.fn(),
   openAutomationsPage: vi.fn(),
   openActivityPage: vi.fn(),
+  openProjectMapPage: vi.fn(),
+  openReviewQueuePage: vi.fn(),
   openMobilePage: vi.fn(),
   openArtifactsPage: vi.fn(),
   openModal: vi.fn(),
@@ -131,6 +133,8 @@ function setSidebarState({
     openTaskPage: mocks.openTaskPage,
     openAutomationsPage: mocks.openAutomationsPage,
     openActivityPage: mocks.openActivityPage,
+    openProjectMapPage: mocks.openProjectMapPage,
+    openReviewQueuePage: mocks.openReviewQueuePage,
     openMobilePage: mocks.openMobilePage,
     openArtifactsPage: mocks.openArtifactsPage,
     openModal: mocks.openModal,
@@ -208,9 +212,11 @@ describe('SidebarNav', () => {
       }
     })
     document.body.innerHTML = ''
+    delete globalThis.__ORCA_BUILD_PROFILE__
   })
 
   beforeEach(async () => {
+    delete globalThis.__ORCA_BUILD_PROFILE__
     vi.clearAllMocks()
     await i18n.changeLanguage('en')
     mocks.hasPairedMobileDevice = false
@@ -265,9 +271,21 @@ describe('SidebarNav', () => {
     expect(idle?.querySelector('svg')).toBeNull()
   })
 
-  it('shows the Mobile entry by default for older settings', () => {
-    expect(shouldShowMobileButton(null)).toBe(true)
-    expect(shouldShowMobileButton({})).toBe(true)
+  it('hides the Mobile entry by default for older settings', () => {
+    expect(shouldShowMobileButton(null)).toBe(false)
+    expect(shouldShowMobileButton({})).toBe(false)
+  })
+
+  it('hides the Mobile entry in corporate builds', async () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+
+    expect(shouldShowMobileButton(null, 'corporate')).toBe(false)
+    expect(shouldShowMobileButton({ showMobileButton: true }, 'corporate')).toBe(false)
+
+    const container = await renderSidebarNav()
+
+    expect(queryButtonByText(container, 'DevCrew Mobile')).toBeNull()
+    expect(mocks.openMobilePage).not.toHaveBeenCalled()
   })
 
   it('hides the Artifacts entry by default for older settings', () => {
@@ -288,6 +306,32 @@ describe('SidebarNav', () => {
     expect(mocks.openArtifactsPage).toHaveBeenCalledOnce()
   })
 
+  it('opens Review Queue from the sidebar near Project Pulse', async () => {
+    const container = await renderSidebarNav()
+
+    const pulseButton = getButtonByText(container, 'Project Pulse')
+    const reviewButton = getButtonByText(container, 'Review Queue')
+
+    expect(
+      pulseButton.compareDocumentPosition(reviewButton) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+
+    await clickButton(reviewButton)
+
+    expect(mocks.openReviewQueuePage).toHaveBeenCalledOnce()
+  })
+
+  it('opens Project Map from an accessible selected sidebar entry', async () => {
+    mocks.state.activeView = 'project-map'
+    const container = await renderSidebarNav()
+    const button = getButtonByText(container, 'Project Map')
+
+    expect(button.getAttribute('aria-current')).toBe('page')
+    expect(button.type).toBe('button')
+    await clickButton(button)
+    expect(mocks.openProjectMapPage).toHaveBeenCalledOnce()
+  })
+
   it('hides Artifacts from its context menu', async () => {
     setSidebarState({
       settings: { ...getDefaultSettings('/tmp'), showArtifactsButton: true }
@@ -306,20 +350,22 @@ describe('SidebarNav', () => {
   })
 
   it('updates localized labels when the language changes after mount', async () => {
+    setSidebarState({ settings: { ...getDefaultSettings('/tmp'), showMobileButton: true } })
     const container = await renderSidebarNav()
 
     expect(queryButtonByText(container, 'Automations')).not.toBeNull()
-    expect(queryButtonByText(container, 'Orca Mobile')).not.toBeNull()
+    expect(queryButtonByText(container, 'DevCrew Mobile')).not.toBeNull()
 
     await act(async () => {
       await i18n.changeLanguage('zh')
     })
 
     expect(queryButtonByText(container, '自动化')).not.toBeNull()
-    expect(queryButtonByText(container, 'Orca 手机端')).not.toBeNull()
+    expect(queryButtonByText(container, 'DevCrew 手机端')).not.toBeNull()
   })
 
   it('updates labels when pseudo-localization is enabled after mount', async () => {
+    setSidebarState({ settings: { ...getDefaultSettings('/tmp'), showMobileButton: true } })
     const container = await renderSidebarNav()
 
     await act(async () => {
@@ -327,12 +373,13 @@ describe('SidebarNav', () => {
     })
 
     expect(queryButtonByText(container, '[Automations]')).not.toBeNull()
-    expect(queryButtonByText(container, '[Orca Mobile]')).not.toBeNull()
+    expect(queryButtonByText(container, '[DevCrew Mobile]')).not.toBeNull()
   })
 
   it('shows the inline hide control only once a device is paired', async () => {
+    setSidebarState({ settings: { ...getDefaultSettings('/tmp'), showMobileButton: true } })
     const beforePairing = await renderSidebarNav()
-    expect(queryButtonByText(beforePairing, 'Orca Mobile')).not.toBeNull()
+    expect(queryButtonByText(beforePairing, 'DevCrew Mobile')).not.toBeNull()
     expect(beforePairing.querySelector('button[aria-label="Hide from sidebar"]')).toBeNull()
 
     mocks.hasPairedMobileDevice = true
@@ -341,7 +388,7 @@ describe('SidebarNav', () => {
       'button[aria-label="Hide from sidebar"]'
     )
 
-    expect(queryButtonByText(container, 'Orca Mobile')).not.toBeNull()
+    expect(queryButtonByText(container, 'DevCrew Mobile')).not.toBeNull()
     expect(hideButton).not.toBeNull()
     expect(hideButton?.querySelector('svg')).not.toBeNull()
 
@@ -387,9 +434,10 @@ describe('SidebarNav', () => {
   })
 
   it('hides Mobile from its sidebar context menu', async () => {
+    setSidebarState({ settings: { ...getDefaultSettings('/tmp'), showMobileButton: true } })
     const container = await renderSidebarNav()
 
-    const mobileMenu = getButtonByText(container, 'Orca Mobile').closest(
+    const mobileMenu = getButtonByText(container, 'DevCrew Mobile').closest(
       '[data-testid="context-menu"]'
     )
     expect(mobileMenu).not.toBeNull()

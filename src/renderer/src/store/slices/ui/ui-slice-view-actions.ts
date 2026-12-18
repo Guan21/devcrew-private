@@ -1,8 +1,20 @@
 import type { UISlice, UISliceGet, UISliceSet } from './ui-slice-contract'
 import { rewindHistoryIndexPastView } from '../worktree-nav-history'
+import {
+  isCapabilityEnabledForBuildProfile,
+  isTopLevelViewEnabledForBuildProfile
+} from '../../../../../shared/corporate-build-profile'
 
 export function createUiViewActions(set: UISliceSet, get: UISliceGet): Partial<UISlice> {
   return {
+    openProjectMapPage: () => {
+      set((state) => ({
+        activeView: 'project-map',
+        previousViewBeforeProjectMap:
+          state.activeView === 'project-map' ? state.previousViewBeforeProjectMap : state.activeView
+      }))
+    },
+    closeProjectMapPage: () => set((state) => ({ activeView: state.previousViewBeforeProjectMap })),
     openActivityPage: () => {
       set((state) => ({
         activeView: 'activity',
@@ -13,6 +25,19 @@ export function createUiViewActions(set: UISliceSet, get: UISliceGet): Partial<U
     closeActivityPage: () =>
       set((state) => ({
         activeView: state.previousViewBeforeActivity
+      })),
+    openReviewQueuePage: () => {
+      get().recordViewVisit('review')
+      set((state) => ({
+        activeView: 'review',
+        previousViewBeforeReview:
+          state.activeView === 'review' ? state.previousViewBeforeReview : state.activeView
+      }))
+    },
+    closeReviewQueuePage: () =>
+      set((state) => ({
+        activeView: state.previousViewBeforeReview,
+        worktreeNavHistoryIndex: rewindHistoryIndexPastView(state, 'review')
       })),
     selectedAutomationId: null,
     setSelectedAutomationId: (id) => set({ selectedAutomationId: id }),
@@ -47,6 +72,9 @@ export function createUiViewActions(set: UISliceSet, get: UISliceGet): Partial<U
         activeView: state.previousViewBeforeSpace
       })),
     openSkillsPage: () => {
+      if (!isTopLevelViewEnabledForBuildProfile('skills')) {
+        return
+      }
       get().recordViewVisit('skills')
       set((state) => ({
         activeView: 'skills',
@@ -60,6 +88,9 @@ export function createUiViewActions(set: UISliceSet, get: UISliceGet): Partial<U
         worktreeNavHistoryIndex: rewindHistoryIndexPastView(state, 'skills')
       })),
     openSkillShare: (shareId) => {
+      if (!isCapabilityEnabledForBuildProfile('skills')) {
+        return
+      }
       get().recordViewVisit('skills')
       set((state) => ({
         activeView: 'skills',
@@ -70,6 +101,9 @@ export function createUiViewActions(set: UISliceSet, get: UISliceGet): Partial<U
     },
     clearPendingSkillShare: () => set({ pendingSkillShareId: null }),
     openSkillsSharedLinks: () => {
+      if (!isCapabilityEnabledForBuildProfile('skills')) {
+        return
+      }
       get().recordViewVisit('skills')
       set((state) => ({
         activeView: 'skills',
@@ -92,12 +126,16 @@ export function createUiViewActions(set: UISliceSet, get: UISliceGet): Partial<U
         activeView: state.previousViewBeforeArtifacts,
         worktreeNavHistoryIndex: rewindHistoryIndexPastView(state, 'artifacts')
       })),
-    openMobilePage: () =>
+    openMobilePage: () => {
+      if (!isTopLevelViewEnabledForBuildProfile('mobile')) {
+        return
+      }
       set((state) => ({
         activeView: 'mobile',
         previousViewBeforeMobile:
           state.activeView === 'mobile' ? state.previousViewBeforeMobile : state.activeView
-      })),
+      }))
+    },
     closeMobilePage: () =>
       set((state) => ({
         activeView: state.previousViewBeforeMobile

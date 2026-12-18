@@ -15,6 +15,8 @@ import {
 } from './skill-freshness-update-dialog'
 import { _resetSkillUpdateRunStore, SKILL_UPDATE_SUCCESS_LINGER_MS } from './skill-update-run-store'
 
+const TEST_SKILLS_REPOSITORY_URL = 'https://github.example.test/devcrew/skills'
+
 const mocks = vi.hoisted(() => ({
   inventory: null as SkillFreshnessInventory | null,
   loading: false,
@@ -187,6 +189,7 @@ describe('SkillFreshnessUpdateDialog', () => {
     skillsApi.cancelUpdateRun.mockClear()
     skillsApi.acknowledgeUpdateRun.mockClear()
     skillsApi.getUpdateRun.mockClear()
+    process.env.ORCA_SKILLS_REPOSITORY_URL = TEST_SKILLS_REPOSITORY_URL
     ;(window as unknown as { api: { skills: typeof skillsApi } }).api = { skills: skillsApi }
   })
 
@@ -197,6 +200,7 @@ describe('SkillFreshnessUpdateDialog', () => {
     root = null
     container?.remove()
     container = null
+    delete process.env.ORCA_SKILLS_REPOSITORY_URL
   })
 
   it('stays closed until an open request arrives', async () => {
@@ -380,11 +384,11 @@ describe('SkillFreshnessUpdateDialog', () => {
       state: 'success',
       names: ['orca-cli'],
       finishedAt: 2,
-      output: 'Checking skills from source: stablyai/orca\n  ✓ Updated orca-cli'
+      output: 'Checking skills from source: devcrew/skills\n  ✓ Updated orca-cli'
     })
 
     expect(container?.querySelector('pre')?.textContent).toContain(
-      'Checking skills from source: stablyai/orca'
+      'Checking skills from source: devcrew/skills'
     )
   })
 
@@ -427,7 +431,7 @@ describe('SkillFreshnessUpdateDialog', () => {
     await renderDialog()
     await openViaRequest()
 
-    expect(container?.textContent).toContain('All installed Orca skills are up to date.')
+    expect(container?.textContent).toContain('All installed DevCrew skills are up to date.')
     expect(findButton('Update 1 skill')).toBeUndefined()
   })
 
@@ -461,7 +465,7 @@ describe('SkillFreshnessUpdateDialog', () => {
 
   it('raises no row for a skill whose only finding is a project-owned copy', async () => {
     // The reported bug: a pristine global install plus a drifted copy inside a work
-    // directory. Orca only ever updates global skills, so a "Skipped" row here asserts
+    // directory. DevCrew only ever updates global skills, so a "Skipped" row here asserts
     // it considered an update it could never perform.
     mocks.inventory = {
       schemaVersion: 1,
@@ -484,7 +488,7 @@ describe('SkillFreshnessUpdateDialog', () => {
     await renderDialog()
     await openViaRequest()
 
-    expect(container?.textContent).toContain('All installed Orca skills are up to date.')
+    expect(container?.textContent).toContain('All installed DevCrew skills are up to date.')
     expect(container?.querySelector('[data-skill-row="computer-use"]')).toBeNull()
   })
 
@@ -533,7 +537,7 @@ describe('SkillFreshnessUpdateDialog', () => {
     await openViaRequest()
 
     expect(container?.textContent).toContain(
-      'npx skills add https://github.com/stablyai/orca --skill orchestration --global'
+      `npx skills add ${TEST_SKILLS_REPOSITORY_URL} --skill orchestration --global`
     )
   })
 
@@ -564,7 +568,7 @@ describe('SkillFreshnessUpdateDialog', () => {
 
     const row = container?.querySelector('[data-skill-row="orchestration"]')
     expect(row?.textContent).toContain(
-      'npx skills add https://github.com/stablyai/orca --skill orchestration --global'
+      `npx skills add ${TEST_SKILLS_REPOSITORY_URL} --skill orchestration --global`
     )
     expect(row?.textContent).not.toContain('This is a project skill, not a global one')
     // Still listed, though — ownership silences the explanation, never the location.
@@ -583,7 +587,7 @@ describe('SkillFreshnessUpdateDialog', () => {
     await rerender()
 
     expect(container?.textContent).not.toContain('0 updates available')
-    expect(container?.textContent).toContain('Checking installed Orca skills…')
+    expect(container?.textContent).toContain('Checking installed DevCrew skills…')
     // The action keeps its place rather than reflowing the footer, but cannot
     // fire against bytes that are being re-read.
     const update = findButton('Update 1 skill')
@@ -740,11 +744,11 @@ describe('SkillFreshnessUpdateDialog', () => {
     await openViaRequest()
 
     expect(container?.textContent).toContain(
-      'Orca could not finish checking plugin-managed skills.'
+      'DevCrew could not finish checking plugin-managed skills.'
     )
     expect(container?.textContent).toContain('/home/.codex/plugins/cache/vendor/locked')
     expect(container?.textContent).toContain('EACCES')
-    expect(container?.textContent).not.toContain('All installed Orca skills are up to date.')
+    expect(container?.textContent).not.toContain('All installed DevCrew skills are up to date.')
     // Why: the fabricated per-skill path is exactly what this change removed — the
     // unreadable folder must never be rendered as a copy of a named skill.
     expect(container?.textContent).not.toContain(
@@ -777,9 +781,9 @@ describe('SkillFreshnessUpdateDialog', () => {
       await renderDialog()
       await openViaRequest()
 
-      expect(container?.textContent).not.toContain('All installed Orca skills are up to date.')
+      expect(container?.textContent).not.toContain('All installed DevCrew skills are up to date.')
       expect(container?.textContent).toContain(
-        'Orca could not finish checking plugin-managed skills.'
+        'DevCrew could not finish checking plugin-managed skills.'
       )
       // Why: the headline alone would pass with the folder list gone, leaving the user
       // told the scan stopped but never told where. Assert the diagnostic renders too.
@@ -811,9 +815,9 @@ describe('SkillFreshnessUpdateDialog', () => {
     await renderDialog()
     await openViaRequest()
 
-    expect(container?.textContent).toContain('All installed Orca skills are up to date.')
+    expect(container?.textContent).toContain('All installed DevCrew skills are up to date.')
     expect(container?.textContent).not.toContain(
-      'Orca could not finish checking plugin-managed skills.'
+      'DevCrew could not finish checking plugin-managed skills.'
     )
     expect(container?.textContent).toContain('/home/.codex/plugins/cache/vendor/deep')
     expect(container?.textContent).toContain('scan depth limit')

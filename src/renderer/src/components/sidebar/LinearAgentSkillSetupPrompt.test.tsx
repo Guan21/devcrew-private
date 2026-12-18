@@ -53,6 +53,8 @@ const mocks = vi.hoisted(() => ({
   panelProps: [] as Record<string, unknown>[]
 }))
 
+vi.hoisted(() => { process.env.ORCA_SKILLS_REPOSITORY_URL = 'https://github.example.test/devcrew/skills' })
+
 vi.mock('@/hooks/useInstalledAgentSkills', async (importOriginal) => ({
   ...(await importOriginal()),
   useInstalledAgentSkillNames: mocks.useInstalledAgentSkillNames
@@ -229,8 +231,7 @@ describe('LinearAgentSkillSetupPrompt', () => {
   })
 
   afterEach(async () => {
-    await unmountPrompt()
-    window.localStorage.clear()
+    await unmountPrompt(); window.localStorage.clear()
     _linearAgentSkillSetupPromptInternalsForTests.resetSessionReminders()
     Reflect.deleteProperty(window, 'api')
   })
@@ -239,7 +240,7 @@ describe('LinearAgentSkillSetupPrompt', () => {
     const rendered = await renderPrompt({ linked: true, remote: false })
 
     expect(rendered.textContent).toContain('Set up Linear agent skill')
-    expect(rendered.textContent).toContain('Orca CLI and Linear agent skill are missing')
+    expect(rendered.textContent).toContain('DevCrew CLI and Linear agent skill are missing')
     expect(rendered.textContent).toContain('Install it for host agent handoffs')
     expect(mocks.useInstalledAgentSkillNames).toHaveBeenCalledWith(
       LINEAR_AGENT_SKILL_NAMES,
@@ -457,7 +458,7 @@ describe('LinearAgentSkillSetupPrompt', () => {
     expect(document.body.textContent).toContain(
       'Enable agents to read and edit the attached Linear ticket.'
     )
-    expect(document.body.textContent).toContain('Orca CLI and Linear agent skill are missing.')
+    expect(document.body.textContent).toContain('DevCrew CLI and Linear agent skill are missing.')
     expect(document.body.textContent).toContain('Mock install')
     // Why: the permanent opt-out is an EyeOff icon (no visible text); the casual
     // dismiss is the dialog ×. Neither "Not now" nor any dismiss label shows as text.
@@ -693,7 +694,7 @@ describe('LinearAgentSkillSetupPrompt', () => {
     expect(document.body.textContent).toContain(
       'Enable agents to read and edit the attached Linear ticket.'
     )
-    expect(document.body.textContent).toContain('Orca CLI is missing.')
+    expect(document.body.textContent).toContain('DevCrew CLI is missing.')
     expect(document.body.textContent).not.toContain('Linear ticket access is ready')
   })
 
@@ -736,7 +737,7 @@ describe('LinearAgentSkillSetupPrompt', () => {
     expect(document.body.textContent).toContain(
       'Enable agents to read and edit the attached Linear ticket.'
     )
-    expect(document.body.textContent).toContain('Orca CLI is missing.')
+    expect(document.body.textContent).toContain('DevCrew CLI is missing.')
     expect(document.body.textContent).not.toContain('Linear ticket access is ready')
   })
 
@@ -776,7 +777,7 @@ describe('LinearAgentSkillSetupPrompt', () => {
       'Enable agents to read and edit the attached Linear ticket.'
     )
     expect(document.body.textContent).toContain('Linear agent skill is missing.')
-    expect(document.body.textContent).not.toContain('Orca CLI is missing.')
+    expect(document.body.textContent).not.toContain('DevCrew CLI is missing.')
   })
 
   it('ignores older same-context CLI refreshes that finish after a newer Re-check', async () => {

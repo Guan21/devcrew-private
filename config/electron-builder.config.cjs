@@ -13,17 +13,19 @@ const {
 } = require('./packaged-runtime-node-modules.cjs')
 const { verifyLinuxGlibcFloor } = require('./scripts/verify-linux-glibc-floor.cjs')
 const { writeMacBuildCompatibility } = require('./scripts/mac-build-compatibility.cjs')
+const { writePackagedSourceIdentity } = require('./scripts/packaged-source-identity.cjs')
 const { verifyPackagedPluginResources } = require('./scripts/verify-packaged-plugin-resources.cjs')
 const {
   verifyPackagedNodePtyJobOwnership
 } = require('./scripts/verify-packaged-node-pty-job-ownership.cjs')
 const { verifySkillsCliRuntime } = require('./scripts/verify-skills-cli-runtime.cjs')
+const { verifyPackagedAsarIntegrity } = require('./scripts/verify-packaged-asar-integrity.cjs')
 const { verifyStaticAppImagePackage } = require('./scripts/static-appimage-package-contract.cjs')
 const { signWindowsUninstallerViaSignPath } = require('./scripts/windows-uninstaller-signing.cjs')
 
 // Why: dev-channel builds must carry the *release* identity — same bundle id,
 // Developer ID signature, and notarization ticket — or Squirrel.Mac refuses to
-// swap them over an installed Orca and macOS treats each build as a new app.
+// swap them over an installed DevCrew and macOS treats each build as a new app.
 const isMacHourly = process.env.ORCA_MAC_HOURLY === '1'
 const isMacDaily = process.env.ORCA_MAC_DAILY === '1'
 const isMacAdhoc = process.env.ORCA_MAC_ADHOC === '1'
@@ -38,6 +40,42 @@ const isWinAdhoc = process.env.ORCA_WIN_ADHOC === '1'
 const isWinDevChannel = isWinHourly || isWinDaily || isWinAdhoc
 const isMacRelease = process.env.ORCA_MAC_RELEASE === '1' || isMacHourly || isMacDaily || isMacAdhoc
 const isLinuxArm64Release = process.env.ORCA_LINUX_ARM64_RELEASE === '1'
+const orcaBuildProfile = process.env.ORCA_BUILD_PROFILE === 'corporate' ? 'corporate' : 'default'
+const isCorporateBuild = orcaBuildProfile === 'corporate'
+const internalBeta = process.env.DEVCREW_INTERNAL_BETA === '1'
+if (
+  internalBeta &&
+  (isCorporateBuild || isMacRelease || isWinDevChannel || process.env.ORCA_LOCAL_BUILD_VERSION)
+) {
+  throw new Error(
+    'Internal Beta cannot be combined with corporate, release or other version overrides'
+  )
+}
+const betaMetadata = {
+  name: 'devcrew-beta',
+  productName: 'DevCrew Beta',
+  version: `${require('../package.json').version}-beta.2`
+}
+const productName = internalBeta
+  ? betaMetadata.productName
+  : isCorporateBuild
+    ? readNonEmptyEnv('ORCA_CORPORATE_PRODUCT_NAME', 'DevCrew')
+    : 'DevCrew'
+const appId = internalBeta
+  ? 'dev.devcrew.beta'
+  : isCorporateBuild
+    ? readNonEmptyEnv('ORCA_CORPORATE_APP_ID', 'dev.orca.secure-lite')
+    : 'com.stablyai.orca'
+const windowsArtifactName = internalBeta
+  ? 'devcrew-beta-${version}-windows-${arch}.${ext}'
+  : 'devcrew-windows-setup.${ext}'
+const macDmgArtifactName = internalBeta
+  ? 'devcrew-beta-${version}-macos-${arch}.${ext}'
+  : 'devcrew-macos-${arch}.${ext}'
+const packagedIcon = isCorporateBuild
+  ? 'resources/build/corporate/icon.icns'
+  : 'resources/build/icon.icns'
+const corporateWindowsIcon = 'resources/build/corporate/icon.ico'
 const localBuildVersion =
   isMacRelease || isWinDevChannel ? undefined : process.env.ORCA_LOCAL_BUILD_VERSION
 const isHourlyChannel = isMacHourly || isWinHourly
@@ -63,11 +101,26 @@ const devChannelRepo = isHourlyChannel
     : isAdhocChannel
       ? 'orca-adhoc'
       : null
-const appId = 'com.stablyai.orca'
 const featureWallResources = {
   from: 'resources/onboarding/feature-wall',
   to: 'onboarding/feature-wall'
 }
+const corporateIdentityResources = isCorporateBuild
+  ? [
+      {
+        from: 'resources/build/corporate/icon.png',
+        to: 'build/corporate/icon.png'
+      },
+      {
+        from: 'resources/tray/corporate-menu-barTemplate.png',
+        to: 'tray/corporate-menu-barTemplate.png'
+      },
+      {
+        from: 'resources/tray/corporate-menu-barTemplate@2x.png',
+        to: 'tray/corporate-menu-barTemplate@2x.png'
+      }
+    ]
+  : []
 // Why: freshness detection needs immutable identity metadata from this exact
 // app build, but never needs the skill package bytes or a runtime network read.
 const skillFreshnessResources = {
@@ -119,7 +172,7 @@ const winSpeechNativeResource = {
   to: 'node_modules/sherpa-onnx-win-x64'
 }
 // electron-builder replaces these defaults when `depends` is configured; retain
-// Electron's loader requirements alongside Orca's headless-host dependencies.
+// Electron's loader requirements alongside DevCrew's headless-host dependencies.
 const debElectronRuntimeDependencies = [
   'libgtk-3-0',
   'libnotify4',
@@ -150,14 +203,16 @@ const MARKDOWN_FILE_EXTENSIONS = ['md', 'markdown', 'mdx']
 /** @type {import('electron-builder').Configuration} */
 module.exports = {
   appId,
-  productName: 'Orca',
-  protocols: [{ name: 'Orca', schemes: ['orca'] }],
+  productName,
+  protocols: internalBeta ? [] : [{ name: productName, schemes: ['orca'] }],
   toolsets: { appimage: '1.0.3' },
-  ...(devChannelBuildVersion
-    ? { extraMetadata: { version: devChannelBuildVersion } }
-    : localBuildVersion
-      ? { extraMetadata: { version: localBuildVersion } }
-      : {}),
+  ...(internalBeta
+    ? { extraMetadata: betaMetadata }
+    : devChannelBuildVersion
+      ? { extraMetadata: { version: devChannelBuildVersion } }
+      : localBuildVersion
+        ? { extraMetadata: { version: localBuildVersion } }
+        : {}),
   directories: {
     buildResources: 'resources/build'
   },
@@ -185,6 +240,9 @@ module.exports = {
     // it is gitignored, but exclude it defensively so a stray local capture at
     // package time never bloats app.asar.
     '!pr-evidence{,/**/*}',
+    // Mutable diagnostic logs can grow between ASAR sizing and payload streaming (#121).
+    '!acceptance{,/**/*}',
+    '!.omx{,/**/*}',
     // Why: local agent/tooling directories may contain worktree symlink loops;
     // they are never runtime inputs and must not be traversed by electron-builder.
     '!{.claude,.grok,.agents,.codex}{,/**/*}',
@@ -301,6 +359,7 @@ module.exports = {
     if (!existsSync(resourcesDir)) {
       throw new Error(`Missing packaged resources directory: ${resourcesDir}`)
     }
+    verifyPackagedAsarIntegrity(join(resourcesDir, 'app.asar'))
     // FpmTarget replaces this with deb/rpm while building those artifacts from the shared app tree.
     if (context.electronPlatformName === 'linux') {
       writeFileSync(join(resourcesDir, 'package-type'), 'AppImage')
@@ -322,9 +381,15 @@ module.exports = {
           // Source archives can still produce a signed build with an explicit version.
         }
       }
-      writeMacBuildCompatibility(resourcesDir, { version, commit, architecture })
+      writeMacBuildCompatibility(resourcesDir, {
+        version,
+        commit,
+        architecture,
+        ...(internalBeta ? { appId } : {})
+      })
     }
-    stampPackagedCliVersion(resourcesDir, context.packager.appInfo.version)
+    stampPackagedCliMetadata(resourcesDir, context.packager.appInfo.version)
+    writePackagedSourceIdentity(resourcesDir)
     prunePackagedRuntimeNodeModules(resourcesDir, context.electronPlatformName, context.arch)
     verifyPackagedMainRuntimeDeps(resourcesDir)
     // Why: boot the packaged daemon-entry under plain Node, but only for the
@@ -335,6 +400,23 @@ module.exports = {
     const archEnumByNodeArch = { ia32: 0, x64: 1, armv7l: 2, arm64: 3 }
     const hostArchEnum = archEnumByNodeArch[process.arch]
     const canExecuteTargetArch = context.arch === hostArchEnum || context.arch === 4
+    if (['win32', 'darwin'].includes(context.electronPlatformName)) {
+      const addon = join(resourcesDir, 'session-native', 'session-project-root.node')
+      if (!existsSync(addon)) {
+        throw new Error(`Missing packaged session root producer: ${addon}`)
+      }
+      if (canExecuteTargetArch) {
+        execFileSync(
+          process.execPath,
+          [
+            '-e',
+            'const a=require(process.argv[1]);for(const k of ["acquire","inspect","close","canonicalPath"])if(typeof a[k]!=="function")throw Error("Missing producer export "+k)',
+            addon
+          ],
+          { stdio: 'inherit', windowsHide: true }
+        )
+      }
+    }
     if (context.electronPlatformName === 'win32') {
       if (process.platform === 'win32' && canExecuteTargetArch) {
         verifyPackagedNodePtyJobOwnership(resourcesDir)
@@ -388,9 +470,13 @@ module.exports = {
         context.packager
       )
     }
+    // Verify again after every post-pack transformation, before installer targets run.
+    const integrity = verifyPackagedAsarIntegrity(join(resourcesDir, 'app.asar'))
+    console.log(`[verify-packaged-asar] OK — verified ${integrity.packedFiles} packed files`)
   },
   win: {
-    executableName: 'Orca',
+    executableName: productName,
+    ...(isCorporateBuild ? { icon: corporateWindowsIcon } : {}),
     // Why: Windows installers are signed after electron-builder packaging by
     // SignPath, so the packager cannot infer the updater publisherName.
     //
@@ -415,14 +501,21 @@ module.exports = {
     ...(isWinDevChannel ? { verifyUpdateCodeSignature: false } : {}),
     extraResources: [
       ...commonExtraResources,
+      ...corporateIdentityResources,
       ...createPackagedRuntimeNodeModuleResources('win32'),
+      {
+        from: 'native/session-project-root/.build/win32-${arch}/session-project-root.node',
+        to: 'session-native/session-project-root.node'
+      },
       winSpeechNativeResource,
       {
         from: 'resources/win32/bin/orca.cmd',
         to: 'bin/orca.cmd'
       },
       {
-        from: 'native/windows-cli-launcher/.build/orca.exe',
+        from: internalBeta
+          ? 'native/windows-cli-launcher/.build/orca-beta.exe'
+          : 'native/windows-cli-launcher/.build/orca.exe',
         to: 'bin/orca.exe'
       },
       {
@@ -437,7 +530,7 @@ module.exports = {
     ]
   },
   nsis: {
-    artifactName: 'orca-windows-setup.${ext}',
+    artifactName: windowsArtifactName,
     shortcutName: '${productName}',
     uninstallDisplayName: '${productName}',
     createDesktopShortcut: 'always',
@@ -446,42 +539,38 @@ module.exports = {
     // update's uninstallOldVersion) and the additive markdown "Open with" registration.
     // Windows markdown association is deliberately NOT done via `fileAssociations`; see the
     // header comment in that file for why that would steal the user's default .md handler.
-    include: resolve(__dirname, 'nsis', 'orca-installer-hooks.nsh')
+    ...(internalBeta
+      ? { runAfterFinish: false, deleteAppDataOnUninstall: false }
+      : { include: resolve(__dirname, 'nsis', 'orca-installer-hooks.nsh') })
   },
   mac: {
-    // Why rank Alternate: Orca joins Finder's "Open With" list for Markdown without claiming
+    // Why rank Alternate: DevCrew joins Finder's "Open With" list for Markdown without claiming
     // LSHandlerRank ownership, so whichever editor the user already prefers stays the default.
     // Why one entry per extension: app-builder-lib globs `*.${ext}`, which an array would break.
-    fileAssociations: MARKDOWN_FILE_EXTENSIONS.map((ext) => ({
-      ext,
-      name: 'Markdown Document',
-      description: 'Markdown Document',
-      role: 'Editor',
-      rank: 'Alternate'
-    })),
-    icon: 'resources/build/icon.icns',
+    fileAssociations: internalBeta
+      ? []
+      : MARKDOWN_FILE_EXTENSIONS.map((ext) => ({
+          ext,
+          name: 'Markdown Document',
+          description: 'Markdown Document',
+          role: 'Editor',
+          rank: 'Alternate'
+        })),
+    icon: packagedIcon,
     entitlements: 'resources/build/entitlements.mac.plist',
     entitlementsInherit: 'resources/build/entitlements.mac.plist',
     extendInfo: {
-      NSAppleEventsUsageDescription:
-        'Orca allows terminal-launched developer tools to automate local apps when you request it.',
-      NSBluetoothAlwaysUsageDescription:
-        'Orca allows terminal-launched developer tools to access Bluetooth devices when you request it.',
-      NSBluetoothPeripheralUsageDescription:
-        'Orca allows terminal-launched developer tools to access Bluetooth devices when you request it.',
-      NSCameraUsageDescription: "Application requests access to the device's camera.",
-      NSLocationUsageDescription:
-        'Orca allows terminal-launched developer tools to access location when you request it.',
-      NSLocalNetworkUsageDescription:
-        'Orca allows terminal-launched developer tools to discover and connect to local development servers when you request it.',
-      NSMicrophoneUsageDescription: "Application requests access to the device's microphone.",
-      NSAudioCaptureUsageDescription:
-        'Orca allows terminal-launched developer tools to capture desktop audio when you request it.',
+      NSAppleEventsUsageDescription: `${productName} allows terminal-launched developer tools to automate local apps when you request it.`,
+      NSBluetoothAlwaysUsageDescription: `${productName} allows terminal-launched developer tools to access Bluetooth devices when you request it.`,
+      NSBluetoothPeripheralUsageDescription: `${productName} allows terminal-launched developer tools to access Bluetooth devices when you request it.`,
+      NSCameraUsageDescription: `${productName} requests access to the device's camera.`,
+      NSLocationUsageDescription: `${productName} allows terminal-launched developer tools to access location when you request it.`,
+      NSLocalNetworkUsageDescription: `${productName} uses your local network for LAN teams you choose to host or join and for local development servers requested by terminal tools.`,
+      NSMicrophoneUsageDescription: `${productName} requests access to the device's microphone.`,
+      NSAudioCaptureUsageDescription: `${productName} allows terminal-launched developer tools to capture desktop audio when you request it.`,
       NSBonjourServices: ['_http._tcp', '_https._tcp'],
-      NSDocumentsFolderUsageDescription:
-        "Application requests access to the user's Documents folder.",
-      NSDownloadsFolderUsageDescription:
-        "Application requests access to the user's Downloads folder."
+      NSDocumentsFolderUsageDescription: `${productName} requests access to the user's Documents folder.`,
+      NSDownloadsFolderUsageDescription: `${productName} requests access to the user's Downloads folder.`
     },
     // Why: local macOS validation builds should launch without Apple release
     // credentials. Hardened runtime + notarization stay enabled only on the
@@ -498,7 +587,12 @@ module.exports = {
     notarize: isMacRelease,
     extraResources: [
       ...commonExtraResources,
+      ...corporateIdentityResources,
       ...createPackagedRuntimeNodeModuleResources('darwin'),
+      {
+        from: 'native/session-project-root/.build/darwin-${arch}/session-project-root.node',
+        to: 'session-native/session-project-root.node'
+      },
       macSpeechNativeResource,
       {
         from: 'resources/darwin/bin/orca',
@@ -542,11 +636,11 @@ module.exports = {
   // silently downgrading to ad-hoc artifacts that look shippable in CI logs.
   forceCodeSigning: isMacRelease,
   dmg: {
-    artifactName: 'orca-macos-${arch}.${ext}'
+    artifactName: macDmgArtifactName
   },
   linux: {
     // Why mimeTypes and not fileAssociations: shared-mime-info already maps *.md/*.markdown to
-    // text/markdown, so reusing that type puts Orca in the Open With list without shipping a glob
+    // text/markdown, so reusing that type puts DevCrew in the Open With list without shipping a glob
     // override. A desktop entry's MimeType only adds a handler - mimeapps.list still owns the
     // default. .mdx is deliberately absent: Ubuntu 24.04's mime database maps it to
     // application/x-genesis-32x-rom, so claiming it here would need a glob override.
@@ -556,7 +650,7 @@ module.exports = {
     executableName: 'orca-ide',
     // Why: the icns source lets electron-builder emit standard hicolor PNG
     // sizes; a single 1024px PNG is ignored by some Linux docks/launchers.
-    icon: 'resources/build/icon.icns',
+    icon: packagedIcon,
     desktop: {
       entry: {
         // Why: Electron reports WM_CLASS=orca for the visible Linux window;
@@ -566,6 +660,7 @@ module.exports = {
     },
     extraResources: [
       ...commonExtraResources,
+      ...corporateIdentityResources,
       ...createPackagedRuntimeNodeModuleResources('linux'),
       linuxSpeechNativeResource,
       {
@@ -588,7 +683,7 @@ module.exports = {
     category: 'Utility'
   },
   appImage: {
-    artifactName: isLinuxArm64Release ? 'orca-linux-arm64.${ext}' : 'orca-linux.${ext}'
+    artifactName: isLinuxArm64Release ? 'devcrew-linux-arm64.${ext}' : 'devcrew-linux.${ext}'
   },
   deb: {
     packageName: 'orca-ide',
@@ -635,25 +730,36 @@ module.exports = {
   // (node-pty) for each target architecture when producing dual-arch macOS
   // builds (x64 + arm64). With npmRebuild disabled, CI on an arm64 runner
   // packages arm64 binaries into the x64 DMG, causing "posix_spawnp failed"
-  // on Intel Macs. The beforeBuild hook performs Orca's targeted rebuild and
+  // on Intel Macs. The beforeBuild hook performs DevCrew's targeted rebuild and
   // returns false so electron-builder does not rebuild optional cpu-features.
   npmRebuild: true,
-  publish: {
-    provider: 'github',
-    owner: 'stablyai',
-    repo: devChannelRepo ?? 'orca',
-    releaseType: devChannelRepo ? 'prerelease' : 'release'
-  }
+  publish:
+    internalBeta || isCorporateBuild
+      ? null
+      : {
+          provider: 'github',
+          owner: 'stablyai',
+          repo: devChannelRepo ?? 'orca',
+          releaseType: devChannelRepo ? 'prerelease' : 'release'
+        }
 }
 
-// Stamp the effective channel version where node-mode CLI code can read it.
-function stampPackagedCliVersion(resourcesDir, version) {
+// Stamp metadata where node-mode CLI code can read it outside Electron's Vite define path.
+function stampPackagedCliMetadata(resourcesDir, version) {
   const packageJsonPath = join(resourcesDir, 'app.asar.unpacked', 'out', 'package.json')
   if (!existsSync(packageJsonPath)) {
     throw new Error(`Missing unpacked CLI package boundary: ${packageJsonPath}`)
   }
   const packageJson = JSON.parse(readFileSync(packageJsonPath, 'utf8'))
-  writeFileSync(packageJsonPath, `${JSON.stringify({ ...packageJson, version }, null, 2)}\n`)
+  writeFileSync(
+    packageJsonPath,
+    `${JSON.stringify({ ...packageJson, version, orcaBuildProfile, ...(internalBeta ? { devcrewInternalBeta: true } : {}) }, null, 2)}\n`
+  )
+}
+
+function readNonEmptyEnv(name, fallback) {
+  const value = process.env[name]?.trim()
+  return value ? value : fallback
 }
 
 function chmodUnixCliLaunchers(resourcesDir, electronPlatformName) {
@@ -691,7 +797,7 @@ function chmodMacServeSimHelpers(resourcesDir, electronPlatformName) {
 async function signMacComputerUseHelper(helperAppPath, packager) {
   if (!existsSync(helperAppPath)) {
     if (isMacRelease) {
-      throw new Error(`Missing Orca Computer Use helper app at ${helperAppPath}`)
+      throw new Error(`Missing DevCrew Computer Use helper app at ${helperAppPath}`)
     }
     return
   }
@@ -705,7 +811,7 @@ async function signMacComputerUseHelper(helperAppPath, packager) {
     findInstalledMacSigningIdentity(codeSigningInfo?.keychainFile) ??
     (isMacRelease ? null : '-')
   if (!identity) {
-    throw new Error('Missing signing identity for Orca Computer Use helper app')
+    throw new Error('Missing signing identity for DevCrew Computer Use helper app')
   }
   // Why: TCC grants attach to this nested app's code identity. Sign it before
   // the outer Orca.app is sealed so production builds preserve that identity.

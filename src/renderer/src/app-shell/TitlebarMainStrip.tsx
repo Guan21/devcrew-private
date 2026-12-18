@@ -3,6 +3,8 @@ import { translate } from '@/i18n/i18n'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { TOGGLE_TERMINAL_PANE_EXPAND_EVENT } from '@/constants/terminal'
 import { ActivityTitlebarControls } from '../components/activity/ActivityTitlebarControls'
+import { ReviewQueueTitlebarControls } from '../components/review-queue/ReviewQueueTitlebarControls'
+import { ProjectMapTitlebarControls } from './ProjectMapTitlebarControls'
 import { useShortcutLabel } from '../hooks/useShortcutLabel'
 import { useAppStore } from '../store'
 import { hasCustomTitleBar } from './app-window-chrome'
@@ -48,6 +50,10 @@ export function TitlebarMainStrip({ layout }: { layout: AppChromeLayout }): Reac
     <>
       {layout.activeView === 'activity' ? (
         <ActivityTitlebarControls />
+      ) : layout.activeView === 'review' ? (
+        <ReviewQueueTitlebarControls />
+      ) : layout.activeView === 'project-map' ? (
+        <ProjectMapTitlebarControls />
       ) : layout.creationLayoutActive ? null : (
         <div
           id="titlebar-tabs"

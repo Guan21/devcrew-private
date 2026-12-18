@@ -3,6 +3,7 @@ import {
   isAgentForegroundWrapperProcess,
   isExpectedAgentProcess,
   isRecognizedAgentType,
+  recognizeAgentCommandLineFromCommandLine,
   recognizeAgentProcess,
   recognizeAgentProcessFromCommandLine
 } from './agent-process-recognition'
@@ -247,6 +248,52 @@ describe('agent process recognition', () => {
     ).toEqual({ agent: 'gemini', processName: 'gemini' })
   })
 
+  it.each([
+    ['bash login shell', 'bash -lc "opencode --session old"', 'opencode', 'opencode'],
+    ['sh command shell', 'sh -c "cursor-agent --resume old"', 'cursor', 'cursor-agent'],
+    ['zsh command shell', 'zsh -c "opencode --session old"', 'opencode', 'opencode'],
+    ['PowerShell command shell', 'pwsh -Command "opencode --session old"', 'opencode', 'opencode'],
+    [
+      'Windows PowerShell command shell',
+      'powershell -Command "cursor-agent --resume old"',
+      'cursor',
+      'cursor-agent'
+    ],
+    ['Windows cmd shell', 'cmd /c "cursor-agent --resume old"', 'cursor', 'cursor-agent'],
+    ['env launcher', 'env FOO=bar ORCA_TEST=1 opencode --session old', 'opencode', 'opencode']
+  ])('recognizes agent CLIs launched through %s', (_label, commandLine, agent, processName) => {
+    expect(recognizeAgentProcessFromCommandLine(commandLine)).toEqual({
+      agent,
+      processName
+    })
+  })
+
+  it('does not classify prompt text inside shell wrappers as an agent command', () => {
+    expect(
+      recognizeAgentProcessFromCommandLine('bash -lc "echo compare opencode vs orca"')
+    ).toBeNull()
+    expect(recognizeAgentProcessFromCommandLine('pwsh -Command "Write-Output codex.js"')).toBeNull()
+  })
+
+  it('returns tokens from the recognized wrapped agent command', () => {
+    expect(
+      recognizeAgentCommandLineFromCommandLine(
+        'bash -lc "codex --dangerously-bypass-approvals-and-sandbox"'
+      )
+    ).toEqual({
+      agent: 'codex',
+      processName: 'codex',
+      tokens: ['codex', '--dangerously-bypass-approvals-and-sandbox'],
+      wrapped: true
+    })
+  })
+
+  it('does not return tokens for prompt text that mentions agent names', () => {
+    expect(
+      recognizeAgentCommandLineFromCommandLine('bash -lc "echo compare opencode vs orca"')
+    ).toBeNull()
+  })
+
   it.each(['earendil-works', 'mariozechner'])('recognizes the @%s Pi npm entrypoint', (scope) => {
     expect(
       recognizeAgentProcessFromCommandLine(
@@ -293,7 +340,7 @@ describe('agent process recognition', () => {
     for (const mode of ['json', 'rpc', 'acp', 'daemon']) {
       expect(recognizeAgentProcessFromCommandLine(`prime-agent --mode ${mode}`)).toBeNull()
     }
-    // Why: `text` is the interactive TUI mode Orca hosts.
+    // Why: `text` is the interactive TUI mode DevCrew hosts.
     expect(recognizeAgentProcessFromCommandLine('prime-agent --mode text')).toEqual({
       agent: 'prime-agent',
       processName: 'prime-agent'
@@ -310,7 +357,7 @@ describe('agent process recognition', () => {
     })
   })
 
-  it('recognizes only the agent subcommand of the generic Orca CLI', () => {
+  it('recognizes only the agent subcommand of the generic DevCrew CLI', () => {
     expect(recognizeAgentProcessFromCommandLine('orca claude-teams')).toEqual({
       agent: 'claude-agent-teams',
       processName: 'orca'

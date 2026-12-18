@@ -85,6 +85,7 @@ export type RuntimePtyController = {
     pid?: number | null
     incarnationId?: PtyIncarnationId
     wslDistro?: string
+    isReattach?: boolean
     stablePaneOwner?: { handle: string; tabId: string; leafId: string }
     agentSessionEnsure?: AgentSessionClaimedSpawnResult
   }>

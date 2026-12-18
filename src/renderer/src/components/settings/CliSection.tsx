@@ -9,8 +9,8 @@ import {
   ORCA_CLI_SKILL_UPDATE_COMMAND
 } from '@/lib/agent-feature-install-commands'
 import {
-  AGENT_SKILL_CLI_PREREQUISITE_NOTICE,
   ensureOrcaCliAvailableForAgentSkillTerminal,
+  getAgentSkillCliPrerequisiteNotice,
   isOrcaCliAvailableOnPath
 } from '@/lib/agent-skill-cli-prerequisite'
 import {
@@ -36,6 +36,9 @@ import { WslCliRegistration } from './WslCliRegistration'
 import { useCliRegistrationActions } from './use-cli-registration-actions'
 import { useLocalCliSkillFreshnessName } from './use-local-cli-skill-freshness-name'
 import { translate } from '@/i18n/i18n'
+import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
+import { getProductDisplayName } from '../../../../shared/product-display-name'
+import { LOCAL_RUNTIME_TARGET } from '@/hooks/installed-agent-skill-discovery'
 
 type CliSectionProps = {
   currentPlatform: string
@@ -68,10 +71,6 @@ function getInstallDescription(platform: string): string {
   return 'CLI registration is not yet available on this platform.'
 }
 
-function getFallbackCommandName(platform: string): string {
-  return platform === 'linux' ? 'orca-ide' : 'orca'
-}
-
 export function CliSection({
   currentPlatform,
   settings,
@@ -89,17 +88,17 @@ export function CliSection({
     [settings, wslAvailable, wslCapabilitiesLoading, wslSupportedPlatform]
   )
   const cliSkillFreshnessName = useLocalCliSkillFreshnessName(agentRuntime)
-  const cliSkillDiscoveryTarget = useMemo(
-    () => getSkillDiscoveryTargetForRuntime(agentRuntime),
-    [agentRuntime]
-  )
   const {
     installed: cliSkillDetected,
     loading: cliSkillLoading,
     error: cliSkillError,
     refresh: refreshCliSkill
   } = useInstalledAgentSkill(ORCA_CLI_SKILL_NAME, {
-    discoveryTarget: cliSkillDiscoveryTarget,
+    runtimeTarget: getOrcaBuildProfile() === 'corporate' ? LOCAL_RUNTIME_TARGET : undefined,
+    discoveryTarget:
+      getOrcaBuildProfile() === 'corporate'
+        ? { runtime: 'host' }
+        : getSkillDiscoveryTargetForRuntime(agentRuntime),
     sourceKinds: GLOBAL_AGENT_SKILL_SOURCE_KINDS
   })
   const cliSkillInstallCommand = buildSkillCommandForRuntime(
@@ -133,7 +132,7 @@ export function CliSection({
   )
 
   const closeDialog = useCallback((): void => setDialogOpen(false), [])
-  const commandName = status?.commandName ?? getFallbackCommandName(currentPlatform)
+  const commandName = status?.commandName ?? (currentPlatform === 'linux' ? 'orca-ide' : 'orca')
   const { busyAction, installFailure, clearInstallFailure, install, remove } =
     useCliRegistrationActions({
       commandName,
@@ -176,18 +175,34 @@ export function CliSection({
   const revealLabel = getRevealLabel(currentPlatform)
   const canRevealCommandPath =
     status?.commandPath != null && ['installed', 'stale', 'conflict'].includes(status.state)
+  const productDisplayName = getProductDisplayName()
+  const isDefaultProductName = productDisplayName === 'Orca'
 
   return (
     <section className="space-y-4" data-settings-section="cli">
       <div className="space-y-1">
         <h2 className="text-sm font-semibold">
-          {translate('auto.components.settings.CliSection.c5c0f2641d', 'Orca CLI')}
+          {isDefaultProductName
+            ? translate('auto.components.settings.CliSection.c5c0f2641d', 'DevCrew CLI')
+            : translate(
+                'auto.components.settings.CliSection.corporateTitle',
+                '{{productName}} CLI',
+                {
+                  productName: productDisplayName
+                }
+              )}
         </h2>
         <p className="text-xs text-muted-foreground">
-          {translate(
-            'auto.components.settings.CliSection.6930feda9e',
-            'Use Orca from your terminal to open the app, manage worktrees, and interact with Orca terminals.'
-          )}
+          {isDefaultProductName
+            ? translate(
+                'auto.components.settings.CliSection.6930feda9e',
+                'Use Orca from your terminal to open the app, manage worktrees, and interact with Orca terminals.'
+              )
+            : translate(
+                'auto.components.settings.CliSection.corporateDescription',
+                'Use the `orca` command from your terminal to open {{productName}}, manage worktrees, and interact with {{productName}} terminals.',
+                { productName: productDisplayName }
+              )}
         </p>
       </div>
 
@@ -325,10 +340,16 @@ export function CliSection({
                 {translate('auto.components.settings.CliSection.04873eea3e', 'Agent skills')}
               </Label>
               <p className="text-xs text-muted-foreground">
-                {translate(
-                  'auto.components.settings.CliSection.36a6f919ba',
-                  'Give agents Orca-aware workspace, terminal, and progress workflows.'
-                )}
+                {isDefaultProductName
+                  ? translate(
+                      'auto.components.settings.CliSection.36a6f919ba',
+                      'Give agents Orca-aware workspace, terminal, and progress workflows.'
+                    )
+                  : translate(
+                      'auto.components.settings.CliSection.agentSkillsCorporateDescription',
+                      'Give agents {{productName}}-aware workspace, terminal, and progress workflows.',
+                      { productName: productDisplayName }
+                    )}
               </p>
             </div>
 
@@ -337,8 +358,13 @@ export function CliSection({
               variant="inline"
               title={translate('auto.components.settings.CliSection.6053cf736c', 'CLI skill')}
               description={translate(
-                'auto.components.settings.CliSection.e8012c03a1',
-                'Enables agents to use Orca workspace, terminal, and progress commands.'
+                isDefaultProductName
+                  ? 'auto.components.settings.CliSection.e8012c03a1'
+                  : 'auto.components.settings.CliSection.cliSkillCorporateDescription',
+                isDefaultProductName
+                  ? 'Enables agents to use Orca workspace, terminal, and progress commands.'
+                  : 'Enables agents to use {{productName}} workspace, terminal, and progress commands.',
+                { productName: productDisplayName }
               )}
               command={cliSkillInstallCommand}
               installedCommand={cliSkillUpdateCommand}
@@ -350,7 +376,7 @@ export function CliSection({
               installed={cliSkillDetected}
               loading={cliSkillLoading}
               error={cliSkillError}
-              preInstallNotice={AGENT_SKILL_CLI_PREREQUISITE_NOTICE}
+              preInstallNotice={getAgentSkillCliPrerequisiteNotice()}
               getPrerequisiteStatus={getCliSkillPrerequisiteStatus}
               isPrerequisiteAvailable={isOrcaCliAvailableOnPath}
               onBeforeOpenTerminal={async () => {
@@ -361,6 +387,7 @@ export function CliSection({
                     }))
               }}
               onRecheck={refreshCliSkill}
+              bundledSkillName="orca-cli"
               freshnessSkillName={cliSkillFreshnessName}
             />
           </div>
@@ -369,6 +396,14 @@ export function CliSection({
 
       <WslCliRegistration currentPlatform={currentPlatform} />
 
+      {getOrcaBuildProfile() === 'corporate' ? (
+        <p className="text-xs text-muted-foreground">
+          {translate(
+            'corporate.cli.compatibility',
+            'The DevCrew desktop CLI retains the orca command (orca-ide on Linux) for compatibility with existing scripts and agent instructions. Use the command and path shown here.'
+          )}
+        </p>
+      ) : null}
       <CliRegistrationDialog
         busyAction={busyAction}
         commandName={commandName}

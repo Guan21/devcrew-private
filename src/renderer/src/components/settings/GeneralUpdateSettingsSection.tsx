@@ -11,8 +11,17 @@ import { getUpdateCheckClickOptions, getUpdateCheckHint } from '@/lib/update-che
 import { GeneralRemoteServerUpdates } from './GeneralRemoteServerUpdates'
 import { ReleaseChannelSection } from './ReleaseChannelSection'
 import { getReleaseNotesUrlForVersion } from '../../../../shared/release-channel'
+import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
 
-export function GeneralUpdateSettingsSection(): React.JSX.Element {
+export function GeneralUpdateSettingsSection(): React.JSX.Element | null {
+  if (getOrcaBuildProfile() === 'corporate') {
+    return null
+  }
+
+  return <GeneralUpdateSettingsContent />
+}
+
+function GeneralUpdateSettingsContent(): React.JSX.Element {
   const updateStatus = useAppStore((s) => s.updateStatus)
   // Why: older hosts omit `version` from errors, so retain the last target for correct copy.
   const updateVersionRef = useRef<string | null>(null)
@@ -85,7 +94,7 @@ export function GeneralUpdateSettingsSection(): React.JSX.Element {
         )}
         description={translate(
           'auto.components.settings.GeneralUpdateSettingsSection.ceb579abaf',
-          'Check for app updates and install a newer Orca version.'
+          'Check for app updates and install a newer DevCrew version.'
         )}
         keywords={['update', 'version', 'release notes', 'download']}
         className="space-y-3"
@@ -171,7 +180,7 @@ export function GeneralUpdateSettingsSection(): React.JSX.Element {
               {updateStatus.externallyManaged
                 ? translate(
                     'auto.components.settings.GeneralUpdateSettingsSection.e3b9d21c07',
-                    'is available. Update Orca through your system package manager — Orca cannot install this release itself.'
+                    'is available. Update DevCrew through your system package manager — DevCrew cannot install this release itself.'
                   )
                 : translate(
                     'auto.components.settings.GeneralUpdateSettingsSection.8311da27ba',

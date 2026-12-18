@@ -1,3 +1,5 @@
+import { requiresSessionNativeHookEvidence } from '../run-project-assignment/session-native-execution'
+import { recordSessionNativeTurnEvidence } from '../run-project-assignment/session-native-turn-evidence'
 import { OrcaRuntimeWithSerializeAgentPromptSubmission } from './orca-runtime-serialize-agent-prompt-submission'
 import type { RuntimeTerminalPromptDelivery } from '../../shared/runtime-types'
 import type { RuntimeLeafRecord, RuntimePtyWorktreeRecord } from './runtime-terminal-state-records'
@@ -54,6 +56,7 @@ export class OrcaRuntimeWithAgentPromptRequestCorrelation extends OrcaRuntimeWit
     }
     const waitTextCache: AgentPromptWaitTextCache = {}
     const baseline = this.getAgentPromptActivity(handle, binding.ptyId, waitTextCache)
+    let turnStartEvidence: 'hook' | 'lifecycle' | undefined
     try {
       await verifyAgentPromptSubmission({
         baseline: {
@@ -67,15 +70,21 @@ export class OrcaRuntimeWithAgentPromptRequestCorrelation extends OrcaRuntimeWit
             : {})
         },
         readActivity: () => this.getAgentPromptActivity(handle, binding.ptyId, waitTextCache),
-        acceptTurnStart: (evidence) =>
-          this.acceptAgentPromptTurnStart(
+        acceptTurnStart: (evidence) => {
+          const accepted = this.acceptAgentPromptTurnStart(
             binding.ptyId,
             binding.generation,
             prompt.requestId,
             prompt.baselineWorkingSequence,
             prompt.baselineExplicitWorkingStartedAt ?? null,
             evidence
-          ),
+          )
+          if (accepted) {
+            turnStartEvidence = evidence.kind
+          }
+          return accepted
+        },
+        allowLifecycleEvidence: !requiresSessionNativeHookEvidence(this, handle, prompt.requestId),
         // Old hosts omit the hook baseline, so their receipts retain title-only observation.
         allowHookEvidence: prompt.baselineExplicitWorkingStartedAt !== undefined,
         allowOutputEvidence: false,
@@ -83,7 +92,14 @@ export class OrcaRuntimeWithAgentPromptRequestCorrelation extends OrcaRuntimeWit
         timeoutMs
       })
       this.forgetAgentPromptRequest(binding.ptyId, binding.generation, prompt.requestId)
-      return { ...prompt, stages: ['input_accepted', 'turn_started'], observation: 'supported' }
+      return recordSessionNativeTurnEvidence(
+        {
+          ...prompt,
+          stages: ['input_accepted', 'turn_started'],
+          observation: 'supported'
+        },
+        turnStartEvidence
+      )
     } catch (error) {
       if (error instanceof Error && error.message === 'agent_prompt_stalled') {
         return prompt

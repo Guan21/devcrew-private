@@ -1,8 +1,14 @@
 import { createHash } from 'node:crypto'
 import path from 'node:path'
+import { BETA_APP_ID, BETA_PRODUCT_NAME, isInternalBeta } from '../../shared/internal-beta'
 import type { AppIdentity } from '../../shared/app-identity'
+import {
+  DEFAULT_PRODUCT_DISPLAY_NAME,
+  getProductDisplayName
+} from '../../shared/product-display-name'
+import { normalizeOrcaBuildProfile } from '../../shared/corporate-build-profile'
 
-const BASE_APP_NAME = 'Orca'
+const BASE_APP_NAME = DEFAULT_PRODUCT_DISPLAY_NAME
 const BASE_APP_USER_MODEL_ID = 'com.stablyai.orca'
 const MAX_LABEL_LENGTH = 80
 
@@ -11,7 +17,7 @@ export type DevInstanceIdentity = AppIdentity & {
   // Why: drives app.setName → the macOS safeStorage Keychain item name
   // ("<appName> Safe Storage"). Kept stable across dev branches (unlike the
   // per-branch `name`) so every dev instance shares one Keychain key instead of
-  // creating a new one per branch and re-prompting. Distinct from prod's 'Orca'.
+  // creating a new one per branch and re-prompting. Distinct from prod's 'DevCrew'.
   appName: string
 }
 
@@ -21,7 +27,7 @@ export type DevInstanceIdentity = AppIdentity & {
  * Why: Electron resolves the macOS safeStorage Keychain service name
  * ("<app name> Safe Storage") before `ready`, so a post-ready setName cannot move it.
  * Dev-only on purpose — a packaged build must keep deriving its key from its own
- * CFBundleName, which downstream forks ship differently ("Orca ALab Edition").
+ * CFBundleName, which downstream forks ship differently ("DevCrew ALab Edition").
  * Renaming it pre-ready would orphan their encrypted secrets.
  */
 export function shouldApplyPreReadyAppName(identity: Pick<AppIdentity, 'isDev'>): boolean {
@@ -66,16 +72,20 @@ export function getDevInstanceIdentity(
   env: NodeJS.ProcessEnv = process.env
 ): DevInstanceIdentity {
   if (!isDev) {
+    const beta = isInternalBeta()
+    const productDisplayName = beta
+      ? BETA_PRODUCT_NAME
+      : getProductDisplayName(normalizeOrcaBuildProfile(env.ORCA_BUILD_PROFILE))
     return {
-      name: BASE_APP_NAME,
-      appName: BASE_APP_NAME,
+      name: productDisplayName,
+      appName: productDisplayName,
       isDev: false,
       devLabel: null,
       devBranch: null,
       devWorktreeName: null,
       devRepoRoot: null,
       dockBadgeLabel: null,
-      appUserModelId: BASE_APP_USER_MODEL_ID
+      appUserModelId: beta ? BETA_APP_ID : BASE_APP_USER_MODEL_ID
     }
   }
 
@@ -90,7 +100,7 @@ export function getDevInstanceIdentity(
 
   return {
     name: dockTitle,
-    // Why: one stable Keychain key ('Orca Dev Safe Storage') for all dev
+    // Why: one stable Keychain key ('DevCrew Dev Safe Storage') for all dev
     // branches; the per-branch identity still shows via `name` (window title,
     // app menu, renderer label).
     appName: `${BASE_APP_NAME} Dev`,

@@ -10,12 +10,14 @@ import {
 import { useAppStore } from '@/store'
 import { FeatureWallTourSurface } from './FeatureWallTourSurface'
 import { translate } from '@/i18n/i18n'
+import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
 
 export default function FeatureWallModal(): JSX.Element | null {
   const activeModal = useAppStore((s) => s.activeModal)
   const modalData = useAppStore((s) => s.modalData)
   const closeModal = useAppStore((s) => s.closeModal)
   const isOpen = activeModal === 'feature-wall'
+  const isCorporateBuild = getOrcaBuildProfile() === 'corporate'
   const source = getFeatureWallOpenSource(modalData)
 
   const handleOpenChange = (open: boolean): void => {
@@ -24,7 +26,7 @@ export default function FeatureWallModal(): JSX.Element | null {
     }
   }
 
-  if (!isOpen) {
+  if (!isOpen || isCorporateBuild) {
     return null
   }
 
@@ -38,7 +40,7 @@ export default function FeatureWallModal(): JSX.Element | null {
           <DialogTitle className="text-lg">
             {translate(
               'auto.components.feature.wall.FeatureWallModal.3567e147c8',
-              'Get to know Orca'
+              'Get to know DevCrew'
             )}
           </DialogTitle>
           {/* Why: Radix requires a description for the dialog to be a11y-compliant,
@@ -46,7 +48,7 @@ export default function FeatureWallModal(): JSX.Element | null {
           <DialogDescription className="sr-only">
             {translate(
               'auto.components.feature.wall.FeatureWallModal.33dca8bbbe',
-              'A short, workflow-by-workflow tour of Orca.'
+              'A short, workflow-by-workflow tour of DevCrew.'
             )}
           </DialogDescription>
         </DialogHeader>

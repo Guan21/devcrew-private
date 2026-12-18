@@ -36,6 +36,7 @@ export class RuntimeRpcRequestAdmission extends RuntimeRpcBinaryRouting {
 
     try {
       return await this.dispatcher.dispatch(request, {
+        authenticatedLocalSocket: true,
         signal: longPoll ? context?.signal : undefined
       })
     } finally {

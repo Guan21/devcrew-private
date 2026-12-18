@@ -1,4 +1,5 @@
-import { defineMethod, type RpcMethod } from '../core'
+import { defineMethod, type RpcMethod, type RpcContext } from '../core'
+import { assertSkillOperationAllowed } from '../../../../shared/corporate-skills-policy'
 import { z } from 'zod'
 import { getAppEnvironment } from '../../../../shared/app-environment'
 import { SkillDeleteRequestSchema } from '../../../../shared/skill-delete-contract'
@@ -102,14 +103,14 @@ export const SKILL_METHODS: RpcMethod[] = [
       if (clientKind !== undefined) {
         throw new AgentSkillSharingError(
           AGENT_SKILL_SHARING_UNSUPPORTED_ENVIRONMENT_CODE,
-          'Publishing skills through a paired client is not supported. Run the command from Orca on the machine that stores the skills.'
+          'Publishing skills through a paired client is not supported. Run the command from DevCrew on the machine that stores the skills.'
         )
       }
       const resolvedTarget = resolveDiscoveryTarget(params.target ?? {}, runtime)
       if (resolvedTarget.kind !== 'native-host') {
         throw new AgentSkillSharingError(
           AGENT_SKILL_SHARING_UNSUPPORTED_ENVIRONMENT_CODE,
-          'Publishing skills from a forwarded WSL session is not supported yet. Run the command from Orca on the machine that stores the skills.'
+          'Publishing skills from a forwarded WSL session is not supported yet. Run the command from DevCrew on the machine that stores the skills.'
         )
       }
       const discovered = await discoverSkillsOnTarget(resolvedTarget, runtime.listRepos(), {
@@ -194,4 +195,10 @@ export const SKILL_METHODS: RpcMethod[] = [
     params: SkillUploadCommitRequestSchema,
     handler: (params, { runtime }) => runtime.cancelSkillUpload(params.uploadId)
   })
-]
+].map((method) => ({
+  ...method,
+  handler: (params: unknown, context: RpcContext) => {
+    assertSkillOperationAllowed(method.name.replace(/^skills\./, ''))
+    return method.handler(params, context)
+  }
+}))

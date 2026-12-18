@@ -17,6 +17,10 @@ import {
 } from './main-window-actions'
 import { ensureAutoUpdaterConfigured } from '../window/attach-main-window-services'
 import { logStartupMilestone } from './startup-diagnostics'
+import {
+  exportNativeOfflineContext,
+  revokeNativeContextExport
+} from '../offline-context-native-export'
 
 export async function initializeMainProcessI18nAndMenu(): Promise<void> {
   const store = state.store
@@ -28,6 +32,21 @@ export async function initializeMainProcessI18nAndMenu(): Promise<void> {
   logStartupMilestone('i18n-ready')
   registerAppMenu({
     appMenuLabel: state.devInstanceIdentity?.name ?? app.name,
+    onExportOfflineContext: (window) => {
+      if (window instanceof BrowserWindow && window === state.mainWindow && !state.isServeMode) {
+        void exportNativeOfflineContext(window, store)
+      }
+    },
+    onRevokeOfflineContext: (window) => {
+      if (window instanceof BrowserWindow) {
+        revokeNativeContextExport(window)
+      }
+    },
+    onSelectProjectSource: (window) => {
+      if (window instanceof BrowserWindow) {
+        state.projectSourceBootstrap?.openSelectionPicker(window)
+      }
+    },
     onCheckForUpdates: (options) => {
       ensureAutoUpdaterConfigured()
       runUserInitiatedUpdateCheck(options)
@@ -78,8 +97,10 @@ export async function initializeMainProcessI18nAndMenu(): Promise<void> {
         return
       }
       const current = store.getSettings()
-      // Why: these appearance settings are default-on, so a missing persisted value must toggle from visible -> hidden.
-      const next = getNextDefaultOnAppearanceSettingValue(current[key])
+      const next =
+        key === 'showMobileButton'
+          ? !current[key]
+          : getNextDefaultOnAppearanceSettingValue(current[key])
       store.updateSettings({ [key]: next }, { notifyListeners: true })
       rebuildAppMenu()
     },
@@ -89,7 +110,7 @@ export async function initializeMainProcessI18nAndMenu(): Promise<void> {
       return {
         showTasksButton: settings.showTasksButton !== false,
         showAutomationsButton: settings.showAutomationsButton !== false,
-        showMobileButton: settings.showMobileButton !== false,
+        showMobileButton: settings.showMobileButton === true,
         showTitlebarAppName: settings.showTitlebarAppName !== false,
         statusBarVisible: ui.statusBarVisible !== false
       }

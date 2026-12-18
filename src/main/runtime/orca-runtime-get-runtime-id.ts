@@ -172,7 +172,7 @@ export class OrcaRuntimeWithGetRuntimeId extends OrcaRuntimeWithHasExactPersiste
     }
   }
 
-  protected getWorkspaceSessionHostIdForWorktree(worktreeId: string): ExecutionHostId {
+  getWorkspaceSessionHostIdForWorktree(worktreeId: string): ExecutionHostId {
     return this.workspaceSessions.getHostId(worktreeId)
   }
 

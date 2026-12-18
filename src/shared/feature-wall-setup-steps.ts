@@ -1,3 +1,9 @@
+import {
+  getOrcaBuildProfile,
+  isCapabilityEnabledForBuildProfile,
+  type OrcaBuildProfile
+} from './corporate-build-profile'
+
 export type FeatureWallSetupStepId =
   | 'default-agent'
   | 'add-two-repos'
@@ -32,10 +38,10 @@ export const FEATURE_WALL_SETUP_STEPS: readonly FeatureWallSetupStep[] = [
   },
   {
     id: 'browser',
-    name: "Use Orca's browser",
-    subtitle: "Use Orca's browser",
+    name: "Use DevCrew's browser",
+    subtitle: "Use DevCrew's browser",
     description:
-      'Browse your web app without leaving Orca. Grab any element and send its exact source and styles to an agent with one click.'
+      'Browse your web app without leaving DevCrew. Grab any element and send its exact source and styles to an agent with one click.'
   },
   {
     id: 'notifications',
@@ -51,8 +57,8 @@ export const FEATURE_WALL_SETUP_STEPS: readonly FeatureWallSetupStep[] = [
   },
   {
     id: 'agent-capabilities',
-    name: 'Enable Orca CLI',
-    subtitle: 'Enable Orca CLI',
+    name: 'Enable DevCrew CLI',
+    subtitle: 'Enable DevCrew CLI',
     description:
       'Register the Orca shell command and install agent skills for browser, computer, and orchestration workflows.'
   },
@@ -74,14 +80,37 @@ export const FEATURE_WALL_SETUP_STEPS: readonly FeatureWallSetupStep[] = [
     name: 'Start work in multiple repos',
     subtitle: 'Start work in multiple repos',
     description:
-      'Bring your key repos into Orca so you can start agent work without hunting for folders.'
+      'Bring your key repos into DevCrew so you can start agent work without hunting for folders.'
   }
 ] as const
 
 export const FEATURE_WALL_SETUP_STEP_IDS = FEATURE_WALL_SETUP_STEPS.map((step) => step.id)
 
-export function getFeatureWallSetupSteps(): readonly FeatureWallSetupStep[] {
-  return FEATURE_WALL_SETUP_STEPS
+export function isFeatureWallSetupStepEnabledForBuildProfile(
+  stepId: FeatureWallSetupStepId,
+  profile: OrcaBuildProfile = getOrcaBuildProfile()
+): boolean {
+  if (profile !== 'corporate') {
+    return true
+  }
+  if (stepId === 'browser') {
+    return isCapabilityEnabledForBuildProfile('skills', profile)
+  }
+  if (stepId === 'agent-capabilities') {
+    return (
+      isCapabilityEnabledForBuildProfile('skills', profile) &&
+      isCapabilityEnabledForBuildProfile('computer-use', profile)
+    )
+  }
+  return true
+}
+
+export function getFeatureWallSetupSteps(
+  profile: OrcaBuildProfile = getOrcaBuildProfile()
+): readonly FeatureWallSetupStep[] {
+  return FEATURE_WALL_SETUP_STEPS.filter((step) =>
+    isFeatureWallSetupStepEnabledForBuildProfile(step.id, profile)
+  )
 }
 
 export function getFeatureWallSetupSectionId(
@@ -95,25 +124,31 @@ export function getFeatureWallSetupSectionId(
 }
 
 export function getFeatureWallSetupStepsForSection(
-  sectionId: FeatureWallSetupSectionId
+  sectionId: FeatureWallSetupSectionId,
+  profile: OrcaBuildProfile = getOrcaBuildProfile()
 ): readonly FeatureWallSetupStep[] {
-  return FEATURE_WALL_SETUP_STEPS.filter(
+  return getFeatureWallSetupSteps(profile).filter(
     (step) => getFeatureWallSetupSectionId(step.id) === sectionId
   )
 }
 
 export function getFirstIncompleteFeatureWallSetupStepId(
-  stepDone: Partial<Record<FeatureWallSetupStepId, boolean>>
+  stepDone: Partial<Record<FeatureWallSetupStepId, boolean>>,
+  profile: OrcaBuildProfile = getOrcaBuildProfile()
 ): FeatureWallSetupStepId {
   // Why: onboarding should prioritize Setup, while durable definitions retain the original order.
-  const setupStep = getFeatureWallSetupStepsForSection('setup').find((step) => !stepDone[step.id])
+  const setupStep = getFeatureWallSetupStepsForSection('setup', profile).find(
+    (step) => !stepDone[step.id]
+  )
   if (setupStep) {
     return setupStep.id
   }
-  const parallelStep = getFeatureWallSetupStepsForSection('parallel-work').find(
+  const parallelStep = getFeatureWallSetupStepsForSection('parallel-work', profile).find(
     (step) => !stepDone[step.id]
   )
-  return parallelStep?.id ?? FEATURE_WALL_SETUP_STEPS[0].id
+  return (
+    parallelStep?.id ?? getFeatureWallSetupSteps(profile)[0]?.id ?? FEATURE_WALL_SETUP_STEPS[0].id
+  )
 }
 
 export function isFeatureWallSetupStepId(value: unknown): value is FeatureWallSetupStepId {

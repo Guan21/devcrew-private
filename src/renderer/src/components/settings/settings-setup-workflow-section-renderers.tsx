@@ -1,3 +1,4 @@
+import { RunProjectAssignmentSection } from '../run-project-assignment/RunProjectAssignmentSection'
 import { ArtifactsSettingsPane } from './ArtifactsSettingsPane'
 import { AutomationsSettingsPane } from './AutomationsSettingsPane'
 import { GeneralPane } from './GeneralPane'
@@ -9,18 +10,20 @@ import { ShareSkillsSettingsPane } from './ShareSkillsSettingsPane'
 import { SettingsSection } from './SettingsSection'
 import { translate } from '@/i18n/i18n'
 import type { SettingsRenderContext } from './settings-render-context'
+import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
+import { getProductDisplayName } from '../../../../shared/product-display-name'
 
 export function renderOrcaAccountSettingsSection(
   context: SettingsRenderContext
 ): React.JSX.Element | null {
   const { model, navigation, view } = context
-  return model.showDesktopOnlySettings ? (
+  return model.showDesktopOnlySettings && getOrcaBuildProfile() !== 'corporate' ? (
     <SettingsSection
       id="orca-account"
       title={translate('auto.components.settings.orcaAccount.title', 'Orca Account')}
       description={translate(
         'auto.components.settings.orcaAccount.description',
-        'Share work instantly and reach your desktop from Orca Mobile wherever you are.'
+        'Share work instantly and reach your desktop from DevCrew Mobile wherever you are.'
       )}
       searchEntries={navigation.getSectionSearchEntries('orca-account')}
     >
@@ -31,13 +34,15 @@ export function renderOrcaAccountSettingsSection(
 
 export function renderSetupGuideSettingsSection(context: SettingsRenderContext): React.JSX.Element {
   const { navigation, view } = context
+  const productDisplayName = getProductDisplayName()
   return (
     <SettingsSection
       id="setup-guide"
       title={translate('auto.components.settings.Settings.6d119427ef', 'Onboarding checklist')}
       description={translate(
         'auto.components.settings.Settings.6855b0f77d',
-        'Finish the core workflows that make Orca useful for parallel agent work.'
+        'Finish the core workflows that make {{value0}} useful for parallel agent work.',
+        { value0: productDisplayName }
       )}
       searchEntries={navigation.getSectionSearchEntries('setup-guide')}
       bodyClassName="overflow-hidden rounded-none border-0 bg-transparent p-0 shadow-none"
@@ -60,17 +65,22 @@ export function renderGeneralSettingsSection(context: SettingsRenderContext): Re
       searchEntries={navigation.getSectionSearchEntries('general')}
     >
       {view.isSectionMounted('general') ? (
-        <GeneralPane
-          settings={model.settings}
-          updateSettings={model.updateSettings}
-          updateSettingsOrThrow={model.updateSettingsOrThrow}
-          fontSuggestions={model.terminalFontSuggestions}
-          onRequestFontSuggestions={interactions.requestFontSuggestions}
-          wslSupportedPlatform={terminal.localWslSupportedPlatform}
-          wslAvailable={terminal.localWindowsRuntimeCapabilities.wslAvailable}
-          wslDistros={terminal.localWindowsRuntimeCapabilities.wslDistros}
-          wslCapabilitiesLoading={terminal.localWindowsRuntimeCapabilities.isLoading}
-        />
+        <>
+          <GeneralPane
+            settings={model.settings}
+            updateSettings={model.updateSettings}
+            updateSettingsOrThrow={model.updateSettingsOrThrow}
+            fontSuggestions={model.terminalFontSuggestions}
+            onRequestFontSuggestions={interactions.requestFontSuggestions}
+            wslSupportedPlatform={terminal.localWslSupportedPlatform}
+            wslAvailable={terminal.localWindowsRuntimeCapabilities.wslAvailable}
+            wslDistros={terminal.localWindowsRuntimeCapabilities.wslDistros}
+            wslCapabilitiesLoading={terminal.localWindowsRuntimeCapabilities.isLoading}
+          />
+          <RunProjectAssignmentSection
+            local={model.showDesktopOnlySettings && !model.settings.activeRuntimeEnvironmentId}
+          />
+        </>
       ) : null}
     </SettingsSection>
   )
@@ -100,7 +110,7 @@ export function renderMobileSettingsSection(
   context: SettingsRenderContext
 ): React.JSX.Element | null {
   const { model, navigation, view } = context
-  return model.showDesktopOnlySettings ? (
+  return model.showDesktopOnlySettings && getOrcaBuildProfile() !== 'corporate' ? (
     <SettingsSection
       id="mobile"
       title={translate('auto.components.settings.Settings.c40dadaac8', 'Mobile')}

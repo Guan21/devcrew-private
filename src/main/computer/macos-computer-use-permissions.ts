@@ -1,5 +1,6 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { join } from 'node:path'
+import { BETA_APP_ID, isInternalBeta } from '../../shared/internal-beta'
 import { RuntimeClientError } from './runtime-client-error'
 import { resolveMacOSComputerUseAppPath } from './macos-native-provider-paths'
 import { getComputerUsePermissionStatus } from './macos-computer-use-permission-status'
@@ -40,7 +41,7 @@ async function openComputerUsePermissionsAsync(
 
   const helperAppPath = resolveMacOSComputerUseAppPath()
   if (!helperAppPath) {
-    throw new RuntimeClientError('accessibility_error', 'Orca Computer Use.app was not found')
+    throw new RuntimeClientError('accessibility_error', 'DevCrew Computer Use was not found')
   }
   const status = await getComputerUsePermissionStatus()
   if (status.helperUnavailableReason) {
@@ -60,7 +61,11 @@ async function openComputerUsePermissionsAsync(
     }
   }
 
-  closeExistingPermissionHelpers()
+  if (isInternalBeta()) {
+    requireBetaHelper(readComputerUseBundleId(helperAppPath))
+  } else {
+    closeExistingPermissionHelpers()
+  }
   const helperArgs = permissionId ? ['--permission', permissionId] : ['--permissions']
   const helper = spawn('/usr/bin/open', ['-n', helperAppPath, '--args', ...helperArgs], {
     detached: true,
@@ -99,7 +104,7 @@ async function resetComputerUsePermissionsAsync(): Promise<ComputerUsePermission
 
   const helperAppPath = resolveMacOSComputerUseAppPath()
   if (!helperAppPath) {
-    throw new RuntimeClientError('accessibility_error', 'Orca Computer Use.app was not found')
+    throw new RuntimeClientError('accessibility_error', 'DevCrew Computer Use was not found')
   }
 
   const status = await getComputerUsePermissionStatus()
@@ -108,13 +113,26 @@ async function resetComputerUsePermissionsAsync(): Promise<ComputerUsePermission
   }
 
   const bundleId = readComputerUseBundleId(helperAppPath)
-  closeExistingPermissionHelpers()
+  if (isInternalBeta()) {
+    requireBetaHelper(bundleId)
+  } else {
+    closeExistingPermissionHelpers()
+  }
   resetTccPermission('Accessibility', bundleId)
   resetTccPermission('ScreenCapture', bundleId)
 
   return {
     ...(await getComputerUsePermissionStatus()),
     bundleId
+  }
+}
+
+function requireBetaHelper(bundleId: string) {
+  if (bundleId !== `${BETA_APP_ID}.computer-use`) {
+    throw new RuntimeClientError(
+      'accessibility_error',
+      'DevCrew Beta helper identity could not be verified'
+    )
   }
 }
 
@@ -171,5 +189,5 @@ function nextPermissionStep(
   if (!missing) {
     return null
   }
-  return `Grant ${missing.id === 'accessibility' ? 'Accessibility' : 'Screen Recording'} to Orca Computer Use, then retry get-app-state.`
+  return `Grant ${missing.id === 'accessibility' ? 'Accessibility' : 'Screen Recording'} to DevCrew Computer Use, then retry get-app-state.`
 }

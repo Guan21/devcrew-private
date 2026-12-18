@@ -5,6 +5,8 @@ description: Coordinate agents with Runs, tasks, supervised workers, messages, a
 
 import { Callout } from '@/components/docs/prose'
 
+To prepare a reusable task graph before dispatch, see [Harness](/docs/cli/harness).
+
 Orchestration is Orca's structured multi-agent layer: a **Run** (namespace + coordinator inbox), **Tasks**, **Dispatches**, supervised **workers**, messages, and decision gates.
 
 Use it when you need ownership, completion tracking, or a DAG. For one-off prompts, use `orca terminal send`. For full ownership handoffs without supervision, use worktree/terminal commands from the `orca-cli` skill.

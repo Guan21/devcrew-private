@@ -5,8 +5,8 @@ import { Button } from './ui/button'
 import { useAppStore } from '../store'
 import { useMountedRef } from '@/hooks/useMountedRef'
 import { translate } from '@/i18n/i18n'
+import { isCapabilityEnabledForBuildProfile } from '../../../shared/corporate-build-profile'
 
-const ORCA_REPO_URL = 'https://github.com/stablyai/orca'
 type StarNagMode = 'gh' | 'web'
 
 /**
@@ -21,6 +21,13 @@ type StarNagMode = 'gh' | 'web'
  * component does no threshold math or gh-CLI checks locally.
  */
 export function StarNagCard(): React.JSX.Element | null {
+  if (!isCapabilityEnabledForBuildProfile('star-nag')) {
+    return null
+  }
+  return <StarNagCardContent />
+}
+
+function StarNagCardContent(): React.JSX.Element | null {
   const [visible, setVisible] = useState(false)
   const [busy, setBusy] = useState(false)
   const [mode, setMode] = useState<StarNagMode>('gh')
@@ -96,18 +103,11 @@ export function StarNagCard(): React.JSX.Element | null {
       return
     }
     const openGithubFallback = async (): Promise<boolean> => {
-      try {
-        await window.api.shell.openUrl(ORCA_REPO_URL)
-        await window.api.starNag.openWeb()
-        if (mountedRef.current) {
-          setVisible(false)
-        }
-        return true
-      } catch {
-        // Why: failing to open the external browser is recoverable; keep the
-        // prompt available so the user can retry or choose another action.
-        return false
+      await window.api.starNag.openWeb()
+      if (mountedRef.current) {
+        setVisible(false)
       }
+      return true
     }
     if (mode === 'web') {
       setBusy(true)
@@ -162,7 +162,7 @@ export function StarNagCard(): React.JSX.Element | null {
             <div className="flex items-center gap-2">
               <Star className="size-4 fill-amber-400/60 text-amber-400/80" />
               <h3 id="star-nag-heading" className="text-sm font-semibold">
-                {translate('auto.components.StarNagCard.5f6df21046', 'Enjoying Orca?')}
+                {translate('auto.components.StarNagCard.5f6df21046', 'Enjoying DevCrew?')}
               </h3>
             </div>
             <Button
@@ -180,7 +180,7 @@ export function StarNagCard(): React.JSX.Element | null {
           <p className="text-sm text-muted-foreground">
             {translate(
               'auto.components.StarNagCard.30c36231c1',
-              'Orca is open source. If it helped today, a GitHub star helps other developers find it.'
+              'DevCrew is open source. If it helped today, a GitHub star helps other developers find it.'
             )}
           </p>
 

@@ -1,4 +1,6 @@
-import type { ElectronAPI } from '@electron-toolkit/preload'
+import type { RunProjectAssignmentApi } from './api/run-project-assignment-api'
+import type { HarnessControlApi } from '../shared/harness/control'
+import type { SessionNativeExecutionApi } from '../shared/session-native-execution'
 import type {
   ClaudeAccountsApi,
   CodexAccountsApi,
@@ -47,6 +49,7 @@ import type {
 import type { PetApi } from './api/pet-api'
 import type { PluginsApi } from './api/plugin-host-api'
 import type { PreflightApi } from './api/preflight-api'
+import type { ProjectSourceApi } from './api/project-source-api'
 import type { PtyApi } from './api/pty-api'
 import type { ProjectGroupsApi, ProjectsApi, RepositoryApi } from './api/repository-api'
 import type { RuntimeApi } from './api/runtime-api'
@@ -73,6 +76,10 @@ export type PreloadApi = {
   e2e: E2EApi
   repos: RepositoryApi
   projects: ProjectsApi
+  projectSource: ProjectSourceApi
+  runProjectAssignment: RunProjectAssignmentApi
+  harnessControl?: HarnessControlApi
+  sessionNativeExecution?: SessionNativeExecutionApi
   projectGroups: ProjectGroupsApi
   folderWorkspaces: FolderWorkspacesApi
   sparsePresets: SparsePresetsApi
@@ -205,7 +212,6 @@ export type {
 declare global {
   // oxlint-disable-next-line typescript-eslint/consistent-type-definitions -- declaration merging requires interface
   interface Window {
-    electron: ElectronAPI
     api: PreloadApi
   }
 }

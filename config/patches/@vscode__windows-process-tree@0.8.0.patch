@@ -31,21 +31,23 @@ diff --git a/lib/index.js b/lib/index.js
 index 9747a7402600cd252859144d32580ed45c8c93f7..001e81fa8bc89091971d06aaf9d051ba20906615 100644
 --- a/lib/index.js
 +++ b/lib/index.js
-@@ -7,11 +7,13 @@ Object.defineProperty(exports, "__esModule", { value: true });
+@@ -7,11 +7,15 @@ Object.defineProperty(exports, "__esModule", { value: true });
  exports.getAllProcesses = exports.getProcessTree = exports.getProcessCpuUsage = exports.getProcessList = exports.filterProcessList = exports.buildProcessTree = exports.ProcessDataFlag = void 0;
  const util_1 = require("util");
  const native = process.platform === 'win32' ? require('../build/Release/windows_process_tree.node') : undefined;
 +exports.supportedProcessDataFlags = native === undefined ? undefined : native.supportedProcessDataFlags;
++exports.getProcessImageSnapshot = native === undefined ? undefined : native.getProcessImageSnapshot;
  var ProcessDataFlag;
  (function (ProcessDataFlag) {
      ProcessDataFlag[ProcessDataFlag["None"] = 0] = "None";
      ProcessDataFlag[ProcessDataFlag["Memory"] = 1] = "Memory";
      ProcessDataFlag[ProcessDataFlag["CommandLine"] = 2] = "CommandLine";
 +    ProcessDataFlag[ProcessDataFlag["CreationTime"] = 4] = "CreationTime";
++    ProcessDataFlag[ProcessDataFlag["ImagePath"] = 8] = "ImagePath";
  })(ProcessDataFlag = exports.ProcessDataFlag || (exports.ProcessDataFlag = {}));
  // requestInProgress is used for any function that uses CreateToolhelp32Snapshot, as multiple calls
  // to this cannot be done at the same time.
-@@ -66,11 +68,12 @@ function buildProcessTree(rootPid, processList, maxDepth = MAX_FILTER_DEPTH) {
+@@ -66,11 +70,12 @@ function buildProcessTree(rootPid, processList, maxDepth = MAX_FILTER_DEPTH) {
      // • the properties are inlined/splatted
      // • the 'ppid' field is omitted
      // • the depth of the tree is limited by `maxDepth`
@@ -63,12 +65,13 @@ diff --git a/lib/index.ts b/lib/index.ts
 index f9aa005d9ced9e42885b8a976de5eb5bd61899ee..1b509af0b9065918bcb5cb75f2d7f23821d4a56a 100644
 --- a/lib/index.ts
 +++ b/lib/index.ts
-@@ -6,12 +6,15 @@
+@@ -6,12 +6,17 @@
  import { promisify } from 'util';
  
  const native = process.platform === 'win32' ? require('../build/Release/windows_process_tree.node') : undefined;
 +/** The flag bits this compiled addon reports; undefined off win32. */
 +export const supportedProcessDataFlags: number | undefined = native?.supportedProcessDataFlags;
++export const getProcessImageSnapshot = native?.getProcessImageSnapshot;
  import { IProcessInfo, IProcessTreeNode, IProcessCpuInfo } from '@vscode/windows-process-tree';
  
  export enum ProcessDataFlag {
@@ -76,11 +79,12 @@ index f9aa005d9ced9e42885b8a976de5eb5bd61899ee..1b509af0b9065918bcb5cb75f2d7f238
    Memory = 1,
 -  CommandLine = 2
 +  CommandLine = 2,
-+  CreationTime = 4
++  CreationTime = 4,
++  ImagePath = 8
  }
  
  type RequestCallback = (processList: IProcessInfo[]) => void;
-@@ -81,11 +84,12 @@ export function buildProcessTree(rootPid: number, processList: Iterable<IProcess
+@@ -81,11 +86,12 @@ export function buildProcessTree(rootPid: number, processList: Iterable<IProcess
    // • the properties are inlined/splatted
    // • the 'ppid' field is omitted
    // • the depth of the tree is limited by `maxDepth`
@@ -98,14 +102,81 @@ diff --git a/src/addon.cc b/src/addon.cc
 index 9214aff281251e797a70ecb9f6e0b52932a0503f..722edd42ddb4740296bfc47582a181bd6d00c464 100644
 --- a/src/addon.cc
 +++ b/src/addon.cc
-@@ -53,6 +53,10 @@ void GetProcessCpuUsage(const Napi::CallbackInfo& args) {
+@@ -7,2 +7,4 @@
+ #include <napi.h>
++#include <string>
++#include <vector>
+ #include "cpu_worker.h"
+@@ -53,6 +55,72 @@ void GetProcessCpuUsage(const Napi::CallbackInfo& args) {
++class GetProcessImageSnapshotWorker : public Napi::AsyncWorker {
++ public:
++  GetProcessImageSnapshotWorker(Napi::Function& callback, DWORD pid)
++      : Napi::AsyncWorker(callback, "windows-process-tree:imageSnapshot"), pid_(pid) {}
++
++  void Execute() override {
++    std::vector<wchar_t> buffer(32768);
++    HANDLE hProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid_);
++    if (hProcess == NULL) return;
++    FILETIME creationTime, exitTime, kernelTime, userTime;
++    DWORD length = static_cast<DWORD>(buffer.size());
++    if (GetProcessTimes(hProcess, &creationTime, &exitTime, &kernelTime, &userTime) &&
++        QueryFullProcessImageNameW(hProcess, 0, buffer.data(), &length) && length != 0) {
++      ULARGE_INTEGER timestamp;
++      timestamp.LowPart = creationTime.dwLowDateTime;
++      timestamp.HighPart = creationTime.dwHighDateTime;
++      constexpr ULONGLONG epochOffset = 116444736000000000ULL;
++      if (timestamp.QuadPart >= epochOffset) {
++        creationTimeMs_ = (timestamp.QuadPart - epochOffset) / 10000ULL;
++      }
++    }
++    CloseHandle(hProcess);
++    if (creationTimeMs_ != 0) imagePath_.assign(buffer.data(), length);
++  }
++
++  void OnOK() override {
++    if (imagePath_.empty() || creationTimeMs_ == 0) {
++      Callback().Call({Env().Undefined()});
++      return;
++    }
++    Napi::Object result = Napi::Object::New(Env());
++    result.Set("pid", Napi::Number::New(Env(), pid_));
++    result.Set("creationTimeMs", Napi::Number::New(Env(), static_cast<double>(creationTimeMs_)));
++    result.Set("imagePath", Napi::String::New(Env(),
++        reinterpret_cast<const char16_t*>(imagePath_.data()), imagePath_.size()));
++    Callback().Call({result});
++  }
++
++  void OnError(const Napi::Error&) override {
++    Callback().Call({Env().Undefined()});
++  }
++
++ private:
++  DWORD pid_;
++  ULONGLONG creationTimeMs_ = 0;
++  std::wstring imagePath_;
++};
++
++void GetProcessImageSnapshot(const Napi::CallbackInfo& args) {
++  Napi::Env env(args.Env());
++  if (args.Length() != 2 || !args[0].IsFunction() || !args[1].IsNumber()) {
++    throw Napi::TypeError::New(env, "getProcessImageSnapshot expects callback and PID.");
++  }
++  double pid = args[1].As<Napi::Number>().DoubleValue();
++  if (!(pid >= 1 && pid <= 4294967295.0) || pid != static_cast<DWORD>(pid)) {
++    throw Napi::TypeError::New(env, "getProcessImageSnapshot requires a valid PID.");
++  }
++  Napi::Function callback = args[0].As<Napi::Function>();
++  (new GetProcessImageSnapshotWorker(callback, static_cast<DWORD>(pid)))->Queue();
++}
++
  Napi::Object Init(Napi::Env env, Napi::Object exports) {
    exports.Set("getProcessList", Napi::Function::New(env, GetProcessList));
    exports.Set("getProcessCpuUsage", Napi::Function::New(env, GetProcessCpuUsage));
 +  // Lets a caller prove THIS BINARY understands CREATIONTIME. The JS enum is
 +  // patched source and says nothing about what the .node was compiled from.
 +  exports.Set("supportedProcessDataFlags",
-+              Napi::Number::New(env, MEMORY | COMMANDLINE | CREATIONTIME));
++              Napi::Number::New(env, MEMORY | COMMANDLINE | CREATIONTIME | IMAGEPATH));
++  exports.Set("getProcessImageSnapshot", Napi::Function::New(env, GetProcessImageSnapshot));
    return exports;
  }
  
@@ -191,7 +262,7 @@ diff --git a/src/process.h b/src/process.h
 index 82f8e4bcfa742551e5d874a7632736a7611d7aa7..78d1d2c3b2360ed06fd624b4cb2f5042510f7a77 100644
 --- a/src/process.h
 +++ b/src/process.h
-@@ -22,18 +22,22 @@ struct ProcessInfo {
+@@ -22,18 +22,23 @@ struct ProcessInfo {
    DWORD ppid;
    DWORD memory; // Reported in bytes
    std::string commandLine;
@@ -203,7 +274,8 @@ index 82f8e4bcfa742551e5d874a7632736a7611d7aa7..78d1d2c3b2360ed06fd624b4cb2f5042
    MEMORY = 1,
 -  COMMANDLINE = 2
 +  COMMANDLINE = 2,
-+  CREATIONTIME = 4
++  CREATIONTIME = 4,
++  IMAGEPATH = 8
  };
  
  uint32_t GetRawProcessList(std::vector<ProcessInfo>& process_info, DWORD flags);
@@ -401,13 +473,14 @@ diff --git a/typings/windows-process-tree.d.ts b/typings/windows-process-tree.d.
 index 08bdac2fdc5ead6f0fcfb5ee5a021e2298c7d523..458981566fc45c0084badff566b1e3791ec1b629 100644
 --- a/typings/windows-process-tree.d.ts
 +++ b/typings/windows-process-tree.d.ts
-@@ -7,9 +7,17 @@ declare module '@vscode/windows-process-tree' {
+@@ -7,9 +7,19 @@ declare module '@vscode/windows-process-tree' {
    export enum ProcessDataFlag {
      None = 0,
      Memory = 1,
 -    CommandLine = 2
 +    CommandLine = 2,
-+    CreationTime = 4
++    CreationTime = 4,
++    ImagePath = 8
    }
  
 +  /**
@@ -416,11 +489,12 @@ index 08bdac2fdc5ead6f0fcfb5ee5a021e2298c7d523..458981566fc45c0084badff566b1e379
 +   * so it is the only way to tell a patched build from a stale prebuilt.
 +   */
 +  export const supportedProcessDataFlags: number | undefined;
++  export const getProcessImageSnapshot: ((callback: (snapshot: { pid: number; creationTimeMs: number; imagePath: string } | undefined) => void, pid: number) => void) | undefined;
 +
    export interface IProcessInfo {
      pid: number;
      ppid: number;
-@@ -24,6 +32,9 @@ declare module '@vscode/windows-process-tree' {
+@@ -24,6 +34,9 @@ declare module '@vscode/windows-process-tree' {
       * The string returned is at most 512 chars, strings exceeding this length are truncated.
       */
      commandLine?: string;
@@ -430,7 +504,7 @@ index 08bdac2fdc5ead6f0fcfb5ee5a021e2298c7d523..458981566fc45c0084badff566b1e379
    }
  
    export interface IProcessCpuInfo extends IProcessInfo {
-@@ -35,6 +46,7 @@ declare module '@vscode/windows-process-tree' {
+@@ -35,6 +48,7 @@ declare module '@vscode/windows-process-tree' {
      name: string;
      memory?: number;
      commandLine?: string;

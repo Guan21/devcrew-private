@@ -1,8 +1,11 @@
-import { app, session } from 'electron'
+import type { OfflineContextHandoffApproval } from '../manual-context-handoff-ipc'
+import { app, safeStorage, session, shell } from 'electron'
+import { createLanController } from '../lan-team/controller'
 import { electronApp, is } from '@electron-toolkit/utils'
 import { applyBackgroundActivationPolicy } from '../window/foreground-activation-policy'
 import { applyElectronProxySettings } from '../network/proxy-settings'
 import { installElectronProxyRequestGuard } from '../network/electron-proxy-request-guard'
+import { installCorporateRuntimeEgressShellObserver } from '../network/corporate-runtime-egress-installation'
 import { handleElectronProxyLogin } from '../network/electron-proxy-credentials'
 import { installMainThreadHangWatchdog } from '../hang-watchdog/main-thread-hang-watchdog'
 import {
@@ -12,6 +15,16 @@ import {
 import { browserCertificateTrustController } from '../browser/browser-manager'
 import { ensureActiveOrcaProfile } from '../orca-profiles/profile-index-store'
 import { Store, getCanonicalUserDataPath } from '../persistence'
+import { MainProjectSourceCatalog } from '../github/project-source-main-catalog'
+import { MainProjectSourceBootstrap } from '../github/project-source-main-bootstrap'
+import type { MainImpactReviewApproval } from '../github/explicit-impact-review-window'
+import { MainProjectSourceSelection } from '../github/project-source-main-selection'
+import { MainProjectSelectionProducer } from '../github/project-source-main-producer'
+import { ensureProjectSourceSelectionRetirementResponder } from '../github/project-source-selection-retirement'
+import { ensureProjectSourceOperationResponders } from '../github/project-source-operation-ipc'
+import { getOrcaBuildProfile } from '../../shared/corporate-build-profile'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { initializeBrowserClientHostId } from '../browser/browser-client-host-id'
 import { scheduleSecretProtectionGapReport } from '../host/deferred-secret-protection-report'
 import { initSshHostKeyStoreFile } from '../ssh/ssh-host-key-store'
@@ -50,11 +63,15 @@ import { reconcileManagedWslCliRegistrations } from '../cli/wsl-cli-registration
 import { createWslCliReconciliationStartupBarrier } from './wsl-cli-reconciliation-startup-barrier'
 import { isAgentStatusHooksEnabled } from '../agent-hooks/managed-agent-hook-controls'
 
-export async function initializeReadyFoundation(): Promise<void> {
+export async function initializeReadyFoundation(
+  impactReview?: MainImpactReviewApproval,
+  offlineContext?: OfflineContextHandoffApproval
+): Promise<void> {
   logStartupMilestone('app-ready')
   // Why: a headless automated run must not claim a macOS Dock tile or the menu bar.
   applyBackgroundActivationPolicy({ warn: console.warn })
   installElectronProxyRequestGuard(session.defaultSession)
+  installCorporateRuntimeEgressShellObserver(shell)
   app.on('login', (event, webContents, details, authInfo, callback) => {
     handleElectronProxyLogin(
       event,
@@ -139,6 +156,40 @@ export async function initializeReadyFoundation(): Promise<void> {
     storageAuthority: state.isServeMode ? 'runtime' : 'desktop'
   })
   state.store = store
+  state.projectSourceBootstrap?.dispose()
+  state.projectSourceProducer?.dispose()
+  state.projectSourceSelection?.dispose()
+  state.projectSourceCatalog?.dispose()
+  state.projectSourceCatalog = new MainProjectSourceCatalog(store)
+  ensureProjectSourceSelectionRetirementResponder()
+  ensureProjectSourceOperationResponders()
+  const sourceOptions = {
+    catalog: state.projectSourceCatalog,
+    expectedDocumentUrl: pathToFileURL(join(__dirname, '../renderer/index.html')).href,
+    currentAppProfile: (): 'corporate' | 'personal' | 'development' =>
+      getOrcaBuildProfile() === 'corporate'
+        ? 'corporate'
+        : app.isPackaged
+          ? 'personal'
+          : 'development',
+    currentProfileIdentity: () =>
+      state.store === store && state.activeOrcaProfile === profile ? profile.profile.id : null
+  }
+  state.projectSourceProducer = new MainProjectSelectionProducer(sourceOptions)
+  state.projectSourceSelection = new MainProjectSourceSelection(
+    state.projectSourceCatalog,
+    state.projectSourceProducer
+  )
+  state.projectSourceBootstrap = new MainProjectSourceBootstrap({
+    ...sourceOptions,
+    producer: state.projectSourceProducer,
+    impactReview,
+    offlineContext,
+    lanTeam: {
+      enabled: () => !state.isServeMode,
+      create: () => createLanController(join(profile.profileDirectory, 'lan-team'), safeStorage)
+    }
+  })
   // Why: create pending readiness before the guard can observe the default session.
   // Why parked on state instead of awaited here: Dock/Launchpad launches don't inherit shell
   // proxy env vars, so the persisted proxy must land before any app-owned network fetcher runs —

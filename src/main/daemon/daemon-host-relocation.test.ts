@@ -166,6 +166,19 @@ describe('buildDaemonHostManifest', () => {
 })
 
 describe('materializeRelocatedDaemonHost', () => {
+  it('keeps Beta daemon materialization outside the Orca host directory', () => {
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+    try {
+      const result = materializeRelocatedDaemonHost()
+      expect(result?.execPath).toBe(
+        join(localAppDataDir, 'DevCrew Beta', 'daemon-host', '9.9.9', 'Orca.exe')
+      )
+      expect(existsSync(join(localAppDataDir, 'Orca'))).toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('copies the tree, writes the marker, and returns mirrored fork paths', () => {
     const result = materializeRelocatedDaemonHost()
     expect(result).not.toBeNull()

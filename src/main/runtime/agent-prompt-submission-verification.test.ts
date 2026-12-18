@@ -35,6 +35,17 @@ describe('agent prompt submission verification', () => {
     expect(readWaitText).toHaveBeenCalledTimes(2)
   })
 
+  it('can require a hook instead of a lifecycle edge', async () => {
+    await expect(
+      verifyAgentPromptSubmission({
+        baseline: activity(),
+        readActivity: () => activity({ workingSequence: 5, status: 'working' }),
+        allowLifecycleEvidence: false,
+        allowOutputEvidence: false,
+        timeoutMs: 0
+      })
+    ).rejects.toThrow('agent_prompt_stalled')
+  })
   it('accepts an observed working transition', async () => {
     vi.useFakeTimers()
     let current = activity()

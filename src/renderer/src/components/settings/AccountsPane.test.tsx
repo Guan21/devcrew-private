@@ -1,6 +1,6 @@
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getDefaultSettings } from '../../../../shared/constants'
 import type { GlobalSettings } from '../../../../shared/global-settings-types'
 import { i18n } from '../../i18n/i18n'
@@ -22,8 +22,59 @@ function renderPane(
 
 describe('AccountsPane', () => {
   beforeEach(async () => {
+    delete globalThis.__ORCA_BUILD_PROFILE__
     await i18n.changeLanguage('en')
     useAppStore.setState({ settingsSearchQuery: '', runtimeEnvironments: [] })
+  })
+
+  afterEach(() => {
+    delete globalThis.__ORCA_BUILD_PROFILE__
+  })
+
+  it('uses corporate product identity in provider account copy', () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+
+    const markup = renderPane(getDefaultSettings('/tmp'))
+
+    expect(markup).toContain('DevCrew can use your normal Claude Code login')
+    expect(markup).toContain('DevCrew can use your normal Codex login')
+    expect(markup).toContain('quick switching in DevCrew')
+    expect(markup).not.toContain('Optional. Orca can use your normal Claude login')
+    expect(markup).not.toContain('Optional. Orca can use your normal Codex login')
+  })
+
+  it('hides unsupported provider account sections in corporate builds', () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+
+    const markup = renderPane(getDefaultSettings('/tmp'))
+
+    expect(markup).toContain('Claude Code')
+    expect(markup).toContain('Codex')
+    expect(markup).not.toContain('Gemini')
+    expect(markup).not.toContain('OpenCode Go')
+    expect(markup).not.toContain('MiniMax')
+  })
+
+  it('keeps corporate provider sections visible when the pane title matches settings search', () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+    useAppStore.setState({ settingsSearchQuery: 'AI Provider Accounts' })
+
+    const markup = renderPane(getDefaultSettings('/tmp'))
+
+    expect(markup).toContain('Claude Code')
+    expect(markup).toContain('Codex')
+    expect(markup).not.toContain('Gemini')
+    expect(markup).not.toContain('OpenCode Go')
+  })
+
+  it('keeps default provider section search behavior unchanged for pane-title matches', () => {
+    useAppStore.setState({ settingsSearchQuery: 'AI Provider Accounts' })
+
+    const markup = renderPane(getDefaultSettings('/tmp'))
+
+    expect(markup).toContain('Claude')
+    expect(markup).toContain('Codex')
+    expect(markup).toContain('Gemini')
   })
 
   it('hides the WSL account location controls on platforms without WSL support', () => {

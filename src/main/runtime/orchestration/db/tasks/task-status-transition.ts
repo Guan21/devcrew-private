@@ -112,7 +112,14 @@ export function updateTaskStatus(
     commitLifecycleWriteTransaction(this.db, transaction)
     return updatedTask
   } catch (error) {
-    rollbackLifecycleWriteTransaction(this.db, transaction)
+    try {
+      rollbackLifecycleWriteTransaction(this.db, transaction)
+    } catch (rollbackError) {
+      throw new AggregateError(
+        [error, rollbackError],
+        'Task lifecycle transition and rollback outcomes are uncertain'
+      )
+    }
     throw error
   }
 }

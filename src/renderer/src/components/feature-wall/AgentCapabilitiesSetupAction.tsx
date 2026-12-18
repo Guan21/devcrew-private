@@ -23,6 +23,7 @@ import {
 } from './agent-capability-setup-status'
 import { FullDiskAccessSetupPrompt } from './FullDiskAccessSetupPrompt'
 import { translate } from '@/i18n/i18n'
+import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
 
 export function AgentCapabilitiesSetupAction(props: {
   onOrchestrationSkillInstalledChange: (installed: boolean) => void
@@ -116,7 +117,20 @@ export function AgentCapabilitiesSetupAction(props: {
       }
       if (result.skillInstallCommand) {
         setFeatureSetupCommandSelection(featureSetup)
-        setFeatureSetupRuntime(activeSkillRuntime)
+        setFeatureSetupRuntime(
+          getOrcaBuildProfile() === 'corporate'
+            ? {
+                installDisabledReason: null,
+                agentRuntime: {
+                  runtime: 'host',
+                  label: translate(
+                    'auto.components.settings.AccountsPane.9baf45d071',
+                    'This device'
+                  )
+                }
+              }
+            : activeSkillRuntime
+        )
         setFeatureSetupCommand(result.skillInstallCommand)
       }
     } finally {
@@ -165,7 +179,7 @@ const AGENT_CAPABILITY_SETUP_ROWS: readonly AgentCapabilitySetupRow[] = [
     get description() {
       return translate(
         'auto.components.feature.wall.AgentCapabilitiesSetupAction.c61c91e642',
-        'Let agents coordinate through Orca to keep large, multi-step tasks moving to completion.'
+        'Let agents coordinate through DevCrew to keep large, multi-step tasks moving to completion.'
       )
     },
     icon: <Workflow className="size-4" />
@@ -181,7 +195,7 @@ const AGENT_CAPABILITY_SETUP_ROWS: readonly AgentCapabilitySetupRow[] = [
     get description() {
       return translate(
         'auto.components.feature.wall.AgentCapabilitiesSetupAction.5e8fe5a72d',
-        "Give agents direct access to Orca's browser so they can test pages, capture screenshots, and act on what they see."
+        "Give agents direct access to DevCrew's browser so they can test pages, capture screenshots, and act on what they see."
       )
     },
     icon: <Globe2 className="size-4" />
@@ -224,7 +238,7 @@ function AgentCapabilitySetupControls(props: {
         onChange={props.onFeatureSetupChange}
         installStatus={props.installStatus}
       />
-      <FullDiskAccessSetupPrompt />
+      {getOrcaBuildProfile() !== 'corporate' ? <FullDiskAccessSetupPrompt /> : null}
       {showSetupAction ? (
         <div className="mt-6 flex items-center">
           <Button
@@ -266,7 +280,9 @@ function AgentCapabilitySetupChecklist(props: {
   return (
     <section className="mt-6">
       <div className="grid gap-3 md:grid-cols-3">
-        {AGENT_CAPABILITY_SETUP_ROWS.map((row) => {
+        {AGENT_CAPABILITY_SETUP_ROWS.filter(
+          (row) => getOrcaBuildProfile() !== 'corporate' || row.id !== 'computerUse'
+        ).map((row) => {
           const selected = props.value[row.id]
           const installStatus = props.installStatus[row.id]
           return (

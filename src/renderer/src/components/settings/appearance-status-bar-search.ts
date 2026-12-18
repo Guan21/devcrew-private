@@ -1,18 +1,14 @@
-import type { StatusBarItem } from '../../../../shared/ui-chrome-types'
-import { createLocalizedCatalog } from '@/i18n/localized-catalog'
 import { translate } from '@/i18n/i18n'
 import { translateSearchKeyword } from './settings-search-keywords'
 import { getAntigravityStatusBarToggleSearchEntry } from './appearance-status-bar-antigravity-toggle-search'
 import { getGrokStatusBarToggleSearchEntry } from './appearance-status-bar-grok-toggle-search'
+import { isStatusBarItemEnabledForBuildProfile } from './corporate-provider-surface-policy'
+import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
 
-export const getStatusBarToggles = createLocalizedCatalog(
-  (): readonly {
-    id: StatusBarItem
-    title: string
-    description: string
-    keywords: string[]
-    toggleDescription: string
-  }[] => [
+type StatusBarToggleSearchEntry = ReturnType<typeof getGrokStatusBarToggleSearchEntry>
+
+export function getStatusBarToggles(): readonly StatusBarToggleSearchEntry[] {
+  const entries: StatusBarToggleSearchEntry[] = [
     {
       id: 'claude',
       title: translate('auto.components.settings.appearance.search.9dc15020d7', 'Claude Usage'),
@@ -224,8 +220,12 @@ export const getStatusBarToggles = createLocalizedCatalog(
         ...translateSearchKeyword('auto.components.settings.appearance.search.fe192b060e', 'host')
       ],
       toggleDescription: translate(
-        'settings.appearance.statusBar.sshToggleDescription',
-        'Show configured SSH and remote Orca hosts when any are available.'
+        getOrcaBuildProfile() === 'corporate'
+          ? 'settings.appearance.statusBar.sshToggleDescriptionCorporate'
+          : 'settings.appearance.statusBar.sshToggleDescription',
+        getOrcaBuildProfile() === 'corporate'
+          ? 'Show configured SSH and remote hosts when any are available.'
+          : 'Show configured SSH and remote DevCrew hosts when any are available.'
       )
     },
     {
@@ -297,4 +297,5 @@ export const getStatusBarToggles = createLocalizedCatalog(
       )
     }
   ]
-)
+  return entries.filter((entry) => isStatusBarItemEnabledForBuildProfile(entry.id))
+}

@@ -12,6 +12,25 @@ export function mintDispatchCapability(
     processIncarnation: string
   }
 ): string {
+  this.db.exec('BEGIN IMMEDIATE')
+  try {
+    const capability = mintDispatchCapabilityInTransaction.call(this, params)
+    this.db.exec('COMMIT')
+    return capability
+  } catch (error) {
+    this.db.exec('ROLLBACK')
+    throw error
+  }
+}
+
+/** Main-owned lifecycle compositions must hold their writer lock before minting. */
+export function mintDispatchCapabilityInTransaction(
+  this: OrchestrationDb,
+  params: { dispatchId: string; paneKey: string; processIncarnation: string }
+): string {
+  if (!this.db.isTransaction) {
+    throw new Error('Dispatch capability mint requires a lifecycle write transaction')
+  }
   const dispatch = this.getDispatchContextById(params.dispatchId)
   if (!dispatch || (dispatch.status !== 'pending' && dispatch.status !== 'dispatched')) {
     throw new OrchestrationError(
@@ -22,28 +41,21 @@ export function mintDispatchCapability(
   const capability = `dcap_${randomBytes(32).toString('base64url')}`
   // Why: re-pointing the Dispatch at a pane/process must fence the prior consumer's Delivery in
   // the same transaction, or both processes keep acking one outstanding Delivery.
-  this.db.exec('BEGIN IMMEDIATE')
-  try {
-    this.db
-      .prepare(
-        `UPDATE dispatch_contexts
+  this.db
+    .prepare(
+      `UPDATE dispatch_contexts
          SET capability_hash = ?, assignee_pane_key = ?, process_incarnation = ?,
              capability_revoked_at = NULL,
              consumer_generation = consumer_generation + 1
          WHERE id = ?`
-      )
-      .run(
-        hashDispatchCapability(capability),
-        params.paneKey,
-        params.processIncarnation,
-        params.dispatchId
-      )
-    this.fenceOutstandingMailboxDelivery(`dispatch:${params.dispatchId}`)
-    this.db.exec('COMMIT')
-  } catch (error) {
-    this.db.exec('ROLLBACK')
-    throw error
-  }
+    )
+    .run(
+      hashDispatchCapability(capability),
+      params.paneKey,
+      params.processIncarnation,
+      params.dispatchId
+    )
+  this.fenceOutstandingMailboxDelivery(`dispatch:${params.dispatchId}`)
   return capability
 }
 

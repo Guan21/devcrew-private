@@ -12,6 +12,9 @@ import type {
   RemoteServerUpdaterSnapshot,
   RemoteServerUpdateSupport
 } from '../../shared/remote-server-update'
+import { isInternalBeta } from '../../shared/internal-beta'
+import { getOrcaBuildProfile } from '../../shared/corporate-build-profile'
+import { resolveCorporateConfiguredEndpoint } from '../../shared/network/corporate-network-contract'
 import { getLinuxPackageType } from '../linux-update-package-type'
 import { createUpdaterDiagnosticLogger } from '../linux-package-install-diagnostic'
 import { registerAutoUpdaterHandlers } from '../updater-events'
@@ -33,21 +36,46 @@ export type UpdaterSetupOptions = {
   installMode?: UpdateInstallMode
 }
 
+function isAutoUpdateDisabledForBuildProfile(): boolean {
+  return isInternalBeta() || getOrcaBuildProfile() === 'corporate'
+}
+
+function getConfiguredLatestReleaseFeedUrl(): string | null {
+  const resolution = resolveCorporateConfiguredEndpoint({
+    capability: 'release-latest-feed',
+    configuredEndpoint: process.env.ORCA_RELEASE_LATEST_FEED_URL,
+    source: 'updater-release-feed'
+  })
+  return resolution.status === 'allowed' ? resolution.endpoint : null
+}
+
 /** Initializes electron-updater and attaches lifecycle/event bridges. */
 export class UpdaterSetup extends UpdaterDownloadInstall {
   checkForUpdates(): void {
+    if (isAutoUpdateDisabledForBuildProfile()) {
+      return
+    }
     this.checkForUpdatesInBackground()
   }
 
   checkForUpdatesFromMenu(options?: UpdateCheckOptions): void {
+    if (isAutoUpdateDisabledForBuildProfile()) {
+      return
+    }
     super.checkForUpdatesFromMenu(options)
   }
 
   downloadUpdate(): void {
+    if (isAutoUpdateDisabledForBuildProfile()) {
+      return
+    }
     super.downloadUpdate()
   }
 
   quitAndInstall(): void {
+    if (isAutoUpdateDisabledForBuildProfile()) {
+      return
+    }
     super.quitAndInstall()
   }
 
@@ -95,6 +123,9 @@ export class UpdaterSetup extends UpdaterDownloadInstall {
   }
 
   async listAvailableReleaseBuilds(channel: ReleaseChannel): Promise<ReleaseBuild[]> {
+    if (isAutoUpdateDisabledForBuildProfile()) {
+      return []
+    }
     return super.listAvailableReleaseBuilds(channel)
   }
 
@@ -118,6 +149,10 @@ export class UpdaterSetup extends UpdaterDownloadInstall {
     this.getReleaseChannelOverride = opts?.getReleaseChannelOverride ?? null
     this.updateInstallMode = opts?.installMode ?? 'interactive'
     this.lastInstallDeferralVersion = { download: null, install: null }
+
+    if (isAutoUpdateDisabledForBuildProfile()) {
+      return
+    }
 
     const serveHandoffFailure = getServeUpdateHandoffFailure()
     if (serveHandoffFailure) {
@@ -153,10 +188,13 @@ export class UpdaterSetup extends UpdaterDownloadInstall {
 
     // Security: never re-add a verifyUpdateCodeSignature override — a no-op disables electron-updater's built-in Authenticode check and accepts any installer.
     if (this.activeUpdateSource === 'release') {
-      autoUpdater.setFeedURL({
-        provider: 'generic',
-        url: 'https://github.com/stablyai/orca/releases/latest/download'
-      })
+      const releaseFeedUrl = getConfiguredLatestReleaseFeedUrl()
+      if (releaseFeedUrl) {
+        autoUpdater.setFeedURL({
+          provider: 'generic',
+          url: releaseFeedUrl
+        })
+      }
     }
     if (this.autoUpdaterInitialized) {
       return

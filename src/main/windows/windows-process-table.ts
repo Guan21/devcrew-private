@@ -1,3 +1,9 @@
+import {
+  queryWindowsProcessImage,
+  type WindowsProcessImageQuery,
+  type WindowsProcessImageSnapshot
+} from './windows-process-image-snapshot'
+export type { WindowsProcessImageSnapshot } from './windows-process-image-snapshot'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { createProcessTableSnapshotReader } from '../../shared/process-table-snapshot-reader'
@@ -82,6 +88,7 @@ type WindowsProcessTreeModule = {
    * prebuilt `.node` in place.
    */
   supportedProcessDataFlags?: number
+  getProcessImageSnapshot?: WindowsProcessImageQuery
   getAllProcesses: (
     callback: (processes: NativeProcessInfo[] | undefined) => void,
     flags?: number
@@ -117,6 +124,7 @@ type WindowsProcessTreeAddon = {
     flags: number
   ) => void
   supportedProcessDataFlags?: number
+  getProcessImageSnapshot?: WindowsProcessImageQuery
 }
 
 /**
@@ -177,6 +185,7 @@ function adaptAddon(addon: WindowsProcessTreeAddon): WindowsProcessTreeModule {
   return {
     ProcessDataFlag: PROCESS_DATA_FLAG,
     supportedProcessDataFlags: addon.supportedProcessDataFlags,
+    getProcessImageSnapshot: addon.getProcessImageSnapshot?.bind(addon),
     getAllProcesses: (callback, flags) => addon.getProcessList(callback, flags ?? 0)
   }
 }
@@ -374,6 +383,27 @@ function readOneSnapshot<Row>(projection: ProcessRowProjection<Row>): Promise<Ro
     // tree dead. "Unavailable" has to stay distinguishable from "empty".
     return Promise.reject(new Error('windows process table unavailable'))
   }
+  const flags = projection.flags(native)
+  return queryNative<NativeProcessInfo[]>((receive) => native.getAllProcesses(receive, flags)).then(
+    (processes) => {
+      if (!processes) {
+        throw new Error('windows process table returned no snapshot')
+      }
+      // Missing ourselves means an empty, truncated or permission-filtered table, never proof of exit.
+      if (!processes.some((row) => row.pid === process.pid)) {
+        throw new Error('windows process table is unreadable')
+      }
+      if ((flags & native.ProcessDataFlag.CommandLine) !== 0) {
+        reportWindowsCommandLineRecoveryHealth(processes)
+      }
+      return processes.map(projection.fromNative)
+    }
+  )
+}
+
+function queryNative<T>(
+  invoke: (receive: (value: T | undefined) => void) => void
+): Promise<T | undefined> {
   if (unreturnedReads.size > 0) {
     return Promise.reject(
       new Error('windows process table is wedged: an earlier read has not returned')
@@ -381,7 +411,6 @@ function readOneSnapshot<Row>(projection: ProcessRowProjection<Row>): Promise<Ro
   }
   const readId = ++readSequence
   const readerEpoch = nativeReaderEpoch
-  const flags = projection.flags(native)
   return new Promise((resolve, reject) => {
     // Hoisted so a synchronous throw from getAllProcesses can clear it. An
     // orphaned timer would otherwise fire later and wedge a reader that had
@@ -396,33 +425,14 @@ function readOneSnapshot<Row>(projection: ProcessRowProjection<Row>): Promise<Ro
         reject(new Error('windows process table timed out'))
       }, WINDOWS_PROCESS_QUERY_TIMEOUT_MS)
       deadline.unref?.()
-      native.getAllProcesses((processes) => {
+      invoke((value) => {
         clearTimeout(deadline)
         // A callback proves this read drained, so stop refusing. Unconditional:
         // dropping an id that was never added is a no-op, and only the read
         // that actually wedged can be holding the gate shut.
         unreturnedReads.delete(readId)
-        if (!processes) {
-          reject(new Error('windows process table returned no snapshot'))
-          return
-        }
-        // Why check for ourselves: the native snapshot returns an EMPTY list --
-        // not an error -- when CreateToolhelp32Snapshot fails, which is the
-        // normal outcome under an EDR hook or a restricted token. An empty
-        // table reads to callers as "nothing is running", and teardown acts on
-        // that by concluding a live PTY root is already gone. Our own pid is
-        // unfalsifiably present in any honest snapshot, so this one predicate
-        // catches empty, truncated and permission-filtered tables alike.
-        if (!processes.some((row) => row.pid === process.pid)) {
-          reject(new Error('windows process table is unreadable'))
-          return
-        }
-        // Only meaningful when a command line was actually asked for.
-        if ((flags & native.ProcessDataFlag.CommandLine) !== 0) {
-          reportWindowsCommandLineRecoveryHealth(processes)
-        }
-        resolve(processes.map(projection.fromNative))
-      }, flags)
+        resolve(value)
+      })
     } catch (error) {
       clearTimeout(deadline)
       reject(error instanceof Error ? error : new Error(String(error)))
@@ -526,6 +536,18 @@ export function isWindowsProcessStartTimeAvailable(): boolean {
     native !== null &&
     ((native.supportedProcessDataFlags ?? 0) & PROCESS_DATA_FLAG.CreationTime) !== 0
   )
+}
+
+/** One image/time snapshot, without continuity after the native handle closes. */
+export function readWindowsProcessImageSnapshot(
+  pid: number,
+  expectedCreationTimeMs: number
+): Promise<WindowsProcessImageSnapshot> {
+  const attempt = nativeReadGate.then(() =>
+    queryWindowsProcessImage(pid, expectedCreationTimeMs, moduleLoader, queryNative)
+  )
+  nativeReadGate = attempt.then(ignoreSettlement, ignoreSettlement)
+  return attempt
 }
 
 function resetSnapshotReaders(): void {

@@ -20,6 +20,7 @@ export type ProjectHostMutationOperations = {
   state: PersistedState
   gitUsernameCache: Map<string, string>
   bumpLocalWorktreeScanGeneration: (repoId: string) => void
+  mutateIndependentSetup<T>(write: () => T): T
   hydrateRepo: (repo: Repo) => Repo
   updateRepoBackedProjectHostSetup: (
     setup: ProjectHostSetup,
@@ -141,9 +142,11 @@ export class ProjectHostPersistenceOperations {
       updatedAt: now
     }
     // Why: persist independently so future repo projection sync doesn't erase this non-repo-backed setup.
-    this.state.projectHostSetups.push(setup)
-    this.scheduleSave()
-    return { project, setup }
+    return this.operations.mutateIndependentSetup(() => {
+      this.state.projectHostSetups.push(setup)
+      this.scheduleSave()
+      return { project, setup }
+    })
   }
 
   updateProjectHostSetup(args: ProjectHostSetupUpdateArgs): ProjectHostSetupUpdateResult | null {
@@ -167,8 +170,10 @@ export class ProjectHostPersistenceOperations {
         ? { project: updatedProject, setup: updated.setup, repo: updated.repo }
         : null
     }
-    const updatedSetup = this.updateIndependentProjectHostSetup(setup, args.updates)
-    return { project, setup: updatedSetup }
+    return this.operations.mutateIndependentSetup(() => ({
+      project,
+      setup: this.updateIndependentProjectHostSetup(setup, args.updates)
+    }))
   }
 
   deleteProjectHostSetup(args: ProjectHostSetupDeleteArgs): ProjectHostSetupDeleteResult | null {
@@ -192,11 +197,13 @@ export class ProjectHostPersistenceOperations {
       this.removeProjectForHost(repo.id, setup.hostId)
       return { project, setup, repo: this.hydrateRepo(repo) }
     }
-    this.state.projectHostSetups = this.state.projectHostSetups.filter(
-      (entry) => entry.id !== setup.id
-    )
-    this.scheduleSave()
-    return { project, setup }
+    return this.operations.mutateIndependentSetup(() => {
+      this.state.projectHostSetups = this.state.projectHostSetups.filter(
+        (entry) => entry.id !== setup.id
+      )
+      this.scheduleSave()
+      return { project, setup }
+    })
   }
 
   /** O(1) repo count; unlike `getRepos()` this skips per-repo hydration. */

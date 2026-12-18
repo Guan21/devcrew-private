@@ -14,6 +14,7 @@ import {
 import { SOURCE_CONTROL_TEXT_ACTION_IDS } from '../../../../shared/source-control-ai-actions'
 import {
   CUSTOM_AGENT_ID,
+  isCustomCommitMessageAgentAllowedForBuildProfile,
   isCustomAgentId,
   type CommitMessageModelCapability
 } from '../../../../shared/commit-message-agent-spec'
@@ -147,12 +148,14 @@ export function CommitMessageAiPane({
   }
 
   const sections: React.ReactNode[] = []
+  const canUseCustomCommand = isCustomCommitMessageAgentAllowedForBuildProfile()
   const customCommandInUse =
-    isCustomAgentId(config.agentId) ||
-    config.customAgentCommand.trim().length > 0 ||
-    SOURCE_CONTROL_TEXT_ACTION_IDS.some(
-      (actionId) => config.actions?.[actionId]?.agentId === CUSTOM_AGENT_ID
-    )
+    canUseCustomCommand &&
+    (isCustomAgentId(config.agentId) ||
+      config.customAgentCommand.trim().length > 0 ||
+      SOURCE_CONTROL_TEXT_ACTION_IDS.some(
+        (actionId) => config.actions?.[actionId]?.agentId === CUSTOM_AGENT_ID
+      ))
 
   if (
     matchesSettingsSearch(searchQuery, {
@@ -228,6 +231,7 @@ export function CommitMessageAiPane({
 
   if (
     config.enabled &&
+    canUseCustomCommand &&
     (customCommandInUse ||
       matchesSettingsSearch(searchQuery, {
         title: translate(
@@ -236,7 +240,7 @@ export function CommitMessageAiPane({
         ),
         description: translate(
           'auto.components.settings.CommitMessageAiPane.1ef29f8c29',
-          'Command line Orca runs when a text recipe uses Custom command.'
+          'Command line DevCrew runs when a text recipe uses Custom command.'
         ),
         keywords: [
           translate('auto.components.settings.CommitMessageAiPane.25350d670f', 'custom'),
@@ -257,7 +261,7 @@ export function CommitMessageAiPane({
         )}
         description={translate(
           'auto.components.settings.CommitMessageAiPane.1ef29f8c29',
-          'Command line Orca runs when a text recipe uses Custom command.'
+          'Command line DevCrew runs when a text recipe uses Custom command.'
         )}
         keywords={['custom', 'command', 'cli', 'binary', 'prompt', 'placeholder']}
         className="space-y-2 py-2"
@@ -276,7 +280,7 @@ export function CommitMessageAiPane({
             </code>{' '}
             {translate(
               'auto.components.settings.CommitMessageAiPane.3f1b26cc91',
-              'to pass the command input as an argument; otherwise Orca pipes it on stdin.'
+              'to pass the command input as an argument; otherwise DevCrew pipes it on stdin.'
             )}
           </p>
         </div>

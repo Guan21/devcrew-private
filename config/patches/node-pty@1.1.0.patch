@@ -719,7 +719,17 @@ index 7b286d3d644c26141df516929703aa6e129df4b2..4b06d18576c807c3d1181a7bd714140c
    } else {
      throw Napi::Error::New(env, "Cannot launch conpty");
    }
-@@ -409,6 +476,15 @@ static Napi::Value PtyConnect(const Napi::CallbackInfo& info) {
+@@ -394,2 +461,2 @@ static Napi::Value PtyConnect(const Napi::CallbackInfo& info) {
+-  BYTE *attrList = new BYTE[size];
+-  siEx.lpAttributeList = reinterpret_cast<PPROC_THREAD_ATTRIBUTE_LIST>(attrList);
++  auto attrList = std::make_unique<BYTE[]>(size);
++  siEx.lpAttributeList = reinterpret_cast<PPROC_THREAD_ATTRIBUTE_LIST>(attrList.get());
+@@ -401,2 +468,4 @@ static Napi::Value PtyConnect(const Napi::CallbackInfo& info) {
++  std::unique_ptr<_PROC_THREAD_ATTRIBUTE_LIST, decltype(&DeleteProcThreadAttributeList)>
++      initializedAttributes(siEx.lpAttributeList, DeleteProcThreadAttributeList);
+   fSuccess = UpdateProcThreadAttribute(siEx.lpAttributeList,
+                                        0,
+@@ -409,6 +478,15 @@ static Napi::Value PtyConnect(const Napi::CallbackInfo& info) {
      throw errorWithCode(info, "UpdateProcThreadAttribute failed");
    }
  
@@ -735,7 +745,7 @@ index 7b286d3d644c26141df516929703aa6e129df4b2..4b06d18576c807c3d1181a7bd714140c
    PROCESS_INFORMATION piClient{};
    fSuccess = !!CreateProcessW(
        nullptr,
-@@ -416,7 +492,10 @@ static Napi::Value PtyConnect(const Napi::CallbackInfo& info) {
+@@ -416,7 +494,10 @@ static Napi::Value PtyConnect(const Napi::CallbackInfo& info) {
        nullptr,                      // lpProcessAttributes
        nullptr,                      // lpThreadAttributes
        false,                        // bInheritHandles VERY IMPORTANT that this is false
@@ -747,7 +757,7 @@ index 7b286d3d644c26141df516929703aa6e129df4b2..4b06d18576c807c3d1181a7bd714140c
        envArg,                       // lpEnvironment
        mutableCwd.get(),             // lpCurrentDirectory
        &siEx.StartupInfo,            // lpStartupInfo
-@@ -426,8 +505,48 @@ static Napi::Value PtyConnect(const Napi::CallbackInfo& info) {
+@@ -426,8 +507,48 @@ static Napi::Value PtyConnect(const Napi::CallbackInfo& info) {
      throw errorWithCode(info, "Cannot create process");
    }
  
@@ -798,7 +808,7 @@ index 7b286d3d644c26141df516929703aa6e129df4b2..4b06d18576c807c3d1181a7bd714140c
    if (useConptyDll && fLoadedDll)
    {
      PFNRELEASEPSEUDOCONSOLE const pfnReleasePseudoConsole = (PFNRELEASEPSEUDOCONSOLE)GetProcAddress(
-@@ -440,6 +559,8 @@ static Napi::Value PtyConnect(const Napi::CallbackInfo& info) {
+@@ -440,6 +561,8 @@ static Napi::Value PtyConnect(const Napi::CallbackInfo& info) {
  
    // Update handle
    handle->hShell = piClient.hProcess;
@@ -807,7 +817,7 @@ index 7b286d3d644c26141df516929703aa6e129df4b2..4b06d18576c807c3d1181a7bd714140c
  
    // Close the thread handle to avoid resource leak
    CloseHandle(piClient.hThread);
-@@ -544,27 +665,213 @@ static Napi::Value PtyKill(const Napi::CallbackInfo& info) {
+@@ -544,27 +667,219 @@ static Napi::Value PtyKill(const Napi::CallbackInfo& info) {
    int id = info[0].As<Napi::Number>().Int32Value();
    const bool useConptyDll = info[1].As<Napi::Boolean>().Value();
  
@@ -861,6 +871,12 @@ index 7b286d3d644c26141df516929703aa6e129df4b2..4b06d18576c807c3d1181a7bd714140c
 +          hShellDup = nullptr;
 +          TerminateProcess(handle->hShell, 1);
 +        }
++      }
++      // No process was connected, so no exit watcher will release these handles.
++      if (handle->shellPid == 0) {
++        CloseHandle(handle->hIn);
++        CloseHandle(handle->hOut);
++        handle->shellExited = true;
 +      }
 +      if (handle->shellExited) {
 +        const bool removed = remove_pty_baton(id);
@@ -1037,7 +1053,7 @@ index 7b286d3d644c26141df516929703aa6e129df4b2..4b06d18576c807c3d1181a7bd714140c
  }
  
  /**
-@@ -577,6 +884,9 @@ Napi::Object init(Napi::Env env, Napi::Object exports) {
+@@ -577,6 +892,9 @@ Napi::Object init(Napi::Env env, Napi::Object exports) {
    exports.Set("resize", Napi::Function::New(env, PtyResize));
    exports.Set("clear", Napi::Function::New(env, PtyClear));
    exports.Set("kill", Napi::Function::New(env, PtyKill));
@@ -1048,10 +1064,84 @@ index 7b286d3d644c26141df516929703aa6e129df4b2..4b06d18576c807c3d1181a7bd714140c
  };
  
 diff --git a/lib/windowsPtyAgent.js b/lib/windowsPtyAgent.js
-index a358ffb177357e177661033c1b092f9c9d0e5f5a..26c2a4c58799ce649f5113131e4c52f7ed2d87ad 100644
+index a358ffb17..fec8f4b09 100644
 --- a/lib/windowsPtyAgent.js
 +++ b/lib/windowsPtyAgent.js
-@@ -136,6 +136,9 @@ var WindowsPtyAgent = /** @class */ (function () {
+@@ -68,26 +68,53 @@ var WindowsPtyAgent = /** @class */ (function () {
+         // as a terminal id.
+         this._pty = term.pty;
+         // Create terminal pipe IPC channel and forward to a local unix socket.
+-        this._outSocket = new net_1.Socket();
+-        this._outSocket.setEncoding('utf8');
+-        // The conout socket must be ready out on another thread to avoid deadlocks
+-        this._conoutSocketWorker = new windowsConoutConnection_1.ConoutConnection(term.conout, this._useConptyDll);
+-        this._conoutSocketWorker.onReady(function () {
+-            _this._conoutSocketWorker.connectSocket(_this._outSocket);
+-        });
+-        this._outSocket.on('connect', function () {
+-            _this._outSocket.emit('ready_datapipe');
+-        });
+-        var inSocketFD = fs.openSync(term.conin, 'w');
+-        this._inSocket = new net_1.Socket({
+-            fd: inSocketFD,
+-            readable: false,
+-            writable: true
+-        });
+-        this._inSocket.setEncoding('utf8');
+-        if (this._useConpty) {
+-            var connect = this._ptyNative.connect(this._pty, commandLine, cwd, env, this._useConptyDll, function (c) { return _this._$onProcessExit(c); });
+-            this._innerPid = connect.pid;
++        var connectFailed = false;
++        var inputFd;
++        try {
++            this._outSocket = new net_1.Socket();
++            this._outSocket.setEncoding('utf8');
++            // The conout socket must be ready on another thread to avoid deadlocks.
++            this._conoutSocketWorker = new windowsConoutConnection_1.ConoutConnection(term.conout, this._useConptyDll);
++            this._conoutSocketWorker.onReady(function () {
++                if (!connectFailed) {
++                    _this._conoutSocketWorker.connectSocket(_this._outSocket);
++                }
++            });
++            this._outSocket.on('connect', function () {
++                if (!connectFailed) {
++                    _this._outSocket.emit('ready_datapipe');
++                }
++            });
++            inputFd = fs.openSync(term.conin, 'w');
++            this._inSocket = new net_1.Socket({
++                fd: inputFd,
++                readable: false,
++                writable: true
++            });
++            inputFd = undefined;
++            this._inSocket.setEncoding('utf8');
++            if (this._useConpty) {
++                var connect = this._ptyNative.connect(this._pty, commandLine, cwd, env, this._useConptyDll, function (c) { return _this._$onProcessExit(c); });
++                this._innerPid = connect.pid;
++            }
++        }
++        catch (error) {
++            connectFailed = true;
++            if (this._useConpty) {
++                // Preserve the setup error while retiring every resource acquired so far.
++                for (var _i = 0, _a = [
++                    function () { if (_this._inSocket) { _this._inSocket.destroy(); } },
++                    function () { if (inputFd !== undefined) { fs.closeSync(inputFd); } },
++                    function () { return _this._ptyNative.kill(_this._pty, _this._useConptyDll); },
++                    function () { if (_this._outSocket) { _this._outSocket.destroy(); } },
++                    function () { if (_this._conoutSocketWorker) { _this._conoutSocketWorker.abort(); } }
++                ]; _i < _a.length; _i++) {
++                    var cleanup = _a[_i];
++                    try { cleanup(); }
++                    catch (_b) { }
++                }
++            }
++            throw error;
+         }
+     }
+     Object.defineProperty(WindowsPtyAgent.prototype, "inSocket", {
+@@ -136,6 +163,9 @@ var WindowsPtyAgent = /** @class */ (function () {
          if (this._useConpty) {
              if (!this._useConptyDll) {
                  this._inSocket.readable = false;
@@ -1061,7 +1151,7 @@ index a358ffb177357e177661033c1b092f9c9d0e5f5a..26c2a4c58799ce649f5113131e4c52f7
                  this._outSocket.readable = false;
                  this._getConsoleProcessList().then(function (consoleProcessList) {
                      consoleProcessList.forEach(function (pid) {
-@@ -154,9 +157,10 @@ var WindowsPtyAgent = /** @class */ (function () {
+@@ -154,9 +184,10 @@ var WindowsPtyAgent = /** @class */ (function () {
                  // Close the input write handle to signal the end of session.
                  this._inSocket.destroy();
                  this._ptyNative.kill(this._pty, this._useConptyDll);
@@ -1076,10 +1166,20 @@ index a358ffb177357e177661033c1b092f9c9d0e5f5a..26c2a4c58799ce649f5113131e4c52f7
          }
          else {
 diff --git a/lib/windowsTerminal.js b/lib/windowsTerminal.js
-index 3c38f89..e20b3e6 100644
+index 3c38f89d1..7af62138d 100644
 --- a/lib/windowsTerminal.js
 +++ b/lib/windowsTerminal.js
-@@ -50,6 +50,27 @@ var WindowsTerminal = /** @class */ (function (_super) {
+@@ -28,6 +28,9 @@ var WindowsTerminal = /** @class */ (function (_super) {
+     __extends(WindowsTerminal, _super);
+     function WindowsTerminal(file, args, opt) {
+         var _this = _super.call(this, opt) || this;
++        _this._isConoutReady = false;
++        _this._killPending = false;
++        _this._killStarted = false;
+         _this._checkType('args', args, 'string', true);
+         // Initialize arguments
+         args = args || [];
+@@ -50,6 +53,27 @@ var WindowsTerminal = /** @class */ (function (_super) {
          // Create new termal.
          _this._agent = new windowsPtyAgent_1.WindowsPtyAgent(file, args, parsedEnv, cwd, _this._cols, _this._rows, false, opt.useConpty, opt.useConptyDll, opt.conptyInheritCursor);
          _this._socket = _this._agent.outSocket;
@@ -1107,7 +1207,15 @@ index 3c38f89..e20b3e6 100644
          // Not available until `ready` event emitted.
          _this._pid = _this._agent.innerPid;
          _this._fd = _this._agent.fd;
-@@ -76,23 +99,6 @@ var WindowsTerminal = /** @class */ (function (_super) {
+@@ -57,6 +81,7 @@ var WindowsTerminal = /** @class */ (function (_super) {
+         // The forked windows terminal is not available until `ready` event is
+         // emitted.
+         _this._socket.on('ready_datapipe', function () {
++            _this._isConoutReady = true;
+             // Run deferreds and set ready state once the first data event is received.
+             _this._socket.once('data', function () {
+                 // Wait until the first data event is fired then we can run deferreds.
+@@ -76,23 +101,6 @@ var WindowsTerminal = /** @class */ (function (_super) {
                      _this._deferreds = [];
                  }
              });
@@ -1131,7 +1239,7 @@ index 3c38f89..e20b3e6 100644
              // Cleanup after the socket is closed.
              _this._socket.on('close', function () {
                  _this.emit('exit', _this._agent.exitCode);
-@@ -103,6 +109,20 @@ var WindowsTerminal = /** @class */ (function (_super) {
+@@ -103,6 +111,20 @@ var WindowsTerminal = /** @class */ (function (_super) {
          _this._name = name;
          _this._readable = true;
          _this._writable = true;
@@ -1152,7 +1260,51 @@ index 3c38f89..e20b3e6 100644
          _this._forwardEvents();
          return _this;
      }
-@@ -196,4 +216,4 @@ var WindowsTerminal = /** @class */ (function (_super) {
+@@ -144,15 +166,36 @@ var WindowsTerminal = /** @class */ (function (_super) {
+             _this.kill();
+         });
+     };
+-    WindowsTerminal.prototype.kill = function (signal) {
++    WindowsTerminal.prototype.kill = function (signal, onDeferredError) {
+         var _this = this;
+-        this._deferNoArgs(function () {
+-            if (signal) {
+-                throw new Error('Signals not supported on windows.');
++        if (signal) {
++            throw new Error('Signals not supported on windows.');
++        }
++        if (this._killStarted) {
++            return;
++        }
++        if (!this._isConoutReady) {
++            if (!this._killPending) {
++                this._killPending = true;
++                this._socket.once('ready_datapipe', function () {
++                    _this._killPending = false;
++                    try {
++                        _this.kill();
++                    } catch (error) {
++                        if (!onDeferredError) {
++                            throw error;
++                        }
++                        onDeferredError(error);
++                    }
++                });
+             }
+-            _this._close();
+-            _this._agent.kill();
+-        });
++            return;
++        }
++        this._killStarted = true;
++        // The output drainer is ready; shutdown must not wait for a silent child to write.
++        this._deferreds = [];
++        this._close();
++        this._agent.kill();
+     };
+     WindowsTerminal.prototype._deferNoArgs = function (deferredFn) {
+         var _this = this;
+@@ -196,4 +239,4 @@ var WindowsTerminal = /** @class */ (function (_super) {
      return WindowsTerminal;
  }(terminal_1.Terminal));
  exports.WindowsTerminal = WindowsTerminal;
@@ -1160,10 +1312,83 @@ index 3c38f89..e20b3e6 100644
 \ No newline at end of file
 +//# sourceMappingURL=windowsTerminal.js.map
 diff --git a/src/windowsPtyAgent.ts b/src/windowsPtyAgent.ts
-index d7054449516f0c9a62af351c2caa17331206d530..0c28a32e2e1db2b3f208ddde8443cd4e67bb1ad6 100644
+index d70544495..909649998 100644
 --- a/src/windowsPtyAgent.ts
 +++ b/src/windowsPtyAgent.ts
-@@ -143,6 +143,9 @@ export class WindowsPtyAgent {
+@@ -96,28 +96,50 @@ export class WindowsPtyAgent {
+     this._pty = term.pty;
+ 
+     // Create terminal pipe IPC channel and forward to a local unix socket.
+-    this._outSocket = new Socket();
+-    this._outSocket.setEncoding('utf8');
+-    // The conout socket must be ready out on another thread to avoid deadlocks
+-    this._conoutSocketWorker = new ConoutConnection(term.conout, this._useConptyDll);
+-    this._conoutSocketWorker.onReady(() => {
+-      this._conoutSocketWorker.connectSocket(this._outSocket);
+-    });
+-    this._outSocket.on('connect', () => {
+-      this._outSocket.emit('ready_datapipe');
+-    });
+-
+-    const inSocketFD = fs.openSync(term.conin, 'w');
+-    this._inSocket = new Socket({
+-      fd: inSocketFD,
+-      readable: false,
+-      writable: true
+-    });
+-    this._inSocket.setEncoding('utf8');
+-
+-    if (this._useConpty) {
+-      const connect = (this._ptyNative as IConptyNative).connect(this._pty, commandLine, cwd, env, this._useConptyDll, c => this._$onProcessExit(c));
+-      this._innerPid = connect.pid;
++    let connectFailed = false;
++    let inputFd: number | undefined;
++    try {
++      this._outSocket = new Socket();
++      this._outSocket.setEncoding('utf8');
++      // The conout socket must be ready on another thread to avoid deadlocks.
++      this._conoutSocketWorker = new ConoutConnection(term.conout, this._useConptyDll);
++      this._conoutSocketWorker.onReady(() => {
++        if (!connectFailed) {
++          this._conoutSocketWorker.connectSocket(this._outSocket);
++        }
++      });
++      this._outSocket.on('connect', () => {
++        if (!connectFailed) {
++          this._outSocket.emit('ready_datapipe');
++        }
++      });
++      inputFd = fs.openSync(term.conin, 'w');
++      this._inSocket = new Socket({
++        fd: inputFd,
++        readable: false,
++        writable: true
++      });
++      inputFd = undefined;
++      this._inSocket.setEncoding('utf8');
++      if (this._useConpty) {
++        const connect = (this._ptyNative as IConptyNative).connect(this._pty, commandLine, cwd, env, this._useConptyDll, c => this._$onProcessExit(c));
++        this._innerPid = connect.pid;
++      }
++    } catch (error) {
++      connectFailed = true;
++      if (this._useConpty) {
++        // Preserve the setup error while retiring every resource acquired so far.
++        for (const cleanup of [
++          () => { if (this._inSocket) { this._inSocket.destroy(); } },
++          () => { if (inputFd !== undefined) { fs.closeSync(inputFd); } },
++          () => (this._ptyNative as IConptyNative).kill(this._pty, this._useConptyDll),
++          () => { if (this._outSocket) { this._outSocket.destroy(); } },
++          () => { if (this._conoutSocketWorker) { this._conoutSocketWorker.abort(); } }
++        ]) {
++          try { cleanup(); } catch { }
++        }
++      }
++      throw error;
+     }
+   }
+ 
+@@ -143,6 +165,9 @@ export class WindowsPtyAgent {
      if (this._useConpty) {
        if (!this._useConptyDll) {
          this._inSocket.readable = false;
@@ -1173,7 +1398,7 @@ index d7054449516f0c9a62af351c2caa17331206d530..0c28a32e2e1db2b3f208ddde8443cd4e
          this._outSocket.readable = false;
          this._getConsoleProcessList().then(consoleProcessList => {
            consoleProcessList.forEach((pid: number) => {
-@@ -159,9 +162,10 @@ export class WindowsPtyAgent {
+@@ -159,9 +184,10 @@ export class WindowsPtyAgent {
          // Close the input write handle to signal the end of session.
          this._inSocket.destroy();
          (this._ptyNative as IConptyNative).kill(this._pty, this._useConptyDll);
@@ -1188,14 +1413,23 @@ index d7054449516f0c9a62af351c2caa17331206d530..0c28a32e2e1db2b3f208ddde8443cd4e
      } else {
        // Because pty.kill closes the handle, it will kill most processes by itself.
 diff --git a/src/windowsTerminal.ts b/src/windowsTerminal.ts
-index 13f6c6d..eda63c8 100644
+index 13f6c6dbb..21f446dc0 100644
 --- a/src/windowsTerminal.ts
 +++ b/src/windowsTerminal.ts
-@@ -51,6 +51,30 @@ export class WindowsTerminal extends Terminal {
+@@ -16,6 +16,9 @@ const DEFAULT_NAME = 'Windows Shell';
+ 
+ export class WindowsTerminal extends Terminal {
+   private _isReady: boolean;
++  private _isConoutReady: boolean = false;
++  private _killPending: boolean = false;
++  private _killStarted: boolean = false;
+   private _deferreds: { run: () => void }[];
+   private _agent: WindowsPtyAgent;
+ 
+@@ -51,6 +54,30 @@ export class WindowsTerminal extends Terminal {
      this._agent = new WindowsPtyAgent(file, args, parsedEnv, cwd, this._cols, this._rows, false, opt.useConpty, opt.useConptyDll, opt.conptyInheritCursor);
      this._socket = this._agent.outSocket;
--
-+
+ 
 +    // Attach before readiness so a broken ConPTY output pipe cannot be unhandled.
 +    this._socket.on('error', err => {
 +      const code = (<any>err).code;
@@ -1223,11 +1457,18 @@ index 13f6c6d..eda63c8 100644
      // Not available until `ready` event emitted.
      this._pid = this._agent.innerPid;
      this._fd = this._agent.fd;
-@@ -82,25 +108,6 @@ export class WindowsTerminal extends Terminal {
+@@ -59,6 +86,7 @@ export class WindowsTerminal extends Terminal {
+     // The forked windows terminal is not available until `ready` event is
+     // emitted.
+     this._socket.on('ready_datapipe', () => {
++      this._isConoutReady = true;
+ 
+       // Run deferreds and set ready state once the first data event is received.
+       this._socket.once('data', () => {
+@@ -82,25 +110,6 @@ export class WindowsTerminal extends Terminal {
          }
        });
--
-+
+ 
 -      // Shutdown if `error` event is emitted.
 -      this._socket.on('error', err => {
 -        // Close terminal session.
@@ -1250,9 +1491,8 @@ index 13f6c6d..eda63c8 100644
        // Cleanup after the socket is closed.
        this._socket.on('close', () => {
          this.emit('exit', this._agent.exitCode);
-@@ -114,6 +121,19 @@ export class WindowsTerminal extends Terminal {
--
-+
+@@ -114,6 +123,19 @@ export class WindowsTerminal extends Terminal {
+ 
      this._readable = true;
      this._writable = true;
 +    // A ConPTY input-pipe error must retire only this terminal. Without a listener, Node promotes
@@ -1268,7 +1508,153 @@ index 13f6c6d..eda63c8 100644
 +        // The failing pipe may have raced process exit; the terminal is already unwritable.
 +      }
 +    });
--
-+
+ 
      this._forwardEvents();
    }
+@@ -161,14 +183,35 @@ export class WindowsTerminal extends Terminal {
+     });
+   }
+ 
+-  public kill(signal?: string): void {
+-    this._deferNoArgs(() => {
+-      if (signal) {
+-        throw new Error('Signals not supported on windows.');
++  public kill(signal?: string, onDeferredError?: (error: unknown) => void): void {
++    if (signal) {
++      throw new Error('Signals not supported on windows.');
++    }
++    if (this._killStarted) {
++      return;
++    }
++    if (!this._isConoutReady) {
++      if (!this._killPending) {
++        this._killPending = true;
++        this._socket.once('ready_datapipe', () => {
++          this._killPending = false;
++          try {
++            this.kill();
++          } catch (error) {
++            if (!onDeferredError) {
++              throw error;
++            }
++            onDeferredError(error);
++          }
++        });
+       }
+-      this._close();
+-      this._agent.kill();
+-    });
++      return;
++    }
++    this._killStarted = true;
++    // The output drainer is ready; shutdown must not wait for a silent child to write.
++    this._deferreds = [];
++    this._close();
++    this._agent.kill();
+   }
+ 
+   private _deferNoArgs<A>(deferredFn: () => void): void {
+diff --git a/src/windowsConoutConnection.ts b/src/windowsConoutConnection.ts
+index fa2d62de1..34a978b15 100644
+--- a/src/windowsConoutConnection.ts
++++ b/src/windowsConoutConnection.ts
+@@ -32,6 +32,7 @@ export class ConoutConnection implements IDisposable {
+   private _worker: Worker;
+   private _drainTimeout: NodeJS.Timeout | undefined;
+   private _isDisposed: boolean = false;
++  private _isAborted: boolean = false;
+ 
+   private _onReady = new EventEmitter2<void>();
+   public get onReady(): IEvent<void> { return this._onReady.event; }
+@@ -46,6 +47,7 @@ export class ConoutConnection implements IDisposable {
+     const scriptPath = __dirname.replace('node_modules.asar', 'node_modules.asar.unpacked');
+     this._worker = new Worker(join(scriptPath, 'worker/conoutSocketWorker.js'), { workerData });
+     this._worker.on('message', (message: ConoutWorkerMessage) => {
++      if (this._isAborted) { return; }
+       switch (message) {
+         case ConoutWorkerMessage.READY:
+           this._onReady.fire();
+@@ -56,8 +58,24 @@ export class ConoutConnection implements IDisposable {
+     });
+   }
+ 
++
++  public abort(): void {
++    if (this._isAborted) {
++      return;
++    }
++    this._isAborted = true;
++    this._isDisposed = true;
++    if (this._drainTimeout) {
++      clearTimeout(this._drainTimeout);
++      this._drainTimeout = undefined;
++    }
++    // Failed setup may close the pipe before the worker's connect error arrives.
++    this._worker.on('error', () => {});
++    this._worker.terminate().catch(() => {});
++  }
++
+   dispose(): void {
+-    if (!this._useConptyDll && this._isDisposed) {
++    if (this._isAborted || (!this._useConptyDll && this._isDisposed)) {
+       return;
+     }
+     this._isDisposed = true;
+diff --git a/lib/windowsConoutConnection.js b/lib/windowsConoutConnection.js
+index 1be15ca06..0c7c3030a 100644
+--- a/lib/windowsConoutConnection.js
++++ b/lib/windowsConoutConnection.js
+@@ -68,6 +68,7 @@ var ConoutConnection = /** @class */ (function () {
+         this._conoutPipeName = _conoutPipeName;
+         this._useConptyDll = _useConptyDll;
+         this._isDisposed = false;
++        this._isAborted = false;
+         this._onReady = new eventEmitter2_1.EventEmitter2();
+         var workerData = {
+             conoutPipeName: _conoutPipeName
+@@ -75,6 +76,7 @@ var ConoutConnection = /** @class */ (function () {
+         var scriptPath = __dirname.replace('node_modules.asar', 'node_modules.asar.unpacked');
+         this._worker = new worker_threads_1.Worker(path_1.join(scriptPath, 'worker/conoutSocketWorker.js'), { workerData: workerData });
+         this._worker.on('message', function (message) {
++            if (_this._isAborted) { return; }
+             switch (message) {
+                 case 1 /* READY */:
+                     _this._onReady.fire();
+@@ -89,8 +91,22 @@ var ConoutConnection = /** @class */ (function () {
+         enumerable: false,
+         configurable: true
+     });
++    ConoutConnection.prototype.abort = function () {
++        if (this._isAborted) {
++            return;
++        }
++        this._isAborted = true;
++        this._isDisposed = true;
++        if (this._drainTimeout) {
++            clearTimeout(this._drainTimeout);
++            this._drainTimeout = undefined;
++        }
++        // Failed setup may close the pipe before the worker's connect error arrives.
++        this._worker.on('error', function () {});
++        this._worker.terminate().catch(function () {});
++    };
+     ConoutConnection.prototype.dispose = function () {
+-        if (!this._useConptyDll && this._isDisposed) {
++        if (this._isAborted || (!this._useConptyDll && this._isDisposed)) {
+             return;
+         }
+         this._isDisposed = true;
+
+diff --git a/typings/node-pty.d.ts b/typings/node-pty.d.ts
+index 6f050ff1d..45cc8d71d 100644
+--- a/typings/node-pty.d.ts
++++ b/typings/node-pty.d.ts
+@@ -181,7 +181,7 @@ declare module 'node-pty' {
+      * Windows.
+      * @throws Will throw when signal is used on Windows.
+      */
+-    kill(signal?: string): void;
++    kill(signal?: string, onDeferredError?: (error: unknown) => void): void;
+ 
+     /**
+      * Pauses the pty for customizable flow control.

@@ -44,10 +44,16 @@ function worktreeSetupWslenvEntries(env: Record<string, string | undefined>): st
   return [
     // Setup/hook scripts read these (#9206). A pre-translated Linux value must
     // cross untranslated (/u); a raw C:\ path still needs WSLENV to convert it (/p).
-    ...['ORCA_ROOT_PATH', 'ORCA_WORKTREE_PATH', 'CONDUCTOR_ROOT_PATH', 'GHOSTX_ROOT_PATH'].map(
-      (name) => `${name}/${env[name]?.startsWith('/') ? 'u' : 'p'}`
-    ),
+    ...[
+      'DEVCREW_ROOT_PATH',
+      'DEVCREW_WORKTREE_PATH',
+      'ORCA_ROOT_PATH',
+      'ORCA_WORKTREE_PATH',
+      'CONDUCTOR_ROOT_PATH',
+      'GHOSTX_ROOT_PATH'
+    ].map((name) => `${name}/${env[name]?.startsWith('/') ? 'u' : 'p'}`),
     // A display name, never a path.
+    'DEVCREW_WORKSPACE_NAME/u',
     'ORCA_WORKSPACE_NAME/u'
   ]
 }

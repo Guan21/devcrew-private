@@ -4,6 +4,7 @@ import { FLOATING_TERMINAL_WORKTREE_ID } from '../../shared/constants'
 import { isTerminalLeafId, makePaneKey } from '../../shared/stable-pane-id'
 import type { RuntimeLeafRecord, RuntimePtyWorktreeRecord } from './runtime-terminal-state-records'
 import { DISCONNECTED_PTY_RECORD_MAX } from './orca-runtime-postlude'
+import { invalidateNativeRunAdmissions } from '../run-project-assignment/native-run-admission'
 
 export class OrcaRuntimeWithRefreshFloatingWorkspacePtyLiveness extends OrcaRuntimeWithRefreshPtyWorktreeRecordsWithControllerInventory {
   protected refreshFloatingWorkspacePtyLiveness(): Set<string> | null {
@@ -108,7 +109,13 @@ export class OrcaRuntimeWithRefreshFloatingWorkspacePtyLiveness extends OrcaRunt
 
   protected pruneDisconnectedPtyRecords(): void {
     const retained = [...this.ptysById.values()]
-      .filter((pty) => !pty.connected && !this.leafExistsForPty(pty.ptyId))
+      .filter((pty) => {
+        if (pty.connected) {
+          return false
+        }
+        invalidateNativeRunAdmissions(this, pty.ptyId)
+        return !this.leafExistsForPty(pty.ptyId)
+      })
       .sort((a, b) => (a.disconnectedAt ?? 0) - (b.disconnectedAt ?? 0))
     const staleCount = Math.max(0, retained.length - DISCONNECTED_PTY_RECORD_MAX)
     for (const stale of retained.slice(0, staleCount)) {
@@ -118,6 +125,7 @@ export class OrcaRuntimeWithRefreshFloatingWorkspacePtyLiveness extends OrcaRunt
   }
 
   protected dropDisconnectedPtyRecord(ptyId: string): void {
+    invalidateNativeRunAdmissions(this, ptyId)
     // Why: pruning can remove a PTY without the normal exit callback.
     this.advancePtyLifecycleGeneration(ptyId)
     this.pairedRendererSessionOwnedPtyIds.delete(ptyId)

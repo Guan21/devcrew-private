@@ -15,6 +15,7 @@ const capturedPanel = vi.hoisted(() => ({
   props: null as null | {
     command: string
     installedCommand: string
+    preInstallNotice?: string
     terminalRuntime?: { runtime: 'host' | 'wsl'; wslDistro?: string | null; label: string }
     freshnessSkillName?: string
     getPrerequisiteStatus: () => Promise<unknown>
@@ -48,6 +49,7 @@ afterEach(() => {
   cleanup()
   capturedPanel.canUseLocalSkillFreshness = true
   toastError.mockReset()
+  delete globalThis.__ORCA_BUILD_PROFILE__
   vi.unstubAllGlobals()
 })
 
@@ -56,6 +58,7 @@ vi.mock('./AgentSkillSetupPanel', () => ({
     command: string
     installedCommand: string
     freshnessSkillName?: string
+    preInstallNotice?: string
     getPrerequisiteStatus: () => Promise<unknown>
     onBeforeOpenTerminal: () => Promise<void>
   }) {
@@ -77,6 +80,34 @@ vi.mock('./WslCliRegistration', () => ({
 }))
 
 describe('CliSection project runtime defaults', () => {
+  it('uses corporate product wording while preserving the orca CLI command', () => {
+    globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
+
+    const markup = renderToStaticMarkup(
+      <CliSection currentPlatform="darwin" settings={getDefaultSettings('/tmp')} />
+    )
+
+    expect(markup).toContain('DevCrew CLI')
+    expect(markup).toContain('Use the `orca` command')
+    expect(markup).toContain('DevCrew-aware')
+    expect(markup).not.toContain('Use DevCrew from your terminal')
+    expect(capturedPanel.props?.preInstallNotice).toBe(
+      'Before opening setup, DevCrew may show a system prompt to register the `orca` CLI command on PATH.'
+    )
+  })
+
+  it('keeps default product wording for default builds', () => {
+    const markup = renderToStaticMarkup(
+      <CliSection currentPlatform="darwin" settings={getDefaultSettings('/tmp')} />
+    )
+
+    expect(markup).toContain('DevCrew CLI')
+    expect(markup).toContain('Use the `orca` command from your terminal')
+    expect(capturedPanel.props?.preInstallNotice).toBe(
+      'Before opening setup, DevCrew may show a system prompt to register the `orca` CLI command on PATH.'
+    )
+  })
+
   it('exposes freshness only for a resolved local host runtime', () => {
     const settings = getDefaultSettings('/tmp')
     renderToStaticMarkup(<CliSection currentPlatform="darwin" settings={settings} />)
@@ -155,16 +186,16 @@ describe('CliSection project runtime defaults', () => {
     const getInstallStatus = vi.fn().mockResolvedValue({
       platform: 'win32',
       commandName: 'orca',
-      commandPath: 'C:\\Program Files\\Orca\\resources\\bin\\orca.exe',
-      pathDirectory: 'C:\\Program Files\\Orca\\resources\\bin',
+      commandPath: 'C:\\Program Files\\DevCrew\\resources\\bin\\orca.exe',
+      pathDirectory: 'C:\\Program Files\\DevCrew\\resources\\bin',
       pathConfigured: null,
-      launcherPath: 'C:\\Program Files\\Orca\\resources\\bin\\orca.exe',
+      launcherPath: 'C:\\Program Files\\DevCrew\\resources\\bin\\orca.exe',
       installMethod: 'wrapper',
       supported: true,
       state: 'installed',
-      currentTarget: 'C:\\Program Files\\Orca\\resources\\bin\\orca.exe',
+      currentTarget: 'C:\\Program Files\\DevCrew\\resources\\bin\\orca.exe',
       unsupportedReason: null,
-      detail: 'Orca could not read the Windows user PATH registry value.'
+      detail: 'DevCrew could not read the Windows user PATH registry value.'
     })
     Object.assign(window, {
       api: {

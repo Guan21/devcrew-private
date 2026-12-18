@@ -1,8 +1,10 @@
 import { KEYBINDING_DEFINITIONS } from '../../../../shared/keybindings'
+import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
 import type { SettingsSearchEntry } from './settings-search'
 import { translate } from '@/i18n/i18n'
 import { translateSearchKeyword } from './settings-search-keywords'
 import { createLocalizedCatalog } from '@/i18n/localized-catalog'
+import { isShortcutDefinitionVisibleForBuildProfile } from './shortcut-groups'
 
 export const getTerminalShortcutPolicySearchEntry = createLocalizedCatalog(
   (): SettingsSearchEntry => ({
@@ -10,10 +12,16 @@ export const getTerminalShortcutPolicySearchEntry = createLocalizedCatalog(
       'auto.components.settings.shortcuts.search.f052906167',
       'Shortcuts in Terminal'
     ),
-    description: translate(
-      'auto.components.settings.shortcuts.search.ebd7d81e1d',
-      'Choose whether Orca or the focused terminal wins when shortcuts overlap.'
-    ),
+    description:
+      getOrcaBuildProfile() === 'corporate'
+        ? translate(
+            'auto.components.settings.ShortcutTerminalPolicyControl.conflictCorporate',
+            'Choose whether DevCrew or the focused terminal wins when shortcuts overlap.'
+          )
+        : translate(
+            'auto.components.settings.shortcuts.search.ebd7d81e1d',
+            'Choose whether DevCrew or the focused terminal wins when shortcuts overlap.'
+          ),
     keywords: [
       ...translateSearchKeyword('auto.components.settings.shortcuts.search.ca6a0c2df7', 'shortcut'),
       ...translateSearchKeyword('auto.components.settings.shortcuts.search.0ecba9aa5f', 'keyboard'),
@@ -22,10 +30,15 @@ export const getTerminalShortcutPolicySearchEntry = createLocalizedCatalog(
       ...translateSearchKeyword('auto.components.settings.shortcuts.search.f1adebbe8c', 'shell'),
       ...translateSearchKeyword('auto.components.settings.shortcuts.search.0f8cb15582', 'agent'),
       ...translateSearchKeyword('auto.components.settings.shortcuts.search.0ecfc47434', 'conflict'),
-      ...translateSearchKeyword(
-        'auto.components.settings.shortcuts.search.afda131738',
-        'orca first'
-      ),
+      ...(getOrcaBuildProfile() === 'corporate'
+        ? translateSearchKeyword(
+            'auto.components.settings.shortcuts.search.applicationFirst',
+            'devcrew first'
+          )
+        : translateSearchKeyword(
+            'auto.components.settings.shortcuts.search.afda131738',
+            'devcrew first'
+          )),
       ...translateSearchKeyword(
         'auto.components.settings.shortcuts.search.4811a8264a',
         'terminal first'
@@ -35,18 +48,20 @@ export const getTerminalShortcutPolicySearchEntry = createLocalizedCatalog(
 )
 
 const getShortcutDefinitionSearchEntries = createLocalizedCatalog(() =>
-  KEYBINDING_DEFINITIONS.map((item) => ({
-    actionId: item.id,
-    searchEntry: {
-      title: item.title,
-      description: translate(
-        'auto.components.settings.shortcuts.search.groupShortcut',
-        '{{value0}} shortcut',
-        { value0: item.group }
-      ),
-      keywords: [...item.searchKeywords]
-    }
-  }))
+  KEYBINDING_DEFINITIONS.filter((item) => isShortcutDefinitionVisibleForBuildProfile(item)).map(
+    (item) => ({
+      actionId: item.id,
+      searchEntry: {
+        title: item.title,
+        description: translate(
+          'auto.components.settings.shortcuts.search.groupShortcut',
+          '{{value0}} shortcut',
+          { value0: item.group }
+        ),
+        keywords: [...item.searchKeywords]
+      }
+    })
+  )
 )
 
 export function getShortcutsPaneSearchEntries(options?: {

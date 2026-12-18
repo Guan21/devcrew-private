@@ -1,6 +1,7 @@
 import { toast } from 'sonner'
 import type { CliInstallStatus } from '../../../shared/cli-install-types'
 import { translate } from '@/i18n/i18n'
+import { getProductDisplayName } from '../../../shared/product-display-name'
 
 type EnsureOrcaCliAvailableOptions = {
   onStatusChange?: (status: CliInstallStatus) => void
@@ -8,11 +9,18 @@ type EnsureOrcaCliAvailableOptions = {
 }
 
 export const AGENT_SKILL_CLI_PREREQUISITE_NOTICE =
-  'Before opening setup, Orca may show a system prompt to register the Orca CLI command on PATH.'
+  'Before opening setup, DevCrew may show a system prompt to register the DevCrew CLI command on PATH.'
 
-export const CLI_PREREQUISITE_REGISTRATION_TOAST = 'Orca needs to register its CLI on PATH.'
+export function getAgentSkillCliPrerequisiteNotice(): string {
+  const productName = getProductDisplayName()
+  return productName === 'Orca'
+    ? AGENT_SKILL_CLI_PREREQUISITE_NOTICE
+    : `Before opening setup, ${productName} may show a system prompt to register the \`orca\` CLI command on PATH.`
+}
+
+export const CLI_PREREQUISITE_REGISTRATION_TOAST = 'DevCrew needs to register its CLI on PATH.'
 export const CLI_PREREQUISITE_REGISTRATION_TOAST_DESCRIPTION =
-  'Approve the system prompt so skill setup can use the Orca CLI command.'
+  'Approve the system prompt so skill setup can use the DevCrew CLI command.'
 
 export function isOrcaCliAvailableOnPath(status: CliInstallStatus | null | undefined): boolean {
   return status?.state === 'installed' && status.pathConfigured === true
@@ -53,7 +61,7 @@ export async function ensureOrcaCliAvailableForAgentSkillTerminal({
         ? error.message
         : translate(
             'auto.lib.agent.skill.cli.prerequisite.8d6eedf97e',
-            'Failed to register the Orca CLI in PATH.'
+            'Failed to register the DevCrew CLI in PATH.'
           )
     )
     return null
@@ -61,9 +69,15 @@ export async function ensureOrcaCliAvailableForAgentSkillTerminal({
 }
 
 export async function showOrcaCliRegistrationPromptToast(delayMs = 700): Promise<void> {
-  toast.message(CLI_PREREQUISITE_REGISTRATION_TOAST, {
-    description: CLI_PREREQUISITE_REGISTRATION_TOAST_DESCRIPTION
-  })
+  toast.message(
+    translate('corporate.cli.registrationPrompt', CLI_PREREQUISITE_REGISTRATION_TOAST),
+    {
+      description: translate(
+        'corporate.cli.registrationPromptDescription',
+        CLI_PREREQUISITE_REGISTRATION_TOAST_DESCRIPTION
+      )
+    }
+  )
   await delay(delayMs)
 }
 
@@ -79,14 +93,14 @@ function showCliPrerequisiteWarning(status: CliInstallStatus): void {
     toast.warning(
       translate(
         'auto.lib.agent.skill.cli.prerequisite.2db0bd7515',
-        'Orca CLI registration is unavailable'
+        'DevCrew CLI registration is unavailable'
       ),
       {
         description:
           status.detail ??
           translate(
             'auto.lib.agent.skill.cli.prerequisite.15cbedc3e3',
-            'Install the Orca CLI before running agent skill setup.'
+            'Install the DevCrew CLI before running agent skill setup.'
           )
       }
     )
@@ -97,14 +111,14 @@ function showCliPrerequisiteWarning(status: CliInstallStatus): void {
     toast.warning(
       translate(
         'auto.lib.agent.skill.cli.prerequisite.e99d7dc36f',
-        'Orca CLI registration needs attention'
+        'DevCrew CLI registration needs attention'
       ),
       {
         description:
           status.detail ??
           translate(
             'auto.lib.agent.skill.cli.prerequisite.15cbedc3e3',
-            'Install the Orca CLI before running agent skill setup.'
+            'Install the DevCrew CLI before running agent skill setup.'
           )
       }
     )
@@ -115,7 +129,7 @@ function showCliPrerequisiteWarning(status: CliInstallStatus): void {
     toast.warning(
       translate(
         'auto.lib.agent.skill.cli.prerequisite.windowsPathUnknown',
-        'Orca could not check your Windows user PATH'
+        'DevCrew could not check your Windows user PATH'
       ),
       {
         description:
@@ -131,18 +145,18 @@ function showCliPrerequisiteWarning(status: CliInstallStatus): void {
 
   if (status.pathConfigured === false) {
     // Why: the skill installer opens a real shell; agents only get the expected
-    // Orca affordances when that shell can resolve the Orca CLI command.
+    // Orca affordances when that shell can resolve the DevCrew CLI command.
     toast.warning(
       translate(
         'auto.lib.agent.skill.cli.prerequisite.79371593b0',
-        'Orca CLI is not visible on PATH yet'
+        'DevCrew CLI is not visible on PATH yet'
       ),
       {
         description:
           status.detail ??
           translate(
             'auto.lib.agent.skill.cli.prerequisite.0f116999f1',
-            'Restart your shell or add the Orca CLI directory to PATH before setup.'
+            'Restart your shell or add the DevCrew CLI directory to PATH before setup.'
           )
       }
     )

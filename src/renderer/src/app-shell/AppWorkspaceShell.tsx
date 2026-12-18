@@ -18,7 +18,9 @@ const WorktreeCreationPanel = lazy(
 )
 const TaskPage = lazy(() => import('../components/task-page/TaskPage'))
 const AutomationsPage = lazy(() => import('../components/automations/AutomationsPage'))
-const ActivityPrototypePage = lazy(() => import('../components/activity/ActivityPrototypePage'))
+const ProjectPulsePage = lazy(() => import('./ProjectPulseDesktopPage'))
+const ProjectMapDesktopPage = lazy(() => import('./ProjectMapDesktopPage'))
+const ReviewQueuePage = lazy(() => import('../components/review-queue/ReviewQueuePage'))
 const Settings = lazy(() => import('../components/settings/Settings'))
 const SkillsPage = lazy(() => import('../components/skills/SkillsPage'))
 const ArtifactsPage = lazy(() => import('../components/artifacts/ArtifactsPage'))
@@ -73,7 +75,9 @@ function ActivePage({ layout }: { layout: AppChromeLayout }): React.JSX.Element 
       {activeView === 'artifacts' ? <ArtifactsPage /> : null}
       {activeView === 'tasks' ? <TaskPage /> : null}
       {activeView === 'automations' ? <AutomationsPage /> : null}
-      {activeView === 'activity' ? <ActivityPrototypePage /> : null}
+      {activeView === 'activity' ? <ProjectPulsePage /> : null}
+      {activeView === 'project-map' ? <ProjectMapDesktopPage /> : null}
+      {activeView === 'review' ? <ReviewQueuePage /> : null}
       {activeView === 'space' ? <WorkspaceSpacePage /> : null}
       {activeView === 'mobile' ? <MobilePage /> : null}
       {activeView === 'terminal' && creationLayoutActive && activePendingCreationId ? (
@@ -207,7 +211,7 @@ export function AppWorkspaceShell(props: {
                       title={translate('auto.App.b7a714db1e', 'This page hit an error.')}
                       description={translate(
                         'auto.App.03a14f6b5b',
-                        'Retry the page or navigate to another Orca surface.'
+                        'Retry the page or navigate to another DevCrew surface.'
                       )}
                     >
                       <ActivePage layout={layout} />

@@ -1,16 +1,21 @@
 import { afterEach, beforeEach, vi, type Mock } from 'vitest'
+import type { IPty } from 'node-pty'
 import { _resetLocalPtyProviderStateForTest } from './local-pty-provider'
 
 export type LocalPtyExitCallback = (info: { exitCode: number }) => void
 
 export type LocalPtyMockProcess = {
-  onData: ReturnType<typeof vi.fn>
-  onExit: ReturnType<typeof vi.fn>
-  write: ReturnType<typeof vi.fn>
-  resize: ReturnType<typeof vi.fn>
-  pause: ReturnType<typeof vi.fn>
-  resume: ReturnType<typeof vi.fn>
-  kill: ReturnType<typeof vi.fn>
+  onData: Mock<IPty['onData']>
+  onExit: Mock<IPty['onExit']>
+  write: Mock<IPty['write']>
+  resize: Mock<IPty['resize']>
+  pause: Mock<IPty['pause']>
+  resume: Mock<IPty['resume']>
+  kill: Mock<IPty['kill']>
+  clear: Mock<IPty['clear']>
+  cols: number
+  rows: number
+  handleFlowControl: boolean
   process: string
   pid: number
 }
@@ -110,8 +115,8 @@ export function createLocalPtyMockProcess(exitCallback: {
   set: (cb: LocalPtyExitCallback | undefined) => void
 }): LocalPtyMockProcess {
   return {
-    onData: vi.fn(() => ({ dispose: vi.fn() })),
-    onExit: vi.fn((cb: LocalPtyExitCallback) => {
+    onData: vi.fn<IPty['onData']>(() => ({ dispose: vi.fn() })),
+    onExit: vi.fn<IPty['onExit']>((cb) => {
       exitCallback.set(cb)
       return {
         dispose: () => {
@@ -121,11 +126,15 @@ export function createLocalPtyMockProcess(exitCallback: {
         }
       }
     }),
-    write: vi.fn(),
-    resize: vi.fn(),
-    pause: vi.fn(),
-    resume: vi.fn(),
-    kill: vi.fn(() => {
+    write: vi.fn<IPty['write']>(),
+    resize: vi.fn<IPty['resize']>(),
+    pause: vi.fn<IPty['pause']>(),
+    resume: vi.fn<IPty['resume']>(),
+    clear: vi.fn<IPty['clear']>(),
+    cols: 80,
+    rows: 24,
+    handleFlowControl: false,
+    kill: vi.fn<IPty['kill']>(() => {
       exitCallback.get()?.({ exitCode: -1 })
     }),
     process: 'zsh',

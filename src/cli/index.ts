@@ -17,6 +17,7 @@ import {
 import { listSshTargets } from './host-selector-alternatives'
 import { reportCliError } from './cli-error'
 import { printHelp } from './help'
+import { resolveCliBuildProfile } from './packaged-build-profile'
 import type { RuntimeClient } from './runtime-client'
 import { COMMAND_SPECS } from './specs'
 import { resolveOrchestrationCliExecutable } from './runtime/orchestration-recovery-command'
@@ -30,6 +31,7 @@ function shouldIgnoreRemoteSelection(commandPath: string[]): boolean {
   return (
     commandPath[0] === 'account' ||
     commandPath[0] === 'artifacts' ||
+    commandPath[0] === 'harness' ||
     commandPath[0] === 'environment' ||
     // Why: `host list` answers "what can this machine target, and with what flag". Half of that
     // answer (paired servers) is read from this machine's own pairing store and cannot be routed,
@@ -68,7 +70,7 @@ export async function main(
   if (argv.length === 1 && (argv[0] === '--version' || argv[0] === '-v')) {
     const version = readOrcaCliVersion()
     if (!version) {
-      process.stderr.write('Could not determine the Orca version for this build.\n')
+      process.stderr.write('Could not determine the DevCrew version for this build.\n')
       process.exitCode = 1
       return
     }
@@ -106,7 +108,7 @@ export async function main(
     // Why: CLI syntax and flag errors should be reported before any runtime
     // lookup so users do not get misleading "Orca is not running" failures for
     // simple command typos or unsupported flags.
-    validateCommandAndFlags(COMMAND_SPECS, parsed)
+    validateCommandAndFlags(COMMAND_SPECS, parsed, resolveCliBuildProfile())
     const RuntimeClientClass = await loadRuntimeClientClass()
     const ignoreRemoteSelection = shouldIgnoreRemoteSelection(parsed.commandPath)
     const pairingCode = ignoreRemoteSelection ? null : parsed.flags.get('pairing-code')

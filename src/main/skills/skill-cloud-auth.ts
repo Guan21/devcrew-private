@@ -13,6 +13,12 @@ export async function runSkillCloudOperation<T>(input: {
   operation(token: string, apiUrl: string): Promise<T>
 }): Promise<SkillCloudOperation<T>> {
   const apiUrl = resolveArtifactCloudApiUrl(input.options.apiUrl)
+  if (!apiUrl) {
+    return {
+      status: 'unconfigured',
+      message: 'Skill Cloud is not configured for this build.'
+    }
+  }
   const active = ensureActiveOrcaProfile(input.userDataPath)
   const stamp = {
     profileId: active.profile.id,
@@ -28,7 +34,7 @@ export async function runSkillCloudOperation<T>(input: {
       current.profile.cloud?.cloudProfileId !== stamp.cloudProfileId ||
       (current.profile.cloud?.activeOrgId ?? '') !== stamp.organizationId
     ) {
-      throw new Error('The signed-in Orca account changed during the skill request.')
+      throw new Error('The signed-in DevCrew account changed during the skill request.')
     }
   }
   const override = input.options.authToken?.trim() || process.env.ORCA_CLOUD_AUTH_TOKEN?.trim()
