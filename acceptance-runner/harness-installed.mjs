@@ -1,4 +1,4 @@
-import { candidateSampler } from './candidate-roles.mjs'
+import { candidateSampler, expectedBetaVersion } from './candidate-roles.mjs'
 import { exercise, marker, stageNames as workflowStages } from './harness-flow.mjs'
 import { publicCode, runtimeFault } from './harness-checks.mjs'
 import { runProcess } from './run-process.mjs'
@@ -132,7 +132,7 @@ async function checkHidden() {
     }
   })
   assert(current.packaged && current.safe)
-  assert.equal(current.version, '1.4.197-beta.1')
+  assert.equal(current.version, expectedBetaVersion(process.env.ORCA_BUILD_COMMIT))
   // Playwright can retain a Windows command wrapper while CDP observes its Electron child.
   target ??= native.bind(child.pid, current.pid, realpathSync.native(executable))
   const observed = native.identity(target)

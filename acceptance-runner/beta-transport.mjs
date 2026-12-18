@@ -87,7 +87,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   assert.equal(manifest.product.dirty, false)
   assert(['windows-x64', 'macos-arm64', 'macos-x64'].includes(env.TARGET))
   const ext = env.TARGET === 'windows-x64' ? 'exe' : 'dmg'
-  assert.equal(manifest.file, `devcrew-beta-1.4.197-beta.1-${env.TARGET}.${ext}`)
+  assert.equal(manifest.file, `devcrew-beta-1.4.197-beta.2-${env.TARGET}.${ext}`)
   const source = join('p', 'dist', manifest.file)
   const stat = lstatSync(source)
   assert(stat.isFile() && stat.nlink === 1 && stat.size === manifest.bytes)

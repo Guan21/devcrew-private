@@ -96,6 +96,11 @@ export function createRoleSampler(reader, exe, relocated) {
 }
 
 // Invoked only in the two existing synthetic, isolated Windows verification programs.
+export function expectedBetaVersion(commit) {
+  // The Windows recheck job still uses the archived beta.1 binary.
+  return commit === 'bcd5676791bb1c52bc2209c1c7e04c7511756168' ? '1.4.197-beta.1' : '1.4.197-beta.2'
+}
+
 export function candidateSampler(dist, executable) {
   const env = process.env
   if (
@@ -136,7 +141,7 @@ export function candidateSampler(dist, executable) {
         realpathSync.native(env.LOCALAPPDATA),
         'DevCrew Beta',
         'daemon-host',
-        '1.4.197-beta.1',
+        expectedBetaVersion(env.ORCA_BUILD_COMMIT),
         'DevCrew Beta.exe'
       )
     )

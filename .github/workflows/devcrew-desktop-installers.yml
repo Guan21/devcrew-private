@@ -30,8 +30,8 @@ jobs:
       ORCA_BACKGROUND_LAUNCH: '1'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       ORCA_POWERSHELL_BIN: pwsh
-      ORCA_BUILD_COMMIT: '50440f6f6c9282b69ac82cb1c18759f56debc737'
-      PRODUCT_TREE: '938598781e0b927dd2defeb6376e5c24b0f92e3f'
+      ORCA_BUILD_COMMIT: 'd3f716574c6014a8d81b3c24cc1e72dd40281270'
+      PRODUCT_TREE: '8ce097a10b1560632a0f2d59d8b19ae418975c9b'
       TARGET: ${{ inputs.target }}
     defaults:
       run:
@@ -105,7 +105,7 @@ jobs:
         run: |
           exec > "$RUNNER_TEMP/regression.log" 2>&1
           unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
-          pnpm test src/renderer/src/components/Landing.test.tsx src/renderer/src/components/sidebar/SidebarNav.test.tsx src/renderer/src/components/settings/RepositoryHooksYamlStatus.test.tsx src/main/persistence/loading-store/prepare-loaded-terminal-settings.brand.test.ts src/shared/constants.test.ts src/main/computer/macos-computer-use-permissions.test.ts src/main/ipc/notifications-delivery-gating.test.ts config/scripts/internal-beta-packaging.test.mjs src/main/cli/internal-beta-registration.test.ts src/main/startup/dev-instance-identity.test.ts src/main/startup/configure-process.test.ts src/cli/runtime/beta-metadata.test.ts src/main/daemon/daemon-host-relocation.test.ts src/main/daemon/daemon-launched-child.test.ts src/main/daemon/pty-subprocess-env-inheritance.test.ts src/main/crash-reporting/crashpad-capture.test.ts src/main/updater-release-builds.test.ts src/main/updater.build-channel-selection.test.ts src/main/updater.startup-scheduling.test.ts src/renderer/src/components/project-map/ src/renderer/src/app-shell/ProjectMapDesktopPage src/renderer/src/app-shell/project-map-navigation src/main/lan-team/ src/main/team-observation-journal.test.ts src/main/offline-team-project-observations.test.ts src/main/offline-team-project-v1.test.ts src/shared/team-development-event.test.ts src/shared/lan-change-impact.test.ts src/shared/harness/ src/cli/harness/ src/renderer/src/components/harness/ src/main/harness/ src/main/runtime/rpc/methods/orchestration/harness-pulse.test.ts src/main/runtime/runtime-rpc/runtime-rpc-local-admission.test.ts src/preload/corporate-preload-api-filter.test.ts src/main/startup/desktop-startup-ordering.test.ts --maxWorkers=1 --no-file-parallelism --exclude '**/*.electron.test.*' --reporter=json --outputFile="$RUNNER_TEMP/regression.json"
+          pnpm test config/scripts/trim-windows-icon-source.test.mjs src/main/app-icon.test.ts src/main/tray/system-tray.test.ts src/renderer/src/app-shell/TitlebarLeftControls.test.tsx src/renderer/src/components/onboarding/OnboardingFlow.test.tsx src/renderer/src/components/sidebar/SidebarSettingsHelpMenu.test.tsx src/renderer/src/components/Landing.test.tsx src/renderer/src/components/sidebar/SidebarNav.test.tsx src/renderer/src/components/settings/RepositoryHooksYamlStatus.test.tsx src/main/persistence/loading-store/prepare-loaded-terminal-settings.brand.test.ts src/shared/constants.test.ts src/main/computer/macos-computer-use-permissions.test.ts src/main/ipc/notifications-delivery-gating.test.ts config/scripts/internal-beta-packaging.test.mjs src/main/cli/internal-beta-registration.test.ts src/main/startup/dev-instance-identity.test.ts src/main/startup/configure-process.test.ts src/cli/runtime/beta-metadata.test.ts src/main/daemon/daemon-host-relocation.test.ts src/main/daemon/daemon-launched-child.test.ts src/main/daemon/pty-subprocess-env-inheritance.test.ts src/main/crash-reporting/crashpad-capture.test.ts src/main/updater-release-builds.test.ts src/main/updater.build-channel-selection.test.ts src/main/updater.startup-scheduling.test.ts src/renderer/src/components/project-map/ src/renderer/src/app-shell/ProjectMapDesktopPage src/renderer/src/app-shell/project-map-navigation src/main/lan-team/ src/main/team-observation-journal.test.ts src/main/offline-team-project-observations.test.ts src/main/offline-team-project-v1.test.ts src/shared/team-development-event.test.ts src/shared/lan-change-impact.test.ts src/shared/harness/ src/cli/harness/ src/renderer/src/components/harness/ src/main/harness/ src/main/runtime/rpc/methods/orchestration/harness-pulse.test.ts src/main/runtime/runtime-rpc/runtime-rpc-local-admission.test.ts src/preload/corporate-preload-api-filter.test.ts src/main/startup/desktop-startup-ordering.test.ts --maxWorkers=1 --no-file-parallelism --exclude '**/*.electron.test.*' --reporter=json --outputFile="$RUNNER_TEMP/regression.json"
       - name: Verify native Project root custody
         id: native
         run: |
@@ -180,6 +180,13 @@ jobs:
           unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
           node config/scripts/install-desktop-candidate.mjs
           node -e "if(require('./dist/installed-electron/results.json').betaIdentity!=='PASS')process.exit(1)"
+      - name: Match the installed Mac bundle icon to the pinned ICNS
+        if: runner.os == 'macOS'
+        run: |
+          contents="$RUNNER_TEMP/devcrew-installed-candidate/DevCrew Beta.app/Contents"
+          icon=$(plutil -extract CFBundleIconFile raw -o - "$contents/Info.plist")
+          [[ "$icon" =~ ^[A-Za-z0-9._-]+$ ]]
+          cmp resources/build/icon.icns "$contents/Resources/${icon%.icns}.icns"
       - name: Verify installed Mac CLI, Harness preview and Team isolation
         id: mac_preview
         if: runner.os == 'macOS'
