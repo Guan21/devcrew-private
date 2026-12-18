@@ -1,0 +1,44 @@
+{
+  "macos-x64": {
+    "1.4.197-beta.1": {
+      "commit": "cd4aefec8b17a8f9e2cb3178104b65b09e67bf15",
+      "tree": "0c2c05c75b8ffb750268b7763f11646fa43503e3",
+      "installer": "47ba596c59ba1f831ab0854b3f79eeda16c55a9d97f7d600a9330fb64560b138",
+      "asar": "7c29b8225b843cfa59f34ee5f90a337b6255358b6e1af3c541392367d496e216"
+    },
+    "1.4.197-beta.2": {
+      "commit": "d3f716574c6014a8d81b3c24cc1e72dd40281270",
+      "tree": "8ce097a10b1560632a0f2d59d8b19ae418975c9b",
+      "installer": "004e0e38909680ede1b0baf6d5fe8cd9ef58006488e86f9c810d63bf87ba2186",
+      "asar": "cc90f3e30015d9b60f7a67e33d07c797c358e1b920d17b136a4232bb9f38c729"
+    }
+  },
+  "windows-x64": {
+    "1.4.197-beta.1": {
+      "commit": "9a91f6c343902cab0264177beffa09efdcd5a44a",
+      "tree": "8789e77801cf685bb581e20fba1a21281b4ee51c",
+      "installer": "0205c8a1a013183c8540ef1024374f857b8dc45cb590efa689489e880cb237df",
+      "asar": "27b9e7038af02c1b8297a5e9b780e464a7c22cd9ce2d58c9a7627094df46d957"
+    },
+    "1.4.197-beta.2": {
+      "commit": "d3f716574c6014a8d81b3c24cc1e72dd40281270",
+      "tree": "8ce097a10b1560632a0f2d59d8b19ae418975c9b",
+      "installer": "208e671b57ca37d35164f64c311c0bafc5c69a40c66fe5b39bad547ac75f4250",
+      "asar": "36e13e68bf66e5bc69881c79a87b16305d33adb1c216205116085f8e50d6f7c4"
+    }
+  },
+  "macos-arm64": {
+    "1.4.197-beta.1": {
+      "commit": "cd4aefec8b17a8f9e2cb3178104b65b09e67bf15",
+      "tree": "0c2c05c75b8ffb750268b7763f11646fa43503e3",
+      "installer": "f2c5921242e73aa42e013ca1e54c1a088068e09fac524e5037d42764fba90392",
+      "asar": "497c708875bb9694e1717b1437a6fc8f88a3ad3d13093c5aa771c7d26ced2558"
+    },
+    "1.4.197-beta.2": {
+      "commit": "d3f716574c6014a8d81b3c24cc1e72dd40281270",
+      "tree": "8ce097a10b1560632a0f2d59d8b19ae418975c9b",
+      "installer": "b9788059bc4d23017d99f28924f3129da3b3a0179378b3102d8529d6400064f9",
+      "asar": "2285f73161badf04d88a7a32a8ba56c14fafcbe33cdd403fbe90836577ddbe0b"
+    }
+  }
+}

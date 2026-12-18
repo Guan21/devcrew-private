@@ -1,0 +1,278 @@
+import assert from 'node:assert/strict'
+import { createHash, randomBytes } from 'node:crypto'
+import {
+  createReadStream,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync
+} from 'node:fs'
+import { join, resolve, relative } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { once } from 'node:events'
+import { setTimeout as delay } from 'node:timers/promises'
+import { createRequire } from 'node:module'
+import { assertHidden } from './mac-preview.mjs'
+
+const releases = JSON.parse(
+  readFileSync(new URL('./upgrade-candidates.json', import.meta.url), 'utf8')
+)
+const old = '1.4.197-beta.1'
+const current = '1.4.197-beta.2'
+const stages = [
+  'source',
+  'previous',
+  'seed',
+  'previousExit',
+  'replacement',
+  'migrated',
+  'newExit',
+  'reopen',
+  'preserved',
+  'finalExit'
+]
+const markerName = 'devcrew-upgrade-marker.txt'
+
+export function candidate(target, version) {
+  assert(Object.hasOwn(releases, target) && [old, current].includes(version))
+  return releases[target][version]
+}
+
+export function checkSettings(data, workspace, phase) {
+  assert(['seed', 'migrated', 'reopen'].includes(phase))
+  assert.equal(data.workspaceDir, workspace)
+  assert.equal(data.showTitlebarAppName, false)
+  assert.equal(data.showMobileButton, phase !== 'migrated')
+}
+
+async function hash(file) {
+  assert(lstatSync(file).isFile())
+  const digest = createHash('sha256')
+  for await (const part of createReadStream(file)) {
+    digest.update(part)
+  }
+  return digest.digest('hex')
+}
+
+export async function checkInstalled(resources, expected) {
+  const id = JSON.parse(readFileSync(join(resources, 'source-identity.json'), 'utf8'))
+  assert.equal(id.dirty, false)
+  assert.equal(id.commit, expected.commit)
+  assert.equal(id.tree, expected.tree)
+  assert.equal(id.appAsarSha256, expected.asar)
+  assert.equal(await hash(join(resources, 'app.asar')), expected.asar)
+}
+
+export function guard(env, platform, arch) {
+  assert.equal(env.GITHUB_REPOSITORY, 'Guan21/devcrew-private')
+  assert.equal(env.GITHUB_REF, 'refs/heads/ci/devcrew-internal-beta-20261216')
+  assert.equal(env.GITHUB_EVENT_NAME, 'workflow_dispatch')
+  assert.equal(env.RUNNER_ENVIRONMENT, 'github-hosted')
+  assert.equal(env.GITHUB_ACTIONS, 'true')
+  assert.equal(env.ORCA_BACKGROUND_LAUNCH, '1')
+  assert.equal(env.ORCA_DISPOSABLE_NATIVE_UI, '1')
+  assert.match(env.GITHUB_SHA, /^[a-f0-9]{40}$/)
+  assert.match(env.GITHUB_RUN_ID, /^[1-9][0-9]{7,18}$/)
+  assert.equal(env.TARGET, platform === 'win32' ? 'windows-x64' : `macos-${arch}`)
+  assert.equal(env.RUNNER_OS, platform === 'win32' ? 'Windows' : 'macOS')
+  assert(
+    platform === 'win32' ? arch === 'x64' : platform === 'darwin' && ['x64', 'arm64'].includes(arch)
+  )
+  assert.equal(env.RUNNER_ARCH, arch.toUpperCase())
+  candidate(env.TARGET, current)
+}
+
+async function exercise(env, phase) {
+  guard(env, process.platform, process.arch)
+  assert(['previous', 'replacement', 'reopen'].includes(phase))
+  const temp = realpathSync.native(env.RUNNER_TEMP)
+  const root = join(temp, 'beta-transition')
+  const work = join(root, 'user-workspace')
+  const profile = join(root, 'profile')
+  const installation = join(root, 'installed')
+  const win = process.platform === 'win32'
+  const target = env.TARGET
+  const bundle = win ? installation : join(installation, 'DevCrew Beta.app', 'Contents')
+  const resources = join(bundle, win ? 'resources' : 'Resources')
+  const executablePath = win
+    ? join(bundle, 'DevCrew Beta.exe')
+    : join(bundle, 'MacOS', 'DevCrew Beta')
+  const version = phase === 'previous' ? old : current
+  const resultPath = join(root, 'upgrade.json')
+  const identity = {
+    target,
+    driver: env.GITHUB_SHA,
+    run: env.GITHUB_RUN_ID,
+    attempt: env.GITHUB_RUN_ATTEMPT,
+    from: candidate(target, old),
+    to: candidate(target, current)
+  }
+  const report =
+    phase === 'previous'
+      ? { identity, status: 'FAIL', stages: Object.fromEntries(stages.map((k) => [k, 'NOT_RUN'])) }
+      : JSON.parse(readFileSync(resultPath, 'utf8'))
+  assert.deepEqual(report.identity, identity)
+  const step = async (name, work) => {
+    report.stages[name] = 'FAIL'
+    report.errorCategory = name
+    await work()
+    report.stages[name] = 'PASS'
+    report.errorCategory = null
+  }
+  const marker = join(work, markerName)
+  const verifyMarker = async () =>
+    assert.equal(await hash(marker), readFileSync(join(root, 'expected.sha256'), 'utf8'))
+  const clean = Object.fromEntries(
+    Object.entries(env).filter(
+      ([key]) => !/^(GITHUB_|GH_|ACTIONS_|DEBUG|NODE_OPTIONS|ELECTRON_RUN_AS_NODE|ORCA_)/i.test(key)
+    )
+  )
+  Object.assign(clean, {
+    ORCA_BACKGROUND_LAUNCH: '1',
+    ORCA_USER_DATA_PATH: profile,
+    NODE_ENV: 'production'
+  })
+  const req = createRequire(join(temp, 'probe', 'package.json'))
+  let app
+  try {
+    if (phase === 'previous') {
+      await step('source', async () => {
+        for (const ver of [old, current]) {
+          assert.equal(
+            await hash(join(root, ver + (win ? '.exe' : '.dmg'))),
+            candidate(target, ver).installer
+          )
+        }
+        mkdirSync(profile)
+        mkdirSync(work)
+        writeFileSync(marker, randomBytes(32), { flag: 'wx' })
+        writeFileSync(join(root, 'expected.sha256'), await hash(marker), { flag: 'wx' })
+      })
+    }
+    await step(phase, async () => {
+      assert(lstatSync(executablePath).isFile())
+      assert.equal(relative(executablePath, realpathSync.native(executablePath)), '')
+      await checkInstalled(resources, candidate(target, version))
+      const { _electron } = req('@playwright/test')
+      app = await _electron.launch({
+        executablePath,
+        args: [`--user-data-dir=${profile}`, '--lang=en-US'],
+        env: clean,
+        timeout: 75000
+      })
+      const page = await app.firstWindow({ timeout: 60000 })
+      await page.waitForLoadState('domcontentloaded')
+      await page.waitForFunction(() => typeof window.api?.settings?.get === 'function', null, {
+        timeout: 45000
+      })
+      const proof = await app.evaluate(
+        ({ app, BrowserWindow }, args) => {
+          const windows = BrowserWindow.getAllWindows()
+          return {
+            hidden: windows.length > 0 && windows.every((w) => !w.isVisible()),
+            sandboxed: windows.every((w) => {
+              const p = w.webContents.getLastWebPreferences()
+              return (
+                p.sandbox === true && p.contextIsolation === true && p.nodeIntegration === false
+              )
+            }),
+            identity: app.getName() === 'DevCrew Beta' && app.getVersion() === args.version,
+            isolated: app.getPath('userData') === args.profile,
+            packaged: app.isPackaged
+          }
+        },
+        { profile, version }
+      )
+      assertHidden(proof)
+    })
+    const page = await app.firstWindow()
+    const settings = () =>
+      page.evaluate(async () => {
+        const { workspaceDir, showTitlebarAppName, showMobileButton } =
+          await window.api.settings.get()
+        return { workspaceDir, showTitlebarAppName, showMobileButton }
+      })
+    if (phase === 'previous') {
+      await step('seed', async () => {
+        await page.evaluate(
+          (dir) =>
+            window.api.settings.set({
+              workspaceDir: dir,
+              showTitlebarAppName: false,
+              showMobileButton: true
+            }),
+          work
+        )
+        checkSettings(await settings(), work, 'seed')
+        await verifyMarker()
+      })
+    } else if (phase === 'replacement') {
+      await step('migrated', async () => {
+        checkSettings(await settings(), work, 'migrated')
+        await verifyMarker()
+        await page.evaluate(() => window.api.settings.set({ showMobileButton: true }))
+        checkSettings(await settings(), work, 'reopen')
+      })
+    } else {
+      await step('preserved', async () => {
+        checkSettings(await settings(), work, 'reopen')
+        await verifyMarker()
+      })
+    }
+    await step(
+      phase === 'previous' ? 'previousExit' : phase === 'replacement' ? 'newExit' : 'finalExit',
+      async () => {
+        const child = app.process()
+        assert.equal(child.exitCode, null)
+        const exit = once(child, 'exit', { signal: AbortSignal.timeout(45000) })
+        const close = app.close().then(
+          () => true,
+          () => false
+        )
+        const [code, signal] = await exit
+        assert.equal(code, 0)
+        assert.equal(signal, null)
+        report.closeReturned ??= {}
+        report.closeReturned[phase] = await Promise.race([
+          close,
+          delay(5000, false, { ref: false })
+        ])
+        app = undefined
+        await verifyMarker()
+      }
+    )
+    if (phase === 'reopen') {
+      assert(stages.every((k) => report.stages[k] === 'PASS'))
+      report.status = 'PASS'
+    } else {
+      report.status = 'PARTIAL'
+    }
+  } catch {
+    report.status = 'FAIL'
+    process.exitCode = 1
+  } finally {
+    writeFileSync(resultPath, JSON.stringify(report, null, 2))
+    if (app) {
+      await Promise.race([app.close().catch(() => {}), delay(5000)])
+    }
+  }
+}
+
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  const phase = process.argv[2]
+  if (phase === 'verify') {
+    guard(process.env, process.platform, process.arch)
+    const root = join(realpathSync.native(process.env.RUNNER_TEMP), 'beta-transition')
+    assert(!existsSync(join(root, 'profile')))
+    for (const version of [old, current]) {
+      const file = join(root, version + (process.platform === 'win32' ? '.exe' : '.dmg'))
+      assert.equal(await hash(file), candidate(process.env.TARGET, version).installer)
+    }
+  } else {
+    await exercise(process.env, phase)
+    // The Windows terminal service can retain inherited Playwright pipes after launcher exit.
+    process.exit(process.exitCode ?? 0)
+  }
+}

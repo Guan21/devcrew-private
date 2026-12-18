@@ -8,7 +8,7 @@ on:
         required: true
         type: choice
         default: windows-x64
-        options: [windows-x64, macos-x64, macos-arm64, windows-recheck, qa-reply]
+        options: [windows-x64, macos-x64, macos-arm64, windows-recheck, qa-reply, upgrade-windows-x64, upgrade-macos-x64, upgrade-macos-arm64]
       for_run:
         description: Job receiving the one-use QA reply
         type: string
@@ -22,6 +22,86 @@ permissions:
   contents: read
 
 jobs:
+  upgrade:
+    if: github.repository == 'Guan21/devcrew-private' && github.ref == 'refs/heads/ci/devcrew-internal-beta-20261216' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["upgrade-windows-x64","upgrade-macos-x64","upgrade-macos-arm64"]'), inputs.target)
+    runs-on: ${{ fromJSON('{"upgrade-windows-x64":"windows-2022","upgrade-macos-x64":"macos-15-intel","upgrade-macos-arm64":"macos-15"}')[inputs.target] }}
+    timeout-minutes: 18
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      ORCA_DISPOSABLE_NATIVE_UI: '1'
+      TARGET: ${{ fromJSON('{"upgrade-windows-x64":"windows-x64","upgrade-macos-x64":"macos-x64","upgrade-macos-arm64":"macos-arm64"}')[inputs.target] }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: acceptance-runner
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - name: Verify both public release assets before installation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --test acceptance-runner/beta-upgrade.test.mjs
+          npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/probe" @playwright/test@1.59.1
+          ext=dmg
+          if [[ "$RUNNER_OS" == Windows ]]; then ext=exe; fi
+          root="$RUNNER_TEMP/beta-transition"
+          mkdir "$root"
+          for ver in 1.4.197-beta.1 1.4.197-beta.2; do
+            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 150 --retry 2 \
+              -o "$root/$ver.$ext" "https://github.com/Guan21/devcrew-private/releases/download/v$ver/DevCrew-Beta-$ver-$TARGET.$ext"
+          done
+          node acceptance-runner/beta-upgrade.mjs verify
+      - name: Upgrade the disposable Windows installation in place
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'beta-transition'
+          $destination = Join-Path $root 'installed'
+          if (Test-Path -LiteralPath $destination) { throw 'Expected a fresh destination' }
+          foreach ($phase in 'previous','replacement') {
+            $version = if ($phase -eq 'previous') { '1.4.197-beta.1' } else { '1.4.197-beta.2' }
+            $installer = Join-Path $root "$version.exe"
+            $result = Start-Process -WindowStyle Hidden -FilePath $installer -ArgumentList '/S',"/D=$destination" -Wait -PassThru
+            if ($result.ExitCode -ne 0) { throw "Installer failed during $phase" }
+            node acceptance-runner/beta-upgrade.mjs $phase *> "$root/$phase.log"
+            if ($LASTEXITCODE -ne 0) { throw "Profile verification failed during $phase" }
+          }
+      - name: Replace the disposable Mac app bundle
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/beta-transition"
+          mkdir "$root/installed" "$root/mount"
+          for phase in previous replacement; do
+            ver=1.4.197-beta.1
+            if [[ "$phase" == replacement ]]; then ver=1.4.197-beta.2; fi
+            hdiutil attach -readonly -nobrowse -mountpoint "$root/mount" "$root/$ver.dmg" >/dev/null
+            app='DevCrew Beta.app'
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$root/mount/$app/Contents/Info.plist")" = dev.devcrew.beta
+            if [[ "$phase" == replacement ]]; then mv "$root/installed/$app" "$root/previous.app"; fi
+            ditto "$root/mount/$app" "$root/installed/$app"
+            hdiutil detach "$root/mount" >/dev/null
+            codesign --verify --deep --strict "$root/installed/$app"
+            node acceptance-runner/beta-upgrade.mjs "$phase" >"$root/$phase.log" 2>&1
+          done
+      - name: Reopen Beta 2 and check the restored preferences
+        shell: bash
+        run: node acceptance-runner/beta-upgrade.mjs reopen > "$RUNNER_TEMP/beta-transition/reopen.log" 2>&1
+      - name: Save the fixed upgrade verdict
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: upgrade-${{ env.TARGET }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/beta-transition/upgrade.json
+          if-no-files-found: warn
+          retention-days: 14
+
   components:
     if: github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["windows-x64","macos-x64","macos-arm64"]'), inputs.target) && github.ref == 'refs/heads/ci/devcrew-internal-beta-20261216'
     runs-on: ${{ fromJSON('{"windows-x64":"windows-2022","macos-x64":"macos-15-intel","macos-arm64":"macos-15"}')[inputs.target] }}
