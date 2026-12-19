@@ -47,6 +47,32 @@ export function checkSettings(data, workspace, phase) {
   assert.equal(data.showMobileButton, phase !== 'migrated')
 }
 
+export function controlProfile(workspaceDir) {
+  return {
+    schemaVersion: 1,
+    repos: [],
+    projects: [],
+    folderWorkspaces: [],
+    settings: { workspaceDir, showTitlebarAppName: false, showMobileButton: true },
+    ui: {}
+  }
+}
+
+export function testMode(env) {
+  assert(['0', '1', undefined].includes(env.PROFILE_CONTROL))
+  const control = env.PROFILE_CONTROL === '1'
+  if (control) {
+    assert.equal(env.RUNNER_OS, 'macOS')
+  }
+  return control
+    ? {
+        kind: 'synthetic-profile',
+        versions: [current],
+        checks: stages.filter((k) => !['previous', 'seed', 'previousExit'].includes(k))
+      }
+    : { kind: 'installed-upgrade', versions: [old, current], checks: stages }
+}
+
 async function hash(file) {
   assert(lstatSync(file).isFile())
   const digest = createHash('sha256')
@@ -86,6 +112,9 @@ export function guard(env, platform, arch) {
 
 async function exercise(env, phase) {
   guard(env, process.platform, process.arch)
+  const mode = testMode(env)
+  const control = mode.kind === 'synthetic-profile'
+  assert(!control || phase !== 'previous')
   assert(['previous', 'replacement', 'reopen'].includes(phase))
   const temp = realpathSync.native(env.RUNNER_TEMP)
   const root = join(temp, 'beta-transition')
@@ -102,15 +131,16 @@ async function exercise(env, phase) {
   const version = phase === 'previous' ? old : current
   const resultPath = join(root, 'upgrade.json')
   const identity = {
+    kind: mode.kind,
     target,
     driver: env.GITHUB_SHA,
     run: env.GITHUB_RUN_ID,
     attempt: env.GITHUB_RUN_ATTEMPT,
-    from: candidate(target, old),
+    from: control ? null : candidate(target, old),
     to: candidate(target, current)
   }
   const report =
-    phase === 'previous'
+    phase === 'previous' || (control && phase === 'replacement')
       ? { identity, status: 'FAIL', stages: Object.fromEntries(stages.map((k) => [k, 'NOT_RUN'])) }
       : JSON.parse(readFileSync(resultPath, 'utf8'))
   assert.deepEqual(report.identity, identity)
@@ -138,9 +168,9 @@ async function exercise(env, phase) {
   let app
   let probe = 'prepare'
   try {
-    if (phase === 'previous') {
+    if (phase === 'previous' || (control && phase === 'replacement')) {
       await step('source', async () => {
-        for (const ver of [old, current]) {
+        for (const ver of mode.versions) {
           assert.equal(
             await hash(join(root, ver + (win ? '.exe' : '.dmg'))),
             candidate(target, ver).installer
@@ -148,6 +178,11 @@ async function exercise(env, phase) {
         }
         mkdirSync(profile)
         mkdirSync(work)
+        if (control) {
+          writeFileSync(join(profile, 'orca-data.json'), JSON.stringify(controlProfile(work)), {
+            flag: 'wx'
+          })
+        }
         writeFileSync(marker, randomBytes(32), { flag: 'wx' })
         writeFileSync(join(root, 'expected.sha256'), await hash(marker), { flag: 'wx' })
       })
@@ -170,7 +205,14 @@ async function exercise(env, phase) {
       probe = 'renderer'
       await page.waitForLoadState('domcontentloaded')
       probe = 'settingsBridge'
+      report.renderer ??= {}
+      report.renderer[phase] = {
+        file: page.url().startsWith('file:'),
+        windows: app.windows().length,
+        readyAtLoad: await page.evaluate(() => typeof window.api?.settings?.get === 'function')
+      }
       await page.waitForFunction(() => typeof window.api?.settings?.get === 'function', null, {
+        polling: 250,
         timeout: 45000
       })
       probe = 'desktopIdentity'
@@ -252,8 +294,8 @@ async function exercise(env, phase) {
       }
     )
     if (phase === 'reopen') {
-      assert(stages.every((k) => report.stages[k] === 'PASS'))
-      report.status = 'PASS'
+      assert(mode.checks.every((k) => report.stages[k] === 'PASS'))
+      report.status = control ? 'PASS_PROFILE_CONTROL' : 'PASS'
     } else {
       report.status = 'PARTIAL'
     }
@@ -283,7 +325,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     guard(process.env, process.platform, process.arch)
     const root = join(realpathSync.native(process.env.RUNNER_TEMP), 'beta-transition')
     assert(!existsSync(join(root, 'profile')))
-    for (const version of [old, current]) {
+    for (const version of testMode(process.env).versions) {
       const file = join(root, version + (process.platform === 'win32' ? '.exe' : '.dmg'))
       assert.equal(await hash(file), candidate(process.env.TARGET, version).installer)
     }

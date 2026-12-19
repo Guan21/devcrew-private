@@ -9,6 +9,11 @@ on:
         type: choice
         default: windows-x64
         options: [windows-x64, macos-x64, macos-arm64, windows-recheck, qa-reply, upgrade-windows-x64, upgrade-macos-x64, upgrade-macos-arm64]
+      profile_control:
+        description: Mac upgrade diagnostic only. Use a synthetic legacy profile without launching Beta 1.
+        type: boolean
+        default: false
+        required: false
       for_run:
         description: Job receiving the one-use QA reply
         type: string
@@ -29,6 +34,7 @@ jobs:
     env:
       ORCA_BACKGROUND_LAUNCH: '1'
       ORCA_DISPOSABLE_NATIVE_UI: '1'
+      PROFILE_CONTROL: ${{ inputs.profile_control && '1' || '0' }}
       TARGET: ${{ fromJSON('{"upgrade-windows-x64":"windows-x64","upgrade-macos-x64":"macos-x64","upgrade-macos-arm64":"macos-arm64"}')[inputs.target] }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -50,7 +56,12 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then ext=exe; fi
           root="$RUNNER_TEMP/beta-transition"
           mkdir "$root"
-          for ver in 1.4.197-beta.1 1.4.197-beta.2; do
+          versions=(1.4.197-beta.1 1.4.197-beta.2)
+          if [[ "$PROFILE_CONTROL" == 1 ]]; then
+            test "$RUNNER_OS" = macOS
+            versions=(1.4.197-beta.2)
+          fi
+          for ver in "${versions[@]}"; do
             curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 150 --retry 2 \
               -o "$root/$ver.$ext" "https://github.com/Guan21/devcrew-private/releases/download/v$ver/DevCrew-Beta-$ver-$TARGET.$ext"
           done
@@ -78,13 +89,15 @@ jobs:
           set -euo pipefail
           root="$RUNNER_TEMP/beta-transition"
           mkdir "$root/installed" "$root/mount"
-          for phase in previous replacement; do
+          phases=(previous replacement)
+          if [[ "$PROFILE_CONTROL" == 1 ]]; then phases=(replacement); fi
+          for phase in "${phases[@]}"; do
             ver=1.4.197-beta.1
             if [[ "$phase" == replacement ]]; then ver=1.4.197-beta.2; fi
             hdiutil attach -readonly -nobrowse -mountpoint "$root/mount" "$root/$ver.dmg" >/dev/null
             app='DevCrew Beta.app'
             test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$root/mount/$app/Contents/Info.plist")" = dev.devcrew.beta
-            if [[ "$phase" == replacement ]]; then mv "$root/installed/$app" "$root/previous.app"; fi
+            if [[ "$phase" == replacement && "$PROFILE_CONTROL" == 0 ]]; then mv "$root/installed/$app" "$root/previous.app"; fi
             ditto "$root/mount/$app" "$root/installed/$app"
             hdiutil detach "$root/mount" >/dev/null
             codesign --verify --deep --strict "$root/installed/$app"
@@ -107,7 +120,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: upgrade-${{ env.TARGET }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ inputs.profile_control && 'profile-control' || 'upgrade' }}-${{ env.TARGET }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/beta-transition/upgrade.json
           if-no-files-found: warn
           retention-days: 14

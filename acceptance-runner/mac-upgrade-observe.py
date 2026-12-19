@@ -37,9 +37,13 @@ def observe():
         result = subprocess.run(['/usr/bin/sample', matches[0], '1', '20', '-file', '/dev/stdout'],
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=8)
         data = result.stdout
+        keychain = (b'SecKeychain', b'SecItemCopyMatching', b'SecItemAdd', b'SecItemUpdate')
+        thread = data.partition(b'Call graph:')[2].split(b'\n    + ', 2)
+        first = thread[1] if len(thread) > 1 else b''
         print('Sample available', result.returncode == 0 and bool(data),
-              'keychainCall', any(symbol in data for symbol in (
-                  b'SecKeychain', b'SecItemCopyMatching', b'SecItemAdd', b'SecItemUpdate')),
+              'keychainCall', any(symbol in data for symbol in keychain),
+              'mainThreadIdentified', b'com.apple.main-thread' in first,
+              'mainKeychainCall', b'com.apple.main-thread' in first and any(s in first for s in keychain),
               'systemDialog', b'runModal' in data, 'electron', b'Electron Framework' in data, flush=True)
 
 

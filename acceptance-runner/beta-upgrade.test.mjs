@@ -4,7 +4,14 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { guard, candidate, checkSettings, checkInstalled } from './beta-upgrade.mjs'
+import {
+  guard,
+  candidate,
+  checkSettings,
+  checkInstalled,
+  controlProfile,
+  testMode
+} from './beta-upgrade.mjs'
 
 const runner = {
   GITHUB_REPOSITORY: 'Guan21/devcrew-private',
@@ -37,6 +44,20 @@ test('requires an isolated hosted runner and a matching platform', () => {
     assert.throws(() => guard(mac, 'win32', 'x64'))
   }
   assert.throws(() => guard(runner, 'linux', 'x64'))
+})
+
+test('limits the control to Mac and never counts it as a full upgrade', () => {
+  assert.throws(() => testMode({ ...runner, PROFILE_CONTROL: '1' }))
+  assert.throws(() => testMode({ ...runner, PROFILE_CONTROL: 'unexpected' }))
+  const mode = testMode({ RUNNER_OS: 'macOS', PROFILE_CONTROL: '1' })
+  assert.deepEqual(mode.versions, ['1.4.197-beta.2'])
+  assert.equal(mode.kind, 'synthetic-profile')
+  assert.equal(mode.checks.length, 7)
+  assert.equal(testMode(runner).checks.length, 10)
+  assert.equal(testMode(runner).kind, 'installed-upgrade')
+  const profile = controlProfile('test')
+  checkSettings(profile.settings, 'test', 'seed')
+  assert.equal(Object.hasOwn(profile.settings, '_devcrewBrandDefaultsMigrated'), false)
 })
 
 test('pins separate public builds for all three platforms', () => {
