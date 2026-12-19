@@ -47,6 +47,20 @@ export function checkSettings(data, workspace, phase) {
   assert.equal(data.showMobileButton, phase !== 'migrated')
 }
 
+export async function bounded(work, ms) {
+  const controller = new AbortController()
+  try {
+    return await Promise.race([
+      work(),
+      delay(ms, null, { signal: controller.signal }).then(() => {
+        throw new Error('Probe timeout')
+      })
+    ])
+  } finally {
+    controller.abort()
+  }
+}
+
 export function controlProfile(workspaceDir) {
   return {
     schemaVersion: 1,
@@ -147,7 +161,7 @@ async function exercise(env, phase) {
   const step = async (name, work) => {
     report.stages[name] = 'FAIL'
     report.errorCategory = name
-    await work()
+    await bounded(work, 150000)
     report.stages[name] = 'PASS'
     report.errorCategory = null
   }
@@ -208,9 +222,14 @@ async function exercise(env, phase) {
       report.renderer ??= {}
       report.renderer[phase] = {
         file: page.url().startsWith('file:'),
-        windows: app.windows().length,
-        readyAtLoad: await page.evaluate(() => typeof window.api?.settings?.get === 'function')
+        windows: app.windows().length
       }
+      probe = 'rendererEvaluation'
+      report.renderer[phase].readyAtLoad = await bounded(
+        () => page.evaluate(() => typeof window.api?.settings?.get === 'function'),
+        45000
+      )
+      probe = 'settingsBridge'
       await page.waitForFunction(() => typeof window.api?.settings?.get === 'function', null, {
         polling: 250,
         timeout: 45000
@@ -237,7 +256,7 @@ async function exercise(env, phase) {
       assertHidden(proof)
     })
     probe = 'profile'
-    const page = await app.firstWindow()
+    const page = await app.firstWindow({ timeout: 15000 })
     const settings = () =>
       page.evaluate(async () => {
         const { workspaceDir, showTitlebarAppName, showMobileButton } =
@@ -301,6 +320,17 @@ async function exercise(env, phase) {
     }
   } catch (error) {
     report.status = 'FAIL'
+    try {
+      const { settings } = JSON.parse(readFileSync(join(profile, 'orca-data.json'), 'utf8'))
+      report.diskObservation = {
+        workspace: settings.workspaceDir === work,
+        titlebar: settings.showTitlebarAppName === false,
+        migrationSaved: settings._devcrewBrandDefaultsMigrated === true,
+        marker: (await hash(marker)) === readFileSync(join(root, 'expected.sha256'), 'utf8')
+      }
+    } catch {
+      report.diskObservation = null
+    }
     report.failure = {
       probe,
       category: /timed out|timeout/i.test(String(error))

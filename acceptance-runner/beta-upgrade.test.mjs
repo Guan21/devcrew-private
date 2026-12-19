@@ -5,6 +5,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  bounded,
   guard,
   candidate,
   checkSettings,
@@ -58,6 +59,20 @@ test('limits the control to Mac and never counts it as a full upgrade', () => {
   const profile = controlProfile('test')
   checkSettings(profile.settings, 'test', 'seed')
   assert.equal(Object.hasOwn(profile.settings, '_devcrewBrandDefaultsMigrated'), false)
+})
+
+test('times out a stalled renderer and preserves completed and rejected results', async () => {
+  assert.equal(await bounded(async () => 42, 1000), 42)
+  await assert.rejects(
+    bounded(() => new Promise(() => {}), 20),
+    /Probe timeout/
+  )
+  await assert.rejects(
+    bounded(async () => {
+      throw new Error('launch')
+    }, 1000),
+    /launch/
+  )
 })
 
 test('pins separate public builds for all three platforms', () => {
