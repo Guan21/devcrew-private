@@ -1,9 +1,24 @@
 """Bounded, read-only diagnostics for the single disposable Mac upgrade process."""
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
 import time
+
+
+def classify(data):
+    symbols = (b'SecKeychain', b'SecItemCopyMatching', b'SecItemAdd', b'SecItemUpdate')
+    graph = data.partition(b'Call graph:')[2].partition(b'Total number in stack')[0]
+    threads = re.split(rb'(?m)^[ \t]+\d+\s+Thread_', graph)[1:]
+    main = [t for t in threads if b'com.apple.main-thread' in t.split(b'\n', 1)[0]]
+    return {
+        'keychainCall': any(s in graph for s in symbols),
+        'mainThreadIdentified': len(main) == 1,
+        'mainKeychainCall': len(main) == 1 and any(s in main[0] for s in symbols),
+        'systemDialog': b'runModal' in graph,
+        'electron': b'Electron Framework' in graph,
+    }
 
 
 def observe():
@@ -34,17 +49,14 @@ def observe():
         if len(matches) != 1:
             continue
         # Retain only fixed categories. No sample, process list or command lines in artifacts.
-        result = subprocess.run(['/usr/bin/sample', matches[0], '1', '20', '-file', '/dev/stdout'],
-                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=8)
-        data = result.stdout
-        keychain = (b'SecKeychain', b'SecItemCopyMatching', b'SecItemAdd', b'SecItemUpdate')
-        thread = data.partition(b'Call graph:')[2].split(b'\n    + ', 2)
-        first = thread[1] if len(thread) > 1 else b''
-        print('Sample available', result.returncode == 0 and bool(data),
-              'keychainCall', any(symbol in data for symbol in keychain),
-              'mainThreadIdentified', b'com.apple.main-thread' in first,
-              'mainKeychainCall', b'com.apple.main-thread' in first and any(s in first for s in keychain),
-              'systemDialog', b'runModal' in data, 'electron', b'Electron Framework' in data, flush=True)
+        try:
+            result = subprocess.run(['/usr/bin/sample', matches[0], '1', '20', '-file', '/dev/stdout'],
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=12)
+        except subprocess.TimeoutExpired:
+            print('Sample available False timeout', flush=True)
+            continue
+        available = result.returncode == 0 and bool(result.stdout)
+        print('Sample available', available, classify(result.stdout) if available else {}, flush=True)
 
 
 if __name__ == '__main__':
