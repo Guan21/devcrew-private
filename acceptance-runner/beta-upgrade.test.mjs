@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   bounded,
+  inspectProfile,
   guard,
   candidate,
   checkSettings,
@@ -73,6 +74,25 @@ test('times out a stalled renderer and preserves completed and rejected results'
     }, 1000),
     /launch/
   )
+})
+
+test('distinguishes missing and unreadable settings and reports only fixed fields', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'mac-settings-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'orca-data.json')
+  assert.deepEqual(inspectProfile(dir, 'custom'), { state: 'absent' })
+  writeFileSync(file, '{')
+  assert.deepEqual(inspectProfile(dir, 'custom'), { state: 'unreadable' })
+  writeFileSync(file, '{}')
+  assert.deepEqual(inspectProfile(dir, 'custom'), { state: 'missingSettings' })
+  writeFileSync(file, JSON.stringify(controlProfile('custom')))
+  assert.deepEqual(inspectProfile(dir, 'custom'), {
+    state: 'readable',
+    workspace: true,
+    titlebar: true,
+    mobileEnabled: true,
+    migrationSaved: false
+  })
 })
 
 test('pins separate public builds for all three platforms', () => {

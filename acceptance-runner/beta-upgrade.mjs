@@ -61,6 +61,28 @@ export async function bounded(work, ms) {
   }
 }
 
+export function inspectProfile(profile, work) {
+  try {
+    const file = join(profile, 'orca-data.json')
+    if (!existsSync(file)) {
+      return { state: 'absent' }
+    }
+    const { settings } = JSON.parse(readFileSync(file, 'utf8'))
+    if (!settings || typeof settings !== 'object') {
+      return { state: 'missingSettings' }
+    }
+    return {
+      state: 'readable',
+      workspace: settings.workspaceDir === work,
+      titlebar: settings.showTitlebarAppName === false,
+      mobileEnabled: settings.showMobileButton === true,
+      migrationSaved: settings._devcrewBrandDefaultsMigrated === true
+    }
+  } catch {
+    return { state: 'unreadable' }
+  }
+}
+
 export function controlProfile(workspaceDir) {
   return {
     schemaVersion: 1,
@@ -276,6 +298,18 @@ async function exercise(env, phase) {
         )
         checkSettings(await settings(), work, 'seed')
         await verifyMarker()
+        probe = 'seedOnDisk'
+        await bounded(async () => {
+          for (let attempt = 0; attempt < 40; attempt++) {
+            const disk = inspectProfile(profile, work)
+            if (disk.workspace && disk.titlebar && disk.mobileEnabled) {
+              report.seedOnDisk = disk
+              return
+            }
+            await delay(250)
+          }
+          throw new Error('Profile write timeout')
+        }, 12000)
       })
     } else if (phase === 'replacement') {
       await step('migrated', async () => {
@@ -310,6 +344,10 @@ async function exercise(env, phase) {
         ])
         app = undefined
         await verifyMarker()
+        if (phase === 'previous') {
+          probe = 'afterPreviousExit'
+          assert.deepEqual(inspectProfile(profile, work), report.seedOnDisk)
+        }
       }
     )
     if (phase === 'reopen') {
@@ -320,17 +358,11 @@ async function exercise(env, phase) {
     }
   } catch (error) {
     report.status = 'FAIL'
-    try {
-      const { settings } = JSON.parse(readFileSync(join(profile, 'orca-data.json'), 'utf8'))
-      report.diskObservation = {
-        workspace: settings.workspaceDir === work,
-        titlebar: settings.showTitlebarAppName === false,
-        migrationSaved: settings._devcrewBrandDefaultsMigrated === true,
-        marker: (await hash(marker)) === readFileSync(join(root, 'expected.sha256'), 'utf8')
-      }
-    } catch {
-      report.diskObservation = null
-    }
+    report.diskObservation = inspectProfile(profile, work)
+    report.markerIntact = await verifyMarker().then(
+      () => true,
+      () => false
+    )
     report.failure = {
       probe,
       category: /timed out|timeout/i.test(String(error))
