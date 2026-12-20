@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -77,9 +77,23 @@ test('times out a stalled renderer and preserves completed and rejected results'
 })
 
 test('distinguishes missing and unreadable settings and reports only fixed fields', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'mac-settings-'))
+  const dir = mkdtempSync(join(realpathSync.native(tmpdir()), 'mac-settings-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const file = join(dir, 'orca-data.json')
+  const index = join(dir, 'orca-profile-index.json')
+  const personal = join(dir, 'profiles', 'local-default')
+  mkdirSync(personal, { recursive: true })
+  const file = join(personal, 'orca-data.json')
+  // A copied legacy file can remain after the app starts using the indexed profile.
+  writeFileSync(join(dir, 'orca-data.json'), JSON.stringify(controlProfile('custom')))
+  assert.deepEqual(inspectProfile(dir, 'custom'), { state: 'missingIndex' })
+  const info = {
+    schemaVersion: 1,
+    activeProfileId: 'local-default',
+    profiles: [{ id: 'local-default', kind: 'local' }]
+  }
+  writeFileSync(index, JSON.stringify({ ...info, activeProfileId: 'other' }))
+  assert.deepEqual(inspectProfile(dir, 'custom'), { state: 'unexpectedProfile' })
+  writeFileSync(index, JSON.stringify(info))
   assert.deepEqual(inspectProfile(dir, 'custom'), { state: 'absent' })
   writeFileSync(file, '{')
   assert.deepEqual(inspectProfile(dir, 'custom'), { state: 'unreadable' })
@@ -93,6 +107,12 @@ test('distinguishes missing and unreadable settings and reports only fixed field
     mobileEnabled: true,
     migrationSaved: false
   })
+  const updated = controlProfile('different')
+  updated.settings._devcrewBrandDefaultsMigrated = true
+  writeFileSync(file, JSON.stringify(updated))
+  const observed = inspectProfile(dir, 'custom')
+  assert.equal(observed.workspace, false)
+  assert.equal(observed.migrationSaved, true)
 })
 
 test('pins separate public builds for all three platforms', () => {

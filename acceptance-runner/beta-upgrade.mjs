@@ -63,10 +63,25 @@ export async function bounded(work, ms) {
 
 export function inspectProfile(profile, work) {
   try {
-    const file = join(profile, 'orca-data.json')
+    // Root-level orca-data.json is only the initial import, not the active store.
+    const indexPath = join(profile, 'orca-profile-index.json')
+    if (!existsSync(indexPath)) {
+      return { state: 'missingIndex' }
+    }
+    const index = JSON.parse(readFileSync(indexPath, 'utf8'))
+    if (
+      index.schemaVersion !== 1 ||
+      index.activeProfileId !== 'local-default' ||
+      !Array.isArray(index.profiles) ||
+      !index.profiles.some((p) => p.id === 'local-default' && p.kind === 'local')
+    ) {
+      return { state: 'unexpectedProfile' }
+    }
+    const file = join(profile, 'profiles', 'local-default', 'orca-data.json')
     if (!existsSync(file)) {
       return { state: 'absent' }
     }
+    assert.equal(relative(file, realpathSync.native(file)), '')
     const { settings } = JSON.parse(readFileSync(file, 'utf8'))
     if (!settings || typeof settings !== 'object') {
       return { state: 'missingSettings' }
@@ -302,7 +317,7 @@ async function exercise(env, phase) {
         await bounded(async () => {
           for (let attempt = 0; attempt < 40; attempt++) {
             const disk = inspectProfile(profile, work)
-            if (disk.workspace && disk.titlebar && disk.mobileEnabled) {
+            if (disk.workspace && disk.titlebar && disk.mobileEnabled && !disk.migrationSaved) {
               report.seedOnDisk = disk
               return
             }
@@ -347,6 +362,17 @@ async function exercise(env, phase) {
         if (phase === 'previous') {
           probe = 'afterPreviousExit'
           assert.deepEqual(inspectProfile(profile, work), report.seedOnDisk)
+        } else {
+          probe = 'afterBeta2Exit'
+          report.saved ??= {}
+          report.saved[phase] = inspectProfile(profile, work)
+          assert.deepEqual(report.saved[phase], {
+            state: 'readable',
+            workspace: true,
+            titlebar: true,
+            mobileEnabled: true,
+            migrationSaved: true
+          })
         }
       }
     )
