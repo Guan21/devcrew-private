@@ -8,7 +8,7 @@ on:
         type: choice
         default: lan-desktop-vm
         required: true
-        options: [lan-desktop-vm, lan-collaboration-vm, linux-recheck, qa-reply]
+        options: [lan-desktop-vm, lan-collaboration-vm, lan-vpn-vm, linux-recheck, qa-reply]
       tcg_single:
         description: Diagnostic TCG round-robin scheduling on a Linux recheck only
         type: boolean
@@ -79,14 +79,14 @@ jobs:
     if: >-
       !cancelled() && github.ref == 'refs/heads/ci/phase2-team-continuity-20261216' && github.repository == 'Guan21/devcrew-private' && github.event_name == 'workflow_dispatch' &&
       (((inputs.target == 'lan-desktop-vm' || inputs.target == 'linux-recheck') && needs.gtk-read.result == 'success') ||
-       (inputs.target == 'lan-collaboration-vm' && needs.gtk-read.result == 'skipped'))
+       ((inputs.target == 'lan-collaboration-vm' || inputs.target == 'lan-vpn-vm') && needs.gtk-read.result == 'skipped'))
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
       ORCA_BACKGROUND_LAUNCH: '1'
-      PRODUCT_SHA: ${{ inputs.target == 'lan-collaboration-vm' && 'dd5e9fb015da1bdf0117fdf10dc16d0c9475a5ef' || 'f8b53bcc7baa19332bceb03d10ea632202b60289' }}
-      PRODUCT_TREE: ${{ inputs.target == 'lan-collaboration-vm' && '513ed5ed287c9418727636d963a2ba4a3c1c76ad' || '0c5a087c734d3180dcc846dfae1e53e7b264ddc1' }}
-      VM_MODE: ${{ inputs.target == 'lan-collaboration-vm' && 'collaboration' || 'desktop' }}
+      PRODUCT_SHA: ${{ inputs.target == 'lan-vpn-vm' && '00cc67a22dceb20797851b0e99428ec28918a903' || inputs.target == 'lan-collaboration-vm' && 'dd5e9fb015da1bdf0117fdf10dc16d0c9475a5ef' || 'f8b53bcc7baa19332bceb03d10ea632202b60289' }}
+      PRODUCT_TREE: ${{ inputs.target == 'lan-vpn-vm' && 'fa0936e2957f56ece34e51472e9b15930f73cef8' || inputs.target == 'lan-collaboration-vm' && '513ed5ed287c9418727636d963a2ba4a3c1c76ad' || '0c5a087c734d3180dcc846dfae1e53e7b264ddc1' }}
+      VM_MODE: ${{ inputs.target == 'lan-vpn-vm' && 'vpn' || inputs.target == 'lan-collaboration-vm' && 'collaboration' || 'desktop' }}
       QA_TCG_SINGLE: ${{ inputs.target == 'linux-recheck' && inputs.tcg_single && 'true' || 'false' }}
       QA_REQUIRE_KVM: ${{ inputs.target == 'linux-recheck' && inputs.require_kvm && 'true' || 'false' }}
     steps:
@@ -131,6 +131,10 @@ jobs:
       - name: Prepare isolated guest kernels and RAM disks
         shell: bash
         run: |
+          if [[ "$VM_MODE" == vpn ]]; then
+            python3 -B v/acceptance-runner/test_vpn_pair.py
+            python3 -B v/acceptance-runner/test_collaboration_pair.py
+          fi
           sudo apt-get -q update
           sudo apt-get -q install --no-install-recommends -y qemu-system-x86 busybox-static cpio kmod zstd
           bash v/acceptance-runner/vm-image.sh
@@ -257,3 +261,31 @@ jobs:
           path: ${{ runner.temp }}/lan-vm.json
           if-no-files-found: error
           retention-days: 14
+      - name: Check the VPN and offline Source boundaries on the same product revision
+        if: always() && !cancelled() && env.VM_MODE == 'vpn'
+        working-directory: p
+        shell: bash
+        env:
+          GOMAXPROCS: '3'
+          GOMEMLIMIT: 6500MiB
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$PRODUCT_SHA"
+          unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
+          failed=0
+          node node_modules/vitest/vitest.mjs run --config config/vitest.config.ts --maxWorkers=1 --no-file-parallelism \
+            src/main/lan-team/ LanVpnSetup.test.tsx LanTeamPage.test.tsx LanTeamMap.integration.test.tsx \
+            project-source-main-bootstrap.test.ts project-source-main-composition.test.ts project-source-main-integration.test.ts \
+            project-source-main-refresh.test.ts project-source-main-repository-registration.test.ts \
+            project-source-selection-retirement.test.ts project-source-volatile-facts.test.ts selected-pr-facts-view.test.ts SelectedPrSourcePanel.test.tsx \
+            --reporter=json --outputFile="$RUNNER_TEMP/offline.json" > "$RUNNER_TEMP/test.log" 2>&1 || failed=1
+          node -e "const data=require(process.env.RUNNER_TEMP+'/offline.json'); console.log({files:data.testResults.length,passed:data.numPassedTests,failed:data.numFailedTests,skipped:data.numPendingTests});for(const t of data.testResults.filter(t=>t.status==='failed'))console.log(require('path').basename(t.name),t.assertionResults.filter(a=>a.status==='failed').map(a=>a.title)); if(!data.success||data.testResults.length<30) process.exit(1)" || failed=1
+          for part in node tc.cli tc.web; do
+            if ! node node_modules/typescript/bin/tsc --noEmit -p "config/tsconfig.$part.json" > "$RUNNER_TEMP/$part.log" 2>&1; then
+              failed=1
+              grep -Eo '^.*\([0-9]+,[0-9]+\): error TS[0-9]+' "$RUNNER_TEMP/$part.log" | head -30 || true
+            else
+              echo "$part typecheck passed"
+            fi
+          done
+          exit "$failed"

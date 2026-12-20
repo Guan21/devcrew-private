@@ -15,6 +15,8 @@ suite = runpy.run_path(str(Path(__file__).with_name("lan-isolated.py")))
 require = suite["require"]
 command = suite["command"]
 DESKTOP_MEMORY_MIB = 3584
+VPN_STEPS = ("tunnelSetup", "adapterScope", "privateInvite", "tunnelTraffic",
+             "adapterRemoved", "adapterRestored")
 
 GUEST_ERRORS = set("""mounts node network account machineid dbus systembus desktop display keyring accessibility confirm probe
   QUEUE_ASSERTION QUEUE_NO_REPLY HANDOFF_DIGEST HANDOFF_REJECTED
@@ -42,7 +44,7 @@ GUEST_ERRORS = set("""mounts node network account machineid dbus systembus deskt
   MAP_ACCESS MAP_HANDOFF MODE_PERSONAL MODE_TEAM MAP_PREVIEW MAP_HISTORY MAP_ACTIVITY MAP_PROGRESS MAP_EVIDENCE MAP_BEFORE_PAUSE MAP_SUSPENDED MAP_RESUMED
   ACTION QUIT DIALOG_FAILED DIALOG_BAD_REQUEST DIALOG_PEER DIALOG_PROCESS DIALOG_PROFILE
   DIALOG_ACTION DIALOG_AMBIGUOUS DIALOG_MISMATCH DIALOG_UNAVAILABLE DIALOG_TIMEOUT
-  DIALOG_REJECTED interface rootdisk address route""".split())
+  DIALOG_REJECTED interface rootdisk address route vpn""".split())
 
 
 def check_message(raw):
@@ -165,12 +167,33 @@ def boot_id(proc):
     raise RuntimeError("boot")
 
 
+def connect_tunnel(processes):
+    # Exchange public peer identifiers over the isolated control pipes.
+    peers = [proc.stdout.readline(128) for proc in processes]
+    require(len(peers) == 2 and peers[0] != peers[1])
+    require(all(re.fullmatch(rb"[A-Za-z0-9+/]{43}=\n", key) for key in peers))
+    for proc, key in zip(processes, reversed(peers)):
+        proc.stdin.write(key)
+        proc.stdin.flush()
+    for proc in processes:
+        require(proc.stdout.readline(128) == b"VPN_READY\n")
+
+
+def tunnel_command(proc, operation):
+    expected = {"PROOF": b"VPN_VERIFIED\n", "DROP": b"VPN_DROPPED\n", "RESTORE": b"VPN_RESTORED\n"}
+    require(operation in expected)
+    proc.stdin.write(f"VPN_{operation}\n".encode("ascii"))
+    proc.stdin.flush()
+    require(proc.stdout.readline(128) == expected[operation])
+
+
 def main():
     _, ids = suite["guard"]()
     require(os.geteuid() != 0)
     root = Path(os.environ["RUNNER_TEMP"])
     desktop = os.getenv("VM_MODE") == "desktop"
     collaboration = os.getenv("VM_MODE") == "collaboration"
+    vpn = os.getenv("VM_MODE") == "vpn"
     probe = sys.argv[1:] == ["--check-kvm"]
     required = probe or sys.argv[1:] == ["--require-kvm"]
     require(not sys.argv[1:] or (required and desktop))
@@ -190,8 +213,11 @@ def main():
         return 0
     checks = dict.fromkeys(("boot", "ready", *suite["STEPS"]), "NOT_RUN")
     checks.update(dict.fromkeys(("roleChange", "revokedResume"), "NOT_RUN"))
-    if desktop or collaboration:
+    if desktop or collaboration or vpn:
         checks.update(dict.fromkeys(suite["ACCESS_STEPS"], "NOT_RUN"))
+    if vpn:
+        del checks["discovery"]
+        checks.update(dict.fromkeys(VPN_STEPS, "NOT_RUN"))
     if not desktop:
         checks["inviteReplay"] = "NOT_RUN"
     report = {**ids, "status": "FAIL", "checks": checks, "errorCategory": "NONE",
@@ -200,6 +226,9 @@ def main():
                         "physicalLAN": "NOT_RUN", "windows": "NOT_RUN",
                         "installedDesktop": "NOT_RUN", "nativeKeyStore": "NOT_RUN"}}
     sequential = desktop and accel == "tcg"
+    if vpn:
+        report["scope"].update(tunnel="WIREGUARD", prefixLength=32, discovery="INVITE_ONLY",
+                               desktopConsent="NOT_RUN", externalGateway="NOT_RUN")
     if desktop:
         report.update(kvmRequired=required, memoryMiBPerGuest=DESKTOP_MEMORY_MIB,
                       bootOrder="SEQUENTIAL" if sequential else "PARALLEL")
@@ -260,6 +289,9 @@ def main():
             boot = [boot_id(proc) for proc in processes]
         require(boot[0] != boot[1])
         report["distinctGuestKernels"] = True
+        if vpn:
+            step("tunnelSetup")
+            connect_tunnel(processes)
         step("ready")
         for proc in processes:
             if desktop:
@@ -298,7 +330,8 @@ def main():
 
         suite["exercise"](*processes, step, guest_shutdown=shutdown,
                           desktop_restart=restart if desktop else None, extended=True,
-                          collaboration=report["scope"] if collaboration else None)
+                          collaboration=report["scope"] if collaboration else None,
+                          vpn=tunnel_command if vpn else None)
         if desktop:
             report["scope"].update(installedDesktop="PASS_VM_PAIR", nativeKeyStore="PASS")
         checks[stage] = "PASS"
@@ -352,7 +385,10 @@ def main():
         if not clean and report["errorCategory"] == "NONE":
             report["errorCategory"] = "cleanup"
         if report["errorCategory"] == "NONE":
-            report["status"] = "PASS" if checks["discovery"] == "PASS" and report.get("suidFallback") != "UNAVAILABLE" else "PASS_WITH_GAPS"
+            if vpn:
+                report["status"] = "PASS" if all(v == "PASS" for v in checks.values()) else "FAIL"
+            else:
+                report["status"] = "PASS" if checks["discovery"] == "PASS" and report.get("suidFallback") != "UNAVAILABLE" else "PASS_WITH_GAPS"
         with (root / "lan-vm.json").open("x", encoding="utf-8") as out:
             json.dump(report, out, indent=2)
     return int(report["status"] == "FAIL")

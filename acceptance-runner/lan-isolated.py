@@ -200,8 +200,8 @@ def act(proc, kind, **fields):
     return state
 
 
-def until(proc, predicate, connection=False):
-    deadline = time.monotonic() + 12
+def until(proc, predicate, connection=False, timeout=12):
+    deadline = time.monotonic() + timeout
     side = getattr(proc, "desktop_side", None)
     fields = {"view": "connection"} if side and connection else {}
     samples, state = 0, {}
@@ -283,18 +283,18 @@ def assert_refused(client):
     require(state.get("error") == "denied" and cleared(state))
 
 
-def reject_and_replay(host, client, device, code):
+def reject_and_replay(host, client, device, code, **binding):
     rejected = act(host, "reject", id=device)
     require(rejected["pending"] == [] and rejected["members"] == [])
     assert_refused(client)
-    replay = act(client, "join", deviceName=DEVICE, invite=code)
+    replay = act(client, "join", deviceName=DEVICE, invite=code, **binding)
     require(replay["mode"] == "joining" and replay["deviceId"] == device and cleared(replay))
     assert_refused(client)
     empty = act(host, "status")
     require(empty["pending"] == [] and empty["members"] == [])
     fresh = act(host, "invite")["invitation"]
     require(fresh and fresh != code)
-    retry = act(client, "join", deviceName=DEVICE, invite=fresh)
+    retry = act(client, "join", deviceName=DEVICE, invite=fresh, **binding)
     require(retry["mode"] == "joining" and retry["deviceId"] == device and cleared(retry))
 
 
@@ -721,44 +721,97 @@ def queue_pair(host, client, step, agree, observation, team, owner, member):
     return audit, dependency
 
 
+def verify_vpn_adapter(proc, ip):
+    state = act(proc, "status")
+    require(state["mode"] == "idle" and cleared(state))
+    require(state.get("vpnInterfaces") == {ip: "wg0"} and ip not in state["addresses"])
+
+
+def check_vpn_invite(client, code, underlay):
+    for invalid in ({"invite": code},
+                    {"invite": code, "vpnAddress": underlay},
+                    {"invite": "DCT1." + code[5:]}):
+        refused = command(client, "join", deviceName=DEVICE, **invalid)
+        require(refused.get("error") in ("network", "invalid", "denied") and cleared(refused))
+
+
+def check_tunnel_loss(host, client, step, vpn, team, connected, agree, previous):
+    step("tunnelTraffic")
+    for proc in (host, client):
+        vpn(proc, "PROOF")
+    step("adapterRemoved")
+    vpn(client, "DROP")
+    until(client, lambda s: s["mode"] in ("disconnected", "reconnecting") and cleared(s))
+    rejected = command(client, "publish", action="task.started", taskId="offline")
+    require(rejected.get("error") in ("denied", "network") and cleared(rejected))
+    # Removing a source address can lose the TCP close. Allow two host heartbeats.
+    until(host, lambda s: len(s.get("members", [])) == 1 and s["members"][0]["online"] is False,
+          timeout=30)
+    require(act(host, "status")["snapshot"] == previous["snapshot"])
+    step("adapterRestored")
+    vpn(client, "RESTORE")
+    if command(client, "status")["mode"] == "disconnected":
+        act(client, "resume", teamId=team)
+    connected("member")
+    restored = agree(lambda s: s["snapshot"] == previous["snapshot"])
+    require(restored["recentEvents"] == previous["recentEvents"])
+
+
 def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, extended=False,
-             collaboration=None):
+             collaboration=None, vpn=None):
     local = address(host)
-    require(local != address(client))
+    remote = address(client)
+    require(local != remote)
+    binding = {}
+    if vpn:
+        step("adapterScope")
+        local = "10.203.1.1"
+        binding = {"vpnAddress": "10.203.2.1"}
+        verify_vpn_adapter(host, local)
+        verify_vpn_adapter(client, binding["vpnAddress"])
+        refused = command(host, "host", name=TEAM, address=local)
+        require(refused.get("error") == "network" and cleared(refused))
     step("hosting")
-    initial = act(host, "host", name=TEAM, address=local)
+    initial = act(host, "host", name=TEAM, address=local, **({"vpn": True} if vpn else {}))
     require(initial["mode"] == "hosting" and initial["role"] == "host")
     require(re.fullmatch("[0-9a-f]{24}", initial["deviceId"]))
     code = act(host, "invite")["invitation"]
-    require(re.fullmatch(r"DCT1\.[A-Za-z0-9_-]{32,1024}", code))
+    require(re.fullmatch(("DCV1" if vpn else "DCT1") + r"\.[A-Za-z0-9_-]{32,1024}", code))
     offer = json.loads(base64.urlsafe_b64decode(code[5:] + "==="))["offer"]
-    require(set(offer) == {"address", "teamId", "name", "hostKey", "port"})
+    require(set(offer) == {"address", "teamId", "name", "hostKey", "port"} | ({"vpn"} if vpn else set()))
+    if vpn:
+        require(offer["vpn"] is True and initial.get("vpn") is True)
     require(offer["address"] == local and offer["name"] == TEAM)
     fingerprint = hashlib.sha256(offer["hostKey"].encode()).hexdigest()[:24]
     project = f"lan-{fingerprint}-{offer['teamId']}"
     require(initial["snapshot"]["projectId"] == project and initial["snapshot"]["tasks"] == [])
 
-    check_access = bool(desktop_restart or collaboration)
+    check_access = bool(desktop_restart or collaboration or vpn)
     owner = initial["deviceId"]
     if check_access:
         access_history(initial, project, owner, None, [])
-    step("discovery")
-    discovery = command(client, "discover")
-    found = discovery.get("discovered", [])
-    require(discovery["mode"] == "idle" and cleared(discovery) and "invitation" not in discovery)
-    require(found == [] or found == [offer])
-    require(discovery.get("error") in (None, "network", "unavailable"))
+    if vpn:
+        step("privateInvite")
+        check_vpn_invite(client, code, remote)
+        found = []
+    else:
+        step("discovery")
+        discovery = command(client, "discover")
+        found = discovery.get("discovered", [])
+        require(discovery["mode"] == "idle" and cleared(discovery) and "invitation" not in discovery)
+        require(found == [] or found == [offer])
+        require(discovery.get("error") in (None, "network", "unavailable"))
     replay = extended and desktop_restart is None
-    step("inviteReplay" if replay else "approval", "PASS" if found else "NOT_RUN")
+    step("inviteReplay" if replay else "approval", "PASS" if found or vpn else "NOT_RUN")
     joining = act(client, "join", deviceName=DEVICE, invite=code,
-                  **({"found": found[0]} if found else {}))
+                  **({"found": found[0]} if found else binding))
     require(joining["mode"] == "joining" and cleared(joining))
     device = joining["deviceId"]
     require(re.fullmatch("[0-9a-f]{24}", device) and device != initial["deviceId"])
     pending = until(host, lambda s: bool(s.get("pending")))
     require(pending["pending"] == [{"id": device, "name": DEVICE}] and pending["members"] == [])
     if replay:
-        reject_and_replay(host, client, device, code)
+        reject_and_replay(host, client, device, code, **binding)
         step("approval")
         pending = until(host, lambda s: bool(s.get("pending")))
         require(pending["pending"] == [{"id": device, "name": DEVICE}] and pending["members"] == [])
@@ -776,6 +829,8 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
             return authenticated_member(state, device, role)
 
         state = until(host, matching, connection=True)
+        if vpn:
+            require(current.get("vpn") is True and state.get("vpn") is True)
         return state["members"][0].get("lastSeenAt")
 
     def agree(check):
@@ -805,8 +860,10 @@ def exercise(host, client, step, guest_shutdown=None, desktop_restart=None, exte
     act(host, "publish", action="task.started", taskId=primary)
     agree(lambda s: tasks(s).get(primary, {}).get("lifecycle") == "started")
     act(client, "publish", action="task.started", taskId=secondary)
-    agree(lambda s: set(tasks(s)) == {primary, secondary}
-          and tasks(s)[secondary]["lifecycle"] == "started")
+    live = agree(lambda s: set(tasks(s)) == {primary, secondary}
+                 and tasks(s)[secondary]["lifecycle"] == "started")
+    if vpn:
+        check_tunnel_loss(host, client, step, vpn, offer["teamId"], connected, agree, live)
     if collaboration:
         decisions, dependency = queue_pair(host, client, step, agree, collaboration, offer["teamId"], owner, device)
         # Start outside the per-session publication window used for sharing and task completion.
