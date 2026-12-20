@@ -1,5 +1,9 @@
 #!/bin/sh
 # Sourced only by the isolated guest init. Only public peer keys cross the control port.
+iproute() {
+  /bin/iproute2/ip "$@"
+}
+
 vpn_start() {
   peer=$((3-n))
   local_ip="10.203.$n.1"
@@ -7,6 +11,7 @@ vpn_start() {
   iproute -Version >/dev/null || die VPN_IP_TOOL
   wg --version >/dev/null || die VPN_WG_TOOL
   test -d /sys/module/wireguard || die VPN_MODULE
+  iproute link show dev eth0 >/dev/null || die VPN_IP_TOOL
   iproute link add dev wg0 type wireguard || die VPN_LINK
   wg genkey | wg set wg0 listen-port 51320 private-key /proc/self/fd/0 || die VPN_CONFIG
   wg show wg0 public-key || die VPN_PUBLIC

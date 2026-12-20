@@ -36,9 +36,11 @@ bins=(node drop-uid)
 modules=(virtio_pci virtio_net virtio_rng virtio_blk virtio_console ext4)
 if [[ ${VM_MODE:-} == vpn ]]; then
   cp "$base/usr/bin/wg" "$root/bin/wg"
-  cp "$(command -v ip)" "$root/bin/iproute"
+  # iproute2 interprets an executable named iproute as the route subcommand.
+  mkdir -p "$root/bin/iproute2"
+  cp "$(command -v ip)" "$root/bin/iproute2/ip"
   cp "$scripts/vpn-guest.sh" "$root/vpn-guest.sh"
-  bins+=(wg iproute)
+  bins+=(wg iproute2/ip)
   modules+=(wireguard)
 fi
 for bin in "${bins[@]}"; do
