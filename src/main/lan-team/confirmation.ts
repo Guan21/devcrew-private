@@ -6,6 +6,12 @@ export function confirmation(input: LanCommand): [string, string] | null {
   const target = 'teamId' in input && input.teamId ? `Team ID: ${input.teamId}\n` : ''
   switch (input.type) {
     case 'host':
+      if (input.vpn) {
+        return [
+          'Host an invite-only VPN team?',
+          `Team: ${input.name}\nLocal VPN address: ${input.address}\nPrivate IPv4 peers across subnets may request access. Check the VPN route and verify each device before approval. No multicast discovery. This pairing resumes on startup.`
+        ]
+      }
       return [
         'Host a LAN team?',
         `Team: ${input.name}\nListen on ${input.address}. Save this team in this profile and resume it on startup.`
@@ -14,6 +20,12 @@ export function confirmation(input: LanCommand): [string, string] | null {
       const offer = readLanInvite(input.invite)?.offer
       if (!offer || (input.found && !isDeepStrictEqual(input.found, offer))) {
         return null
+      }
+      if (offer.vpn && input.vpnAddress) {
+        return [
+          'Join this VPN team?',
+          `Team: ${offer.name}\nLocal VPN address: ${input.vpnAddress}\nHost: ${offer.address}:${offer.port}\nHost key prefix: ${offer.hostKey.slice(0, 12)}\nVerify the host and your VPN route. Save the pairing and reconnect using this address.`
+        ]
       }
       return [
         'Join this LAN team?',

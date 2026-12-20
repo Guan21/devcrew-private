@@ -14,6 +14,7 @@ import { MAX_LAN_PROJECTS } from '../../shared/lan-team'
 import { z } from 'zod'
 import { generateKeyPair, publicKeyFromBase64, publicKeyToBase64 } from '../../shared/e2ee-crypto'
 import { classifyRemotePairingHostname } from '../../shared/remote-pairing-address'
+import { vpnBinding, privateVpnAddress, type VpnBinding } from './vpn-binding'
 import { bestEffortFsyncDirectorySync, writeDurableSecureJsonFile } from '../../shared/secure-file'
 
 type SafeStorage = typeof safeStorage
@@ -55,9 +56,8 @@ const boxKey = z
 const location = {
   teamId: z.uuid(),
   name,
-  address: z
-    .string()
-    .refine((value) => isIPv4(value) && classifyRemotePairingHostname(value) === 'lan'),
+  address: z.string().refine(isIPv4),
+  vpnBinding: vpnBinding.optional(),
   port: z.number().int().min(1024).max(65535)
 }
 const member = z.strictObject({
@@ -69,8 +69,21 @@ const members = z
   .array(member)
   .max(32)
   .refine((rows) => new Set(rows.map((row) => row.publicKey)).size === rows.length)
-const hosting = z.strictObject({ ...location, members })
-const joined = z.strictObject({ ...location, hostKey: boxKey, deviceName: name })
+function validLocation(value: { address: string; vpnBinding?: VpnBinding }) {
+  if (!value.vpnBinding) {
+    return classifyRemotePairingHostname(value.address) === 'lan'
+  }
+  return (
+    privateVpnAddress(value.address) &&
+    ('members' in value
+      ? value.vpnBinding.address === value.address
+      : value.vpnBinding.address !== value.address)
+  )
+}
+const hosting = z.strictObject({ ...location, members }).refine(validLocation)
+const joined = z
+  .strictObject({ ...location, hostKey: boxKey, deviceName: name })
+  .refine(validLocation)
 const savedState = z
   .strictObject({
     paused: z.boolean().optional(),

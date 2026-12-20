@@ -43,45 +43,90 @@ export function Choice({
   )
 }
 
-export function LanTeamSetup({ state, send }: Controls) {
+export function LanTeamSetup({ state, send, vpn }: Controls & { vpn: boolean }) {
   const text = useLanText()
   const [team, setTeam] = useState('')
   const [device, setDevice] = useState('')
   const [invite, setInvite] = useState('')
+  const names = vpn ? state.vpnInterfaces : state.interfaceNames
+  const addresses = vpn ? Object.keys(names ?? {}) : state.addresses
   const options = Object.fromEntries(
-    state.addresses.map((ip) => {
-      const name = state.interfaceNames?.[ip]
+    addresses.map((ip) => {
+      const name = names?.[ip]
       return [ip, name ? `${name} · ${ip}` : ip]
     })
   )
   const selection = (ip: string, explicit: boolean) => ({
     ip,
-    name: state.interfaceNames?.[ip],
+    name: names?.[ip],
     explicit
   })
   const [selected, setSelected] = useState(() =>
-    state.addresses.length === 1 ? selection(state.addresses[0], false) : null
+    !vpn && addresses.length === 1 ? selection(addresses[0], false) : null
   )
   const [choice, setChoice] = useState('')
   const address =
     selected &&
-    (selected.explicit || state.addresses.length === 1) &&
-    state.addresses.includes(selected.ip) &&
-    state.interfaceNames?.[selected.ip] === selected.name
+    (selected.explicit || (!vpn && addresses.length === 1)) &&
+    addresses.includes(selected.ip) &&
+    names?.[selected.ip] === selected.name
       ? selected.ip
       : ''
   if (selected && !address) {
     setSelected(null)
   }
   const found = state.discovered?.find((o) => JSON.stringify(o) === choice)
+  const code = invite.trim()
+  const wrongInvite =
+    !!code && (vpn ? !/^DCV1\.[\w-]{32,1024}$/.test(code) : code.startsWith('DCV1.'))
+  const addressPicker = addresses.length ? (
+    <div className="space-y-1">
+      <p>
+        {vpn
+          ? text('This device’s VPN address', '本机 VPN 地址')
+          : text('Host LAN address', '主机局域网地址')}
+      </p>
+      <Choice
+        title={vpn ? text('VPN address', 'VPN 地址') : text('LAN address', '局域网地址')}
+        value={address}
+        change={(ip) => setSelected(selection(ip, true))}
+        options={options}
+      />
+      {!address && (
+        <p className="text-xs text-muted-foreground" role="status">
+          {vpn
+            ? text(
+                'Select the local VPN adapter before creating or joining a team.',
+                '创建或加入团队前，请选择本机 VPN 网卡。'
+              )
+            : text('Choose the network shared with your team.', '请选择与团队其他设备相同的网络。')}
+        </p>
+      )}
+    </div>
+  ) : (
+    <p role="status">
+      {vpn
+        ? text(
+            'No VPN address available. Connect to your VPN and check its IPv4 address.',
+            '未找到可用的 VPN 地址。请连接 VPN 并检查其 IPv4 地址。'
+          )
+        : text('No LAN address available', '未找到局域网地址')}
+    </p>
+  )
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        {text(
-          'Use a trusted LAN to share task updates and reviews. Each engineer controls their own agents.',
-          '在可信局域网内手动共享任务与复核进度。每位工程师独立管理自己的 Agent。'
-        )}
+        {vpn
+          ? text(
+              'Use a trusted VPN that allows devices to reach each other. Paste a VPN invite and wait for host approval.',
+              '请使用允许设备互访的可信 VPN。加入团队时，粘贴 VPN 邀请码并等待主机批准。'
+            )
+          : text(
+              'Use a trusted LAN to share task updates and reviews. Each engineer controls their own agents.',
+              '在可信局域网内手动共享任务与复核进度。每位工程师独立管理自己的 Agent。'
+            )}
       </p>
+      {vpn && addressPicker}
       <div className="grid gap-4 md:grid-cols-2">
         <section className="space-y-3 rounded-xl border bg-card p-4 text-card-foreground">
           <h2 className="flex h-8 items-center font-medium">{text('Create a team', '创建团队')}</h2>
@@ -89,31 +134,18 @@ export function LanTeamSetup({ state, send }: Controls) {
             {text('Team name', '团队名称')}
             <Input maxLength={48} value={team} onChange={(e) => setTeam(e.target.value)} />
           </label>
-          {state.addresses.length > 0 ? (
-            <div className="space-y-1">
-              <p>{text('Host LAN address', '主机局域网地址')}</p>
-              <Choice
-                title={text('LAN address', '局域网地址')}
-                value={address}
-                change={(ip) => setSelected(selection(ip, true))}
-                options={options}
-              />
-              {!address && (
-                <p className="text-xs text-muted-foreground" role="status">
-                  {text(
-                    'Choose the network shared with your team.',
-                    '请选择与团队其他设备相同的网络。'
-                  )}
-                </p>
-              )}
-            </div>
-          ) : (
-            <p role="status">{text('No LAN address available', '未找到局域网地址')}</p>
-          )}
+          {!vpn && addressPicker}
           <Button
             size="sm"
             disabled={!address || !team.trim()}
-            onClick={() => send({ type: 'host', name: team.trim(), address })}
+            onClick={() =>
+              send({
+                type: 'host',
+                name: team.trim(),
+                address,
+                ...(vpn ? { vpn: true as const } : {})
+              })
+            }
           >
             {text('Create team', '创建团队')}
           </Button>
@@ -121,16 +153,18 @@ export function LanTeamSetup({ state, send }: Controls) {
         <section className="space-y-3 rounded-xl border bg-card p-4 text-card-foreground">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-medium">{text('Join a team', '加入团队')}</h2>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setChoice('')
-                send({ type: 'discover' })
-              }}
-            >
-              {text('Scan LAN', '扫描局域网')}
-            </Button>
+            {!vpn && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setChoice('')
+                  send({ type: 'discover' })
+                }}
+              >
+                {text('Scan LAN', '扫描局域网')}
+              </Button>
+            )}
           </div>
           {choice && !found && (
             <p role="status" className="text-xs text-muted-foreground">
@@ -140,7 +174,7 @@ export function LanTeamSetup({ state, send }: Controls) {
               )}
             </p>
           )}
-          {state.discovered && (
+          {!vpn && state.discovered && (
             <div className="space-y-2 text-xs">
               {state.discovered.length
                 ? text(
@@ -178,20 +212,33 @@ export function LanTeamSetup({ state, send }: Controls) {
               autoComplete="off"
               spellCheck={false}
               type="password"
+              aria-invalid={wrongInvite}
               value={invite}
               onChange={(e) => setInvite(e.target.value)}
             />
           </label>
+          {wrongInvite && (
+            <p role="alert" className="text-xs text-destructive">
+              {vpn
+                ? text(
+                    'Paste a complete VPN invite starting with DCV1.',
+                    '请粘贴以 DCV1. 开头的完整 VPN 邀请码。'
+                  )
+                : text('Select VPN to use this invite.', '请选择 VPN 模式使用此邀请码。')}
+            </p>
+          )}
           <Button
             size="sm"
             variant="outline"
-            disabled={!device.trim() || !invite.trim() || (!!choice && !found)}
+            disabled={
+              !device.trim() || !code || wrongInvite || (vpn ? !address : !!choice && !found)
+            }
             onClick={() => {
               send({
                 type: 'join',
                 deviceName: device.trim(),
-                invite: invite.trim(),
-                ...(found ? { found } : {})
+                invite: code,
+                ...(vpn ? { vpnAddress: address } : found ? { found } : {})
               })
               setInvite('')
             }}
@@ -304,10 +351,15 @@ export function LanTeamDevices({ state, send }: Controls) {
       {!!state.pending?.length && (
         <section>
           <h3 className="mb-2 font-medium">
-            {text(
-              'Pending approval · Compare the device ID in person first',
-              '待批准 · 请先当面核对设备 ID'
-            )}
+            {state.vpn
+              ? text(
+                  'Pending approval · Verify the device ID with the engineer first',
+                  '待批准 · 请先与工程师核对设备 ID'
+                )
+              : text(
+                  'Pending approval · Compare the device ID in person first',
+                  '待批准 · 请先当面核对设备 ID'
+                )}
           </h3>
           <ul>
             {state.pending.map((device) => (

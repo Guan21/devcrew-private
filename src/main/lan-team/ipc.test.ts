@@ -3,6 +3,7 @@ import type { BrowserWindow, MessageBoxOptions } from 'electron'
 import { afterEach, expect, it, vi } from 'vitest'
 import { LAN_TEAM_CHANNEL, type LanCommand, type LanState } from '../../shared/lan-team'
 import { MainProjectSourceBootstrap } from '../github/project-source-main-bootstrap'
+import * as tunnel from './vpn-binding'
 
 const electron = vi.hoisted(() => ({
   handlers: new Map<string, (event: unknown, ...args: unknown[]) => Promise<LanState>>(),
@@ -125,6 +126,30 @@ afterEach(() => {
   electron.app.isPackaged = true
   electron.confirm.mockReset()
   expect(electron.handlers.size).toBe(0)
+})
+
+it('rejects a VPN adapter change while the native approval is pending', async () => {
+  const f = fixture()
+  await f.finish()
+  const address = '10.203.1.1'
+  const adapter = vi.spyOn(tunnel, 'vpnInterfaces')
+  try {
+    const command = { type: 'host', name: 'Studio', address, vpn: true } as const
+    adapter
+      .mockReturnValueOnce({})
+      .mockReturnValueOnce({ [address]: 'wg0' })
+      .mockReturnValue({ [address]: 'wg1' })
+    expect((await f.invoke(command)).error).toBe('network')
+    expect(electron.confirm).not.toHaveBeenCalled()
+    electron.confirm.mockResolvedValue({ response: 1 })
+    expect((await f.invoke(command)).error).toBe('denied')
+    expect(electron.confirm.mock.calls[0][1].detail).toContain('Adapter: wg0')
+    expect(f.first.command).not.toHaveBeenCalled()
+    await f.invoke(command)
+    expect(f.first.command).toHaveBeenCalledExactlyOnceWith(command)
+  } finally {
+    adapter.mockRestore()
+  }
 })
 
 it('restores once after the pinned document has fully loaded and polls without prompting', async () => {

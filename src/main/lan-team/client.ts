@@ -8,7 +8,7 @@ import { parseLanCommand, type LanState } from '../../shared/lan-team'
 import type { LanCollaboration, LanCollaborationCommand } from '../../shared/lan-collaboration'
 import type { LanIdentity, LanSaved } from './identity'
 import { Rejected, challengeBytes, signWithin } from './client-proof'
-import { isOnLan, listLanAddresses } from './network'
+import { clientAddresses } from './team-route'
 import { createLanProjection, visibleCollaboration } from './projection'
 import * as protocol from './protocol'
 import type { Failure, Publish, PublishResult } from './protocol'
@@ -39,8 +39,9 @@ export function startLanClient(
     if (signal.aborted || switched || !destination.success) {
       return false
     }
-    const matches = listLanAddresses().filter((ip) => isOnLan(destination.data.address, ip))
+    const matches = clientAddresses(destination.data)
     if (!matches.length) {
+      switched = !!destination.data.vpnBinding
       return false
     }
     localAddress ??= matches[0]
@@ -254,7 +255,7 @@ export function startLanClient(
       if (state.mode !== 'idle' && state.mode !== 'disconnected' && !route()) {
         stop()
       }
-      return structuredClone(state)
+      return structuredClone(joined.vpnBinding ? { ...state, vpn: true as const } : state)
     },
     async publish(input: Publish | LanCollaborationCommand): Promise<PublicationOutcome> {
       if (signal.aborted || state.mode !== 'connected' || !channel || channel.signal.aborted) {

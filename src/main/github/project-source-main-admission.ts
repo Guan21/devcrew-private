@@ -22,9 +22,9 @@ export class MainProjectSourceAdmission {
   constructor(
     enabled: boolean,
     options: MainSourceOperationAdmission | undefined,
-    retire: () => void
+    private readonly retire: () => void
   ) {
-    this.readiness = Object.freeze({ ...options?.readiness })
+    const producers = Object.freeze({ ...options?.readiness })
     this.lifecycle = Object.freeze(
       Object.fromEntries(
         SOURCE_LIFECYCLE_DOMAINS.map((domain) => [
@@ -36,19 +36,20 @@ export class MainProjectSourceAdmission {
     if (
       !enabled ||
       !options ||
-      SOURCE_READINESS_GATES.some((gate) => typeof this.readiness?.[gate] !== 'function') ||
+      SOURCE_READINESS_GATES.some((gate) => typeof producers[gate] !== 'function') ||
       SOURCE_LIFECYCLE_DOMAINS.some((domain) => typeof options.lifecycle?.[domain] !== 'function')
     ) {
       return
     }
+    this.readiness = Object.freeze(
+      Object.fromEntries(
+        SOURCE_READINESS_GATES.map((gate) => [gate, () => this.check(producers[gate]!)])
+      )
+    )
     const epoch = this.epoch
     try {
       for (const domain of SOURCE_LIFECYCLE_DOMAINS) {
-        const unsubscribe = options.lifecycle![domain]!(() => {
-          this.epoch++
-          retire()
-          this.listeners.forEach((listener) => listener())
-        })
+        const unsubscribe = options.lifecycle![domain]!(() => this.invalidate())
         if (typeof unsubscribe !== 'function') {
           throw new Error('SOURCE_UNAVAILABLE')
         }
@@ -70,25 +71,36 @@ export class MainProjectSourceAdmission {
     }
   }
 
-  ready(): boolean {
+  private invalidate(): void {
+    this.epoch++
+    this.retire()
+    this.listeners.forEach((listener) => listener())
+  }
+
+  // A failed gate retires the binding even if no lifecycle event was emitted.
+  private check(producer: () => boolean): boolean {
     if (!this.available || this.checking) {
       return false
     }
     this.checking = true
     const epoch = this.epoch
     try {
-      return (
-        SOURCE_READINESS_GATES.every(
-          (gate) => this.available && this.epoch === epoch && this.readiness?.[gate]?.() === true
-        ) &&
-        this.available &&
-        this.epoch === epoch
-      )
+      if (producer() === true) {
+        return this.available && this.epoch === epoch
+      }
     } catch {
-      return false
+      // Unavailable evidence has the same effect as an explicit denial.
     } finally {
       this.checking = false
     }
+    if (this.available && this.epoch === epoch) {
+      this.invalidate()
+    }
+    return false
+  }
+
+  ready(): boolean {
+    return SOURCE_READINESS_GATES.every((gate) => this.readiness?.[gate]?.() === true)
   }
 
   dispose(): void {

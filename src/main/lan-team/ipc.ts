@@ -12,6 +12,7 @@ import {
   type ProjectSourceWindowDocumentOptions
 } from '../github/project-source-window-document'
 import { confirmation } from './confirmation'
+import { vpnInterfaces } from './vpn-binding'
 import type { createLanController } from './controller'
 
 type Controller = ReturnType<typeof createLanController>
@@ -181,6 +182,16 @@ export function attachLanTeam(
         if (input.type === 'share') {
           owner.pendingShare = input
         }
+        const local =
+          input.type === 'host' && input.vpn
+            ? input.address
+            : input.type === 'join'
+              ? input.vpnAddress
+              : undefined
+        const adapter = local && vpnInterfaces()[local]
+        if (local && !adapter) {
+          return failure('network')
+        }
         const prompt = confirmation(input)
         if (!prompt) {
           return failure('invalid')
@@ -189,7 +200,7 @@ export function attachLanTeam(
           type: 'question',
           title: 'LAN team',
           message: prompt[0],
-          detail: prompt[1],
+          detail: adapter ? `${prompt[1]}\nAdapter: ${adapter}` : prompt[1],
           buttons: ['Cancel', 'Confirm'],
           cancelId: 0,
           defaultId: 0,
@@ -199,6 +210,7 @@ export function attachLanTeam(
         if (
           response !== 1 ||
           !current(owner) ||
+          (local && vpnInterfaces()[local] !== adapter) ||
           (input.type === 'share' && owner.pendingShare !== input)
         ) {
           return failure('denied')

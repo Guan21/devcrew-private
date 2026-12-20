@@ -8,6 +8,7 @@ import { publicKeyFromBase64, publicKeyToBase64 } from '../../shared/e2ee-crypto
 import { lanLabel, lanOffer, type LanOffer } from '../../shared/lan-team'
 import { isVirtualBridgeInterface } from '../../shared/pairing-address-auto-selection'
 import { classifyRemotePairingHostname } from '../../shared/remote-pairing-address'
+import { vpnInterfaces } from './vpn-binding'
 
 const group = '239.255.68.67'
 const discoveryPort = 48473
@@ -70,7 +71,9 @@ const interfaceName = lanLabel(32)
 
 export function listLanOptions() {
   const entries = interfacesFor()
+  const vpn = vpnInterfaces()
   return {
+    ...(Object.keys(vpn).length ? { vpnInterfaces: vpn } : {}),
     addresses: [...entries.keys()],
     interfaceNames: Object.fromEntries(
       [...entries].filter(([, name]) => interfaceName.safeParse(name).success)

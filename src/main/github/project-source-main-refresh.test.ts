@@ -13,6 +13,7 @@ import {
   SOURCE_READINESS_GATES
 } from './project-source-composition-contract'
 import { MainSelectedPrFactDeliveryFence } from './project-source-main-pr-evidence-delivery'
+import { MainPersonalProjectSourceAuthority } from './project-source-personal-authority'
 
 const eventFor = (f: ReturnType<typeof fixture>) => f.event as never
 
@@ -117,6 +118,87 @@ describe('G2-C1 Main registration and one bounded selected PR refresh (offline)'
       beforeRegistration.integration.dispose()
     }
   )
+
+  it.each(SOURCE_READINESS_GATES)(
+    'requires a new registration after losing and restoring %s readiness without a lifecycle signal',
+    async (gate) => {
+      const f = await registered()
+      const send = vi.fn()
+      try {
+        f.readinessState[gate] = false
+        expect(await f.integration.refreshSelected(eventFor(f), send)).toEqual({ status: 'denied' })
+        f.readinessState[gate] = true
+        expect(await f.integration.refreshSelected(eventFor(f), send)).toEqual({ status: 'denied' })
+        expect(mocks.dialog).toHaveBeenCalledOnce()
+        expect(f.executeRaw).toHaveBeenCalledOnce()
+        expect(send).not.toHaveBeenCalled()
+        expect(await f.integration.register(eventFor(f))).toBe('registered')
+        expect(await f.integration.refreshSelected(eventFor(f), send)).toEqual({
+          status: 'delivered'
+        })
+        expect(send).toHaveBeenCalledOnce()
+      } finally {
+        f.integration.dispose()
+      }
+    }
+  )
+
+  it('retires a previous registration when a new registration cannot verify the ACL', async () => {
+    const f = await registered()
+    try {
+      f.readinessState.effectiveAcl = 'throw'
+      expect(await f.integration.register(eventFor(f))).toBe('denied')
+      f.readinessState.effectiveAcl = true
+      expect(await f.integration.refreshSelected(eventFor(f), vi.fn())).toEqual({
+        status: 'denied'
+      })
+      expect(mocks.dialog).toHaveBeenCalledOnce()
+      expect(f.executeRaw).toHaveBeenCalledOnce()
+    } finally {
+      f.integration.dispose()
+    }
+  })
+
+  it('does not adopt a registration when the last document check retires the grant', async () => {
+    const f = fixture(mocks)
+    const original = MainPersonalProjectSourceAuthority.prototype.selectTrusted
+    const spy = vi
+      .spyOn(MainPersonalProjectSourceAuthority.prototype, 'selectTrusted')
+      .mockImplementationOnce(function (this: MainPersonalProjectSourceAuthority, ...args) {
+        const selected = original.apply(this, args)
+        f.integration.revoke()
+        return selected
+      })
+    try {
+      expect(await f.integration.register(eventFor(f))).toBe('stale')
+      expect(spy).toHaveBeenCalledOnce()
+      expect(await f.integration.refreshSelected(eventFor(f), vi.fn())).toEqual({
+        status: 'denied'
+      })
+      expect(f.executeRaw).toHaveBeenCalledOnce()
+    } finally {
+      spy.mockRestore()
+      f.integration.dispose()
+    }
+  })
+
+  it('drops the read and registration if effective access disappears during a response', async () => {
+    const f = await registered()
+    const send = vi.fn()
+    f.executeRaw.mockImplementationOnce(async () => {
+      f.readinessState.effectiveAcl = 'throw'
+      return JSON.stringify(response())
+    })
+    try {
+      expect((await f.integration.refreshSelected(eventFor(f), send)).status).not.toBe('delivered')
+      f.readinessState.effectiveAcl = true
+      expect(await f.integration.refreshSelected(eventFor(f), send)).toEqual({ status: 'denied' })
+      expect(f.executeRaw).toHaveBeenCalledTimes(2)
+      expect(send).not.toHaveBeenCalled()
+    } finally {
+      f.integration.dispose()
+    }
+  })
 
   it('rejects grant expiration while the response awaits', async () => {
     const f = await registered()
