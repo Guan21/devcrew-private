@@ -15,6 +15,12 @@ def pipe(data):
 
 
 class GuestControl(unittest.TestCase):
+    def test_diagnostic_categories_never_echo_guest_data(self):
+        for data, expected in ((b'FAIL:VPN_MODULE\n', 'VPN_MODULE'),
+                               (b'FAIL:VPN_PRIVATE_XX\n', 'VPN_UNEXPECTED')):
+            with self.assertRaisesRegex(RuntimeError, '^' + expected + '$'):
+                vm['connect_tunnel']([pipe(data), pipe(b'')])
+
     def test_only_distinct_canonical_peer_keys_are_forwarded(self):
         left, right = (letter * 43 + b"=\n" for letter in (b"A", b"B"))
         pair = [pipe(key + b"VPN_READY\n") for key in (left, right)]

@@ -9,6 +9,11 @@ on:
         default: lan-desktop-vm
         required: true
         options: [lan-desktop-vm, lan-collaboration-vm, lan-vpn-vm, linux-recheck, qa-reply]
+      verify_source:
+        description: Run source tests and type checks in addition to the VPN guests
+        type: boolean
+        default: true
+        required: false
       tcg_single:
         description: Diagnostic TCG round-robin scheduling on a Linux recheck only
         type: boolean
@@ -262,7 +267,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Check the VPN and offline Source boundaries on the same product revision
-        if: always() && !cancelled() && env.VM_MODE == 'vpn'
+        if: always() && !cancelled() && env.VM_MODE == 'vpn' && inputs.verify_source
         working-directory: p
         shell: bash
         env:

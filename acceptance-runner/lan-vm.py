@@ -44,7 +44,9 @@ GUEST_ERRORS = set("""mounts node network account machineid dbus systembus deskt
   MAP_ACCESS MAP_HANDOFF MODE_PERSONAL MODE_TEAM MAP_PREVIEW MAP_HISTORY MAP_ACTIVITY MAP_PROGRESS MAP_EVIDENCE MAP_BEFORE_PAUSE MAP_SUSPENDED MAP_RESUMED
   ACTION QUIT DIALOG_FAILED DIALOG_BAD_REQUEST DIALOG_PEER DIALOG_PROCESS DIALOG_PROFILE
   DIALOG_ACTION DIALOG_AMBIGUOUS DIALOG_MISMATCH DIALOG_UNAVAILABLE DIALOG_TIMEOUT
-  DIALOG_REJECTED interface rootdisk address route vpn""".split())
+  DIALOG_REJECTED interface rootdisk address route vpn
+  VPN_IP_TOOL VPN_WG_TOOL VPN_MODULE VPN_LINK VPN_CONFIG VPN_PUBLIC VPN_INPUT VPN_PEER
+  VPN_UP VPN_ADDRESS VPN_ROUTE VPN_ROUTE_PROOF VPN_ROUTES VPN_DEFAULT VPN_UNEXPECTED""".split())
 
 
 def check_message(raw):
@@ -167,16 +169,24 @@ def boot_id(proc):
     raise RuntimeError("boot")
 
 
+def tunnel_reply(proc):
+    line = proc.stdout.readline(128)
+    if line.startswith(b"FAIL:"):
+        code = line[5:].strip().decode("ascii", "replace")
+        raise RuntimeError(code if code in GUEST_ERRORS and code.startswith("VPN_") else "VPN_UNEXPECTED")
+    return line
+
+
 def connect_tunnel(processes):
     # Exchange public peer identifiers over the isolated control pipes.
-    peers = [proc.stdout.readline(128) for proc in processes]
+    peers = [tunnel_reply(proc) for proc in processes]
     require(len(peers) == 2 and peers[0] != peers[1])
     require(all(re.fullmatch(rb"[A-Za-z0-9+/]{43}=\n", key) for key in peers))
     for proc, key in zip(processes, reversed(peers)):
         proc.stdin.write(key)
         proc.stdin.flush()
     for proc in processes:
-        require(proc.stdout.readline(128) == b"VPN_READY\n")
+        require(tunnel_reply(proc) == b"VPN_READY\n")
 
 
 def tunnel_command(proc, operation):
