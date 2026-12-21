@@ -223,3 +223,15 @@ describe('RepositoryWorktreeDefaultsSection — external visibility', () => {
     })
   })
 })
+
+it('shows the local host workspace root as the effective inherited path without writing an override', () => {
+  const settings = {
+    workspaceDir: '/old',
+    hostSettingOverrides: { local: { defaultWorktreeLocation: '/local' } }
+  }
+  const update = vi.fn()
+  render(BASE_REPO, update, { settings })
+  expect(getWorktreePathInput().placeholder).toBe('/local')
+  blurInput(getWorktreePathInput())
+  expect(update).not.toHaveBeenCalled()
+})

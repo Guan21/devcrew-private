@@ -1,3 +1,4 @@
+import { getInheritedWorkspaceDir } from '../../shared/host-setting-overrides'
 import { app, BrowserWindow, ipcMain, nativeTheme } from 'electron'
 import type { Store } from '../persistence'
 import type { GlobalSettings } from '../../shared/global-settings-types'
@@ -254,7 +255,8 @@ export function registerSettingsHandlers(
       rebuildAppMenu()
     }
     if (
-      ('workspaceDir' in sanitizedArgs && before.workspaceDir !== result.workspaceDir) ||
+      (('workspaceDir' in sanitizedArgs || 'hostSettingOverrides' in sanitizedArgs) &&
+        getInheritedWorkspaceDir({}, before) !== getInheritedWorkspaceDir({}, result)) ||
       ('nestWorkspaces' in sanitizedArgs && before.nestWorkspaces !== result.nestWorkspaces)
     ) {
       void prepareLocalWorktreeRootsForRepos(store)

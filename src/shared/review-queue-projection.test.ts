@@ -8,6 +8,8 @@ import {
   reviewDevelopmentEventFixture,
   testCompletedDevelopmentEventFixture
 } from './development-event-fixtures'
+import { currentReviewEvents, harnessDisagreements } from './review-queue-observations'
+import { getSafeReviewTargetUrl } from './review-queue-target'
 import { projectReviewQueue, sortReviewQueueItems } from './review-queue-projection'
 
 const PR_CONTEXT = {
@@ -362,5 +364,87 @@ describe('Review Queue projection', () => {
     expect(JSON.stringify(items[0])).not.toContain('super-secret-token')
     expect(JSON.stringify(items[0])).not.toContain('credentials')
     expect(JSON.stringify(items[0])).not.toContain('environment')
+  })
+})
+
+describe('Review Queue source boundaries', () => {
+  it('retains new requests when an earlier review with the same ID was completed', () => {
+    const completed = reviewDevelopmentEventFixture()
+    const reopened = humanActionDevelopmentEventFixture({
+      occurredAt: '2026-09-30T00:10:00Z',
+      payload: { ...completed.payload, status: 'requested' }
+    })
+    const [item] = projectReviewQueue([reopened, completed])
+    expect(item.state).toBe('in_review')
+    expect(item.evidence.review).toEqual({ requested: true, completed: false })
+    expect(item.reasons[0].evidenceEventIds).toEqual([reopened.eventId])
+  })
+
+  it('does not clear a failed suite on a skip or a different source pass', () => {
+    const failed = testCompletedDevelopmentEventFixture({
+      payload: { suite: 'cli', status: 'failed' }
+    })
+    const skipped = testCompletedDevelopmentEventFixture({
+      eventId: 'skip',
+      payload: { suite: 'cli', status: 'skipped' }
+    })
+    const passed = testCompletedDevelopmentEventFixture({
+      eventId: 'passed',
+      source: 'another-source',
+      payload: { suite: 'cli', status: 'passed' }
+    })
+    expect(currentReviewEvents([failed, skipped, passed], failed.projectId)).toHaveLength(3)
+  })
+
+  it('does not infer reviewer disagreements between different runs sharing the same task ID', () => {
+    const verdict = (run: string, provider: string, result: string) =>
+      reviewDevelopmentEventFixture({
+        source: 'desktop-harness',
+        eventId: provider,
+        taskId: '1',
+        actor: { type: 'agent', id: provider, provider },
+        payload: {
+          provider,
+          status: 'completed',
+          reviewId: provider,
+          metadata: { verdict: result, run, role: 'review' }
+        }
+      })
+    expect(
+      harnessDisagreements([verdict('one', 'claude', 'pass'), verdict('two', 'codex', 'repair')])
+    ).toEqual([])
+  })
+
+  it('uses hosted decisions as review evidence without inventing a test verdict', () => {
+    const pr = pullRequestDevelopmentEventFixture({
+      source: 'hosted-review-cache',
+      payload: {
+        provider: 'github',
+        pullRequestId: '7',
+        url: 'https://github.com/acme/demo/pull/7',
+        metadata: {
+          observation: true,
+          state: 'open',
+          reviewDecision: 'APPROVED',
+          checksStatus: 'failure'
+        }
+      }
+    })
+    const [item] = projectReviewQueue([pr])
+    expect(item.state).toBe('blocked')
+    expect(item.evidence.review.completed).toBe(true)
+    expect(item.evidence.tests.status).toBe('unknown')
+    expect(item.reasons.map((reason) => reason.type)).toEqual(['checks_failed'])
+  })
+
+  it.each([
+    ['github', 'https://corp.example:8443/org/repo/pull/9'],
+    ['gitlab', 'https://git.example/group/team/repo/-/merge_requests/9'],
+    ['bitbucket', 'https://bitbucket.org/group/repo/pull-requests/9'],
+    ['gitea', 'https://git.example/group/repo/pulls/9'],
+    ['azure-devops', 'https://dev.azure.com/company/team/_git/app/pullrequest/9']
+  ])('keeps the %s target identity including its original host', (provider, url) => {
+    expect(getSafeReviewTargetUrl({ provider, id: '9', url })).toBe(url)
+    expect(getSafeReviewTargetUrl({ provider, id: '8', url })).toBeNull()
   })
 })

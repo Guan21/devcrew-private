@@ -56,7 +56,7 @@ export function CliRegistrationDialog({
             {isEnabled
               ? translate(
                   'auto.components.settings.CliSection.a030816e3e',
-                  'This removes the shell command symlink. Orca itself remains installed.'
+                  'This removes the shell command symlink. DevCrew itself remains installed.'
                 )
               : translate(
                   'auto.components.settings.CliSection.aa6536977e',

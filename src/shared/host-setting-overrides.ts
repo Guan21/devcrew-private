@@ -1,4 +1,9 @@
-import type { ExecutionHostId } from './execution-host'
+import {
+  getRepoExecutionHostId,
+  LOCAL_EXECUTION_HOST_ID,
+  type ExecutionHostId
+} from './execution-host'
+import type { Repo } from './repo-types'
 import type { GlobalSettings } from './global-settings-types'
 
 /** Per-host overrides for client preferences that genuinely vary by execution
@@ -43,6 +48,21 @@ export function getEffectiveHostSetting(
   clientDefault: string
 ): string {
   return getHostSettingOverride(settings, hostId, key) ?? clientDefault
+}
+
+/** Local overrides must never cross into SSH or paired server placement. */
+export function getInheritedWorkspaceDir(
+  repo: Pick<Repo, 'connectionId' | 'executionHostId'>,
+  settings: Pick<GlobalSettings, 'workspaceDir' | 'hostSettingOverrides'>
+): string {
+  return getRepoExecutionHostId(repo) === LOCAL_EXECUTION_HOST_ID
+    ? getEffectiveHostSetting(
+        settings,
+        LOCAL_EXECUTION_HOST_ID,
+        'defaultWorktreeLocation',
+        settings.workspaceDir
+      )
+    : settings.workspaceDir
 }
 
 /** Pure update: returns the next `hostSettingOverrides` map with the override set.

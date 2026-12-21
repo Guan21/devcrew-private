@@ -97,6 +97,7 @@ describe('CliInstaller', () => {
       })
 
       const result = installer.install()
+      await expect(result).rejects.toThrow('run DevCrew as an administrator')
       await expect(result).rejects.toThrow(/access denied|Group Policy|manually/i)
       await expect(result).rejects.not.toThrow(/Command failed: powershell/)
       await expect(result).rejects.toMatchObject({

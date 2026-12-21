@@ -5,8 +5,10 @@ import { translate } from '@/i18n/i18n'
 import type { DevelopmentEvent } from '../../../../shared/development-event-types'
 import type { DisagreementSignal } from '../../../../shared/disagreement-signal-types'
 import { projectReviewQueue } from '../../../../shared/review-queue-projection'
-import { createReviewQueueDemoEvents } from './review-queue-demo-events'
-import { createReviewQueueDemoDisagreementSignals } from './review-queue-demo-reviews'
+import {
+  currentReviewEvents,
+  harnessDisagreements
+} from '../../../../shared/review-queue-observations'
 import { ReviewQueueDetail } from './ReviewQueueDetail'
 import { ReviewQueueList } from './ReviewQueueList'
 import { summarizeReviewQueue } from './review-queue-view-model'
@@ -14,12 +16,15 @@ import { summarizeReviewQueue } from './review-queue-view-model'
 type ReviewQueuePageState = 'ready' | 'loading' | 'error'
 
 type ReviewQueuePageProps = {
+  projectId?: string
+  additionalReviewCount?: number
   events?: readonly DevelopmentEvent[]
   disagreementSignals?: readonly DisagreementSignal[]
   state?: ReviewQueuePageState
   errorMessage?: string
 }
 
+const EMPTY_EVENTS: readonly DevelopmentEvent[] = []
 const EMPTY_DISAGREEMENT_SIGNALS: readonly DisagreementSignal[] = []
 
 function ReviewQueueMetric({ label, value }: { label: string; value: number }): React.JSX.Element {
@@ -70,24 +75,38 @@ function ReviewQueueState({
 }
 
 export function ReviewQueuePage({
+  projectId,
+  additionalReviewCount = 0,
   events,
-  disagreementSignals,
-  state = 'ready',
+  disagreementSignals = EMPTY_DISAGREEMENT_SIGNALS,
+  state = events ? 'ready' : 'error',
   errorMessage
 }: ReviewQueuePageProps): React.JSX.Element {
   useTranslation()
-  const defaultEvents = useMemo(() => createReviewQueueDemoEvents(), [])
-  const defaultDisagreementSignals = useMemo(() => createReviewQueueDemoDisagreementSignals(), [])
-  const sourceEvents = events ?? defaultEvents
-  const sourceDisagreementSignals =
-    disagreementSignals ?? (events ? EMPTY_DISAGREEMENT_SIGNALS : defaultDisagreementSignals)
-  const reviewItems = useMemo(
+  const sourceEvents = useMemo(
     () =>
-      projectReviewQueue([...sourceEvents], {
-        disagreementSignals: sourceDisagreementSignals
-      }),
-    [sourceEvents, sourceDisagreementSignals]
+      projectId ? currentReviewEvents(events ?? EMPTY_EVENTS, projectId) : (events ?? EMPTY_EVENTS),
+    [events, projectId]
   )
+  const reviewItems = useMemo(() => {
+    const projected = projectReviewQueue(sourceEvents, {
+      disagreementSignals: projectId
+        ? [...disagreementSignals, ...harnessDisagreements([...sourceEvents])]
+        : disagreementSignals
+    })
+    if (!projectId) {
+      return projected
+    }
+    return projected
+      .filter((item) =>
+        item.state === 'reviewed'
+          ? item.reasons.some((reason) => reason.type === 'review_disagreement')
+          : item.subject.type === 'pull_request' || item.reasons.length > 0
+      )
+      .map((item) =>
+        item.state === 'reviewed' ? { ...item, state: 'review_required' as const } : item
+      )
+  }, [sourceEvents, projectId, disagreementSignals])
   const eventById = useMemo(
     () => new Map(sourceEvents.map((event) => [event.eventId, event])),
     [sourceEvents]
@@ -133,32 +152,38 @@ export function ReviewQueuePage({
       <section className="grid shrink-0 grid-cols-2 gap-2 md:grid-cols-4">
         <ReviewQueueMetric
           label={translate('auto.components.reviewQueue.page.total', 'Needs review')}
-          value={summary.total}
+          value={summary.total + additionalReviewCount}
         />
-        <ReviewQueueMetric
-          label={translate('auto.components.reviewQueue.page.urgent', 'High urgency')}
-          value={summary.urgent}
-        />
-        <ReviewQueueMetric
-          label={translate('auto.components.reviewQueue.page.blocked', 'Blocked')}
-          value={summary.blocked}
-        />
-        <ReviewQueueMetric
-          label={translate('auto.components.reviewQueue.page.failedTests', 'Failed tests')}
-          value={summary.failedTests}
-        />
+        {additionalReviewCount === 0 && (
+          <>
+            <ReviewQueueMetric
+              label={translate('auto.components.reviewQueue.page.urgent', 'High urgency')}
+              value={summary.urgent}
+            />
+            <ReviewQueueMetric
+              label={translate('auto.components.reviewQueue.page.blocked', 'Blocked')}
+              value={summary.blocked}
+            />
+            <ReviewQueueMetric
+              label={translate('auto.components.reviewQueue.page.failedTests', 'Failed tests')}
+              value={summary.failedTests}
+            />
+          </>
+        )}
       </section>
 
-      <section className="mt-4 grid min-h-0 flex-1 grid-cols-1 overflow-hidden rounded-lg border border-border bg-background lg:grid-cols-[minmax(22rem,0.95fr)_minmax(24rem,1.05fr)]">
-        <div className="min-h-0 border-b border-border lg:border-b-0 lg:border-r">
-          <ReviewQueueList
-            items={reviewItems}
-            selectedItemId={selectedItemId}
-            onSelectItem={setSelectedItemId}
-          />
-        </div>
-        <ReviewQueueDetail item={selectedItem} relatedEvents={selectedRelatedEvents} />
-      </section>
+      {(reviewItems.length > 0 || additionalReviewCount === 0) && (
+        <section className="mt-4 grid min-h-0 flex-1 grid-cols-1 overflow-hidden rounded-lg border border-border bg-background lg:grid-cols-[minmax(22rem,0.95fr)_minmax(24rem,1.05fr)]">
+          <div className="min-h-0 border-b border-border lg:border-b-0 lg:border-r">
+            <ReviewQueueList
+              items={reviewItems}
+              selectedItemId={selectedItemId}
+              onSelectItem={setSelectedItemId}
+            />
+          </div>
+          <ReviewQueueDetail item={selectedItem} relatedEvents={selectedRelatedEvents} />
+        </section>
+      )}
     </main>
   )
 }

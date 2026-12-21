@@ -1,11 +1,13 @@
 import type { DevelopmentEvent } from './development-event-types'
 import type { DisagreementSignal } from './disagreement-signal-types'
+import { observedReviewReasons } from './review-queue-observations'
 import { buildDisagreementReviewReasons } from './review-queue-disagreement'
 import {
   buildReviewEvidenceSummary,
   buildReviewPriorityReasons,
   deriveReviewState,
-  isSecuritySensitiveReviewPath
+  isSecuritySensitiveReviewPath,
+  type ReviewEventRecord
 } from './review-queue-evidence'
 import {
   compareReviewQueueItems,
@@ -24,14 +26,9 @@ export type ProjectReviewQueueOptions = {
   disagreementSignals?: readonly DisagreementSignal[]
 }
 
-type ReviewEventRecord = {
-  reviewId: string
-  status: 'requested' | 'completed'
-  eventId: string
-}
-
 type MutableReviewAggregate = {
   identity: ReviewSubjectIdentity
+  observations: ReviewPriorityReason[]
   projectId: string
   taskId?: string
   sessionId?: string
@@ -49,6 +46,7 @@ type MutableReviewAggregate = {
   hasFailedCount: boolean
   failedTestEventIds: string[]
   reviewEvents: ReviewEventRecord[]
+  hostedDecision?: string
   agentFailedEventIds: string[]
   changedFiles: string[]
   securitySensitiveChangeEventIds: string[]
@@ -105,6 +103,7 @@ function getOrCreateAggregate(
 
   const aggregate: MutableReviewAggregate = {
     identity: { ...identity },
+    observations: [],
     projectId: event.projectId,
     taskId: event.taskId,
     sessionId: event.sessionId,
@@ -138,6 +137,23 @@ function applyEventToAggregate(aggregate: MutableReviewAggregate, event: Develop
   aggregate.actor ??= toReviewActor(event.actor)
   aggregate.lastUpdatedAt = event.occurredAt
   aggregate.relatedEventIds.push(event.eventId)
+  for (const reason of observedReviewReasons(event)) {
+    const prior = aggregate.observations.find((entry) => entry.type === reason.type)
+    if (prior) {
+      prior.evidenceEventIds.push(event.eventId)
+    } else {
+      aggregate.observations.push(reason)
+    }
+  }
+
+  if (
+    event.eventType === 'pull_request.created' &&
+    event.source === 'hosted-review-cache' &&
+    event.payload.metadata?.observation === true
+  ) {
+    const decision = event.payload.metadata.reviewDecision
+    aggregate.hostedDecision = typeof decision === 'string' ? decision : undefined
+  }
 
   if (event.eventType === 'test.completed') {
     aggregate.testStatuses.add(event.payload.status)
@@ -159,6 +175,8 @@ function applyEventToAggregate(aggregate: MutableReviewAggregate, event: Develop
 
   if (event.eventType === 'review.requested' || event.eventType === 'review.completed') {
     aggregate.reviewEvents.push({
+      provider: event.payload.provider,
+      occurredAt: event.occurredAt,
       reviewId: event.payload.reviewId,
       status: event.payload.status,
       eventId: event.eventId
@@ -202,6 +220,7 @@ function toReviewItem(
 ): ReviewItem {
   const reasons = sortReviewPriorityReasons([
     ...buildReviewPriorityReasons(aggregate),
+    ...aggregate.observations,
     ...disagreementReasons
   ])
   const evidence = buildReviewEvidenceSummary(aggregate)

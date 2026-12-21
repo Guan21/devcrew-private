@@ -20,7 +20,8 @@ import { cn } from '@/lib/utils'
 import { ImpactReviewPanel, type ImpactReviewPanelProps } from './ImpactReviewPanel'
 import { ImpactReviewDelivery } from './ImpactReviewDelivery'
 import type { DevelopmentEvent } from '../../../../shared/development-event-types'
-import { projectPulseDemoEvents } from './project-pulse-demo-events'
+import { Button } from '@/components/ui/button'
+import { getSafeReviewTargetUrl } from '../../../../shared/review-queue-target'
 import {
   filterTimelineItems,
   projectDevelopmentEventsToTimeline,
@@ -222,9 +223,16 @@ function PulseFilters({
 
 function TimelineRow({ item }: { item: TimelineItemViewModel }): React.JSX.Element {
   const Icon = categoryIcon[item.category]
+  const target = item.related.pullRequest && getSafeReviewTargetUrl(item.related.pullRequest)
   return (
     <li className="grid grid-cols-[3.25rem_1.75rem_minmax(0,1fr)] gap-3 border-b border-border/70 px-4 py-3 last:border-b-0">
-      <time className="pt-1 font-mono text-xs text-muted-foreground">{item.timeLabel}</time>
+      <time
+        dateTime={item.occurredAt}
+        title={item.occurredAt}
+        className="pt-1 font-mono text-xs text-muted-foreground"
+      >
+        {item.timeLabel}
+      </time>
       <div
         className={cn(
           'mt-0.5 flex size-7 items-center justify-center rounded-full',
@@ -235,10 +243,21 @@ function TimelineRow({ item }: { item: TimelineItemViewModel }): React.JSX.Eleme
       </div>
       <div className="min-w-0">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="truncate text-sm font-medium text-foreground">{item.title}</span>
+          <span
+            title={item.related.commit?.sha ?? item.title}
+            className="truncate text-sm font-medium text-foreground"
+          >
+            {item.title}
+          </span>
           <Badge variant="secondary" className="h-5 px-1.5 text-[11px] font-normal">
             {item.actor.label}
           </Badge>
+          <span className="truncate text-xs text-muted-foreground">{item.source}</span>
+          {target && (
+            <Button variant="link" size="sm" onClick={() => void window.api.shell.openUrl(target)}>
+              {translate('auto.components.reviewQueue.detail.openSubject', 'Open review target')}
+            </Button>
+          )}
         </div>
         <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">{item.summary}</p>
         {item.badges.length > 0 ? (
@@ -270,13 +289,13 @@ function ActivityTimeline({
         <h2 className="text-sm font-medium text-foreground">
           {translate(
             'auto.components.projectPulse.page.noRecentActivity',
-            'No recent DevCrew activity'
+            'No recent timeline events'
           )}
         </h2>
         <p className="max-w-sm text-xs text-muted-foreground">
           {translate(
             'auto.components.projectPulse.page.emptyTimelineHint',
-            'Change the filters or connect producer integrations in a follow-up.'
+            'This project has no activity matching the current filters.'
           )}
         </p>
       </div>
@@ -322,8 +341,8 @@ function ProjectPulseState({
           <p className="max-w-md text-sm text-muted-foreground">
             {errorMessage ??
               translate(
-                'auto.components.projectPulse.page.fixtureLoadError',
-                'The activity fixture collection could not be loaded.'
+                'auto.components.projectPulse.page.loadError',
+                'Could not read project activity.'
               )}
           </p>
         ) : null}
@@ -335,20 +354,29 @@ function ProjectPulseState({
 export function ProjectPulsePage({
   projectId,
   impactReview,
-  events = projectPulseDemoEvents,
+  events: collection,
   state = 'ready',
   errorMessage
 }: ProjectPulsePageProps): React.JSX.Element {
   useTranslation()
   const [filters, setFilters] = useState<TimelineFilters>({ category: 'all', timeWindow: 'all' })
+  const events = useMemo(
+    () =>
+      (projectId === undefined
+        ? collection
+        : collection?.filter((event) => event.projectId === projectId)) ?? [],
+    [collection, projectId]
+  )
   const timelineItems = useMemo(() => projectDevelopmentEventsToTimeline(events), [events])
   const visibleItems = useMemo(
     () => filterTimelineItems(timelineItems, filters),
     [filters, timelineItems]
   )
 
-  if (state !== 'ready') {
-    return <ProjectPulseState kind={state} errorMessage={errorMessage} />
+  if (state !== 'ready' || !collection) {
+    return (
+      <ProjectPulseState kind={state === 'ready' ? 'error' : state} errorMessage={errorMessage} />
+    )
   }
 
   return (
@@ -378,7 +406,7 @@ export function ProjectPulsePage({
         ) : null}
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-background">
           <PulseFilters items={timelineItems} filters={filters} onFiltersChange={setFilters} />
-          <div className="min-h-0 flex-1 p-4">
+          <div className="flex min-h-0 flex-1 flex-col p-4">
             <ActivityTimeline items={visibleItems} />
           </div>
         </div>

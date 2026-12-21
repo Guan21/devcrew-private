@@ -9,6 +9,9 @@ export type ReviewPriority = 'low' | 'medium' | 'high' | 'critical'
 export type ReviewPrioritySeverity = Exclude<ReviewPriority, 'low'>
 
 export type ReviewPriorityReasonType =
+  | 'merge_conflict'
+  | 'checks_failed'
+  | 'changes_requested'
   | 'failed_tests'
   | 'review_pending'
   | 'agent_failure'

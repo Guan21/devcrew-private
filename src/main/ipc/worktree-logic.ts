@@ -1,3 +1,4 @@
+import { getInheritedWorkspaceDir } from '../../shared/host-setting-overrides'
 import { resolve, relative, isAbsolute, posix, sep, win32 } from 'node:path'
 import type { GlobalSettings, OrcaWorkspaceLayout } from '../../shared/global-settings-types'
 import type { Repo } from '../../shared/repo-types'
@@ -13,13 +14,19 @@ import { getWslHome, getWslHomeAsync, parseWslPath } from '../wsl'
 
 setEmojiShortcodeDatasetLoader(requireEmojiShortcodeDataset)
 
-type WorktreePathSettings = Pick<GlobalSettings, 'nestWorkspaces' | 'workspaceDir'> & {
+type WorktreePathSettings = Pick<
+  GlobalSettings,
+  'nestWorkspaces' | 'workspaceDir' | 'hostSettingOverrides'
+> & {
   /** Distro to mirror the workspace root into when the repo itself sits on a
    *  Windows drive but this project's git runs in WSL. Omitted = today's
    *  placement, so any caller that cannot resolve the runtime is unaffected. */
   wslMirrorDistro?: string
 }
-type WorktreeBasePathRepo = Pick<Repo, 'path' | 'worktreeBasePath'>
+type WorktreeBasePathRepo = Pick<
+  Repo,
+  'path' | 'worktreeBasePath' | 'connectionId' | 'executionHostId'
+>
 
 export {
   computeBranchName,
@@ -97,8 +104,8 @@ export function ensurePathWithinWorkspace(targetPath: string, workspaceDir: stri
  * must also live on the WSL filesystem. Creating them on the Windows side
  * (/mnt/c/...) would be extremely slow due to cross-filesystem I/O and
  * the terminal would open a Windows shell instead of WSL. We mirror the
- * Windows workspace layout inside ~/orca/workspaces on the WSL filesystem
- * (e.g. \\wsl.localhost\Ubuntu\home\user\orca\workspaces\repo\feature).
+ * Windows workspace layout inside ~/devcrew/workspaces on the WSL filesystem
+ * (e.g. \\wsl.localhost\Ubuntu\home\user\devcrew\workspaces\repo\feature).
  */
 export function computeWorktreePath(
   sanitizedName: string,
@@ -194,8 +201,10 @@ function workspaceRootForMirrorHome(
   // Mirror absolute local desktop workspace roots inside the distro so
   // terminals stay on the WSL filesystem; repo-relative roots can resolve
   // directly against the WSL repo path.
+  // Preserve the old mirror for existing non-stock Windows roots.
+  const mirror = /[\\/]devcrew[\\/]workspaces[\\/]*$/i.test(workspaceDir) ? 'devcrew' : 'orca'
   return wslHome
-    ? win32.join(wslHome, 'orca', 'workspaces')
+    ? win32.join(wslHome, mirror, 'workspaces')
     : resolveWorkspaceDirForRepo(repoPath, workspaceDir)
 }
 
@@ -273,7 +282,7 @@ function getEffectiveWorktreeBasePath(
 ): string {
   const basePath = getRepoWorktreeBasePath(repo)
   if (basePath === undefined) {
-    return settings.workspaceDir
+    return getInheritedWorkspaceDir(repo, settings)
   }
   return resolveWslRepoWorktreeBasePath(repo.path, basePath)
 }

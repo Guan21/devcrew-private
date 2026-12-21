@@ -130,6 +130,7 @@ export function projectPulseSummary(events: readonly DevelopmentEvent[]): Projec
   const agents = new Map<string, LifecycleObservation>()
   const reviews = new Map<string, LifecycleObservation>()
   const failures = new Set<string>()
+  const hostedChecks = new Map<string, LifecycleObservation>()
 
   for (const event of uniqueEvents) {
     switch (event.eventType) {
@@ -152,6 +153,26 @@ export function projectPulseSummary(events: readonly DevelopmentEvent[]): Projec
           event,
           event.eventType === 'agent.started'
         )
+        break
+      }
+      case 'pull_request.created': {
+        const { provider, pullRequestId, metadata } = event.payload
+        if (event.source === 'hosted-review-cache' && metadata?.observation === true) {
+          const identity = [provider, pullRequestId]
+          const open = metadata.state === 'open'
+          observeLifecycle(
+            reviews,
+            identity,
+            event,
+            open && metadata.reviewDecision === 'REVIEW_REQUIRED'
+          )
+          observeLifecycle(
+            hostedChecks,
+            identity,
+            event,
+            open && metadata.checksStatus === 'failure'
+          )
+        }
         break
       }
       case 'review.requested':
@@ -182,7 +203,7 @@ export function projectPulseSummary(events: readonly DevelopmentEvent[]): Projec
     activeTasks,
     activeAgents: activeCount(agents),
     pendingReviews: activeCount(reviews),
-    recentFailures: failures.size,
+    recentFailures: failures.size + activeCount(hostedChecks),
     recentlyCompletedTasks: tasks.size - activeTasks
   }
 }

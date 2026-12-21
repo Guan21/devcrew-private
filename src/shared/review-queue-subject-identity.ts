@@ -166,6 +166,19 @@ function pullRequestSubjectKey(projectId: string, provider: string, pullRequestI
 }
 
 function getChangeIdentity(event: DevelopmentEvent): ReviewSubjectIdentity | undefined {
+  if (
+    event.source === 'local-git-status' &&
+    event.eventType === 'file.changed' &&
+    event.payload.metadata?.conflicted === true
+  ) {
+    return {
+      key: JSON.stringify([event.projectId, 'conflict', event.eventId]),
+      type: 'change',
+      id: event.payload.path,
+      title: event.payload.path
+    }
+  }
+
   const changeId = event.taskId ?? event.sessionId
 
   if (!changeId) {

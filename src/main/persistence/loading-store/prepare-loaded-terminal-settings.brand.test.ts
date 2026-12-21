@@ -33,17 +33,21 @@ function load(parsed: PersistedState) {
   return { settings: normalizeLoadedGlobalSettings(parsed, terminal, profile), save }
 }
 
-it.each(['absent', 'empty'])('adopts the new default for an %s unused legacy root', (kind) => {
-  const { legacy, current, parsed } = legacyProfile()
-  if (kind === 'empty') {
-    mkdirSync(legacy, { recursive: true })
+it.each(['absent', 'empty'])(
+  'keeps an ambiguous saved path even if the legacy directory is %s',
+  (kind) => {
+    const { legacy, current, parsed } = legacyProfile()
+    if (kind === 'empty') {
+      mkdirSync(legacy, { recursive: true })
+    }
+    const { settings, save } = load(parsed)
+    expect(save).toHaveBeenCalled()
+    expect(settings.workspaceDir).toBe(legacy)
+    expect(load({ ...parsed, settings }).settings.workspaceDir).toBe(legacy)
+    expect(existsSync(legacy)).toBe(kind === 'empty')
+    expect(existsSync(current)).toBe(false)
   }
-  const { settings, save } = load(parsed)
-  expect(save).toHaveBeenCalled()
-  expect(settings.workspaceDir).toBe(current)
-  expect(existsSync(legacy)).toBe(kind === 'empty')
-  expect(existsSync(current)).toBe(false)
-})
+)
 
 it('keeps a used workspace directory and all existing files in place', () => {
   const { legacy, current, parsed } = legacyProfile()
@@ -111,4 +115,19 @@ it('resets the mobile shortcut once and respects an explicit opt-in on reload', 
   const reloaded = load({ ...parsed, settings: JSON.parse(JSON.stringify(settings)) })
   expect(reloaded.settings.showMobileButton).toBe(true)
   expect(reloaded.settings.workspaceDir).toBe(legacy)
+})
+
+it('keeps an explicitly selected old spelling with directory history', () => {
+  const { legacy, parsed } = legacyProfile()
+  parsed.settings.workspaceDirHistory = [{ path: '/custom', nestWorkspaces: true }]
+  expect(load(parsed).settings.workspaceDir).toBe(legacy)
+})
+
+it('retains the workspace root and restorable session even when a checkout is offline', () => {
+  const { legacy, parsed } = legacyProfile()
+  const id = `a::${join(legacy, 'repo', 'feature')}`
+  parsed.workspaceSession.activeWorktreeId = id
+  const previous = JSON.stringify(parsed.workspaceSession)
+  expect(load(parsed).settings.workspaceDir).toBe(legacy)
+  expect(JSON.stringify(parsed.workspaceSession)).toBe(previous)
 })

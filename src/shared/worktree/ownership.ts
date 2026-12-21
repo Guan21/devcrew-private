@@ -1,3 +1,4 @@
+import { getInheritedWorkspaceDir } from '../host-setting-overrides'
 import { normalizeRuntimePathForComparison, relativePathInsideRoot } from '../cross-platform-path'
 import { parseWslUncPath } from '../wsl-paths'
 import {
@@ -30,12 +31,23 @@ export {
 export { shouldShowWorktree } from '../worktree-visibility-resolution'
 
 export function buildKnownOrcaWorkspaceLayouts(
-  settings: Pick<GlobalSettings, 'workspaceDir' | 'nestWorkspaces' | 'workspaceDirHistory'>,
-  repo?: Pick<Repo, 'path' | 'connectionId' | 'worktreeBasePath'>
+  settings: Pick<
+    GlobalSettings,
+    'workspaceDir' | 'nestWorkspaces' | 'workspaceDirHistory' | 'hostSettingOverrides'
+  >,
+  repo?: Pick<Repo, 'path' | 'connectionId' | 'executionHostId' | 'worktreeBasePath'>
 ): OrcaWorkspaceLayout[] {
   const layouts: OrcaWorkspaceLayout[] = []
   for (const basePath of resolveConfiguredWorktreeBasePaths(repo)) {
     layouts.push({ path: basePath, nestWorkspaces: settings.nestWorkspaces })
+  }
+  const workspaceDir = getInheritedWorkspaceDir(repo ?? {}, settings)
+  // Pre-override worktrees can still live under the original global layout.
+  if (workspaceDir && workspaceDir !== settings.workspaceDir) {
+    layouts.push({
+      path: repo ? resolveWorkspaceLayoutPath(repo.path, workspaceDir) : workspaceDir,
+      nestWorkspaces: settings.nestWorkspaces
+    })
   }
   if (settings.workspaceDir && shouldIncludeWorkspaceLayout(repo, settings.workspaceDir)) {
     layouts.push({
@@ -100,12 +112,15 @@ function buildWslWorkspaceLayouts(
   if (!linuxHome) {
     return []
   }
-  const root = `//wsl.localhost/${parsed.distro}${linuxHome}/orca/workspaces`
+  const root = `//wsl.localhost/${parsed.distro}${linuxHome}`
   const historicalModes = (settings.workspaceDirHistory ?? []).map(
     (layout) => layout.nestWorkspaces
   )
   const modes = [settings.nestWorkspaces, ...historicalModes]
-  return [...new Set(modes)].map((nestWorkspaces) => ({ path: root, nestWorkspaces }))
+  return [...new Set(modes)].flatMap((nestWorkspaces) => [
+    { path: `${root}/devcrew/workspaces`, nestWorkspaces },
+    { path: `${root}/orca/workspaces`, nestWorkspaces }
+  ])
 }
 
 export function classifyWorktreeOwnership(args: {

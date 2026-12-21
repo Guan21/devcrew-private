@@ -702,3 +702,14 @@ describe('agent scratch worktrees', () => {
     ).not.toBe('agent-scratch')
   })
 })
+
+it('recognizes both pre-override and current local host layouts without leaking them to SSH', () => {
+  const settings = makeSettings({
+    workspaceDir: '/existing',
+    hostSettingOverrides: { local: { defaultWorktreeLocation: '/current' } }
+  })
+  expect(buildKnownOrcaWorkspaceLayouts(settings, makeRepo()).map((layout) => layout.path)).toEqual(
+    ['/current', '/existing']
+  )
+  expect(buildKnownOrcaWorkspaceLayouts(settings, makeRepo({ connectionId: 'remote' }))).toEqual([])
+})

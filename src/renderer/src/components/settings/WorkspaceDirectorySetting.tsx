@@ -7,7 +7,11 @@ import {
   setHostSettingOverride,
   clearHostSettingOverride
 } from '../../../../shared/host-setting-overrides'
-import { LOCAL_EXECUTION_HOST_ID } from '../../../../shared/execution-host'
+import {
+  getLocalExecutionHostLabel,
+  LOCAL_EXECUTION_HOST_ID
+} from '../../../../shared/execution-host'
+import { getDefaultWorkspaceDir } from '../../../../shared/constants'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { Label } from '../ui/label'
@@ -41,6 +45,14 @@ export function WorkspaceDirectorySetting({
     'Client default'
   )
   const choices = buildHostScopeChoices(hostOptions, clientDefaultLabel)
+  const localOverride = getHostSettingOverride(
+    settings,
+    LOCAL_EXECUTION_HOST_ID,
+    'defaultWorktreeLocation'
+  )
+  if (localOverride) {
+    choices.push({ scope: LOCAL_EXECUTION_HOST_ID, label: getLocalExecutionHostLabel() })
+  }
   // Why: if the selected host disappears (removed/disconnected), fall back to the
   // client default so the control never edits a stale host.
   const activeScope = choices.some((c) => c.scope === scope) ? scope : CLIENT_DEFAULT_SCOPE
@@ -139,9 +151,15 @@ export function WorkspaceDirectorySetting({
     }
   }
 
-  // Why: only show the scope picker when at least one non-local host exists,
-  // matching the multi-host gating used elsewhere in the sidebar.
-  const showScopePicker = hostOptions.some((host) => host.id !== LOCAL_EXECUTION_HOST_ID)
+  const showScopePicker = choices.length > 1
+  // An old path can also be an explicit choice. Offer a change only for standard home layouts.
+  const legacyHome =
+    !editingHost && !localOverride && draftValue === value
+      ? /^(\/(?:Users|home)\/[^/]+|[A-Za-z]:[\\/]Users[\\/][^\\/]+)[\\/]orca[\\/]workspaces$/.exec(
+          value
+        )?.[1]
+      : undefined
+  const devcrewRoot = legacyHome ? getDefaultWorkspaceDir(legacyHome) : undefined
 
   return (
     <SearchableSetting
@@ -233,6 +251,29 @@ export function WorkspaceDirectorySetting({
           )}
         </Button>
       </div>
+      {devcrewRoot && (
+        <div className="space-y-1">
+          <p className="text-xs text-muted-foreground">
+            {translate(
+              'auto.components.settings.WorkspaceDirectorySetting.keepExisting',
+              'Changing the default affects new worktrees only. Existing files and project overrides stay in place.'
+            )}
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-auto max-w-full whitespace-normal break-all"
+            onClick={() => writeValue(devcrewRoot)}
+          >
+            {translate(
+              'auto.components.settings.WorkspaceDirectorySetting.useDevCrew',
+              'Use {{path}}',
+              { path: devcrewRoot }
+            )}
+          </Button>
+        </div>
+      )}
       {editingHost && (
         <div className="flex items-center justify-between gap-2">
           <p className="text-xs text-muted-foreground">
@@ -267,7 +308,7 @@ export function WorkspaceDirectorySetting({
           {translate(
             'auto.components.settings.WorkspaceDirectorySetting.6f7a8b9cad',
             'Use a relative path (e.g. .devcrew/worktrees) for a per-project location, or an absolute path for one shared folder.'
-          ).replaceAll('.orca/', '.devcrew/')}
+          )}
         </p>
       )}
     </SearchableSetting>

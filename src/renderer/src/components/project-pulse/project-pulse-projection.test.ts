@@ -91,6 +91,109 @@ describe('Pulse summary independent lifecycle identities', () => {
 })
 
 describe('projectDevelopmentEventsToTimeline', () => {
+  it('includes unresolved hosted checks and approval obligations only for current open observations', () => {
+    const failed = pullRequestDevelopmentEventFixture({
+      source: 'hosted-review-cache',
+      payload: {
+        provider: 'github',
+        pullRequestId: '42',
+        url: 'https://github.com/example/registered/pull/42',
+        metadata: {
+          observation: true,
+          state: 'open',
+          checksStatus: 'failure',
+          reviewDecision: 'REVIEW_REQUIRED'
+        }
+      }
+    })
+    const resolved = {
+      ...failed,
+      eventId: 'newer',
+      occurredAt: '2026-10-01T00:00:00Z',
+      payload: { ...failed.payload, metadata: { ...failed.payload.metadata, state: 'merged' } }
+    }
+    expect(projectPulseSummary([failed, failed])).toMatchObject({
+      pendingReviews: 1,
+      recentFailures: 1
+    })
+    expect(projectPulseSummary([resolved, failed])).toMatchObject({
+      pendingReviews: 0,
+      recentFailures: 0
+    })
+  })
+
+  it('ties saved execution activity to its exact attempt without rendering unrelated metadata', () => {
+    const [item] = projectDevelopmentEventsToTimeline([
+      agentDevelopmentEventFixture({
+        eventType: 'agent.completed',
+        source: 'session-native-attempt',
+        taskId: 'T1',
+        sessionId: 'R1',
+        payload: {
+          agentId: 'codex',
+          status: 'completed',
+          metadata: { runId: 'R1', attemptId: 'A1', extra: 'private' }
+        }
+      })
+    ])
+    expect(item.badges).toEqual(expect.arrayContaining(['T1', 'R1', 'A1']))
+    expect(item.badges).not.toContain('private')
+  })
+
+  it('keeps hosted status observations distinct from PR creation events', () => {
+    const [pr] = projectDevelopmentEventsToTimeline([
+      pullRequestDevelopmentEventFixture({
+        source: 'hosted-review-cache',
+        payload: {
+          provider: 'gitlab',
+          pullRequestId: '19',
+          url: 'https://gitlab.example.org/team/project/-/merge_requests/19',
+          title: 'Fix import',
+          metadata: {
+            observation: true,
+            state: 'open',
+            reviewDecision: 'CHANGES_REQUESTED',
+            checksStatus: 'failure',
+            mergeable: 'CONFLICTING',
+            unrelated: 'do-not-render'
+          }
+        }
+      })
+    ])
+    expect(pr.title).toContain('#19')
+    expect(pr.title).not.toContain('created')
+    expect(pr.status).toBe('danger')
+    expect(pr.summary).toBe('Fix import')
+    expect(pr.badges).toEqual(
+      expect.arrayContaining(['GitLab', 'Changes requested', 'Checks failing', 'Merge conflicts'])
+    )
+    expect(pr.badges).not.toContain('do-not-render')
+    expect(pr.related.pullRequest?.url).toBe(
+      'https://gitlab.example.org/team/project/-/merge_requests/19'
+    )
+  })
+
+  it.each([
+    ['pass', 'Review passed', 'success'],
+    ['repair', 'Repair requested', 'attention']
+  ])('preserves the actual Harness review verdict %s', (verdict, label, status) => {
+    const [review] = projectDevelopmentEventsToTimeline([
+      reviewDevelopmentEventFixture({
+        source: 'desktop-harness',
+        payload: {
+          provider: 'codex',
+          reviewId: 'review-7',
+          status: 'completed',
+          metadata: { verdict, secret: 'do-not-render' }
+        }
+      })
+    ])
+    expect(review.title).not.toContain('PR')
+    expect(review.status).toBe(status)
+    expect(review.summary).toBe(label)
+    expect(review.badges).not.toContain('do-not-render')
+  })
+
   it('deduplicates replays while preserving time order, equal-time input order, and inputs', () => {
     const events = [
       commitDevelopmentEventFixture({ eventId: 'older', occurredAt: '2026-09-30T00:00:00Z' }),

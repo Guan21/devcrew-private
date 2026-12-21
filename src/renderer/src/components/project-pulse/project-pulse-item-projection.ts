@@ -1,3 +1,5 @@
+import { translate } from '@/i18n/i18n'
+import { pulsePullRequest } from './project-pulse-pull-request'
 import type {
   DevelopmentEvent,
   DevelopmentEventActor,
@@ -16,8 +18,6 @@ import {
   fileChangedTitle,
   fileRenamedSummary,
   providerLabel,
-  pullRequestCreatedSummary,
-  pullRequestCreatedTitle,
   reviewCompletedSummary,
   reviewCompletedTitle,
   reviewRequestedSummary,
@@ -79,6 +79,7 @@ function baseItem(
   TimelineItemViewModel,
   | 'projectId'
   | 'eventId'
+  | 'source'
   | 'eventType'
   | 'category'
   | 'occurredAt'
@@ -91,6 +92,7 @@ function baseItem(
   return {
     projectId: event.projectId,
     eventId: event.eventId,
+    source: event.source,
     eventType: event.eventType,
     category: categoryForEvent(event.eventType),
     occurredAt: event.occurredAt,
@@ -102,6 +104,21 @@ function baseItem(
       sessionId: event.sessionId
     }
   }
+}
+
+function executionBadges(event: DevelopmentEvent, label: string): string[] {
+  const metadata = event.payload.metadata
+  const values =
+    event.source === 'session-native-attempt'
+      ? [label, event.taskId, event.sessionId, metadata?.attemptId]
+      : event.source === 'desktop-harness'
+        ? [label, event.taskId, metadata?.run]
+        : [label]
+  return [
+    ...new Set(
+      values.filter((value): value is string => typeof value === 'string' && value.length > 0)
+    )
+  ]
 }
 
 export function projectEventToTimelineItem(event: DevelopmentEvent): TimelineItemViewModel {
@@ -133,7 +150,7 @@ export function projectEventToTimelineItem(event: DevelopmentEvent): TimelineIte
         title: agentStartedTitle(base.actor.label),
         summary: agentStartedSummary(event.payload.agentId),
         status: 'active',
-        badges: [event.payload.agentId]
+        badges: executionBadges(event, event.payload.agentId)
       }
     case 'agent.completed':
       return {
@@ -141,7 +158,7 @@ export function projectEventToTimelineItem(event: DevelopmentEvent): TimelineIte
         title: agentCompletedTitle(base.actor.label),
         summary: agentCompletedSummary(event.payload.agentId),
         status: 'success',
-        badges: [event.payload.agentId]
+        badges: executionBadges(event, event.payload.agentId)
       }
     case 'agent.failed':
       return {
@@ -149,9 +166,25 @@ export function projectEventToTimelineItem(event: DevelopmentEvent): TimelineIte
         title: agentFailedTitle(base.actor.label),
         summary: event.payload.errorMessage || agentFailedSummary(event.payload.agentId),
         status: 'danger',
-        badges: [event.payload.agentId]
+        badges: executionBadges(event, event.payload.agentId)
       }
     case 'file.changed':
+      if (
+        event.source === 'local-git-status' &&
+        event.payload.metadata?.observation === true &&
+        event.payload.metadata.conflicted === true
+      ) {
+        return {
+          ...base,
+          title: event.payload.path,
+          summary: translate(
+            'auto.components.rightSidebar.parentPrChecks.rowSummary.mergeConflicts',
+            'Merge conflicts'
+          ),
+          status: 'danger',
+          badges: [translate('auto.components.projectPulse.page.observed', 'Observed')]
+        }
+      }
       return {
         ...base,
         title: fileChangedTitle(event.payload.path),
@@ -185,10 +218,7 @@ export function projectEventToTimelineItem(event: DevelopmentEvent): TimelineIte
     case 'pull_request.created':
       return {
         ...base,
-        title: pullRequestCreatedTitle(event.payload.pullRequestId),
-        summary: event.payload.title || pullRequestCreatedSummary(event.payload.provider),
-        status: 'success',
-        badges: [providerLabel(event.payload.provider) ?? event.payload.provider],
+        ...pulsePullRequest(event),
         related: {
           ...base.related,
           pullRequest: {
@@ -204,7 +234,10 @@ export function projectEventToTimelineItem(event: DevelopmentEvent): TimelineIte
         title: reviewRequestedTitle(event.payload.pullRequestId),
         summary: reviewRequestedSummary(event.payload.provider),
         status: 'attention',
-        badges: [providerLabel(event.payload.provider) ?? event.payload.provider],
+        badges: executionBadges(
+          event,
+          providerLabel(event.payload.provider) ?? event.payload.provider
+        ),
         related: {
           ...base.related,
           review: {
@@ -217,13 +250,22 @@ export function projectEventToTimelineItem(event: DevelopmentEvent): TimelineIte
             : undefined
         }
       }
-    case 'review.completed':
+    case 'review.completed': {
+      const verdict = event.source === 'desktop-harness' && event.payload.metadata?.verdict
       return {
         ...base,
         title: reviewCompletedTitle(event.payload.pullRequestId),
-        summary: reviewCompletedSummary(event.payload.provider),
-        status: 'success',
-        badges: [providerLabel(event.payload.provider) ?? event.payload.provider],
+        summary:
+          verdict === 'repair'
+            ? translate('harness.reviewRepair', 'Repair requested')
+            : verdict === 'pass'
+              ? translate('harness.reviewPass', 'Review passed')
+              : reviewCompletedSummary(event.payload.provider),
+        status: verdict === 'repair' ? 'attention' : 'success',
+        badges: executionBadges(
+          event,
+          providerLabel(event.payload.provider) ?? event.payload.provider
+        ),
         related: {
           ...base.related,
           review: {
@@ -236,6 +278,7 @@ export function projectEventToTimelineItem(event: DevelopmentEvent): TimelineIte
             : undefined
         }
       }
+    }
     case 'test.completed': {
       const failed = event.payload.status === 'failed'
       const skipped = event.payload.status === 'skipped'

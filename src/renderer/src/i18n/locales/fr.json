@@ -10129,7 +10129,9 @@
           "3c4d5e6f7a": "Remplace la valeur par défaut du client",
           "4d5e6f7a8b": "Hérite de la valeur par défaut du client",
           "5e6f7a8b9c": "Réinitialiser",
-          "6f7a8b9cad": "Utilisez un chemin relatif (ex. .orca/worktrees) pour un emplacement par projet, ou un chemin absolu pour un dossier partagé unique."
+          "6f7a8b9cad": "Utilisez un chemin relatif (ex. .devcrew/worktrees) pour un emplacement par projet, ou un chemin absolu pour un dossier partagé unique.",
+          "keepExisting": "Ce changement concerne uniquement les nouvelles copies de travail. Les fichiers existants et les réglages propres à chaque projet sont conservés.",
+          "useDevCrew": "Utiliser {{path}}"
         },
         "agent-awake-copy": {
           "e5995ce268": "Empêcher la mise en veille de l'ordinateur pendant que les agents travaillent",
@@ -15878,6 +15880,21 @@
         "expiredCompact": "Expiré",
         "typeMarkdown": "Markdown",
         "typeHtml": "HTML"
+      },
+      "projectPulse": {
+        "page": {
+          "noRecentActivity": "Aucun événement récent",
+          "emptyTimelineHint": "Aucune activité ne correspond aux filtres actuels.",
+          "loadError": "Impossible de lire l’activité du projet.",
+          "observed": "Observation"
+        }
+      },
+      "reviewQueue": {
+        "reason": {
+          "mergeConflict": "Conflit de fusion",
+          "checksFailed": "Échec des vérifications",
+          "changesRequested": "Modifications demandées"
+        }
       }
     },
     "i18n": {
@@ -16682,5 +16699,15 @@
     "window": "Par approbation · Démarrages {{starts}} · {{minutes}} min",
     "workers": "Démarrages d’agents · {{total}} au maximum",
     "worktree": "Identifiant de l’arbre de travail"
+  },
+  "projectActivity": {
+    "select": "Sélectionnez un projet pour voir son activité.",
+    "unavailable": "Activité du projet indisponible pour cet espace de travail.",
+    "partial": "Certaines activités sont illisibles.",
+    "blocked": "Exécution bloquée",
+    "snapshot": "Observations de la carte du projet",
+    "failures": "Tests en échec",
+    "reviews": "Demandes de revue",
+    "runs": "Exécutions en échec"
   }
 }

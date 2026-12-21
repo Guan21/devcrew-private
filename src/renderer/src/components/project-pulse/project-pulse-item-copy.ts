@@ -153,6 +153,9 @@ export function pullRequestCreatedSummary(provider: string): string {
 }
 
 export function reviewRequestedTitle(pullRequestId: string | undefined): string {
+  if (!pullRequestId) {
+    return tr('auto.components.reviewQueue.evidence.reviewRequested', 'Review requested')
+  }
   return tr1(
     'auto.components.projectPulse.item.reviewRequested',
     'Review requested for {{value0}}',
@@ -169,6 +172,9 @@ export function reviewRequestedSummary(provider: string): string {
 }
 
 export function reviewCompletedTitle(pullRequestId: string | undefined): string {
+  if (!pullRequestId) {
+    return tr('auto.components.reviewQueue.evidence.reviewCompleted', 'Review completed')
+  }
   return tr1(
     'auto.components.projectPulse.item.reviewCompleted',
     'Review completed for {{value0}}',

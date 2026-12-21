@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { translate } from '@/i18n/i18n'
 import { cn } from '@/lib/utils'
 import type { DevelopmentEvent } from '../../../../shared/development-event-types'
+import { getSafeReviewTargetUrl } from '../../../../shared/review-queue-target'
 import type { ReviewItem, ReviewPriorityReason } from '../../../../shared/review-queue-types'
 import { reviewEventHistoryEntries } from './review-queue-event-history'
 import {
@@ -30,18 +31,6 @@ const priorityClassName: Record<ReviewItem['priority'], string> = {
 }
 
 const EMPTY_RELATED_EVENTS: readonly DevelopmentEvent[] = []
-
-function getSafeReviewTargetUrl(url: string | undefined): string | null {
-  if (!url) {
-    return null
-  }
-  try {
-    const parsed = new URL(url)
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : null
-  } catch {
-    return null
-  }
-}
 
 function DetailSection({
   title,
@@ -101,8 +90,8 @@ export function ReviewQueueDetail({
 
   const changedFiles = item.evidence.changedFiles?.slice(0, 8) ?? []
   const remainingChangedFiles = Math.max((item.evidence.changedFiles?.length ?? 0) - 8, 0)
-  const eventHistory = reviewEventHistoryEntries(relatedEvents).slice(0, 8)
-  const reviewTargetUrl = getSafeReviewTargetUrl(item.subject.url)
+  const eventHistory = reviewEventHistoryEntries(relatedEvents).toReversed().slice(0, 8)
+  const reviewTargetUrl = getSafeReviewTargetUrl(item.subject)
   return (
     <aside
       className="flex min-h-0 flex-col overflow-auto p-5 scrollbar-sleek"
@@ -275,6 +264,7 @@ export function ReviewQueueDetail({
                     <time>{reviewTimeLabel(event.occurredAt)}</time>
                     <span className="font-mono">{event.eventType}</span>
                     <span>{event.actor}</span>
+                    <span>{event.source}</span>
                   </div>
                   <div className="mt-1 text-sm text-card-foreground">{event.summary}</div>
                 </li>
