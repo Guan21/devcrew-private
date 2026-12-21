@@ -5,9 +5,8 @@ import {
   pullRequestDevelopmentEventFixture,
   reviewDevelopmentEventFixture,
   testCompletedDevelopmentEventFixture
-} from '../../../../shared/development-event-fixtures'
-import type { DevelopmentEvent } from '../../../../shared/development-event-types'
-import { translate } from '@/i18n/i18n'
+} from '../../../../../shared/development-event-fixtures'
+import type { DevelopmentEvent } from '../../../../../shared/development-event-types'
 
 type AgentFailedDevelopmentEvent = Extract<DevelopmentEvent, { eventType: 'agent.failed' }>
 
@@ -38,10 +37,7 @@ function agentFailedDevelopmentEventFixture(
 }
 
 export function createReviewQueueDemoEvents(): DevelopmentEvent[] {
-  const foundationTitle = translate(
-    'auto.components.reviewQueue.demo.foundationTitle',
-    'Build Review Queue foundation'
-  )
+  const foundationTitle = 'Build Review Queue foundation'
 
   return [
     at(
@@ -122,10 +118,7 @@ export function createReviewQueueDemoEvents(): DevelopmentEvent[] {
           provider: 'github',
           pullRequestId: '91',
           url: 'https://github.com/Guan21/cc-orca/pull/91',
-          title: translate(
-            'auto.components.reviewQueue.demo.verifierTitle',
-            'Tighten verifier handoff states'
-          )
+          title: 'Tighten verifier handoff states'
         }
       }),
       '2026-09-30T15:08:00.000Z'
@@ -148,10 +141,7 @@ export function createReviewQueueDemoEvents(): DevelopmentEvent[] {
           provider: 'github',
           pullRequestId: '93',
           url: 'https://github.com/Guan21/cc-orca/pull/93',
-          title: translate(
-            'auto.components.reviewQueue.demo.projectPulseTitle',
-            'Polish Project Pulse summaries'
-          )
+          title: 'Polish Project Pulse summaries'
         }
       }),
       '2026-09-30T15:20:00.000Z'
@@ -180,10 +170,7 @@ export function createReviewQueueDemoEvents(): DevelopmentEvent[] {
           provider: 'github',
           pullRequestId: '94',
           url: 'https://github.com/Guan21/cc-orca/pull/94',
-          title: translate(
-            'auto.components.reviewQueue.demo.rolloutTitle',
-            'Document Review Queue rollout'
-          )
+          title: 'Document Review Queue rollout'
         }
       }),
       '2026-09-30T15:30:00.000Z'
@@ -223,10 +210,7 @@ export function createReviewQueueDemoEvents(): DevelopmentEvent[] {
           provider: 'github',
           pullRequestId: '96',
           url: 'https://github.com/Guan21/cc-orca/pull/96',
-          title: translate(
-            'auto.components.reviewQueue.demo.disagreementTitle',
-            'Resolve reviewer disagreement'
-          )
+          title: 'Resolve reviewer disagreement'
         }
       }),
       '2026-09-30T15:40:00.000Z'

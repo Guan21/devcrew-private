@@ -364,3 +364,34 @@ describe('computeWorktreePath WSL layout', () => {
     })
   })
 })
+
+it('mirrors the DevCrew default in WSL while retaining old worktree layout recognition', async () => {
+  const path = '\\\\wsl.localhost\\Ubuntu\\home\\jin\\src\\repo'
+  const home = '\\\\wsl.localhost\\Ubuntu\\home\\jin'
+  parseWslPathMock.mockReturnValue({ distro: 'Ubuntu', linuxPath: '/home/jin/src/repo' })
+  getWslHomeMock.mockReturnValue(home)
+  getWslHomeAsyncMock.mockResolvedValue(home)
+  const settings = { workspaceDir: 'C:\\Users\\jin\\devcrew\\workspaces', nestWorkspaces: true }
+  const target = win32.join(home, 'devcrew', 'workspaces', 'repo', 'feature')
+  expect(computeWorktreePath('feature', path, settings)).toBe(target)
+  await expect(computeWorktreePathAsync('feature', path, settings)).resolves.toBe(target)
+  const layouts = buildKnownOrcaWorkspaceLayouts(settings, { path }).map((layout) => layout.path)
+  expect(layouts).toContain('//wsl.localhost/Ubuntu/home/jin/devcrew/workspaces')
+  expect(layouts).toContain('//wsl.localhost/Ubuntu/home/jin/orca/workspaces')
+})
+it('gives project paths precedence over local host overrides and never exports them to SSH', () => {
+  parseWslPathMock.mockReturnValue(null)
+  const repo = { path: '/home/me/project' }
+  const settings = {
+    workspaceDir: '/global',
+    nestWorkspaces: true,
+    hostSettingOverrides: { local: { defaultWorktreeLocation: '/local' } }
+  }
+  const resolved = getWorktreePathSettings(repo, settings)
+  expect(computeWorktreePath('feature', repo.path, resolved)).toBe('/local/project/feature')
+  expect(
+    getWorktreePathSettings({ ...repo, worktreeBasePath: '/project' }, settings).workspaceDir
+  ).toBe('/project')
+  const ssh = { ...repo, connectionId: 'remote' }
+  expect(getWorktreePathSettings(ssh, settings).workspaceDir).toBe('/global')
+})

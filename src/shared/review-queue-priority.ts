@@ -8,6 +8,9 @@ const PRIORITY_RANK: Record<ReviewPriority, number> = {
 }
 
 const REASON_PRIORITY_ORDER: Record<ReviewPriorityReason['type'], number> = {
+  merge_conflict: -3,
+  checks_failed: -2,
+  changes_requested: -1,
   failed_tests: 0,
   agent_failure: 1,
   security_sensitive_change: 2,

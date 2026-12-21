@@ -120,7 +120,7 @@ export const getTerminalYamlImportSearchEntries = createLocalizedCatalog(() => [
     ),
     description: translate(
       'auto.components.settings.terminal.search.yaml_import.description',
-      'Import theme YAML files as Orca terminal themes.'
+      'Import theme YAML files as DevCrew terminal themes.'
     ),
     keywords: [
       translate('auto.components.settings.terminal.search.yaml_import.keyword_yaml', 'yaml'),
@@ -141,7 +141,7 @@ export const getTerminalWarpImportSearchEntries = createLocalizedCatalog(() => [
     ),
     description: translate(
       'auto.components.settings.terminal.search.warp_import.description',
-      'Import Warp themes as Orca terminal themes.'
+      'Import Warp themes as DevCrew terminal themes.'
     ),
     keywords: [
       translate('auto.components.settings.terminal.search.warp_import.keyword_warp', 'warp'),

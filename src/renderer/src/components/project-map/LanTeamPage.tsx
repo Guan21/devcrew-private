@@ -2,7 +2,13 @@ import { useEffect, useState } from 'react'
 import { useLanTeam } from './use-lan-team'
 import { MAX_LAN_PROJECTS, type LanState, type LanTeamApi } from '../../../../shared/lan-team'
 import { Button } from '../ui/button'
-import { LanTeamSetup, LanTeamDevices, useLanText, useRoleNames } from './LanTeamControls'
+import {
+  LanTeamSetup,
+  LanTeamDevices,
+  useLanText,
+  useRoleNames,
+  type Controls
+} from './LanTeamControls'
 import { LanTeamActivity, LanTeamInvite } from './LanTeamActivity'
 import { ProjectMapViews, type TeamView } from './ProjectMapViews'
 import type { MapWorkspace } from './map-workspace'
@@ -12,6 +18,33 @@ import { LanOwners } from './LanOwners'
 import { LanDependencies } from './LanDependencies'
 import { LanHandoffs } from './LanHandoffs'
 import { LanTeamReports } from './LanTeamReports'
+
+function ConnectionSetup({ state, send }: Controls) {
+  const text = useLanText()
+  const [vpn, setVpn] = useState(false)
+  return (
+    <div className="space-y-3">
+      <div role="group" aria-label={text('Connection type', '连接方式')} className="flex gap-1">
+        {['LAN', 'VPN'].map((mode) => {
+          const selected = vpn === (mode === 'VPN')
+          return (
+            <Button
+              key={mode}
+              type="button"
+              size="sm"
+              variant={selected ? 'secondary' : 'ghost'}
+              aria-pressed={selected}
+              onClick={() => setVpn(mode === 'VPN')}
+            >
+              {mode}
+            </Button>
+          )
+        })}
+      </div>
+      <LanTeamSetup key={vpn ? 'vpn' : 'lan'} vpn={vpn} state={state} send={send} />
+    </div>
+  )
+}
 
 function TeamMap({ snapshot, recentEvents }: Pick<LanState, 'snapshot' | 'recentEvents'>) {
   const [choice, remember] = useState<{ projectId: string; view: TeamView }>()
@@ -60,7 +93,7 @@ export function LanTeamPage({ api, workspace }: { api: LanTeamApi; workspace?: M
   const { mode, role, error, deviceId, name, address, snapshot } = state
   const target = state.teamId ? { teamId: state.teamId } : {}
   const labels = {
-    idle: text('LAN Team', '局域网团队'),
+    idle: text('LAN Team / VPN', '局域网团队 / VPN'),
     hosting: text('Hosting', '本机已创建团队'),
     joining: text('Waiting for approval', '等待批准'),
     connected: text('Connected', '已连接'),
@@ -72,7 +105,12 @@ export function LanTeamPage({ api, workspace }: { api: LanTeamApi; workspace?: M
     denied: text('Permission denied or cancelled', '权限不足或操作已取消'),
     invalid: text('Check the name, task ID or invite', '请检查名称、任务 ID 或邀请码'),
     busy: text('Another operation is in progress', '其他操作正在进行'),
-    network: text('Network unavailable', '网络不可用'),
+    network: state.vpn
+      ? text(
+          'VPN unavailable. Check your adapter and whether the VPN allows device connections.',
+          'VPN 不可用。请检查网卡，并确认 VPN 允许设备互访。'
+        )
+      : text('Network unavailable', '网络不可用'),
     expired: text('Invite expired', '邀请码已过期'),
     storage: text('Cannot access team storage', '无法访问团队存储'),
     outcome_unknown: text(
@@ -91,6 +129,7 @@ export function LanTeamPage({ api, workspace }: { api: LanTeamApi; workspace?: M
       >
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="mr-auto break-all text-base font-semibold" aria-live="polite">
+            {mode !== 'idle' && state.vpn && 'VPN · '}
             {labels[mode]}
             {name && ` · ${name}`}
             {address && ` · ${address}`}
@@ -180,7 +219,7 @@ export function LanTeamPage({ api, workspace }: { api: LanTeamApi; workspace?: M
         {mode === 'idle' &&
           (state.projects?.length ?? 0) < MAX_LAN_PROJECTS &&
           error !== 'unavailable' &&
-          (error !== 'busy' || state.setupBusy) && <LanTeamSetup state={state} send={send} />}
+          (error !== 'busy' || state.setupBusy) && <ConnectionSetup state={state} send={send} />}
         {mode !== 'idle' && (
           <p className="break-all text-xs text-muted-foreground">
             {(state.teamId || state.pausedTeamId) && (

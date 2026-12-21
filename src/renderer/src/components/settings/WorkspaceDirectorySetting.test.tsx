@@ -211,3 +211,27 @@ describe('WorkspaceDirectorySetting', () => {
     expect(updateSettings).toHaveBeenNthCalledWith(2, { workspaceDir: 'orca-workspaces' })
   })
 })
+
+it('leaves a stored legacy location intact until the user explicitly switches future worktrees', () => {
+  const updateSettings = vi.fn()
+  const settings = getDefaultSettings('/Users/alice')
+  settings.workspaceDir = '/Users/alice/orca/workspaces'
+  renderWorkspaceDirectorySetting({ settings, updateSettings })
+  expect(getInput().value).toBe(settings.workspaceDir)
+  expect(updateSettings).not.toHaveBeenCalled()
+  const choice = Array.from(container.querySelectorAll('button')).find((button) =>
+    button.textContent?.includes('/Users/alice/devcrew/workspaces')
+  )
+  expect(choice).toBeDefined()
+  act(() => choice?.click())
+  expect(updateSettings).toHaveBeenCalledExactlyOnceWith({
+    workspaceDir: '/Users/alice/devcrew/workspaces'
+  })
+})
+it('does not propose changing a custom path containing the old name', () => {
+  const settings = getDefaultSettings('/home/alice')
+  settings.workspaceDir = '/data/orca/workspaces'
+  renderWorkspaceDirectorySetting({ settings, updateSettings: vi.fn() })
+  expect(getInput().value).toBe(settings.workspaceDir)
+  expect(container.textContent).not.toContain('/data/devcrew/workspaces')
+})

@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   commitDevelopmentEventFixture,
   fileChangedDevelopmentEventFixture,
+  pullRequestDevelopmentEventFixture,
   taskLifecycleDevelopmentEventFixture
 } from '../../../../shared/development-event-fixtures'
 import type { DevelopmentEvent } from '../../../../shared/development-event-types'
@@ -76,6 +77,95 @@ afterEach(async () => {
 })
 
 describe('ProjectPulsePage', () => {
+  it('shows observed Git conflicts without inferring an edit or a task', async () => {
+    await renderPage({
+      events: [
+        fileChangedDevelopmentEventFixture({
+          source: 'local-git-status',
+          payload: {
+            path: 'src/entry.ts',
+            changeType: 'modified',
+            metadata: { observation: true, conflicted: true }
+          }
+        })
+      ]
+    })
+    expect(text()).toContain('Merge conflicts')
+    expect(text()).toContain('src/entry.ts')
+    expect(text()).toContain('Observed')
+    expect(text()).not.toContain('src/entry.ts changed')
+  })
+
+  it('opens only a valid provider target for the actual pull request number', async () => {
+    const openUrl = vi.fn()
+    const url = 'https://github.com/example/registered/pull/19'
+    vi.stubGlobal('api', { shell: { openUrl } })
+    try {
+      await renderPage({
+        events: [url, `${url}2`, 'javascript:void(0)'].map((target, index) =>
+          pullRequestDevelopmentEventFixture({
+            eventId: `pr-${index}`,
+            payload: { provider: 'github', pullRequestId: '19', url: target }
+          })
+        )
+      })
+      const targets = container!.querySelectorAll('ol > li button')
+      expect(targets).toHaveLength(1)
+      fireEvent.click(targets[0])
+      expect(openUrl).toHaveBeenCalledExactlyOnceWith(url)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('keeps a missing collection distinct from a successful empty read', async () => {
+    await renderPage({})
+    expect(text()).not.toContain('Build Project Pulse timeline MVP')
+    expect(text()).not.toContain('abc1234')
+    expect(text()).not.toContain('No recent timeline events')
+    expect(text()).not.toContain('fixture')
+    expect(text()).toContain('Could not read project activity.')
+    expect(container?.querySelector('ol')).toBeNull()
+  })
+
+  it('limits counters, filters and timeline to the selected project before deduplication', async () => {
+    const events = ['foreign', 'selected'].map((projectId) =>
+      taskLifecycleDevelopmentEventFixture({
+        projectId,
+        eventId: 'same-event',
+        taskId: 'same-task',
+        actor: { type: 'human', id: projectId },
+        payload: { title: `${projectId} activity` }
+      })
+    )
+    vi.stubGlobal('api', { projectSource: { subscribeImpactReview: () => () => {} } })
+    try {
+      await renderPage({ projectId: 'selected', events })
+      expect(text()).not.toContain('foreign')
+      expect(text()).toContain('selected activity')
+      expect(container?.querySelector('section')?.textContent).toContain('1Active tasks')
+      expect([...select('Filter by actor').options].map((o) => o.value)).toEqual(['', 'selected'])
+      expect(container?.querySelectorAll('ol > li')).toHaveLength(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('identifies the commit source, full SHA and timestamp without exposing metadata', async () => {
+    const sha = 'feb117dc08ae0c7c787cecfc08433c97591ec453'
+    const commit = commitDevelopmentEventFixture({
+      source: 'git.log',
+      payload: { sha, message: 'Keep receipts', metadata: { secret: 'redacted-value' } }
+    })
+    await renderPage({ events: [commit] })
+    const row = container?.querySelector('ol > li')
+    expect(row?.textContent).toContain('Keep receipts')
+    expect(row?.textContent).toContain(commit.source)
+    expect(row?.querySelector('time')?.dateTime).toBe(commit.occurredAt)
+    expect(row?.querySelector(`[title="${sha}"]`)).not.toBeNull()
+    expect(row?.textContent).not.toContain('redacted-value')
+  })
+
   it('preserves separate rows for matching event IDs in different projects', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
@@ -201,7 +291,7 @@ describe('ProjectPulsePage', () => {
 
   it('renders empty, loading, and error states', async () => {
     await renderPage({ events: [] })
-    expect(text()).toContain('No recent DevCrew activity')
+    expect(text()).toContain('No recent timeline events')
 
     await act(async () => {
       root?.render(<ProjectPulsePage events={[]} state="loading" />)

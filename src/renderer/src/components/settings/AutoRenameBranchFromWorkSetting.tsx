@@ -280,7 +280,7 @@ export function AutoRenameBranchFromWorkSetting({
                   </code>
                   {translate(
                     'auto.components.settings.AutoRenameBranchFromWorkSetting.5d569f5199',
-                    '. Orca generates only the final segment, like'
+                    '. DevCrew generates only the final segment, like'
                   )}{' '}
                   <code className="font-mono">
                     {translate(

@@ -1,6 +1,8 @@
 import type { ReviewEvidenceSummary, ReviewPriorityReason, ReviewState } from './review-queue-types'
 
-type ReviewEventRecord = {
+export type ReviewEventRecord = {
+  provider: string
+  occurredAt: string
   reviewId: string
   status: 'requested' | 'completed'
   eventId: string
@@ -15,6 +17,7 @@ type ReviewQueueEvidenceInput = {
   hasFailedCount: boolean
   failedTestEventIds: string[]
   reviewEvents: ReviewEventRecord[]
+  hostedDecision?: string
   agentFailedEventIds: string[]
   changedFiles: string[]
   securitySensitiveChangeEventIds: string[]
@@ -88,8 +91,15 @@ export function buildReviewPriorityReasons(
 export function buildReviewEvidenceSummary(
   aggregate: ReviewQueueEvidenceInput
 ): ReviewEvidenceSummary {
-  const reviewRequested = aggregate.reviewEvents.some((event) => event.status === 'requested')
-  const reviewCompleted = aggregate.reviewEvents.some((event) => event.status === 'completed')
+  const reviewRequested =
+    aggregate.hostedDecision === 'REVIEW_REQUIRED' ||
+    aggregate.reviewEvents.some((event) => event.status === 'requested')
+  const reviewCompleted =
+    aggregate.hostedDecision !== 'REVIEW_REQUIRED' &&
+    getPendingReviewRequestedEventIds(aggregate.reviewEvents).length === 0 &&
+    (aggregate.hostedDecision === 'APPROVED' ||
+      aggregate.hostedDecision === 'CHANGES_REQUESTED' ||
+      aggregate.reviewEvents.some((event) => event.status === 'completed'))
 
   return {
     tests: {
@@ -114,7 +124,16 @@ export function deriveReviewState(
   reasons: ReviewPriorityReason[],
   evidence: ReviewEvidenceSummary
 ): ReviewState {
-  if (reasons.some((reason) => reason.type === 'failed_tests' || reason.type === 'agent_failure')) {
+  if (
+    reasons.some(
+      (reason) =>
+        reason.type === 'failed_tests' ||
+        reason.type === 'agent_failure' ||
+        reason.type === 'merge_conflict' ||
+        reason.type === 'checks_failed' ||
+        reason.type === 'changes_requested'
+    )
+  ) {
     return 'blocked'
   }
 
@@ -130,12 +149,20 @@ export function deriveReviewState(
 }
 
 function getPendingReviewRequestedEventIds(reviewEvents: ReviewEventRecord[]): string[] {
-  const completedReviewIds = new Set(
-    reviewEvents.filter((event) => event.status === 'completed').map((event) => event.reviewId)
-  )
-
-  return reviewEvents
-    .filter((event) => event.status === 'requested' && !completedReviewIds.has(event.reviewId))
+  const latest = new Map<string, ReviewEventRecord>()
+  for (const event of reviewEvents) {
+    const key = JSON.stringify([event.provider, event.reviewId])
+    const prior = latest.get(key)
+    if (
+      !prior ||
+      event.status === 'completed' ||
+      Date.parse(event.occurredAt) > Date.parse(prior.occurredAt)
+    ) {
+      latest.set(key, event)
+    }
+  }
+  return [...latest.values()]
+    .filter((event) => event.status === 'requested')
     .map((event) => event.eventId)
 }
 

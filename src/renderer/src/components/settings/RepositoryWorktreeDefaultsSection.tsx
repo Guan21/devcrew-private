@@ -1,3 +1,4 @@
+import { getInheritedWorkspaceDir } from '../../../../shared/host-setting-overrides'
 import type { GlobalSettings } from '../../../../shared/global-settings-types'
 import type { Repo } from '../../../../shared/repo-types'
 import { Button } from '../ui/button'
@@ -19,7 +20,10 @@ type RepositoryWorktreeDefaultsUpdate = Pick<Repo, 'worktreeBasePath' | 'worktre
 
 type RepositoryWorktreeDefaultsSectionProps = {
   repo: Repo
-  settings: Pick<GlobalSettings, 'workspaceDir' | 'worktreeVisibilityDefaults'> | null
+  settings: Pick<
+    GlobalSettings,
+    'workspaceDir' | 'hostSettingOverrides' | 'worktreeVisibilityDefaults'
+  > | null
   updateRepo: (
     repoId: string,
     updates: Partial<RepositoryWorktreeDefaultsUpdate>
@@ -182,7 +186,7 @@ export function RepositoryWorktreeDefaultsSection({
         <RepoSettingsDraftInput
           repoId={repo.id}
           storeValue={repo.worktreeBasePath ?? ''}
-          placeholder={settings?.workspaceDir ?? ''}
+          placeholder={settings ? getInheritedWorkspaceDir(repo, settings) : ''}
           onTextChange={() => {}}
           onBlur={(e) => {
             const worktreeBasePath = e.currentTarget.value.trim() || undefined

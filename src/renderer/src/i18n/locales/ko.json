@@ -9444,7 +9444,9 @@
           "3c4d5e6f7a": "클라이언트 기본값 재정의",
           "4d5e6f7a8b": "클라이언트 기본값 상속",
           "5e6f7a8b9c": "재설정",
-          "6f7a8b9cad": "상대 경로(예: .orca/worktrees)를 사용하면 프로젝트별 위치가 되고, 절대 경로를 사용하면 모든 프로젝트가 하나의 폴더를 공유합니다."
+          "6f7a8b9cad": "상대 경로(예: .devcrew/worktrees)를 사용하면 프로젝트별 위치가 되고, 절대 경로를 사용하면 모든 프로젝트가 하나의 폴더를 공유합니다.",
+          "keepExisting": "기본값 변경은 새 작업 트리에만 적용됩니다. 기존 파일과 프로젝트별 설정은 유지됩니다.",
+          "useDevCrew": "{{path}} 사용"
         },
         "ProviderHostScopeControl": {
           "scope_label": "{{value0}}: {{value1}}",
@@ -14564,6 +14566,21 @@
         "description": "이 워크스페이스를 사이드바의 다른 워크스페이스 아래에 중첩합니다. 기준 브랜치는 변경되지 않습니다.",
         "searchPlaceholder": "워크스페이스 검색...",
         "noMatches": "일치하는 항목이 없습니다."
+      },
+      "projectPulse": {
+        "page": {
+          "noRecentActivity": "최근 타임라인 이벤트 없음",
+          "emptyTimelineHint": "현재 필터와 일치하는 활동이 없습니다.",
+          "loadError": "프로젝트 활동을 읽을 수 없습니다.",
+          "observed": "관찰됨"
+        }
+      },
+      "reviewQueue": {
+        "reason": {
+          "mergeConflict": "병합 충돌",
+          "checksFailed": "검사 실패",
+          "changesRequested": "변경 요청됨"
+        }
       }
     },
     "i18n": {
@@ -15193,5 +15210,15 @@
     "window": "승인당 · 시작 {{starts}}회 · {{minutes}}분",
     "workers": "워커 시작 최대 {{total}}회",
     "worktree": "작업 트리 식별자"
+  },
+  "projectActivity": {
+    "select": "프로젝트를 선택하여 활동을 확인하세요.",
+    "unavailable": "이 작업 공간에서는 프로젝트 활동을 사용할 수 없습니다.",
+    "partial": "일부 프로젝트 활동을 읽지 못했습니다.",
+    "blocked": "차단된 실행",
+    "snapshot": "프로젝트 맵 관찰 기록",
+    "failures": "실패한 테스트",
+    "reviews": "검토 요청",
+    "runs": "실패한 실행"
   }
 }

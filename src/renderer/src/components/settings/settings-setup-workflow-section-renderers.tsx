@@ -20,7 +20,7 @@ export function renderOrcaAccountSettingsSection(
   return model.showDesktopOnlySettings && getOrcaBuildProfile() !== 'corporate' ? (
     <SettingsSection
       id="orca-account"
-      title={translate('auto.components.settings.orcaAccount.title', 'Orca Account')}
+      title={translate('auto.components.settings.orcaAccount.title', 'DevCrew Account')}
       description={translate(
         'auto.components.settings.orcaAccount.description',
         'Share work instantly and reach your desktop from DevCrew Mobile wherever you are.'

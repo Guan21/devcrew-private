@@ -8,6 +8,7 @@ import { reviewTestStatusLabel } from './review-queue-view-model'
 
 export type ReviewEventHistoryEntry = {
   id: string
+  source: string
   occurredAt: string
   eventType: DevelopmentEventType
   actor: string
@@ -19,6 +20,7 @@ export function reviewEventHistoryEntries(
 ): ReviewEventHistoryEntry[] {
   return relatedEvents.map((event) => ({
     id: event.eventId,
+    source: event.source,
     occurredAt: event.occurredAt,
     eventType: event.eventType,
     actor: reviewEventActorLabel(event.actor),

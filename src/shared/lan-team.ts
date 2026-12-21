@@ -16,6 +16,7 @@ import {
 export const LAN_TEAM_CHANNEL = 'devCrew:lanTeam:command'
 export type LanRole = 'member' | 'reviewer' | 'tech-lead'
 export type LanOffer = {
+  vpn?: true
   address: string
   port: number
   name: string
@@ -48,8 +49,8 @@ export type LanCommand =
   | { type: 'park' | 'select'; teamId: string }
   | { type: 'status' | 'discover' | 'invite' }
   | { type: 'stop' | 'resume' | 'leave'; teamId?: string }
-  | { type: 'host'; name: string; address: string }
-  | { type: 'join'; invite: string; deviceName: string; found?: LanOffer }
+  | { type: 'host'; name: string; address: string; vpn?: true }
+  | { type: 'join'; invite: string; deviceName: string; found?: LanOffer; vpnAddress?: string }
   | { type: 'approve' | 'role'; id: string; role: LanRole }
   | { type: 'reject' | 'remove'; id: string }
   | {
@@ -79,6 +80,8 @@ export type LanState = {
   pausedTeamId?: string
   projects?: { teamId: string; name: string; hosting: boolean }[]
   interfaceNames?: Record<string, string>
+  vpnInterfaces?: Record<string, string>
+  vpn?: true
   name?: string
   address?: string
   deviceId?: string
@@ -129,10 +132,11 @@ const commands = z.discriminatedUnion('type', [
   z.strictObject({ type: z.enum(['park', 'select']), teamId: z.uuid() }),
   z.strictObject({ type: z.enum(['status', 'discover', 'invite']) }),
   z.strictObject({ type: z.enum(['stop', 'resume', 'leave']), teamId: z.uuid().optional() }),
-  z.strictObject({ type: z.literal('host'), name, address }),
+  z.strictObject({ type: z.literal('host'), name, address, vpn: z.literal(true).optional() }),
   z.strictObject({
     type: z.literal('join'),
-    invite: z.string().regex(/^DCT1\.[\w-]{32,1024}$/),
+    invite: z.string().regex(/^DC[TV]1\.[\w-]{32,1024}$/),
+    vpnAddress: address.optional(),
     deviceName: name,
     found: lanOffer.optional()
   }),
@@ -154,6 +158,13 @@ export function parseLanCommand(value: unknown): LanCommand | null {
     return null
   }
   const command = result.data
+  if (
+    command.type === 'join' &&
+    (command.invite.startsWith('DCV1.') !== !!command.vpnAddress ||
+      (command.vpnAddress && command.found))
+  ) {
+    return null
+  }
   if (
     command.type === 'publish' &&
     ((command.action === 'review.completed' && !command.reviewId) ||

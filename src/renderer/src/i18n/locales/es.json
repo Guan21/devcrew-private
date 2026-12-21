@@ -9438,7 +9438,9 @@
           "3c4d5e6f7a": "Anula el valor predeterminado del cliente",
           "4d5e6f7a8b": "Hereda el valor predeterminado del cliente",
           "5e6f7a8b9c": "Restablecer",
-          "6f7a8b9cad": "Usa una ruta relativa (p. ej., .orca/worktrees) para una ubicación por proyecto, o una ruta absoluta para una carpeta compartida."
+          "6f7a8b9cad": "Usa una ruta relativa (p. ej., .devcrew/worktrees) para una ubicación por proyecto, o una ruta absoluta para una carpeta compartida.",
+          "keepExisting": "El cambio solo afecta a los nuevos árboles de trabajo. Se conservan los archivos existentes y los ajustes de cada proyecto.",
+          "useDevCrew": "Usar {{path}}"
         },
         "ProviderHostScopeControl": {
           "scope_label": "{{value0}}: {{value1}}",
@@ -14485,6 +14487,21 @@
         "description": "Anida este espacio de trabajo bajo otro en la barra lateral. No cambia la rama base.",
         "searchPlaceholder": "Buscar espacios de trabajo...",
         "noMatches": "No hay coincidencias."
+      },
+      "projectPulse": {
+        "page": {
+          "noRecentActivity": "No hay eventos recientes",
+          "emptyTimelineHint": "Ninguna actividad coincide con los filtros actuales.",
+          "loadError": "No se pudo leer la actividad del proyecto.",
+          "observed": "Observado"
+        }
+      },
+      "reviewQueue": {
+        "reason": {
+          "mergeConflict": "Conflicto de fusión",
+          "checksFailed": "Comprobaciones fallidas",
+          "changesRequested": "Cambios solicitados"
+        }
       }
     },
     "i18n": {
@@ -15018,5 +15035,15 @@
     "window": "Por aprobación · Inicios {{starts}} · {{minutes}} min",
     "workers": "Inicios de agentes · {{total}} como máximo",
     "worktree": "Identificador del árbol de trabajo"
+  },
+  "projectActivity": {
+    "select": "Selecciona un proyecto para ver su actividad.",
+    "unavailable": "Actividad del proyecto no disponible en este espacio de trabajo.",
+    "partial": "No se pudo leer parte de la actividad.",
+    "blocked": "Ejecución bloqueada",
+    "snapshot": "Observaciones del mapa del proyecto",
+    "failures": "Pruebas fallidas",
+    "reviews": "Solicitudes de revisión",
+    "runs": "Ejecuciones fallidas"
   }
 }

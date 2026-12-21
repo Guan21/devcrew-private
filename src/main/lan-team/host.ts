@@ -8,7 +8,8 @@ import {
   openOfflineTeamProjectJournal,
   type OfflineTeamProjectClient
 } from '../offline-team-project-journal'
-import { advertiseTeam, isOnLan, listLanAddresses } from './network'
+import { advertiseTeam } from './network'
+import { acceptsPeer, hostAvailable } from './team-route'
 import { acceptTeamChannel, TEAM_SOCKET_MAX_PAYLOAD } from './secure-socket'
 import { createCollaboration } from './collaboration'
 import { createLanReports } from './task-reports'
@@ -33,7 +34,8 @@ import type { LanIdentity, LanSaved } from './identity'
 
 type Hosting = NonNullable<LanSaved['hosting']>
 type Roster = ReturnType<typeof createRoster>
-function listen(address: string, port: number) {
+function listen(config: Hosting) {
+  const { address, port } = config
   const server = new WebSocketServer({
     host: address,
     port,
@@ -45,7 +47,7 @@ function listen(address: string, port: number) {
       !origin &&
       server.clients.size < 40 &&
       req.socket.localAddress === address &&
-      isOnLan(req.socket.remoteAddress ?? '', address)
+      acceptsPeer(config, req.socket.remoteAddress ?? '')
   })
   return server
 }
@@ -58,7 +60,8 @@ export async function startLanHost(
 ) {
   signal.throwIfAborted()
   const { address, name, teamId } = config
-  if (!listLanAddresses().includes(address)) {
+  const transport = config.vpnBinding ? { vpn: true as const } : {}
+  if (!hostAvailable(config)) {
     throw new Error('Interface unavailable')
   }
   const journal = openOfflineTeamProjectJournal(join(directory, `${teamId}.sqlite`))
@@ -89,7 +92,7 @@ export async function startLanHost(
   }
   signal.addEventListener('abort', close, { once: true })
   function current() {
-    if (!active.aborted && !listLanAddresses().includes(address)) {
+    if (!active.aborted && !hostAvailable(config)) {
       void close()
     }
     return !active.aborted
@@ -183,7 +186,7 @@ export async function startLanHost(
       createLanReports(scope, session.client)
     )
     active.throwIfAborted()
-    server = listen(address, config.port)
+    server = listen(config)
     const listening = once(server, 'listening', { signal: active })
     server.on('error', () => void close())
     server.on('connection', (socket: WebSocket, request) => {
@@ -197,7 +200,7 @@ export async function startLanHost(
         alive = true
       })
       const check = setInterval(() => {
-        if (!alive || !isOnLan(request.socket.remoteAddress ?? '', address)) {
+        if (!alive || !acceptsPeer(config, request.socket.remoteAddress ?? '')) {
           socket.terminate()
           return
         }
@@ -230,12 +233,14 @@ export async function startLanHost(
     if (!location || typeof location === 'string') {
       throw new Error('Missing Team address')
     }
-    const offer: LanOffer = { name, address, port: location.port, teamId, hostKey }
+    const offer: LanOffer = { name, address, port: location.port, teamId, hostKey, ...transport }
     const saved = { ...config, port: offer.port }
     const devices = createRoster(journal, identity, saved, offer)
     roster = devices
     identity.save({ hosting: saved })
-    await advertiseTeam(address, { name, port: offer.port, teamId, hostKey }, active)
+    if (!config.vpnBinding) {
+      await advertiseTeam(address, { name, port: offer.port, teamId, hostKey }, active)
+    }
     active.throwIfAborted()
     return {
       close,
@@ -266,11 +271,12 @@ export async function startLanHost(
         current() ? publishTask(session.client, scope, owner.actorId, input) : ('denied' as const),
       state(): LanState {
         if (!current()) {
-          return { mode: 'disconnected', addresses: [], error: 'network' }
+          return { mode: 'disconnected', addresses: [], error: 'network', ...transport }
         }
         refresh(session.client)
         return {
           mode: 'hosting',
+          ...transport,
           name,
           role: 'host',
           addresses: [],

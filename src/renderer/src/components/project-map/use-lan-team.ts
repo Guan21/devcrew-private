@@ -31,6 +31,7 @@ function nextView(
     return {
       mode: next.mode,
       addresses: next.addresses,
+      vpn: next.vpn,
       error: next.error,
       teamId: next.teamId,
       pausedTeamId: next.pausedTeamId
@@ -46,9 +47,20 @@ function nextView(
   ) {
     if (next.mode === 'idle') {
       // A discovery belongs to the adapter set it was observed on.
-      const { addresses, interfaceNames, projects, discovered, ...prior } = previous
-      const { addresses: ips, interfaceNames: names, projects: saved, ...rest } = next
-      if (previous.error || !shallow(addresses, ips) || !shallow(interfaceNames, names)) {
+      const { addresses, interfaceNames, vpnInterfaces, projects, discovered, ...prior } = previous
+      const {
+        addresses: ips,
+        interfaceNames: names,
+        vpnInterfaces: tunnels,
+        projects: saved,
+        ...rest
+      } = next
+      if (
+        previous.error ||
+        !shallow(addresses, ips) ||
+        !shallow(interfaceNames, names) ||
+        !shallow(vpnInterfaces, tunnels)
+      ) {
         return next
       }
       const sameProjects =
@@ -62,6 +74,7 @@ function nextView(
     }
     if (
       next.mode === 'hosting' &&
+      next.vpn === previous.vpn &&
       next.snapshot?.projectId === previous.snapshot?.projectId &&
       previous.expiresAt &&
       previous.expiresAt > Date.now() &&
@@ -129,7 +142,12 @@ export function useLanTeam(api: LanTeamApi) {
         if (inFlight.current !== command) {
           return
         }
-        setState((previous) => nextView(previous, next, command.type))
+        const vpnRequest =
+          (command.type === 'host' && command.vpn) ||
+          (command.type === 'join' && command.vpnAddress)
+        setState((previous) =>
+          nextView(previous, next.error && vpnRequest ? { ...next, vpn: true } : next, command.type)
+        )
         if (
           (command.type === 'publish' ||
             command.type === 'setOwner' ||

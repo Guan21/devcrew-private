@@ -241,7 +241,7 @@ export function WslCliRegistration({
               {isEnabled
                 ? translate(
                     'auto.components.settings.WslCliRegistration.d8216eb22e',
-                    'This removes the WSL shell command. Orca itself remains installed on Windows.'
+                    'This removes the WSL shell command. DevCrew itself remains installed on Windows.'
                   )
                 : translate(
                     'auto.components.settings.WslCliRegistration.7ee4e52b99',

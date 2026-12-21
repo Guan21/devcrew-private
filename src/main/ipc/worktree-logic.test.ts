@@ -1,3 +1,4 @@
+import { getDefaultSettings } from '../../shared/constants'
 import { posix, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
@@ -358,6 +359,19 @@ describe('computeValidatedBranchName', () => {
 })
 
 describe('computeWorktreePath', () => {
+  it.each([
+    ['/Users/ana', '/Users/ana/projects/A', '/Users/ana/devcrew/workspaces/A/topic'],
+    ['/home/ana', '/home/ana/projects/A', '/home/ana/devcrew/workspaces/A/topic'],
+    [
+      'C:\\Users\\ana',
+      'C:\\Users\\ana\\projects\\A',
+      'C:\\Users\\ana\\devcrew\\workspaces\\A\\topic'
+    ]
+  ])('creates worktrees under the fresh default for %s', (home, path, expected) => {
+    const resolved = getWorktreePathSettings({ path }, getDefaultSettings(home))
+    expect(computeWorktreePath('topic', path, resolved)).toBe(expected)
+  })
+
   it('nests under repo name when nestWorkspaces is true', () => {
     expect(
       computeWorktreePath('feature', '/repos/my-project', {

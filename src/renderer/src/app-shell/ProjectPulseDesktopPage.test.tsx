@@ -15,6 +15,12 @@ const mocks = vi.hoisted(() => ({
   mount: vi.fn(),
   unmount: vi.fn()
 }))
+vi.mock('./project-git-events', () => ({ readProjectGitEvents: async () => [] }))
+vi.mock('./project-hosted-review', () => ({ selectProjectReview: () => undefined }))
+vi.mock('../components/project-map/map-workspace', () => ({
+  selectedLocalWorkspace: () => (mocks.repo() ? { workspaceId: 'wt-1', root: '/repo' } : undefined),
+  nestedWorkspacePaths: () => []
+}))
 vi.mock('../store/selectors', () => ({
   useActiveRepo: mocks.repo,
   useProjectHostSetupProjection: mocks.projection
@@ -31,6 +37,9 @@ vi.mock('../components/project-pulse/ProjectPulsePage', () => ({
     }, [initialProjectId])
     return <p>{projectId ?? 'No authorized project selection'}</p>
   }
+}))
+vi.mock('../components/project-map/ProjectMapViews', async () => ({
+  ProjectMapViews: (await import('../components/project-map/ProjectMapPage')).default
 }))
 vi.mock('../components/project-map/SelectedPrSourcePanel', () => ({ default: () => null }))
 vi.mock('../components/project-map/LocalRunRecordsPanel', () => ({
@@ -117,39 +126,47 @@ async function render(): Promise<void> {
 describe('Pulse desktop selection scope', () => {
   it('uses the catalog canonical Project identity rather than a repository ID', async () => {
     await render()
-    expect(container.textContent).toBe('canonical-project')
+    expect(container.querySelector('p')?.textContent).toBe('canonical-project')
   })
   it('does not fabricate a canonical Project from a folder identity', async () => {
     mocks.repo.mockReturnValue(null)
     state.activeWorkspaceKey = 'folder:folder-1'
     state.activeWorktreeId = 'folder:folder-1'
     await render()
-    expect(container.textContent).toBe('No authorized project selection')
-    expect(mocks.mount).toHaveBeenCalledWith(undefined)
+    expect(container.textContent).toMatch(/unavailable/i)
+    expect(mocks.mount).not.toHaveBeenCalled()
   })
   it('remounts when folder identity changes and when switching from folder to repository', async () => {
     mocks.repo.mockReturnValue(null)
     state.activeWorkspaceKey = 'folder:folder-1'
     state.activeWorktreeId = 'folder:folder-1'
     await render()
+    const firstNotice = container.firstChild
     state.activeWorkspaceKey = 'folder:folder-2'
     state.activeWorktreeId = 'folder:folder-2'
     await render()
-    expect(mocks.unmount).toHaveBeenCalledTimes(1)
+    expect(container.firstChild).not.toBe(firstNotice)
+    const secondNotice = container.firstChild
+    expect(mocks.mount).not.toHaveBeenCalled()
     mocks.repo.mockReturnValue(repo)
     state.activeWorkspaceKey = 'worktree:wt-1'
     state.activeWorktreeId = 'wt-1'
     await render()
-    expect(mocks.unmount).toHaveBeenCalledTimes(2)
-    expect(container.textContent).toBe('canonical-project')
+    expect(container.firstChild).not.toBe(secondNotice)
+    expect(mocks.mount).toHaveBeenCalledExactlyOnceWith('canonical-project')
+    expect(container.querySelector('p')?.textContent).toBe('canonical-project')
   })
   it('remounts the same canonical project when execution host changes', async () => {
     await render()
     state.activeWorkspaceExecutionHostId = 'ssh:remote'
     await render()
     expect(mocks.unmount).toHaveBeenCalledWith('canonical-project')
+    expect(mocks.mount).toHaveBeenCalledTimes(1)
+    expect(container.textContent).toMatch(/unavailable/i)
+    state.activeWorkspaceExecutionHostId = 'local'
+    await render()
     expect(mocks.mount).toHaveBeenCalledTimes(2)
-    expect(container.textContent).toBe('canonical-project')
+    expect(container.querySelector('p')?.textContent).toBe('canonical-project')
   })
 })
 

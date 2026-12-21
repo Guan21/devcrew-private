@@ -99,7 +99,7 @@ export function renderLinearSettingsSection(
       title={translate('auto.components.settings.Settings.linearTitle', 'Linear')}
       description={translate(
         'auto.components.settings.Settings.linearDescription',
-        'How Linear works in Orca, setup checklist, agent skill, and example prompts.'
+        'How Linear works in DevCrew, setup checklist, agent skill, and example prompts.'
       )}
       searchEntries={navigation.getSectionSearchEntries('linear')}
     >

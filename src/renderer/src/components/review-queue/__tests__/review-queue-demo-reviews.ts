@@ -1,6 +1,6 @@
-import { detectDisagreements } from '../../../../shared/disagreement-signal'
-import type { DisagreementSignal } from '../../../../shared/disagreement-signal-types'
-import type { NormalizedReviewResult } from '../../../../shared/review-result-types'
+import { detectDisagreements } from '../../../../../shared/disagreement-signal'
+import type { DisagreementSignal } from '../../../../../shared/disagreement-signal-types'
+import type { NormalizedReviewResult } from '../../../../../shared/review-result-types'
 
 export function createReviewQueueDemoDisagreementSignals(): DisagreementSignal[] {
   return detectDisagreements(demoReviewResults(), {

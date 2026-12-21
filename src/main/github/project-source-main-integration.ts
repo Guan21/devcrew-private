@@ -123,11 +123,7 @@ export class MainProjectSourceIntegration {
     const epoch = this.epoch
     const snapshot = JSON.stringify([document, selected, this.options.catalog.readCatalog()])
     const isCurrent = (): boolean => {
-      if (this.disposed || this.epoch !== epoch) {
-        return false
-      }
-      if (!this.admission.ready()) {
-        this.revoke()
+      if (this.disposed || this.epoch !== epoch || !this.admission.ready()) {
         return false
       }
       try {
@@ -219,6 +215,10 @@ export class MainProjectSourceIntegration {
         const binding = request.currentBinding()
         if (!binding || !this.authority.selectTrusted(event, binding, signal)) {
           return 'denied'
+        }
+        // Document attestation may synchronously retire this very request.
+        if (signal.aborted || !fence.isCurrent()) {
+          return 'stale'
         }
         // Adopt only the validated B4a object; no identity is reconstructed from selectors.
         this.activeRegistration = request

@@ -396,6 +396,20 @@ describe('registerSettingsHandlers', () => {
     expect(agentAwakeService.setMode).not.toHaveBeenCalled()
   })
 
+  it('prepares local roots after a host override', async () => {
+    const settings = { workspaceDir: '/old/workspaces', nestWorkspaces: false }
+    const hostSettingOverrides = { local: { defaultWorktreeLocation: '/local/workspaces' } }
+    store.getSettings.mockReturnValue(settings)
+    store.updateSettings.mockReturnValue({ ...settings, hostSettingOverrides })
+    registerSettingsHandlers(store as never)
+    const handler = handleMock.mock.calls.find((call) => call[0] === 'settings:set')?.[1] as (
+      _event: unknown,
+      args: unknown
+    ) => Promise<unknown>
+    await handler(settingsInvokeEvent, { hostSettingOverrides })
+    expect(prepareLocalWorktreeRootsForReposMock).toHaveBeenCalledWith(store)
+  })
+
   it('prepares local worktree roots when workspace directory changes', async () => {
     store.getSettings.mockReturnValue({ workspaceDir: '/old/workspaces', nestWorkspaces: false })
     store.updateSettings.mockReturnValue({ workspaceDir: '/new/workspaces', nestWorkspaces: false })

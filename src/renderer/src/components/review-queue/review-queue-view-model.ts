@@ -52,6 +52,12 @@ export function reviewStateLabel(state: ReviewState): string {
 
 export function reviewReasonLabel(reason: ReviewPriorityReason): string {
   const fallback: Record<ReviewPriorityReasonType, string> = {
+    merge_conflict: translate('auto.components.reviewQueue.reason.mergeConflict', 'Merge conflict'),
+    checks_failed: translate('auto.components.reviewQueue.reason.checksFailed', 'Checks failed'),
+    changes_requested: translate(
+      'auto.components.reviewQueue.reason.changesRequested',
+      'Changes requested'
+    ),
     failed_tests: translate('auto.components.reviewQueue.reason.failedTests', 'Tests failed'),
     review_pending: translate(
       'auto.components.reviewQueue.reason.reviewPending',

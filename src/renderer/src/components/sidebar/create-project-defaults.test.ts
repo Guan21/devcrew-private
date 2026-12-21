@@ -8,17 +8,17 @@ import {
 
 describe('create project defaults', () => {
   it('builds the POSIX default project parent', () => {
-    expect(getDefaultCreateProjectParent('/Users/alice')).toBe('/Users/alice/orca/projects')
+    expect(getDefaultCreateProjectParent('/Users/alice')).toBe('/Users/alice/devcrew/projects')
   })
 
   it('builds the Windows default project parent', () => {
     expect(getDefaultCreateProjectParent('C:\\Users\\alice')).toBe(
-      'C:\\Users\\alice\\orca\\projects'
+      'C:\\Users\\alice\\devcrew\\projects'
     )
   })
 
   it('derives the runtime project default from a resolved server home', () => {
-    expect(getDefaultCreateProjectParent('/home/alice')).toBe('/home/alice/orca/projects')
+    expect(getDefaultCreateProjectParent('/home/alice')).toBe('/home/alice/devcrew/projects')
   })
 
   it('joins path previews without mixing separators', () => {
@@ -134,4 +134,11 @@ describe('create project defaults', () => {
       })
     ).toBe('D:\\code\\orca\\projects')
   })
+})
+
+it('summarizes only the actual branded project parent', () => {
+  const parent = '/Users/ana/devcrew/projects'
+  expect(formatCreateProjectParentSummary({ parent, defaultParent: parent })).toBe(
+    '~/devcrew/projects'
+  )
 })

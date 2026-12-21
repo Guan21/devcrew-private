@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { createHash, createPublicKey, randomBytes, randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import { vpnBinding } from './vpn-binding'
 import { collaborationView, type LanCollaboration } from '../../shared/lan-collaboration'
 import {
   lanOffer,
@@ -16,7 +17,7 @@ import type { OfflineTeamProjectClient } from '../offline-team-project-journal'
 import type { TeamChannel } from './secure-socket'
 
 export const invitation = z.strictObject({
-  offer: lanOffer,
+  offer: lanOffer.extend({ vpn: z.literal(true).optional() }),
   secret: z.string().regex(/^[a-f0-9]{48}$/),
   expiresAt: z.number().int().positive()
 })
@@ -27,12 +28,14 @@ export type PublishResult = 'ok' | 'denied' | 'invalid' | 'conflict'
 
 export function readLanInvite(text: string): Invitation | null {
   try {
-    if (!/^DCT1\.[\w-]{32,1024}$/.test(text)) {
+    if (!/^DC[TV]1\.[\w-]{32,1024}$/.test(text)) {
       return null
     }
     const value = JSON.parse(Buffer.from(text.slice(5), 'base64url').toString('utf8'))
     const result = invitation.safeParse(value)
-    return result.success ? result.data : null
+    return result.success && !!result.data.offer.vpn === text.startsWith('DCV1.')
+      ? result.data
+      : null
   } catch {
     return null
   }
@@ -44,7 +47,7 @@ export function createInvite(offer: LanOffer) {
   return {
     secret,
     expiresAt,
-    code: `DCT1.${Buffer.from(JSON.stringify({ offer, secret, expiresAt })).toString('base64url')}`
+    code: `${offer.vpn ? 'DCV1' : 'DCT1'}.${Buffer.from(JSON.stringify({ offer, secret, expiresAt })).toString('base64url')}`
   }
 }
 
@@ -190,7 +193,10 @@ export function isCurrentLiveView(
     advances(prior?.dependencies, next.dependencies) && advances(prior?.ownership, next.ownership)
   )
 }
-export const target = lanOffer.extend({ deviceName: lanLabel(48) })
+export const target = lanOffer.extend({
+  deviceName: lanLabel(48),
+  vpnBinding: vpnBinding.optional()
+})
 export const liveFrame = z.strictObject({ type: z.literal('team.live'), view: collaborationView })
 export const denied = z.strictObject({ type: z.literal('denied') })
 export const result = z.strictObject({

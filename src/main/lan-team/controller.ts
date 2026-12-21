@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { mkdirSync } from 'node:fs'
 import {
   MAX_LAN_PROJECTS,
@@ -7,7 +8,8 @@ import {
   type LanCommand
 } from '../../shared/lan-team'
 import { hasLanIdentity, loadLanIdentity, switchLanProject, type LanIdentity } from './identity'
-import { listLanAddresses, listLanOptions, discoverTeams, isOnLan } from './network'
+import { listLanOptions, discoverTeams } from './network'
+import { bindTeamAddress, joinTeamAddress } from './team-route'
 import { startLanHost } from './host'
 import { startLanClient } from './client'
 import { principal, readLanInvite, type Failure } from './protocol'
@@ -88,6 +90,7 @@ export function createLanController(
       ? {
           mode: 'disconnected',
           name: known.name,
+          ...(known.vpnBinding ? { vpn: true } : {}),
           addresses: [],
           ...(saved?.paused ? { pausedTeamId: known.teamId } : {})
         }
@@ -177,11 +180,12 @@ export function createLanController(
         return failure('unavailable')
       }
       if (input.type === 'host') {
-        if (!listLanAddresses().includes(input.address)) {
+        const binding = bindTeamAddress(input.address, input.vpn)
+        if (!binding) {
           return failure('network')
         }
         await launchHost({
-          address: input.address,
+          ...binding,
           port: 0,
           name: input.name,
           teamId: randomUUID(),
@@ -199,23 +203,16 @@ export function createLanController(
         if (expiresAt <= Date.now()) {
           return failure('expired')
         }
-        if (!isOnLan(offer.address)) {
+        const binding = joinTeamAddress(offer, input.vpnAddress)
+        if (!binding) {
           return failure('network')
         }
-        const selected = input.found
-        if (
-          selected &&
-          (offer.name !== selected.name ||
-            offer.hostKey !== selected.hostKey ||
-            offer.address !== selected.address ||
-            offer.port !== selected.port ||
-            offer.teamId !== selected.teamId)
-        ) {
+        if (input.found && !isDeepStrictEqual(input.found, offer)) {
           return failure('denied')
         }
         client = startLanClient(
           getIdentity(),
-          { ...offer, deviceName: input.deviceName },
+          { ...binding, deviceName: input.deviceName },
           operation.signal,
           secret
         )

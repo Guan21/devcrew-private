@@ -4,11 +4,11 @@ function pathSeparatorFor(pathValue: string): '/' | '\\' {
   return pathValue.includes('\\') ? '\\' : '/'
 }
 
-/** True only for `{home}/orca/projects` on the usual OS home layouts. A configured
+/** Recognize stock and legacy project parents on the usual OS home layouts. A configured
  *  directory that merely ends in `orca/projects` (e.g. `/data/orca/projects`) must
  *  stay verbatim — the `~` shorthand would otherwise lie. */
 function isHomeProjectsFallback(pathValue: string): boolean {
-  return /^(?:\/(?:Users|home)\/[^/]+|[A-Za-z]:[\\/]Users[\\/][^\\/]+)[\\/]orca[\\/]projects$/.test(
+  return /^(?:\/(?:Users|home)\/[^/]+|[A-Za-z]:[\\/]Users[\\/][^\\/]+)[\\/](?:devcrew|orca)[\\/]projects$/.test(
     pathValue
   )
 }
@@ -42,7 +42,7 @@ export function getDefaultCreateProjectParent(homeDir: string): string {
   if (!trimmedHomeDir) {
     return ''
   }
-  return joinCreateProjectPath(joinCreateProjectPath(trimmedHomeDir, 'orca'), 'projects')
+  return joinCreateProjectPath(joinCreateProjectPath(trimmedHomeDir, 'devcrew'), 'projects')
 }
 
 export function getCreateProjectDefaultParentAutoFill({
@@ -97,7 +97,9 @@ export function formatCreateProjectParentSummary({
     !isRemoteHost &&
     isHomeProjectsFallback(trimmedParent)
   ) {
-    return '~/orca/projects'
+    return trimmedParent.endsWith('devcrew/projects') || trimmedParent.endsWith('devcrew\\projects')
+      ? '~/devcrew/projects'
+      : '~/orca/projects'
   }
   return trimmedParent
 }

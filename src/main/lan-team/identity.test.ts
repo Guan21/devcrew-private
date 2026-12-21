@@ -66,6 +66,29 @@ function file(root: string) {
   return join(root, entries[0]!)
 }
 
+it('preserves a VPN binding across reopening, without relaxing ordinary LAN profiles', () => {
+  const root = folder(),
+    store = storage()
+  const identity = loadLanIdentity(root, store)
+  const entry = {
+    ...joined,
+    address: '100.88.0.8',
+    vpnBinding: { address: '100.95.0.11', name: 'Tailscale' }
+  }
+  identity.save({ joined: entry })
+  expect(loadLanIdentity(root, store).saved().joined).toEqual(entry)
+  for (const invalid of [
+    { ...entry, vpnBinding: undefined },
+    { ...entry, address: '1.2.3.4' },
+    { ...entry, address: entry.vpnBinding.address },
+    { ...entry, vpnBinding: { ...entry.vpnBinding, name: 'Ethernet' } }
+  ]) {
+    expect(() => identity.save({ joined: invalid })).toThrow()
+  }
+  expect(() => identity.save({ hosting: { ...hosting, vpnBinding: entry.vpnBinding } })).toThrow()
+  expect(loadLanIdentity(root, store).saved().joined).toEqual(entry)
+})
+
 it('persists the same signing, box and team identities and isolates returned state', async () => {
   const root = folder(),
     store = storage()
