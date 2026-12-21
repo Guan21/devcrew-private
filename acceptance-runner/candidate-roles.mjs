@@ -97,8 +97,8 @@ export function createRoleSampler(reader, exe, relocated) {
 
 // Invoked only in the two existing synthetic, isolated Windows verification programs.
 export function expectedBetaVersion(commit) {
-  // The Windows recheck job still uses the archived beta.1 binary.
-  return commit === 'bcd5676791bb1c52bc2209c1c7e04c7511756168' ? '1.4.197-beta.1' : '1.4.197-beta.2'
+  if (commit === 'd3f716574c6014a8d81b3c24cc1e72dd40281270') return '1.4.197-beta.2'
+  return commit === 'bcd5676791bb1c52bc2209c1c7e04c7511756168' ? '1.4.197-beta.1' : '1.4.197-beta.3'
 }
 
 export function candidateSampler(dist, executable) {
