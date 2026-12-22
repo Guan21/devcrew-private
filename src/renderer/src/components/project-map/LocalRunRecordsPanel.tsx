@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { translate } from '@/i18n/i18n'
 import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
 import type { LocalRunRecords } from '../../../../shared/local-run-records'
 import type { IsolatedTaskReceiptApi } from '../../../../shared/isolated-task-create-receipt'
@@ -150,13 +151,17 @@ function RecordsContent({
   const current = result?.projectId === projectId && result.runId === runId ? result : null
   return (
     <section
-      aria-label="Local Run records"
+      aria-label={translate('auto.components.projectMap.localRunRecords', 'Local Run records')}
       className="mx-5 mt-4 shrink-0 space-y-2 rounded-lg border border-border bg-card p-4 text-card-foreground md:mx-6"
     >
-      <h2 className="text-sm font-medium">Local Run records</h2>
+      <h2 className="text-sm font-medium">
+        {translate('auto.components.projectMap.localRunRecords', 'Local Run records')}
+      </h2>
       <p className="text-xs text-muted-foreground">
-        Run → Project: user_declared organization. This snapshot is not live team state or verified
-        execution.
+        {translate(
+          'auto.components.projectMap.localRunScope',
+          'Run → Project: user_declared organization. This snapshot is not live team state or verified execution.'
+        )}
       </p>
       <div className="flex flex-wrap gap-2">
         <Select
@@ -168,8 +173,12 @@ function RecordsContent({
             setBusy(false)
           }}
         >
-          <SelectTrigger aria-label="Local Run">
-            <SelectValue placeholder="Choose a Run" />
+          <SelectTrigger
+            aria-label={translate('auto.components.projectMap.localRunLabel', 'Local Run')}
+          >
+            <SelectValue
+              placeholder={translate('auto.components.projectMap.localRunChoose', 'Choose a Run')}
+            />
           </SelectTrigger>
           <SelectContent>
             {options.runs.map((run) => (
@@ -186,11 +195,13 @@ function RecordsContent({
           disabled={!runId || busy}
           onClick={() => void read()}
         >
-          Read records
+          {translate('auto.components.projectMap.localRunRead', 'Read records')}
         </Button>
       </div>
       {options.runs.length === 0 && (
-        <p className="text-xs text-muted-foreground">No eligible local Runs.</p>
+        <p className="text-xs text-muted-foreground">
+          {translate('auto.components.projectMap.localRunEmpty', 'No eligible local Runs.')}
+        </p>
       )}
       {message && (
         <p role="status" className="text-xs text-muted-foreground">
@@ -199,31 +210,50 @@ function RecordsContent({
       )}
       {current?.status === 'revoked' && (
         <p role="status" className="text-xs text-muted-foreground">
-          Run declaration revoked. No task records are shown.
+          {translate(
+            'auto.components.projectMap.localRunRevoked',
+            'Run declaration revoked. No task records are shown.'
+          )}
         </p>
       )}
       {current?.status === 'unavailable' && (
         <p role="status" className="text-xs text-muted-foreground">
-          Local records unavailable:{' '}
+          {translate(
+            'auto.components.projectMap.localRunUnavailable',
+            'Local records unavailable:'
+          )}{' '}
           {current.reason === 'reconfirmation_required'
-            ? 'Run declaration needs reconfirmation.'
-            : 'No current declaration for this Project and Run.'}
+            ? translate(
+                'auto.components.projectMap.localRunReconfirm',
+                'Run declaration needs reconfirmation.'
+              )
+            : translate(
+                'auto.components.projectMap.localRunMissing',
+                'No current declaration for this Project and Run.'
+              )}
         </p>
       )}
       {current?.status === 'error' && (
         <p role="alert" className="text-xs text-muted-foreground">
-          Local records could not be read.
+          {translate(
+            'auto.components.projectMap.localRunReadError',
+            'Local records could not be read.'
+          )}
         </p>
       )}
       {current?.status === 'ready' && (
         <>
           <p className="text-xs text-muted-foreground">
-            Run record exists in the local database. Project association is user_declared. Agent
-            identity unavailable. Execution identity unavailable.
+            {translate(
+              'auto.components.projectMap.localRunRecordPresent',
+              'Run record exists in the local database. Project association is user_declared. Agent identity unavailable. Execution identity unavailable.'
+            )}
           </p>
           <p className="text-xs text-muted-foreground">
-            Task records unavailable: this Run declaration does not authorize Task data. Independent
-            Task Project authority is unavailable.
+            {translate(
+              'auto.components.projectMap.localRunNoTaskAuthority',
+              'Task records unavailable: this Run declaration does not authorize Task data. Independent Task Project authority is unavailable.'
+            )}
           </p>
         </>
       )}

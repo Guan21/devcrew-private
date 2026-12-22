@@ -1156,10 +1156,7 @@
         "76a95f7f47": "作成",
         "f05d237049": "まずプロジェクトを追加",
         "f9eaa9e12d": "プロジェクトを追加",
-        "6ca6ff404e": "ORCA",
-        "520304a067": "DevCrew のロゴ",
         "ce44fad849": "依存関係が欠落している",
-        "c1cf168479": "非表示",
         "00cee697c1": "ターミナルで「gh auth login」を実行して、GitHub アカウントに接続します。",
         "9f96d018b7": "GitHub CLI が認証されていません",
         "73e1ad4282": "DevCrew は、GitHub CLI (gh) を使用して、PR、Issue、チェックを表示します。",
@@ -1169,9 +1166,6 @@
         "cd21242762": "プロジェクトを追加して開始します。",
         "9c00bd4adf": "開始するには、サイドバーからワークスペースを選択します。",
         "16e9e3df89": "星付き",
-        "0d0ace8861": "GitHub でスターを付ける",
-        "ec43b38ba7": "GitHub でスター済み",
-        "157bb5ecbb": "GitHub を開く",
         "preflightDismiss": "閉じる"
       },
       "LinearIssueMarkdownDescriptionEditor": {
@@ -6651,9 +6645,9 @@
           "0fa21e19ec": "ワークスペースの名前。通常はブランチ名に基づきます。",
           "54c73d88d0": "作成されるワークツリーへのパス。セットアップコマンドはこのディレクトリから実行されます。",
           "30952c4aa4": "メインリポジトリチェックアウトへのパス。 .env などの共有ファイルをワークツリーにコピーする場合に便利です。",
-          "9b821fa19d": "# 例: echo \"$ORCA_WORKSPACE_NAME をクリーンアップしています\"",
+          "9b821fa19d": "# 例: echo \"$DEVCREW_WORKSPACE_NAME をクリーンアップしています\"",
           "6f90ebe3fd": "ワークツリーがアーカイブまたは削除される前に実行されます。",
-          "a3fc966677": "# 例: pnpm install cp \"$ORCA_ROOT_PATH/.env\" \"$ORCA_WORKTREE_PATH/.env\"",
+          "a3fc966677": "# 例: pnpm install && cp \"$DEVCREW_ROOT_PATH/.env\" \"$DEVCREW_WORKTREE_PATH/.env\"",
           "f0710e1c83": "新規ワークツリーが作成された後に実行されます。 deps をインストールし、env ファイルをコピーし、移行を実行します。",
           "8561b0665f": "まず orca.yaml、次にローカルのコマンドの順です。",
           "0e8b2a520d": "orca.yaml を無視します。ローカルコマンドのみを実行します。",
@@ -15089,5 +15083,11 @@
     "failures": "失敗したテスト",
     "reviews": "レビュー依頼",
     "runs": "失敗した実行"
+  },
+  "project": {
+    "yaml": {
+      "retry": "ファイル名を再コピー",
+      "copy": "ファイル名をコピー"
+    }
   }
 }

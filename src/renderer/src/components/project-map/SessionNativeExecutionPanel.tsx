@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { translate } from '@/i18n/i18n'
 import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
 import type {
   SessionNativeExecutionApi,
@@ -259,10 +260,15 @@ function SessionContent({
   }
   return (
     <section
-      aria-label="Session native execution"
+      aria-label={translate(
+        'auto.components.projectMap.nativeSessionExecution',
+        'Session native execution'
+      )}
       className="space-y-2 border-b border-border p-3 text-xs"
     >
-      <div className="font-medium">Project execution</div>
+      <div className="font-medium">
+        {translate('auto.components.projectMap.nativeProjectExecution', 'Project execution')}
+      </div>
       <SessionNativeWorkspaceField
         api={api}
         projectId={projectId}
@@ -293,7 +299,7 @@ function SessionContent({
           data-native-authorize
           onClick={() => void request('authorize')}
         >
-          Bind session
+          {translate('auto.components.projectMap.nativeBindSession', 'Bind session')}
         </Button>
         <Button
           size="sm"
@@ -302,7 +308,7 @@ function SessionContent({
           data-native-prepare
           onClick={() => void request('prepare')}
         >
-          Prepare execution
+          {translate('auto.components.projectMap.nativePrepare', 'Prepare execution')}
         </Button>
         <Button
           size="sm"
@@ -317,7 +323,7 @@ function SessionContent({
           data-native-submit
           onClick={() => void request('submit')}
         >
-          Execute task
+          {translate('auto.components.projectMap.nativeExecute', 'Execute task')}
         </Button>
         <Button
           size="sm"
@@ -326,7 +332,7 @@ function SessionContent({
           data-native-read
           onClick={() => void request('read')}
         >
-          Read evidence
+          {translate('auto.components.projectMap.nativeReadEvidence', 'Read evidence')}
         </Button>
         <Button
           size="sm"
@@ -335,7 +341,7 @@ function SessionContent({
           data-native-revoke
           onClick={() => void request('revoke')}
         >
-          Cancel / revoke
+          {translate('auto.components.projectMap.nativeCancel', 'Cancel / revoke')}
         </Button>
       </div>
       {operation && 'state' in operation && (
@@ -372,7 +378,10 @@ function SessionContent({
         </dl>
       ) : (
         <p data-native-unproven className="text-muted-foreground">
-          NOT_PROVEN — current execution evidence is unavailable.
+          {translate(
+            'auto.components.projectMap.nativeNoEvidence',
+            'NOT_PROVEN — current execution evidence is unavailable.'
+          )}
         </p>
       )}
       {api && (

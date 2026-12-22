@@ -1,3 +1,4 @@
+import { translate } from '@/i18n/i18n'
 import React, { useEffect, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -7,12 +8,6 @@ import type {
   ImpactReviewDisplayWarning,
   RequestImpactReviewDecision
 } from '../../../../shared/change-impact/impact-review-delivery-contract'
-
-const openActions = [
-  ['acknowledged', 'Acknowledge'],
-  ['dismissed', 'Dismiss']
-] as const
-const closedActions = [['reopened', 'Reopen']] as const
 
 function DecisionControls({
   warning,
@@ -36,6 +31,14 @@ function DecisionControls({
     }
   }
 
+  const openActions = [
+    ['acknowledged', translate('projectPulse.impactReview.acknowledge', 'Acknowledge')],
+    ['dismissed', translate('projectPulse.impactReview.dismiss', 'Dismiss')]
+  ] as const
+  const closedActions = [
+    ['reopened', translate('projectPulse.impactReview.reopen', 'Reopen')]
+  ] as const
+
   const actions: readonly (readonly [ImpactReviewAction, string])[] =
     warning.status === 'open' ? openActions : closedActions
   return (
@@ -51,7 +54,11 @@ function DecisionControls({
           {label}
         </Button>
       ))}
-      {failed && <p role="alert">Unable to save this decision.</p>}
+      {failed && (
+        <p role="alert">
+          {translate('projectPulse.impactReview.unableToSave', 'Unable to save this decision.')}
+        </p>
+      )}
     </div>
   )
 }
@@ -115,27 +122,44 @@ export function ImpactReviewDelivery({
     : warnings
   return (
     <section
-      aria-label="Change Impact"
+      aria-label={translate('projectPulse.impactReview.title', 'Change Impact')}
       className="max-h-96 shrink-0 overflow-y-auto rounded-lg border border-border bg-card p-4 text-sm text-card-foreground scrollbar-sleek"
     >
-      <h2 className="font-semibold">Change Impact</h2>
-      {!visibleWarnings.length && <p>No active impact warnings.</p>}
+      <h2 className="font-semibold">
+        {translate('projectPulse.impactReview.title', 'Change Impact')}
+      </h2>
+      {!visibleWarnings.length && (
+        <p>{translate('projectPulse.impactReview.empty', 'No active impact warnings.')}</p>
+      )}
       {visibleWarnings.map((warning) => (
         <article
           key={warning.warningId}
-          aria-label={`Impact ${warning.warningId}`}
+          aria-label={translate('projectPulse.impactReview.warning', 'Impact {{warningId}}', {
+            warningId: warning.warningId
+          })}
           className="mt-3 border-t border-border pt-3"
         >
           <p>{warning.explanation}</p>
-          <p>Owners: {warning.ownerIds.join(', ')}</p>
           <p>
-            Tasks: {warning.sourceTaskId} → {warning.impactedTaskIds.join(', ')}
+            {translate('projectPulse.impactReview.owners', 'Owners: {{owners}}', {
+              owners: warning.ownerIds.join(', ')
+            })}
+          </p>
+          <p>
+            {translate('projectPulse.impactReview.tasks', 'Tasks: {{source}} → {{targets}}', {
+              source: warning.sourceTaskId,
+              targets: warning.impactedTaskIds.join(', ')
+            })}
           </p>
           <Badge variant="secondary" role="status">
             {warning.status}
           </Badge>
           <details>
-            <summary>Decision history ({warning.audit.length})</summary>
+            <summary>
+              {translate('projectPulse.impactReview.history', 'Decision history ({{total}})', {
+                total: warning.audit.length
+              })}
+            </summary>
             <ol>
               {warning.audit.map((entry) => (
                 <li key={entry.decisionId}>

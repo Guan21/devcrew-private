@@ -1,3 +1,4 @@
+import { translate } from '@/i18n/i18n'
 import { Button } from '../ui/button'
 import { Label } from '../ui/label'
 import { Textarea } from '../ui/textarea'
@@ -12,7 +13,9 @@ export function SessionNativeTaskField({ id, prompt, disabled, onChange }: Props
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Label htmlFor={`${id}-prompt`}>Codex task</Label>
+        <Label htmlFor={`${id}-prompt`}>
+          {translate('auto.components.projectMap.nativeCodexTask', 'Codex task')}
+        </Label>
         <Button
           size="xs"
           variant="outline"
@@ -41,8 +44,10 @@ export function SessionNativeTaskField({ id, prompt, disabled, onChange }: Props
         }}
       />
       <p className="text-muted-foreground">
-        Read-only execution. Review the task and account in the native confirmation before
-        executing.
+        {translate(
+          'auto.components.projectMap.nativeReadOnlyNotice',
+          'Read-only execution. Review the task and account in the native confirmation before executing.'
+        )}
       </p>
     </div>
   )

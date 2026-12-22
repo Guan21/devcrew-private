@@ -4,6 +4,7 @@ import type {
   IsolatedTaskReceiptResult,
   TaskCreateReceipt
 } from '../../../../shared/isolated-task-create-receipt'
+import { translate } from '@/i18n/i18n'
 import { Button } from '../ui/button'
 import { Textarea } from '../ui/textarea'
 
@@ -184,12 +185,24 @@ function ReceiptOperation({ api, projectId, runId }: Props): React.JSX.Element {
     void api.revoke().catch(() => {})
   }
   return (
-    <section aria-label="Isolated Task receipt" className="space-y-2 border-t border-border pt-3">
+    <section
+      aria-label={translate(
+        'auto.components.projectMap.isolatedTaskReceipt',
+        'Isolated Task receipt'
+      )}
+      className="space-y-2 border-t border-border pt-3"
+    >
       <p className="text-xs text-muted-foreground">
-        Isolated test authorization: injected_test_policy. Production authorization unavailable.
+        {translate(
+          'auto.components.projectMap.isolatedTaskPolicy',
+          'Isolated test authorization: injected_test_policy. Production authorization unavailable.'
+        )}
       </p>
       <Textarea
-        aria-label="Logical Task specification"
+        aria-label={translate(
+          'auto.components.projectMap.isolatedTaskSpec',
+          'Logical Task specification'
+        )}
         value={spec}
         disabled={attempted}
         onChange={(event) => setSpec(event.target.value)}
@@ -201,7 +214,10 @@ function ReceiptOperation({ api, projectId, runId }: Props): React.JSX.Element {
           disabled={attempted || !spec.trim()}
           onClick={() => void create()}
         >
-          Create logical Task and read receipt
+          {translate(
+            'auto.components.projectMap.isolatedTaskCreate',
+            'Create logical Task and read receipt'
+          )}
         </Button>
         <Button
           data-task-receipt-read
@@ -210,7 +226,7 @@ function ReceiptOperation({ api, projectId, runId }: Props): React.JSX.Element {
           disabled={!operation.current || busy}
           onClick={() => void read()}
         >
-          Read this receipt
+          {translate('auto.components.projectMap.isolatedTaskRead', 'Read this receipt')}
         </Button>
         <Button
           data-task-receipt-revoke
@@ -219,7 +235,7 @@ function ReceiptOperation({ api, projectId, runId }: Props): React.JSX.Element {
           disabled={!attempted}
           onClick={revoke}
         >
-          Revoke receipt access
+          {translate('auto.components.projectMap.isolatedTaskRevoke', 'Revoke receipt access')}
         </Button>
       </div>
       {message && (
@@ -229,8 +245,11 @@ function ReceiptOperation({ api, projectId, runId }: Props): React.JSX.Element {
       )}
       {receipt && (
         <p role="status" className="text-xs text-muted-foreground">
-          Logical Task record committed: {receipt.taskId}. Agent identity unavailable. Execution
-          identity unavailable.
+          {translate(
+            'auto.components.projectMap.isolatedTaskCommitted',
+            'Logical Task record committed: {{taskId}}. Agent identity unavailable. Execution identity unavailable.',
+            { taskId: receipt.taskId }
+          )}
         </p>
       )}
     </section>
