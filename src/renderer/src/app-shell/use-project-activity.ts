@@ -14,6 +14,60 @@ function ipcFailure(error: unknown, channel: string) {
 
 type Source<T> = T | 'loading' | 'unavailable' | 'error'
 
+type Activity = Source<DevelopmentEvent[]>
+
+function pollActivity(
+  read: () => Promise<DevelopmentEvent[] | 'unavailable'>,
+  publish: (value: Activity) => void,
+  delay: number,
+  onInvalidated?: (stop: () => void) => () => void
+) {
+  let active = true
+  let timer: ReturnType<typeof setTimeout> | undefined
+  function stop() {
+    active = false
+    clearTimeout(timer)
+  }
+  const unsubscribe = onInvalidated?.(() => {
+    stop()
+    publish('unavailable')
+  })
+  async function refresh() {
+    if (!active) {
+      return
+    }
+    let result: Activity
+    try {
+      result = await read()
+    } catch (error) {
+      if (!active) {
+        return
+      }
+      if (onInvalidated) {
+        // Failed native reads must wait for a new subscription.
+        publish(ipcFailure(error, 'isolated-native:list-attempts'))
+        return
+      }
+      result = 'error'
+    }
+    if (!active) {
+      return
+    }
+    publish(result)
+    if (active) {
+      timer = setTimeout(refresh, delay)
+    }
+  }
+  if (active) {
+    publish('loading')
+    void refresh()
+  }
+  return () => {
+    stop()
+    unsubscribe?.()
+  }
+}
+
 // The parent remounts this subscription for each selection, including A → B → A.
 export function useProjectActivity(projectId: string, workspace: MapWorkspace | undefined) {
   const [git, setGit] = useState<Source<DevelopmentEvent[]>>(workspace ? 'loading' : 'unavailable')
@@ -23,29 +77,15 @@ export function useProjectActivity(projectId: string, workspace: MapWorkspace | 
     if (!workspace) {
       return
     }
-    let active = true
     const cache = {}
-    let timer: ReturnType<typeof setTimeout>
-    const read = async () => {
-      try {
+    return pollActivity(
+      async () => {
         const events = await readProjectGitEvents(projectId, workspace, cache)
-        if (active) {
-          setGit(events?.filter((e) => e.projectId === projectId) ?? 'unavailable')
-        }
-      } catch {
-        if (active) {
-          setGit('error')
-        }
-      }
-      if (active) {
-        timer = setTimeout(read, 5000)
-      }
-    }
-    void read()
-    return () => {
-      active = false
-      clearTimeout(timer)
-    }
+        return events?.filter((e) => e.projectId === projectId) ?? 'unavailable'
+      },
+      setGit,
+      5000
+    )
   }, [projectId, workspace])
 
   useEffect(() => {
@@ -101,34 +141,16 @@ export function useProjectActivity(projectId: string, workspace: MapWorkspace | 
       return
     }
     const { workspaceId } = workspace
-    let active = true
-    let timer: ReturnType<typeof setTimeout>
-    const revoke = api.onInvalidated(() => {
-      active = false
-      clearTimeout(timer)
-      setAttempts('unavailable')
-    })
     const list = api.listAttempts
-    const read = async () => {
-      try {
+    return pollActivity(
+      async () => {
         const rows = await list({ projectId, workspaceId })
-        if (active) {
-          setAttempts(rows.length ? attemptActivity(projectId, workspaceId, rows) : 'unavailable')
-          timer = setTimeout(read, 30000)
-        }
-      } catch (error) {
-        if (active) {
-          setAttempts(ipcFailure(error, 'isolated-native:list-attempts'))
-        }
-      }
-    }
-    setAttempts('loading')
-    void read()
-    return () => {
-      active = false
-      clearTimeout(timer)
-      revoke()
-    }
+        return rows.length ? attemptActivity(projectId, workspaceId, rows) : 'unavailable'
+      },
+      setAttempts,
+      30000,
+      (stop) => api.onInvalidated(stop)
+    )
   }, [projectId, workspace])
   return { git, map, attempts }
 }
