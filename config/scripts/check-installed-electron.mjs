@@ -49,7 +49,7 @@ try {
   assert.equal(main.packaged, true)
   if (process.env.DEVCREW_INTERNAL_BETA === '1') {
     assert.equal(main.name, 'DevCrew Beta')
-    assert.equal(main.version, '1.4.197-beta.4')
+    assert.equal(main.version, '1.4.197-beta.5')
     assert.equal(basename(main.userData), 'DevCrew Beta')
     result.betaIdentity = 'PASS'
   }

@@ -83,7 +83,7 @@ describe('DevCrew internal Beta packaging', () => {
     expect(beta.extraMetadata).toMatchObject({
       name: 'devcrew-beta',
       productName: 'DevCrew Beta',
-      version: '1.4.197-beta.4'
+      version: '1.4.197-beta.5'
     })
     expect(beta.win.executableName).toBe('DevCrew Beta')
     expect(beta.nsis.include).toBeUndefined()
@@ -98,7 +98,7 @@ describe('DevCrew internal Beta packaging', () => {
   it('does not advertise stable build compatibility on Mac', () => {
     expect(
       createMacBuildCompatibility({
-        version: '1.4.197-beta.4',
+        version: '1.4.197-beta.5',
         commit: 'abc123',
         architecture: 'arm64',
         appId: 'dev.devcrew.beta'

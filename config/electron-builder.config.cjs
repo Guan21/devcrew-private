@@ -54,7 +54,7 @@ if (
 const betaMetadata = {
   name: 'devcrew-beta',
   productName: 'DevCrew Beta',
-  version: `${require('../package.json').version}-beta.4`
+  version: `${require('../package.json').version}-beta.5`
 }
 const productName = internalBeta
   ? betaMetadata.productName
