@@ -4,6 +4,7 @@ import type {
   SessionNativeExecutionApi,
   SessionNativeAttemptSummary
 } from '../../../../shared/session-native-execution'
+import { translate } from '@/i18n/i18n'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { Label } from '../ui/label'
@@ -169,23 +170,44 @@ function AttemptResult({
   }
 
   return (
-    <section className="space-y-2 border-t border-border pt-3" aria-label="Task attempt result">
-      <Label htmlFor={inputId}>Task attempt</Label>
+    <section
+      className="space-y-2 border-t border-border pt-3"
+      aria-label={translate(
+        'auto.components.projectMap.nativeAttemptResult',
+        'Task attempt result'
+      )}
+    >
+      <Label htmlFor={inputId}>
+        {translate('auto.components.projectMap.nativeAttemptLabel', 'Task attempt')}
+      </Label>
       <div className="flex flex-wrap items-center gap-2">
         {api.listAttempts ? (
           <>
             <Select value={attemptId} onValueChange={select} disabled={pending}>
               <SelectTrigger id={inputId} data-native-attempt-select>
-                <SelectValue placeholder="Read saved task history" />
+                <SelectValue
+                  placeholder={translate(
+                    'auto.components.projectMap.nativeAttemptHistoryHint',
+                    'Read saved task history'
+                  )}
+                />
               </SelectTrigger>
               <SelectContent>
                 {currentAttemptId &&
                   !history.some((item) => item.attemptId === currentAttemptId) && (
-                    <SelectItem value={currentAttemptId}>Current task attempt</SelectItem>
+                    <SelectItem value={currentAttemptId}>
+                      {translate(
+                        'auto.components.projectMap.nativeAttemptCurrent',
+                        'Current task attempt'
+                      )}
+                    </SelectItem>
                   )}
                 {history.map((item) => (
                   <SelectItem key={item.attemptId} value={item.attemptId}>
-                    {item.terminalState} · Run {item.runId.slice(0, 8)} · Task{' '}
+                    {item.terminalState}{' '}
+                    {translate('auto.components.projectMap.nativeAttemptRun', '· Run')}{' '}
+                    {item.runId.slice(0, 8)}{' '}
+                    {translate('auto.components.projectMap.nativeAttemptTask', '· Task')}{' '}
                     {item.taskId.slice(0, 8)} · {new Date(item.receivedAt).toLocaleString()}
                   </SelectItem>
                 ))}
@@ -198,7 +220,7 @@ function AttemptResult({
               disabled={pending || !projectId || !workspaceId}
               onClick={() => void readHistory()}
             >
-              Read history
+              {translate('auto.components.projectMap.nativeAttemptReadHistory', 'Read history')}
             </Button>
           </>
         ) : (
@@ -211,13 +233,18 @@ function AttemptResult({
           disabled={pending || !attemptId || !projectId || !workspaceId}
           onClick={() => void read()}
         >
-          Read result
+          {translate('auto.components.projectMap.nativeAttemptReadResult', 'Read result')}
         </Button>
       </div>
       <div className="space-y-1 text-xs" aria-live="polite">
         {snapshot ? (
           <>
-            <div className="font-medium">Saved structured execution</div>
+            <div className="font-medium">
+              {translate(
+                'auto.components.projectMap.nativeAttemptSaved',
+                'Saved structured execution'
+              )}
+            </div>
             <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 break-all">
               {Object.entries({
                 Project: snapshot.projectId,
@@ -234,34 +261,62 @@ function AttemptResult({
                 </div>
               ))}
             </dl>
-            <div>State: {snapshot.terminalState}</div>
+            <div>
+              {translate('auto.components.projectMap.nativeAttemptState', 'State:')}{' '}
+              {snapshot.terminalState}
+            </div>
             <pre className="whitespace-pre-wrap break-words font-mono">{snapshot.result}</pre>
             <dl className="space-y-1 break-all text-muted-foreground">
               <div>
-                <dt className="inline">Main request: </dt>
+                <dt className="inline">
+                  {translate(
+                    'auto.components.projectMap.nativeAttemptRequest',
+                    'Main request:'
+                  )}{' '}
+                </dt>
                 <dd className="inline">{snapshot.requestId}</dd>
               </div>
               <div>
-                <dt className="inline">Provider session: </dt>
+                <dt className="inline">
+                  {translate(
+                    'auto.components.projectMap.nativeAttemptSession',
+                    'Provider session:'
+                  )}{' '}
+                </dt>
                 <dd className="inline">{snapshot.providerSessionId}</dd>
               </div>
               <div>
-                <dt className="inline">Provider thread: </dt>
+                <dt className="inline">
+                  {translate(
+                    'auto.components.projectMap.nativeAttemptThread',
+                    'Provider thread:'
+                  )}{' '}
+                </dt>
                 <dd className="inline">{snapshot.providerThreadId}</dd>
               </div>
               <div>
-                <dt className="inline">Provider turn: </dt>
+                <dt className="inline">
+                  {translate('auto.components.projectMap.nativeAttemptTurn', 'Provider turn:')}{' '}
+                </dt>
                 <dd className="inline">{snapshot.providerTurnId}</dd>
               </div>
               <div>
-                <dt className="inline">Result SHA-256: </dt>
+                <dt className="inline">
+                  {translate(
+                    'auto.components.projectMap.nativeAttemptDigest',
+                    'Result SHA-256:'
+                  )}{' '}
+                </dt>
                 <dd className="inline">{snapshot.resultSha256}</dd>
               </div>
             </dl>
           </>
         ) : (
           <p className="text-muted-foreground">
-            NOT_PROVEN — no verified result loaded for this attempt.
+            {translate(
+              'auto.components.projectMap.nativeAttemptNoResult',
+              'NOT_PROVEN — no verified result loaded for this attempt.'
+            )}
           </p>
         )}
       </div>

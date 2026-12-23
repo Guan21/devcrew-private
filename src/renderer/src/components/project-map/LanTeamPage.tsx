@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { translate } from '@/i18n/i18n'
 import { useLanTeam } from './use-lan-team'
 import { MAX_LAN_PROJECTS, type LanState, type LanTeamApi } from '../../../../shared/lan-team'
 import { Button } from '../ui/button'
@@ -129,8 +130,11 @@ export function LanTeamPage({ api, workspace }: { api: LanTeamApi; workspace?: M
       >
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="mr-auto break-all text-base font-semibold" aria-live="polite">
-            {mode !== 'idle' && state.vpn && 'VPN · '}
-            {labels[mode]}
+            {mode !== 'idle' && state.vpn
+              ? translate('auto.components.projectMap.lanVpnStatus', 'VPN · {{status}}', {
+                  status: labels[mode]
+                })
+              : labels[mode]}
             {name && ` · ${name}`}
             {address && ` · ${address}`}
             {role && role !== 'host' && ` · ${roles[role]}`}

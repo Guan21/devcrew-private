@@ -1,3 +1,4 @@
+import { translate } from '@/i18n/i18n'
 import type {
   RunAssignmentOptions,
   RunProjectAssignmentApi
@@ -57,7 +58,9 @@ export class RunAssignmentController {
       }
     } catch {
       if (!this.disposed && generation === this.loadGeneration) {
-        this.update({ message: 'Run assignment is unavailable.' })
+        this.update({
+          message: translate('runProjectAssignment.unavailable', 'Run assignment is unavailable.')
+        })
       }
     }
   }
@@ -89,7 +92,12 @@ export class RunAssignmentController {
       }
     } catch {
       if (!this.disposed && this.state.selection.generation === selection.generation) {
-        this.update({ message: 'Selection is unavailable. Refresh and select again.' })
+        this.update({
+          message: translate(
+            'runProjectAssignment.unavailableSelection',
+            'Selection is unavailable. Refresh and select again.'
+          )
+        })
       }
     }
   }
@@ -120,14 +128,23 @@ export class RunAssignmentController {
         busy: false,
         message:
           result.status === 'cancelled'
-            ? 'Action cancelled. Refresh and select again to continue.'
-            : 'Saved. Refresh and select again before another action.'
+            ? translate(
+                'runProjectAssignment.cancelled',
+                'Action cancelled. Refresh and select again to continue.'
+              )
+            : translate(
+                'runProjectAssignment.saved',
+                'Saved. Refresh and select again before another action.'
+              )
       })
     } catch {
       if (!this.disposed && this.state.selection.generation === selection.generation) {
         this.update({
           busy: false,
-          message: 'Assignment changed or is unavailable. Refresh and select again.'
+          message: translate(
+            'runProjectAssignment.changed',
+            'Assignment changed or is unavailable. Refresh and select again.'
+          )
         })
       }
     }

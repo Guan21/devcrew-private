@@ -1,3 +1,4 @@
+import { translate } from '@/i18n/i18n'
 import React, { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -25,11 +26,18 @@ export function ImpactReviewPanel({
   } catch {
     return (
       <section
-        aria-label="Change Impact"
+        aria-label={translate('projectPulse.impactReview.title', 'Change Impact')}
         className="max-h-96 shrink-0 overflow-y-auto rounded-lg border border-border bg-card p-4 text-sm text-card-foreground scrollbar-sleek"
       >
-        <h2 className="font-semibold">Change Impact</h2>
-        <p role="alert">Impact review is unavailable. Reload the authorized source.</p>
+        <h2 className="font-semibold">
+          {translate('projectPulse.impactReview.title', 'Change Impact')}
+        </h2>
+        <p role="alert">
+          {translate(
+            'projectPulse.impactReview.unavailable',
+            'Impact review is unavailable. Reload the authorized source.'
+          )}
+        </p>
       </section>
     )
   }
@@ -67,28 +75,59 @@ export function ImpactReviewPanel({
 
   return (
     <section
-      aria-label="Change Impact"
+      aria-label={translate('projectPulse.impactReview.title', 'Change Impact')}
       className="max-h-96 shrink-0 overflow-y-auto rounded-lg border border-border bg-card p-4 text-sm text-card-foreground scrollbar-sleek"
     >
-      <h2 className="font-semibold">Change Impact</h2>
+      <h2 className="font-semibold">
+        {translate('projectPulse.impactReview.title', 'Change Impact')}
+      </h2>
       <p className="text-xs text-muted-foreground">
-        Review warnings; local work remains available.
+        {translate(
+          'projectPulse.impactReview.guidance',
+          'Review warnings; local work remains available.'
+        )}
       </p>
-      {error && <p role="alert">Decision was not saved. Reload and check source access.</p>}
-      {!warnings.length && <p>No active impact warnings.</p>}
+      {error && (
+        <p role="alert">
+          {translate(
+            'projectPulse.impactReview.saveFailed',
+            'Decision was not saved. Reload and check source access.'
+          )}
+        </p>
+      )}
+      {!warnings.length && (
+        <p>{translate('projectPulse.impactReview.empty', 'No active impact warnings.')}</p>
+      )}
       {warnings.map((warning) => (
         <article
           key={warning.warningId}
-          aria-label={`Impact ${warning.warningId}`}
+          aria-label={translate('projectPulse.impactReview.warning', 'Impact {{warningId}}', {
+            warningId: warning.warningId
+          })}
           className="mt-3 border-t border-border pt-3"
         >
           <p>{warning.explanation}</p>
-          <p>Owners: {warning.ownerIds.join(', ')}</p>
           <p>
-            Tasks: {warning.sourceTaskId} → {warning.impactedTaskIds.join(', ')}
+            {translate('projectPulse.impactReview.owners', 'Owners: {{owners}}', {
+              owners: warning.ownerIds.join(', ')
+            })}
           </p>
-          <p>Scope: {warning.scopeRefs.join(', ')}</p>
-          <p>Evidence: {warning.evidenceRefs.join(', ')}</p>
+          <p>
+            {translate('projectPulse.impactReview.tasks', 'Tasks: {{source}} → {{targets}}', {
+              source: warning.sourceTaskId,
+              targets: warning.impactedTaskIds.join(', ')
+            })}
+          </p>
+          <p>
+            {translate('projectPulse.impactReview.scope', 'Scope: {{refs}}', {
+              refs: warning.scopeRefs.join(', ')
+            })}
+          </p>
+          <p>
+            {translate('projectPulse.impactReview.evidence', 'Evidence: {{refs}}', {
+              refs: warning.evidenceRefs.join(', ')
+            })}
+          </p>
           <Badge variant="secondary" role="status">
             {warning.status}
           </Badge>
@@ -98,7 +137,7 @@ export function ImpactReviewPanel({
               type="button"
               onClick={() => decide(warning.warningId, 'acknowledged')}
             >
-              Acknowledge
+              {translate('projectPulse.impactReview.acknowledge', 'Acknowledge')}
             </Button>
             <Button
               size="sm"
@@ -106,7 +145,7 @@ export function ImpactReviewPanel({
               type="button"
               onClick={() => decide(warning.warningId, 'dismissed')}
             >
-              Dismiss
+              {translate('projectPulse.impactReview.dismiss', 'Dismiss')}
             </Button>
             <Button
               size="sm"
@@ -114,11 +153,15 @@ export function ImpactReviewPanel({
               type="button"
               onClick={() => decide(warning.warningId, 'reopened')}
             >
-              Reopen
+              {translate('projectPulse.impactReview.reopen', 'Reopen')}
             </Button>
           </div>
           <details>
-            <summary>Decision history ({warning.audit.length})</summary>
+            <summary>
+              {translate('projectPulse.impactReview.history', 'Decision history ({{total}})', {
+                total: warning.audit.length
+              })}
+            </summary>
             <ol>
               {warning.audit.map((entry) => (
                 <li key={entry.decisionId}>

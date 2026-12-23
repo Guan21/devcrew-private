@@ -1,5 +1,6 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from 'react'
 import type { SessionNativeExecutionApi } from '../../../../shared/session-native-execution'
+import { translate } from '@/i18n/i18n'
 import { Input } from '../ui/input'
 import { Label } from '../ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
@@ -58,11 +59,18 @@ export function SessionNativeWorkspaceField({
   }, [api, projectId, setWorkspaceId])
   return (
     <div className="space-y-1">
-      <Label htmlFor={id}>Workspace</Label>
+      <Label htmlFor={id}>
+        {translate('auto.components.projectMap.nativeWorkspace', 'Workspace')}
+      </Label>
       {api?.workspaces ? (
         <Select value={value} onValueChange={onChange} disabled={disabled || !choices.length}>
           <SelectTrigger id={id} data-native-workspace-select className="w-full">
-            <SelectValue placeholder="No local workspace available" />
+            <SelectValue
+              placeholder={translate(
+                'auto.components.projectMap.nativeWorkspaceMissing',
+                'No local workspace available'
+              )}
+            />
           </SelectTrigger>
           <SelectContent>
             {choices.map((choice) => (

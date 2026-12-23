@@ -1,3 +1,4 @@
+import { translate } from '@/i18n/i18n'
 import {
   lanOverlaps,
   MAX_LAN_OVERLAP_DECISIONS,
@@ -31,6 +32,10 @@ export function hostOverlapHistory(state: LanState) {
     return history
   }
   return undefined
+}
+
+function warningVersion(revision: number) {
+  return translate('auto.components.projectMap.lanWarningVersion', 'v{{revision}}', { revision })
 }
 
 function History({ history }: { history: LanOverlapHistory }) {
@@ -78,8 +83,8 @@ function History({ history }: { history: LanOverlapHistory }) {
               ))}
             </p>
             <p className="break-all text-muted-foreground">
-              {text('Warning', '提示')} · <code className="select-text">{row.warningId}</code> · v
-              {row.revision}
+              {text('Warning', '提示')} · <code className="select-text">{row.warningId}</code> ·{' '}
+              {warningVersion(row.revision)}
             </p>
             <p className="break-all text-muted-foreground">
               {text('Host device', '主机设备')} ·{' '}
@@ -139,7 +144,8 @@ function Warning({
         <ImpactExplanation row={row} />
       )}
       <p className="break-all text-muted-foreground">
-        {text('Warning', '提示')} · <code className="select-text">{row.id}</code> · v{row.revision}
+        {text('Warning', '提示')} · <code className="select-text">{row.id}</code> ·{' '}
+        {warningVersion(row.revision)}
       </p>
       {row.operatorId && (
         <p className="break-all text-muted-foreground">

@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { translate } from '@/i18n/i18n'
 import {
   ACTIVITY_TTL_MS,
   isShareablePath,
@@ -41,8 +42,8 @@ function Activity({ rows }: { rows: LanActivity[] }) {
             {row.agent === 'manual'
               ? text('Manual', '手动')
               : row.agent === 'codex'
-                ? 'Codex'
-                : 'Claude'}{' '}
+                ? translate('harness.codex', 'Codex')
+                : translate('harness.claude', 'Claude')}{' '}
             · {phases[row.phase]}
           </p>
           <p className="text-muted-foreground">

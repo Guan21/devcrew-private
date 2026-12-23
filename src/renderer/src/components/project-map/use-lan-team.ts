@@ -11,6 +11,10 @@ import { useLanText } from './LanTeamControls'
 
 type TeamViewState = LanState & { setupBusy?: boolean }
 
+function idleError(error: 'busy' | 'unavailable'): TeamViewState {
+  return { mode: 'idle', addresses: [], error }
+}
+
 function nextView(
   previous: TeamViewState | undefined,
   next: LanState,
@@ -26,7 +30,7 @@ function nextView(
       (previous.setupBusy ||
         (!previous.error && (previous.projects?.length ?? 0) < MAX_LAN_PROJECTS))
     ) {
-      return { mode: 'idle', addresses: [], error: 'busy', setupBusy: true }
+      return { ...idleError(next.error), setupBusy: true }
     }
     return {
       mode: next.mode,
@@ -127,7 +131,7 @@ export function useLanTeam(api: LanTeamApi) {
           ? setTimeout(() => {
               if (inFlight.current === command) {
                 inFlight.current = undefined
-                setState({ mode: 'idle', addresses: [], error: 'unavailable' })
+                setState(idleError('unavailable'))
               }
             }, 5000)
           : undefined
@@ -183,7 +187,7 @@ export function useLanTeam(api: LanTeamApi) {
           } else if (command.type === 'handoff') {
             toast.warning(handoffUnknown)
           }
-          setState({ mode: 'idle', addresses: [], error: 'unavailable' })
+          setState(idleError('unavailable'))
         }
       } finally {
         clearTimeout(timeout)
