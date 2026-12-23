@@ -175,9 +175,8 @@ export function guard(env, platform, arch) {
   }
 }
 
-async function exercise(env, phase) {
+async function exercise(env, phase, mode = testMode(env)) {
   guard(env, process.platform, process.arch)
-  const mode = testMode(env)
   const { old, current, alreadyMigrated } = mode
   const control = mode.kind === 'synthetic-profile'
   assert(!control || phase !== 'previous')
@@ -203,7 +202,7 @@ async function exercise(env, phase) {
     run: env.GITHUB_RUN_ID,
     attempt: env.GITHUB_RUN_ATTEMPT,
     from: control ? null : candidate(target, old),
-    to: candidate(target, current)
+    to: mode.to ?? candidate(target, current)
   }
   const report =
     phase === 'previous' || (control && phase === 'replacement')
@@ -230,21 +229,20 @@ async function exercise(env, phase) {
     ORCA_USER_DATA_PATH: profile,
     NODE_ENV: 'production'
   })
-  const req = createRequire(join(temp, 'probe', 'package.json'))
+  const req = createRequire(
+    mode.kind === 'candidate-upgrade'
+      ? resolve('p/package.json')
+      : join(temp, 'probe', 'package.json')
+  )
   let app
   let probe = 'prepare'
   try {
-    const trace = join(root, `${phase}-probe.txt`)
-    const observe = !win && !control && current === '1.4.197-beta.4'
-    if (observe) {
-      report.kind = 'instrumented-main-diagnostic'
-    }
     if (phase === 'previous' || (control && phase === 'replacement')) {
       await step('source', async () => {
         for (const ver of mode.versions) {
           assert.equal(
             await hash(join(root, ver + (win ? '.exe' : '.dmg'))),
-            candidate(target, ver).installer
+            (ver === current ? identity.to : identity.from).installer
           )
         }
         mkdirSync(profile)
@@ -266,7 +264,7 @@ async function exercise(env, phase) {
       probe = 'verifyInstalled'
       assert(lstatSync(executablePath).isFile())
       assert.equal(relative(executablePath, realpathSync.native(executablePath)), '')
-      await checkInstalled(resources, candidate(target, version))
+      await checkInstalled(resources, phase === 'previous' ? identity.from : identity.to)
       const { _electron } = req('@playwright/test')
       probe = 'electronLaunch'
       app = await _electron.launch({
@@ -275,34 +273,6 @@ async function exercise(env, phase) {
         env: clean,
         timeout: 75000
       })
-      if (observe) {
-        probe = 'observeReport'
-        await bounded(
-          () =>
-            app.evaluate(({ app }, file) => {
-              const fs = process.getBuiltinModule('node:fs')
-              const store = globalThis[Symbol.for('orca.host.secretStore')]
-              if (!app.isPackaged || process.env.ORCA_BACKGROUND_LAUNCH !== '1' || !store) {
-                return
-              }
-              const mark = (event) => fs.appendFileSync(file, `${event}\n`)
-              const original = store.describeProtectionGap
-              if (typeof original !== 'function') {
-                return
-              }
-              store.describeProtectionGap = function () {
-                mark('entered')
-                try {
-                  return original.call(this)
-                } finally {
-                  mark('returned')
-                }
-              }
-              mark('armed')
-            }, trace),
-          15000
-        )
-      }
       probe = 'firstWindow'
       const page = await app.firstWindow({ timeout: 60000 })
       probe = 'renderer'
@@ -405,6 +375,16 @@ async function exercise(env, phase) {
         await verifyMarker()
       })
     }
+    if (mode.kind === 'candidate-upgrade' && phase !== 'previous') {
+      probe = 'responsiveAfterFallback'
+      await delay(17000)
+      await bounded(async () => {
+        checkSettings(await settings(), work, 'reopen')
+        await verifyMarker()
+      }, 45000)
+      report.responsiveAfterFallback ??= {}
+      report.responsiveAfterFallback[phase] = true
+    }
     await step(
       phase === 'previous' ? 'previousExit' : phase === 'replacement' ? 'newExit' : 'finalExit',
       async () => {
@@ -466,19 +446,6 @@ async function exercise(env, phase) {
     }
     process.exitCode = 1
   } finally {
-    if (report.kind === 'instrumented-main-diagnostic') {
-      const path = join(root, `${phase}-probe.txt`)
-      const marks = existsSync(path) ? readFileSync(path, 'utf8').trim().split('\n') : []
-      report.probes ??= {}
-      report.probes[phase] = {
-        armed: marks.includes('armed'),
-        entered: marks.includes('entered'),
-        returned: marks.includes('returned')
-      }
-      if (report.status === 'PASS') {
-        report.status = 'DIAGNOSTIC_ONLY'
-      }
-    }
     writeFileSync(resultPath, JSON.stringify(report, null, 2))
     if (app) {
       await Promise.race([app.close().catch(() => {}), delay(5000)])
@@ -488,7 +455,25 @@ async function exercise(env, phase) {
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   const phase = process.argv[2]
-  if (phase === 'plan') {
+  if (phase?.startsWith('candidate-')) {
+    guard(process.env, process.platform, process.arch)
+    const { localCandidate } = await import('./mac-candidate.mjs')
+    const action = phase.slice('candidate-'.length)
+    const mode = localCandidate(process.env, action === 'plan')
+    if (action === 'plan') {
+      console.log(mode.old)
+      console.log(mode.current)
+    } else if (action === 'verify') {
+      const root = join(realpathSync.native(process.env.RUNNER_TEMP), 'beta-transition')
+      assert(!existsSync(join(root, 'profile')))
+      const prior = candidate(process.env.TARGET, mode.old)
+      assert.equal(await hash(join(root, `${mode.old}.dmg`)), prior.installer)
+      assert.equal(await hash(join(root, `${mode.current}.dmg`)), mode.to.installer)
+    } else {
+      await exercise(process.env, action, { ...mode, checks: stages })
+      process.exit(process.exitCode ?? 0)
+    }
+  } else if (phase === 'plan') {
     guard(process.env, process.platform, process.arch)
     const { old, current } = testMode(process.env)
     console.log(`PREVIOUS_VERSION=${old}`)

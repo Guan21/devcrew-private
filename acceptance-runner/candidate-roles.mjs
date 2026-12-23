@@ -126,13 +126,16 @@ export function createRoleSampler(reader, exe, relocated) {
 
 // Invoked only in the two existing synthetic, isolated Windows verification programs.
 export function expectedBetaVersion(commit) {
+  if (commit === '3b3bda5e7595cdf476827fa9e67b7a2f4689fda3') {
+    return '1.4.197-beta.4'
+  }
   if (commit === 'fcde2e9992e30ecc23153cc8a7558750d7ba36e5') {
     return '1.4.197-beta.3'
   }
   if (commit === 'd3f716574c6014a8d81b3c24cc1e72dd40281270') {
     return '1.4.197-beta.2'
   }
-  return commit === 'bcd5676791bb1c52bc2209c1c7e04c7511756168' ? '1.4.197-beta.1' : '1.4.197-beta.4'
+  return commit === 'bcd5676791bb1c52bc2209c1c7e04c7511756168' ? '1.4.197-beta.1' : '1.4.197-beta.5'
 }
 
 export function candidateSampler(dist, executable) {
