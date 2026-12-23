@@ -234,6 +234,11 @@ async function exercise(env, phase) {
   let app
   let probe = 'prepare'
   try {
+    const trace = join(root, `${phase}-probe.txt`)
+    const observe = !win && !control && current === '1.4.197-beta.4'
+    if (observe) {
+      report.kind = 'instrumented-main-diagnostic'
+    }
     if (phase === 'previous' || (control && phase === 'replacement')) {
       await step('source', async () => {
         for (const ver of mode.versions) {
@@ -270,6 +275,34 @@ async function exercise(env, phase) {
         env: clean,
         timeout: 75000
       })
+      if (observe) {
+        probe = 'observeReport'
+        await bounded(
+          () =>
+            app.evaluate(({ app }, file) => {
+              const fs = process.getBuiltinModule('node:fs')
+              const store = globalThis[Symbol.for('orca.host.secretStore')]
+              if (!app.isPackaged || process.env.ORCA_BACKGROUND_LAUNCH !== '1' || !store) {
+                return
+              }
+              const mark = (event) => fs.appendFileSync(file, `${event}\n`)
+              const original = store.describeProtectionGap
+              if (typeof original !== 'function') {
+                return
+              }
+              store.describeProtectionGap = function () {
+                mark('entered')
+                try {
+                  return original.call(this)
+                } finally {
+                  mark('returned')
+                }
+              }
+              mark('armed')
+            }, trace),
+          15000
+        )
+      }
       probe = 'firstWindow'
       const page = await app.firstWindow({ timeout: 60000 })
       probe = 'renderer'
@@ -433,6 +466,19 @@ async function exercise(env, phase) {
     }
     process.exitCode = 1
   } finally {
+    if (report.kind === 'instrumented-main-diagnostic') {
+      const path = join(root, `${phase}-probe.txt`)
+      const marks = existsSync(path) ? readFileSync(path, 'utf8').trim().split('\n') : []
+      report.probes ??= {}
+      report.probes[phase] = {
+        armed: marks.includes('armed'),
+        entered: marks.includes('entered'),
+        returned: marks.includes('returned')
+      }
+      if (report.status === 'PASS') {
+        report.status = 'DIAGNOSTIC_ONLY'
+      }
+    }
     writeFileSync(resultPath, JSON.stringify(report, null, 2))
     if (app) {
       await Promise.race([app.close().catch(() => {}), delay(5000)])
