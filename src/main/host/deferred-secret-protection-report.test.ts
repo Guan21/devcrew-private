@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,7 +8,10 @@ type Listener = (...args: unknown[]) => void
 
 const appListeners = new Map<string, Listener[]>()
 
+const availability = vi.hoisted(() => vi.fn(() => true))
+
 vi.mock('electron', () => ({
+  safeStorage: { isEncryptionAvailable: availability },
   app: {
     once: (event: string, listener: Listener) => {
       const existing = appListeners.get(event) ?? []
@@ -18,6 +21,7 @@ vi.mock('electron', () => ({
   }
 }))
 
+const { ElectronSecretStore } = await import('./electron-secret-store')
 const { scheduleSecretProtectionGapReport } = await import('./deferred-secret-protection-report')
 
 /** Stands in for the BrowserWindow the app creates first. */
@@ -79,6 +83,66 @@ describe('scheduleSecretProtectionGapReport', () => {
       log: (m) => void logged.push(m),
       deferUntilFirstWindow: true
     })
+
+  describe('macOS desktop keychain', () => {
+    let store: InstanceType<typeof ElectronSecretStore>
+
+    beforeEach(() => {
+      const platform = process.platform
+      try {
+        Object.defineProperty(process, 'platform', { configurable: true, value: 'darwin' })
+        store = new ElectronSecretStore()
+      } finally {
+        Object.defineProperty(process, 'platform', { configurable: true, value: platform })
+      }
+      setSecretStore(store)
+      availability.mockReset().mockReturnValue(true)
+    })
+
+    it.each(['window', 'fallback'])('does not ask for a password at %s readiness', async (mode) => {
+      schedule()
+      if (mode === 'window') {
+        createWindow().reveal()
+      }
+      await vi.advanceTimersByTimeAsync(20000)
+      expect(availability).not.toHaveBeenCalled()
+      const state = join(dir, 'orca-secret-protection.json')
+      expect(existsSync(state)).toBe(false)
+
+      availability.mockReturnValueOnce(false)
+      expect(store.isEncryptionAvailable()).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(availability).toHaveBeenCalledOnce()
+      expect(logged).toHaveLength(1)
+      expect(logged[0]).toContain('unavailable')
+      expect(store.isEncryptionAvailable()).toBe(true)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(availability).toHaveBeenCalledTimes(2)
+      expect(logged).toHaveLength(1)
+    })
+
+    it('uses an earlier successful check without probing a second time', async () => {
+      expect(store.isEncryptionAvailable()).toBe(true)
+      schedule()
+      createWindow().reveal()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(availability).toHaveBeenCalledOnce()
+      expect(JSON.parse(readFileSync(join(dir, 'orca-secret-protection.json'), 'utf8'))).toEqual({
+        lastReportedGap: null
+      })
+    })
+
+    it.each(['explicit', 'serve'])('keeps %s checks available', async (mode) => {
+      scheduleSecretProtectionGapReport({
+        dataFile,
+        force: mode === 'explicit',
+        deferUntilFirstWindow: mode !== 'serve'
+      })
+      createWindow().reveal()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(availability).toHaveBeenCalledOnce()
+    })
+  })
 
   it('can skip the blocking probe for development profiles', () => {
     scheduleSecretProtectionGapReport({

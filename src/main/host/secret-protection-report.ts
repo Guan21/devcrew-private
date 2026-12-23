@@ -46,11 +46,14 @@ function readState(path: string): ReportState | null {
   return null
 }
 
-export function reportSecretProtectionGap(options: ReportOptions): string | null {
+export function reportSecretProtectionGap(
+  options: ReportOptions,
+  observedGap?: string | null
+): string | null {
   const log = options.log ?? ((message: string) => console.warn(message))
   let gap: string | null
   try {
-    gap = getSecretStore().describeProtectionGap()
+    gap = observedGap === undefined ? getSecretStore().describeProtectionGap() : observedGap
   } catch (error) {
     // Why swallow: this is diagnostics. An uninstalled store is already a hard failure
     // at the first real read, and that error is the useful one.

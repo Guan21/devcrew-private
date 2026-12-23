@@ -1,3 +1,4 @@
+import { getSecretStore } from '../../shared/secret-store'
 import { runAfterFirstWindowShown } from '../startup/first-window-deferral'
 import { reportSecretProtectionGap } from './secret-protection-report'
 
@@ -13,11 +14,8 @@ import { reportSecretProtectionGap } from './secret-protection-report'
  * open"; the window is gated behind a diagnostic whose result nothing on the startup
  * path consumes.
  *
- * Why every platform and not just Linux: deferring costs nothing here — no caller reads the
- * result, so the only thing that moves is when a console line appears. macOS pays the same
- * shape against the Keychain, and a probe that has to answer before a window exists is wrong
- * on any host. A deferral that withholds a real secret has to be scoped to the platform that
- * needs it; this one withholds nothing.
+ * A packaged Mac upgrade can require a fresh Keychain prompt. Wait for a real
+ * credential check instead of triggering a prompt when the first window paints.
  */
 
 // Why a fallback as well as the window event: `ready-to-show` can fail to fire at all
@@ -58,9 +56,10 @@ export function scheduleSecretProtectionGapReport({
   // (#9441). Off that chain it is an uncaughtException, and installUncaughtPipeErrorGuard
   // re-throws those fatally — killing the app over a diagnostic the module documents as
   // deliberately not fatal. Serve still reports inline and keeps the old posture.
-  const report = (): void => {
+  const report = async (): Promise<void> => {
     try {
-      reportSecretProtectionGap(options)
+      const passive = options.force ? undefined : getSecretStore().protectionGapOnUse
+      reportSecretProtectionGap(options, passive ? await passive : undefined)
     } catch (error) {
       try {
         ;(options.log ?? console.warn)(
@@ -72,5 +71,5 @@ export function scheduleSecretProtectionGapReport({
     }
   }
 
-  runAfterFirstWindowShown(report, REPORT_FALLBACK_MS)
+  runAfterFirstWindowShown(() => void report(), REPORT_FALLBACK_MS)
 }

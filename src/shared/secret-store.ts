@@ -25,6 +25,8 @@ export type SecretStore = {
    * or sealing with a backend that does not meaningfully protect. Null means sealed.
    */
   describeProtectionGap(): string | null
+  /** Optional passive diagnostic for stores where a separate probe could prompt for access. */
+  readonly protectionGapOnUse?: Promise<string | null>
 }
 
 /**
