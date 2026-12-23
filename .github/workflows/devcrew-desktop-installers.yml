@@ -9,8 +9,14 @@ on:
         type: choice
         default: windows-x64
         options: [windows-x64, macos-x64, macos-arm64, windows-recheck, qa-reply, upgrade-windows-x64, upgrade-macos-x64, upgrade-macos-arm64]
+      upgrade_pair:
+        description: Upgrade checks only. Both pre-verified installers must be available as release assets.
+        type: choice
+        options: [beta1-beta2, beta2-beta4]
+        default: beta1-beta2
+        required: false
       profile_control:
-        description: Mac upgrade diagnostic only. Use a synthetic legacy profile without launching Beta 1.
+        description: Mac upgrade diagnostic only. Use a synthetic legacy profile without launching the previous version.
         type: boolean
         default: false
         required: false
@@ -34,6 +40,7 @@ jobs:
     env:
       ORCA_BACKGROUND_LAUNCH: '1'
       ORCA_DISPOSABLE_NATIVE_UI: '1'
+      UPGRADE_PAIR: ${{ inputs.upgrade_pair || 'beta1-beta2' }}
       PROFILE_CONTROL: ${{ inputs.profile_control && '1' || '0' }}
       TARGET: ${{ fromJSON('{"upgrade-windows-x64":"windows-x64","upgrade-macos-x64":"macos-x64","upgrade-macos-arm64":"macos-arm64"}')[inputs.target] }}
     steps:
@@ -45,7 +52,10 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: '24'
-      - name: Verify both public release assets before installation
+      - name: Select the pinned upgrade versions
+        shell: bash
+        run: node acceptance-runner/beta-upgrade.mjs plan >> "$GITHUB_ENV"
+      - name: Verify release assets before installation
         shell: bash
         run: |
           set -euo pipefail
@@ -56,10 +66,10 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then ext=exe; fi
           root="$RUNNER_TEMP/beta-transition"
           mkdir "$root"
-          versions=(1.4.197-beta.1 1.4.197-beta.2)
+          versions=("$PREVIOUS_VERSION" "$REPLACEMENT_VERSION")
           if [[ "$PROFILE_CONTROL" == 1 ]]; then
             test "$RUNNER_OS" = macOS
-            versions=(1.4.197-beta.2)
+            versions=("$REPLACEMENT_VERSION")
           fi
           for ver in "${versions[@]}"; do
             curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 150 --retry 2 \
@@ -75,7 +85,7 @@ jobs:
           $destination = Join-Path $root 'installed'
           if (Test-Path -LiteralPath $destination) { throw 'Expected a fresh destination' }
           foreach ($phase in 'previous','replacement') {
-            $version = if ($phase -eq 'previous') { '1.4.197-beta.1' } else { '1.4.197-beta.2' }
+            $version = if ($phase -eq 'previous') { $env:PREVIOUS_VERSION } else { $env:REPLACEMENT_VERSION }
             $installer = Join-Path $root "$version.exe"
             $result = Start-Process -WindowStyle Hidden -FilePath $installer -ArgumentList '/S',"/D=$destination" -Wait -PassThru
             if ($result.ExitCode -ne 0) { throw "Installer failed during $phase" }
@@ -92,8 +102,8 @@ jobs:
           phases=(previous replacement)
           if [[ "$PROFILE_CONTROL" == 1 ]]; then phases=(replacement); fi
           for phase in "${phases[@]}"; do
-            ver=1.4.197-beta.1
-            if [[ "$phase" == replacement ]]; then ver=1.4.197-beta.2; fi
+            ver="$PREVIOUS_VERSION"
+            if [[ "$phase" == replacement ]]; then ver="$REPLACEMENT_VERSION"; fi
             hdiutil attach -readonly -nobrowse -mountpoint "$root/mount" "$root/$ver.dmg" >/dev/null
             app='DevCrew Beta.app'
             test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$root/mount/$app/Contents/Info.plist")" = dev.devcrew.beta
@@ -113,7 +123,7 @@ jobs:
             fi
             if [[ "$rc" != 0 ]]; then exit "$rc"; fi
           done
-      - name: Reopen Beta 2 and check the restored preferences
+      - name: Reopen the upgraded app and check the restored preferences
         shell: bash
         run: node acceptance-runner/beta-upgrade.mjs reopen > "$RUNNER_TEMP/beta-transition/reopen.log" 2>&1
       - name: Save the fixed upgrade verdict

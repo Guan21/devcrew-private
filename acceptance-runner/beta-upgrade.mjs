@@ -19,8 +19,10 @@ import { assertHidden } from './mac-preview.mjs'
 const releases = JSON.parse(
   readFileSync(new URL('./upgrade-candidates.json', import.meta.url), 'utf8')
 )
-const old = '1.4.197-beta.1'
-const current = '1.4.197-beta.2'
+const pairs = {
+  'beta1-beta2': ['1.4.197-beta.1', '1.4.197-beta.2'],
+  'beta2-beta4': ['1.4.197-beta.2', '1.4.197-beta.4']
+}
 const stages = [
   'source',
   'previous',
@@ -36,15 +38,15 @@ const stages = [
 const markerName = 'devcrew-upgrade-marker.txt'
 
 export function candidate(target, version) {
-  assert(Object.hasOwn(releases, target) && [old, current].includes(version))
+  assert(Object.hasOwn(releases, target) && Object.hasOwn(releases[target], version))
   return releases[target][version]
 }
 
-export function checkSettings(data, workspace, phase) {
+export function checkSettings(data, workspace, phase, alreadyMigrated = false) {
   assert(['seed', 'migrated', 'reopen'].includes(phase))
   assert.equal(data.workspaceDir, workspace)
   assert.equal(data.showTitlebarAppName, false)
-  assert.equal(data.showMobileButton, phase !== 'migrated')
+  assert.equal(data.showMobileButton, alreadyMigrated || phase !== 'migrated')
 }
 
 export async function bounded(work, ms) {
@@ -98,13 +100,18 @@ export function inspectProfile(profile, work) {
   }
 }
 
-export function controlProfile(workspaceDir) {
+export function controlProfile(workspaceDir, alreadyMigrated = false) {
   return {
     schemaVersion: 1,
     repos: [],
     projects: [],
     folderWorkspaces: [],
-    settings: { workspaceDir, showTitlebarAppName: false, showMobileButton: true },
+    settings: {
+      workspaceDir,
+      showTitlebarAppName: false,
+      showMobileButton: true,
+      ...(alreadyMigrated ? { _devcrewBrandDefaultsMigrated: true } : {})
+    },
     ui: {}
   }
 }
@@ -115,13 +122,18 @@ export function testMode(env) {
   if (control) {
     assert.equal(env.RUNNER_OS, 'macOS')
   }
+  const pair = env.UPGRADE_PAIR ?? 'beta1-beta2'
+  assert(Object.hasOwn(pairs, pair))
+  const [old, current] = pairs[pair]
+  const transition = { old, current, alreadyMigrated: pair === 'beta2-beta4' }
   return control
     ? {
+        ...transition,
         kind: 'synthetic-profile',
         versions: [current],
         checks: stages.filter((k) => !['previous', 'seed', 'previousExit'].includes(k))
       }
-    : { kind: 'installed-upgrade', versions: [old, current], checks: stages }
+    : { ...transition, kind: 'installed-upgrade', versions: [old, current], checks: stages }
 }
 
 async function hash(file) {
@@ -158,12 +170,15 @@ export function guard(env, platform, arch) {
     platform === 'win32' ? arch === 'x64' : platform === 'darwin' && ['x64', 'arm64'].includes(arch)
   )
   assert.equal(env.RUNNER_ARCH, arch.toUpperCase())
-  candidate(env.TARGET, current)
+  for (const version of testMode(env).versions) {
+    candidate(env.TARGET, version)
+  }
 }
 
 async function exercise(env, phase) {
   guard(env, process.platform, process.arch)
   const mode = testMode(env)
+  const { old, current, alreadyMigrated } = mode
   const control = mode.kind === 'synthetic-profile'
   assert(!control || phase !== 'previous')
   assert(['previous', 'replacement', 'reopen'].includes(phase))
@@ -230,9 +245,13 @@ async function exercise(env, phase) {
         mkdirSync(profile)
         mkdirSync(work)
         if (control) {
-          writeFileSync(join(profile, 'orca-data.json'), JSON.stringify(controlProfile(work)), {
-            flag: 'wx'
-          })
+          writeFileSync(
+            join(profile, 'orca-data.json'),
+            JSON.stringify(controlProfile(work, alreadyMigrated)),
+            {
+              flag: 'wx'
+            }
+          )
         }
         writeFileSync(marker, randomBytes(32), { flag: 'wx' })
         writeFileSync(join(root, 'expected.sha256'), await hash(marker), { flag: 'wx' })
@@ -317,7 +336,12 @@ async function exercise(env, phase) {
         await bounded(async () => {
           for (let attempt = 0; attempt < 40; attempt++) {
             const disk = inspectProfile(profile, work)
-            if (disk.workspace && disk.titlebar && disk.mobileEnabled && !disk.migrationSaved) {
+            if (
+              disk.workspace &&
+              disk.titlebar &&
+              disk.mobileEnabled &&
+              disk.migrationSaved === alreadyMigrated
+            ) {
               report.seedOnDisk = disk
               return
             }
@@ -328,7 +352,16 @@ async function exercise(env, phase) {
       })
     } else if (phase === 'replacement') {
       await step('migrated', async () => {
-        checkSettings(await settings(), work, 'migrated')
+        checkSettings(await settings(), work, 'migrated', alreadyMigrated)
+        const disk = inspectProfile(profile, work)
+        assert.deepEqual(disk, {
+          state: 'readable',
+          workspace: true,
+          titlebar: true,
+          mobileEnabled: alreadyMigrated,
+          migrationSaved: true
+        })
+        report.firstLoad = disk
         await verifyMarker()
         await page.evaluate(() => window.api.settings.set({ showMobileButton: true }))
         checkSettings(await settings(), work, 'reopen')
@@ -363,7 +396,7 @@ async function exercise(env, phase) {
           probe = 'afterPreviousExit'
           assert.deepEqual(inspectProfile(profile, work), report.seedOnDisk)
         } else {
-          probe = 'afterBeta2Exit'
+          probe = 'afterUpgradeExit'
           report.saved ??= {}
           report.saved[phase] = inspectProfile(profile, work)
           assert.deepEqual(report.saved[phase], {
@@ -409,7 +442,12 @@ async function exercise(env, phase) {
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   const phase = process.argv[2]
-  if (phase === 'verify') {
+  if (phase === 'plan') {
+    guard(process.env, process.platform, process.arch)
+    const { old, current } = testMode(process.env)
+    console.log(`PREVIOUS_VERSION=${old}`)
+    console.log(`REPLACEMENT_VERSION=${current}`)
+  } else if (phase === 'verify') {
     guard(process.env, process.platform, process.arch)
     const root = join(realpathSync.native(process.env.RUNNER_TEMP), 'beta-transition')
     assert(!existsSync(join(root, 'profile')))

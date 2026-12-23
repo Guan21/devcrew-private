@@ -170,3 +170,39 @@ test('checks a user-selected directory, a persisted switch and the one-time mobi
   assert.throws(() => checkSettings(seed, 'changed', 'seed'))
   assert.throws(() => checkSettings({ ...seed, showTitlebarAppName: true }, 'test', 'reopen'))
 })
+
+test('Beta 2 to 4 preserves an already migrated profile and the restored mobile preference', () => {
+  const env = { ...runner, UPGRADE_PAIR: 'beta2-beta4' }
+  const full = testMode(env)
+  assert.deepEqual(full.versions, ['1.4.197-beta.2', '1.4.197-beta.4'])
+  assert.equal(full.alreadyMigrated, true)
+  assert.equal(full.checks.length, 10)
+  const mac = testMode({ ...env, RUNNER_OS: 'macOS', PROFILE_CONTROL: '1' })
+  assert.deepEqual(mac.versions, ['1.4.197-beta.4'])
+  assert.equal(mac.checks.length, 7)
+  const data = controlProfile('custom', true).settings
+  assert.equal(data._devcrewBrandDefaultsMigrated, true)
+  checkSettings(data, 'custom', 'migrated', true)
+  assert.throws(() =>
+    checkSettings({ ...data, showMobileButton: false }, 'custom', 'migrated', true)
+  )
+  assert.throws(() => testMode({ ...runner, UPGRADE_PAIR: 'beta4-beta2' }))
+  assert.deepEqual(testMode(runner).versions, ['1.4.197-beta.1', '1.4.197-beta.2'])
+  assert.equal(testMode(runner).alreadyMigrated, false)
+})
+
+test('the fourth candidate pins all three installer and archive digests independently', () => {
+  const hashes = new Set()
+  for (const target of ['macos-x64', 'macos-arm64', 'windows-x64']) {
+    const pin = candidate(target, '1.4.197-beta.4')
+    assert.equal(pin.commit, '3b3bda5e7595cdf476827fa9e67b7a2f4689fda3')
+    assert.equal(pin.tree, '6ad4a2ad72bea9f58f4908242dc817f9d42c04a9')
+    for (const field of ['installer', 'asar']) {
+      assert.match(pin[field], /^[a-f0-9]{64}$/)
+      assert.notEqual(pin[field], candidate(target, '1.4.197-beta.2')[field])
+      hashes.add(pin[field])
+    }
+  }
+  assert.equal(hashes.size, 6)
+  assert.throws(() => candidate('macos-x64', 'toString'))
+})
