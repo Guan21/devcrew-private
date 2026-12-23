@@ -41,7 +41,11 @@ function role(command) {
 
 export function createRoleSampler(reader, exe, relocated) {
   let initial
-  return async () => {
+  let beforeUninstall
+  return async (stage) => {
+    if (stage === 'beforeUninstall') {
+      beforeUninstall = undefined
+    }
     try {
       if (
         !reader.isWindowsProcessTableAvailable() ||
@@ -65,6 +69,7 @@ export function createRoleSampler(reader, exe, relocated) {
         matchedInitial: 0
       }
       const current = new Set()
+      const daemons = new Set()
       for (const row of rows) {
         const image = await reader.readWindowsProcessImageSnapshot(row.pid, row.creationTimeMs)
         if (
@@ -84,8 +89,32 @@ export function createRoleSampler(reader, exe, relocated) {
           }
           summary.installed.push(role(row.command))
         } else if (relative(relocated, image.imagePath) === '') {
-          summary.relocated.push(role(row.command))
+          const kind = role(row.command)
+          summary.relocated.push(kind)
+          if (kind === 'daemon') {
+            daemons.add(`${row.pid}:${row.creationTimeMs}`)
+          }
         }
+      }
+      if (
+        stage === 'beforeUninstall' &&
+        !summary.unverified &&
+        daemons.size === 1 &&
+        summary.relocated.length === 1
+      ) {
+        beforeUninstall = [...daemons][0]
+      }
+      if (stage === 'afterRemoval') {
+        summary.relocatedIdentity =
+          !beforeUninstall || summary.unverified
+            ? 'unverifiable'
+            : daemons.has(beforeUninstall)
+              ? 'same'
+              : summary.relocated.length === 0
+                ? 'not-observed'
+                : daemons.size === 1 && summary.relocated.length === 1
+                  ? 'different'
+                  : 'unverifiable'
       }
       initial ??= current
       return summary
@@ -97,8 +126,13 @@ export function createRoleSampler(reader, exe, relocated) {
 
 // Invoked only in the two existing synthetic, isolated Windows verification programs.
 export function expectedBetaVersion(commit) {
-  if (commit === 'd3f716574c6014a8d81b3c24cc1e72dd40281270') return '1.4.197-beta.2'
-  return commit === 'bcd5676791bb1c52bc2209c1c7e04c7511756168' ? '1.4.197-beta.1' : '1.4.197-beta.3'
+  if (commit === 'fcde2e9992e30ecc23153cc8a7558750d7ba36e5') {
+    return '1.4.197-beta.3'
+  }
+  if (commit === 'd3f716574c6014a8d81b3c24cc1e72dd40281270') {
+    return '1.4.197-beta.2'
+  }
+  return commit === 'bcd5676791bb1c52bc2209c1c7e04c7511756168' ? '1.4.197-beta.1' : '1.4.197-beta.4'
 }
 
 export function candidateSampler(dist, executable) {

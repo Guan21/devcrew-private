@@ -105,7 +105,7 @@ async function exercise(env) {
       const windows = BrowserWindow.getAllWindows()
       return {
         packaged: app.isPackaged,
-        identity: app.getVersion() === '1.4.197-beta.3' && app.getName() === 'DevCrew Beta',
+        identity: app.getVersion() === '1.4.197-beta.4' && app.getName() === 'DevCrew Beta',
         isolated: app.getPath('userData') === profile,
         hidden: windows.length > 0 && windows.every((w) => !w.isVisible()),
         sandboxed: windows.every((w) => {

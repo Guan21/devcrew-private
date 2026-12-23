@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
-import { createRoleSampler } from './candidate-roles.mjs'
+import { createRoleSampler, expectedBetaVersion } from './candidate-roles.mjs'
 
 const exe = resolve('install', 'DevCrew Beta.exe')
 const relocated = resolve('daemon-host', 'DevCrew Beta.exe')
@@ -88,4 +88,41 @@ test('ambiguous command lines stay unknown and may not inject categories', async
   const first = await createRoleSampler(f, exe, relocated)()
   assert.deepEqual(first.installed, ['unknown'])
   assert(!JSON.stringify(first).includes('private'))
+})
+
+test('only compare the relocated daemon at a valid pre-uninstall checkpoint', async () => {
+  const f = fixture(),
+    sample = createRoleSampler(f, exe, relocated)
+  assert.equal((await sample('afterRemoval')).relocatedIdentity, 'unverifiable')
+  await sample('beforeUninstall')
+  assert.equal((await sample('afterRemoval')).relocatedIdentity, 'same')
+  const baseline = await f.readWindowsProcessTableFresh()
+  f.readWindowsProcessTableFresh = async () => [baseline[0], { ...rows[1], creationTimeMs: 125 }]
+  assert.equal((await sample('afterRemoval')).relocatedIdentity, 'different')
+  f.readWindowsProcessTableFresh = async () => [baseline[0]]
+  assert.equal((await sample('afterRemoval')).relocatedIdentity, 'not-observed')
+  f.readWindowsProcessTableFresh = async () => [baseline[0], { ...rows[1], command: 'private' }]
+  assert.equal((await sample('afterRemoval')).relocatedIdentity, 'unverifiable')
+  f.readWindowsProcessTableFresh = async () => baseline
+  f.readWindowsProcessImageSnapshot = async () => ({ status: 'unavailable' })
+  const result = await sample('afterRemoval')
+  assert.equal(result.relocatedIdentity, 'unverifiable')
+  assert.doesNotMatch(JSON.stringify(result), /private|pid|creationTime|DevCrew|\.exe/)
+})
+
+test('a failed baseline invalidates older comparisons', async () => {
+  const f = fixture(),
+    sample = createRoleSampler(f, exe, relocated)
+  await sample('beforeUninstall')
+  f.isWindowsProcessTableAvailable = () => false
+  await sample('beforeUninstall')
+  f.isWindowsProcessTableAvailable = () => true
+  assert.equal((await sample('afterRemoval')).relocatedIdentity, 'unverifiable')
+})
+
+test('keep the historical Windows checks distinct from the Beta 4 candidate', () => {
+  assert.equal(expectedBetaVersion('bcd5676791bb1c52bc2209c1c7e04c7511756168'), '1.4.197-beta.1')
+  assert.equal(expectedBetaVersion('d3f716574c6014a8d81b3c24cc1e72dd40281270'), '1.4.197-beta.2')
+  assert.equal(expectedBetaVersion('fcde2e9992e30ecc23153cc8a7558750d7ba36e5'), '1.4.197-beta.3')
+  assert.equal(expectedBetaVersion('3b3bda5e7595cdf476827fa9e67b7a2f4689fda3'), '1.4.197-beta.4')
 })

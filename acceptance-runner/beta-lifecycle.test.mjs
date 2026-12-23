@@ -243,3 +243,26 @@ test('reports only fixed residual categories even if the profile marker was also
   })
   assert(!JSON.stringify(r).includes('private'))
 })
+
+test('delay samples across the initial adoption window without treating a gap as an exit', async () => {
+  const { sampleAfterRemoval } = await import('./beta-lifecycle.mjs')
+  const intervals = []
+  const records = [
+    { status: 'unavailable' },
+    { status: 'observed', relocatedIdentity: 'not-observed' },
+    { status: 'observed', relocatedIdentity: 'same' }
+  ]
+  const result = await sampleAfterRemoval(
+    async (stage) => {
+      assert.equal(stage, 'afterRemoval')
+      return records.shift()
+    },
+    async (ms) => intervals.push(ms)
+  )
+  assert.deepEqual(intervals, [5000, 25000, 100000])
+  assert.deepEqual(
+    result.map((x) => x.relocatedIdentity),
+    [undefined, 'not-observed', 'same']
+  )
+  assert.equal(result[0].status, 'unavailable')
+})

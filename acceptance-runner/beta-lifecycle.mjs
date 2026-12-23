@@ -110,6 +110,17 @@ function residual(installPath) {
   }
 }
 
+export async function sampleAfterRemoval(roles, pause = delay) {
+  const start = performance.now()
+  const samples = []
+  for (const interval of [5000, 25000, 100000]) {
+    await pause(interval)
+    const record = await roles('afterRemoval')
+    samples.push({ elapsedMs: Math.round(performance.now() - start), ...record })
+  }
+  return samples
+}
+
 export async function exerciseLifecycle(env, execute, timeoutMs = 60000) {
   const report = {
     schemaVersion: 1,
@@ -184,7 +195,7 @@ export async function exerciseLifecycle(env, execute, timeoutMs = 60000) {
       }
       if (roles) {
         report.roles ??= {}
-        report.roles[stage] = await roles()
+        report.roles[stage] = await roles(stage)
       }
       report.observations ??= {}
       report.observations[stage] = await observeResidual(
@@ -225,6 +236,14 @@ export async function exerciseLifecycle(env, execute, timeoutMs = 60000) {
     step = 'retained'
     retained()
     report.stages.retained = 'PASS'
+    if (
+      roles &&
+      !report.errorCategory &&
+      env.DEVCREW_MEASURE_RESIDUAL === '1' &&
+      env.DEVCREW_DAEMON_FOLLOWUP === '1'
+    ) {
+      report.delayedRoles = await sampleAfterRemoval(roles)
+    }
     if (!report.errorCategory) {
       report.status = 'PASS'
     }
