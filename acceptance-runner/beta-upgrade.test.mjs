@@ -206,3 +206,26 @@ test('the fourth candidate pins all three installer and archive digests independ
   assert.equal(hashes.size, 6)
   assert.throws(() => candidate('macos-x64', 'toString'))
 })
+
+test('the public Beta 4 to 5 upgrade preserves existing migration markers', () => {
+  const mode = testMode({ ...runner, UPGRADE_PAIR: 'beta4-beta5' })
+  assert.deepEqual(mode.versions, ['1.4.197-beta.4', '1.4.197-beta.5'])
+  assert.equal(mode.alreadyMigrated, true)
+  assert.equal(mode.kind, 'installed-upgrade')
+  assert.equal(mode.checks.length, 10)
+  assert.throws(() => testMode({ ...runner, UPGRADE_PAIR: 'beta5-beta4' }))
+  const hashes = new Set()
+  for (const target of ['windows-x64', 'macos-x64', 'macos-arm64']) {
+    const pin = candidate(target, mode.current)
+    assert.equal(pin.commit, 'e3e22d3a33958686e3d5fc03f800484f1a7367bb')
+    assert.equal(pin.tree, '8c65efa55134bbbea2871fc1422c91eb2ccb2a9c')
+    const previous = candidate(target, mode.old)
+    assert.equal(previous.commit, '3b3bda5e7595cdf476827fa9e67b7a2f4689fda3')
+    for (const digest of ['installer', 'asar']) {
+      assert.match(pin[digest], /^[a-f0-9]{64}$/)
+      assert.notEqual(pin[digest], previous[digest])
+      hashes.add(pin[digest])
+    }
+  }
+  assert.equal(hashes.size, 6)
+})

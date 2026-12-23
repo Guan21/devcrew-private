@@ -18,7 +18,7 @@ on:
       upgrade_pair:
         description: Upgrade checks only. Both pre-verified installers must be available as release assets.
         type: choice
-        options: [beta1-beta2, beta2-beta4]
+        options: [beta1-beta2, beta2-beta4, beta4-beta5]
         default: beta1-beta2
         required: false
       profile_control:

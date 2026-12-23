@@ -21,7 +21,8 @@ const releases = JSON.parse(
 )
 const pairs = {
   'beta1-beta2': ['1.4.197-beta.1', '1.4.197-beta.2'],
-  'beta2-beta4': ['1.4.197-beta.2', '1.4.197-beta.4']
+  'beta2-beta4': ['1.4.197-beta.2', '1.4.197-beta.4'],
+  'beta4-beta5': ['1.4.197-beta.4', '1.4.197-beta.5']
 }
 const stages = [
   'source',
@@ -125,7 +126,11 @@ export function testMode(env) {
   const pair = env.UPGRADE_PAIR ?? 'beta1-beta2'
   assert(Object.hasOwn(pairs, pair))
   const [old, current] = pairs[pair]
-  const transition = { old, current, alreadyMigrated: pair === 'beta2-beta4' }
+  const transition = {
+    old,
+    current,
+    alreadyMigrated: pair === 'beta2-beta4' || pair === 'beta4-beta5'
+  }
   return control
     ? {
         ...transition,
@@ -375,7 +380,10 @@ async function exercise(env, phase, mode = testMode(env)) {
         await verifyMarker()
       })
     }
-    if (mode.kind === 'candidate-upgrade' && phase !== 'previous') {
+    if (
+      (mode.kind === 'candidate-upgrade' || current === '1.4.197-beta.5') &&
+      phase !== 'previous'
+    ) {
       probe = 'responsiveAfterFallback'
       await delay(17000)
       await bounded(async () => {
