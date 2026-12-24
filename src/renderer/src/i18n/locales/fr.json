@@ -10129,7 +10129,7 @@
           "3c4d5e6f7a": "Remplace la valeur par défaut du client",
           "4d5e6f7a8b": "Hérite de la valeur par défaut du client",
           "5e6f7a8b9c": "Réinitialiser",
-          "6f7a8b9cad": "Utilisez un chemin relatif (ex. .orca/worktrees) pour un emplacement par projet, ou un chemin absolu pour un dossier partagé unique."
+          "6f7a8b9cad": "Utilisez un chemin relatif (ex. .devcrew/worktrees) pour un emplacement par projet, ou un chemin absolu pour un dossier partagé unique."
         },
         "agent-awake-copy": {
           "e5995ce268": "Empêcher la mise en veille de l'ordinateur pendant que les agents travaillent",
