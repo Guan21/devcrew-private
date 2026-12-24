@@ -37,12 +37,14 @@ import type {
   TimelineItemViewModel
 } from './project-pulse-types'
 
+const localTime = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' })
+
 function formatTimeLabel(occurredAt: string): { label: string; ms: number } {
   const ms = Date.parse(occurredAt)
   if (Number.isNaN(ms)) {
     return { label: '--:--', ms: 0 }
   }
-  return { label: occurredAt.match(/T(\d{2}:\d{2})/)?.[1] ?? '--:--', ms }
+  return { label: localTime.format(ms), ms }
 }
 
 function actorViewModel(actor: DevelopmentEventActor): TimelineItemActorViewModel {

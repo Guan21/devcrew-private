@@ -220,11 +220,22 @@ function PulseFilters({
   )
 }
 
+const localTimestamp = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'medium',
+  timeStyle: 'long'
+})
+
 function TimelineRow({ item }: { item: TimelineItemViewModel }): React.JSX.Element {
   const Icon = categoryIcon[item.category]
   return (
-    <li className="grid grid-cols-[3.25rem_1.75rem_minmax(0,1fr)] gap-3 border-b border-border/70 px-4 py-3 last:border-b-0">
-      <time className="pt-1 font-mono text-xs text-muted-foreground">{item.timeLabel}</time>
+    <li className="grid grid-cols-[minmax(3.25rem,max-content)_1.75rem_minmax(0,1fr)] gap-3 border-b border-border/70 px-4 py-3 last:border-b-0">
+      <time
+        className="whitespace-nowrap pt-1 font-mono text-xs text-muted-foreground"
+        dateTime={item.occurredAt}
+        title={item.timeLabel === '--:--' ? undefined : localTimestamp.format(item.occurredAtMs)}
+      >
+        {item.timeLabel}
+      </time>
       <div
         className={cn(
           'mt-0.5 flex size-7 items-center justify-center rounded-full',
