@@ -297,7 +297,18 @@ describe('projectDevelopmentEventsToTimeline', () => {
     ])
 
     expect(items.map((item) => item.eventId)).toEqual(['newer', 'older'])
-    expect(items.map((item) => item.timeLabel)).toEqual(['14:31', '14:22'])
+  })
+
+  it('shows the same local time for UTC and offset timestamps across midnight', () => {
+    const utc = '2026-12-24T15:05:00Z'
+    const tokyo = '2026-12-25T00:05:00+09:00'
+    const items = projectDevelopmentEventsToTimeline([
+      eventAt(commitDevelopmentEventFixture({ eventId: 'utc' }), utc),
+      eventAt(commitDevelopmentEventFixture({ eventId: 'tokyo' }), tokyo)
+    ])
+
+    const expected = new Date(utc).toLocaleTimeString(undefined, { timeStyle: 'short' })
+    expect(items.map((item) => item.timeLabel)).toEqual([expected, expected])
   })
 
   it('projects representative DevelopmentEvent v1 events into human-readable timeline rows', () => {

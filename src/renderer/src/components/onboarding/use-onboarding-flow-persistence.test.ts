@@ -87,6 +87,7 @@ describe('onboarding flow persistence', () => {
     container?.remove()
     root = null
     container = null
+    vi.unstubAllGlobals()
     vi.useRealTimers()
   })
 
@@ -138,29 +139,37 @@ describe('onboarding flow persistence', () => {
     })
   })
 
-  it('schedules the star toast after every completed close path', async () => {
-    let closeWith: CloseWithCallback | null = null
-    ;({ root, container } = renderCloseWithProbe((callback) => {
-      closeWith = callback
-    }))
+  it.each([
+    ['default', 1],
+    ['devcrew', 0]
+  ] as const)(
+    'schedules the star toast only for supported profiles (%s)',
+    async (profile, count) => {
+      vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
+      vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', profile === 'devcrew')
+      let closeWith: CloseWithCallback | null = null
+      ;({ root, container } = renderCloseWithProbe((callback) => {
+        closeWith = callback
+      }))
 
-    await act(async () => {
-      await closeWith?.('completed', 5)
-    })
+      await act(async () => {
+        await closeWith?.('completed', 5)
+      })
 
-    const api = (
-      window as unknown as {
-        api: {
-          starNag: { onboardingCompleted: ReturnType<typeof vi.fn> }
+      const api = (
+        window as unknown as {
+          api: {
+            starNag: { onboardingCompleted: ReturnType<typeof vi.fn> }
+          }
         }
-      }
-    ).api
-    expect(api.starNag.onboardingCompleted).not.toHaveBeenCalled()
+      ).api
+      expect(api.starNag.onboardingCompleted).not.toHaveBeenCalled()
 
-    act(() => {
-      vi.advanceTimersByTime(0)
-    })
+      act(() => {
+        vi.advanceTimersByTime(0)
+      })
 
-    expect(api.starNag.onboardingCompleted).toHaveBeenCalledTimes(1)
-  })
+      expect(api.starNag.onboardingCompleted).toHaveBeenCalledTimes(count)
+    }
+  )
 })

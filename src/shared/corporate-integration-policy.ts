@@ -6,7 +6,11 @@ export type CorporateExternalIntegration = 'jira' | 'linear'
 export function corporateIntegrationFailure(
   integration: CorporateExternalIntegration
 ): Error | null {
-  if (getOrcaBuildProfile() !== 'corporate') {
+  const profile = getOrcaBuildProfile()
+  if (profile === 'devcrew' && integration === 'linear') {
+    return new Error('Linear is unavailable in DevCrew.')
+  }
+  if (profile !== 'corporate') {
     return null
   }
   // Saved credentials and user-entered sites are not administrator authorization.

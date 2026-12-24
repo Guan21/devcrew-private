@@ -1,3 +1,4 @@
+import { isCapabilityEnabledForBuildProfile } from '../../../shared/corporate-build-profile'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { LOCAL_EXECUTION_HOST_ID, type ExecutionHostId } from '../../../shared/execution-host'
 import type { OrcaVmRecipe } from '../../../shared/orca-yaml-hook-types'
@@ -24,6 +25,7 @@ export function useEphemeralVmRecipeOptions(args: EphemeralVmRecipeOptionsArgs):
   const requestGeneration = useRef(0)
   const canLoad =
     args.enabled &&
+    isCapabilityEnabledForBuildProfile('plugins') &&
     Boolean(args.repoId) &&
     args.repoIsGit &&
     !args.repoConnectionId &&
@@ -89,7 +91,7 @@ export function useEphemeralVmRecipeOptions(args: EphemeralVmRecipeOptionsArgs):
   }, [load])
 
   useEffect(() => {
-    if (!window.api.plugins?.onChanged) {
+    if (!isCapabilityEnabledForBuildProfile('plugins') || !window.api.plugins?.onChanged) {
       return
     }
     return window.api.plugins.onChanged((event) => {

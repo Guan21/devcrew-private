@@ -8,7 +8,10 @@ import { getGitPaneSearchEntries } from '@/components/settings/git-search'
 import { getMobileEmulatorSearchEntries } from '@/components/settings/mobile-emulator-search'
 import { getQuickCommandsPaneSearchEntries } from '@/components/settings/quick-commands-search'
 import { getShareSkillsSettingsSearchEntries } from '@/components/settings/share-skills-settings-search'
-import { getTasksPaneSearchEntries } from '@/components/settings/tasks-search'
+import {
+  getTasksPaneSearchEntries,
+  getTaskVisibilityDescription
+} from '@/components/settings/tasks-search'
 import { translate } from '@/i18n/i18n'
 import type { SettingsNavSection } from '@/lib/settings-navigation-types'
 import {
@@ -26,7 +29,7 @@ import {
 import type { SettingsNavigationBuildOptions } from './settings-navigation-build-options'
 
 export function buildWorkflowSettingsSections(
-  { isWebClient }: SettingsNavigationBuildOptions,
+  { isWebClient, buildProfile }: SettingsNavigationBuildOptions,
   terminalPaneSearchEntries: SettingsNavSection['searchEntries']
 ): SettingsNavSection[] {
   const showDesktopOnlySettings = !isWebClient
@@ -91,12 +94,15 @@ export function buildWorkflowSettingsSections(
     {
       id: 'tasks',
       title: translate('auto.hooks.useSettingsNavigationMetadata.85f4fd7710', 'Task Sources'),
-      description: translate(
-        'auto.hooks.useSettingsNavigationMetadata.tasksDescription',
-        'Connect providers, install the Linear skill, and choose what appears in Tasks.'
-      ),
+      description:
+        buildProfile === 'devcrew'
+          ? getTaskVisibilityDescription()
+          : translate(
+              'auto.hooks.useSettingsNavigationMetadata.tasksDescription',
+              'Connect providers, install the Linear skill, and choose what appears in Tasks.'
+            ),
       icon: ListChecks,
-      searchEntries: getTasksPaneSearchEntries(),
+      searchEntries: getTasksPaneSearchEntries(buildProfile),
       group: 'workflows'
     },
     {

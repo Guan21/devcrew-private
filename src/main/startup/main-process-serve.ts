@@ -1,3 +1,4 @@
+import type { OrcaRuntimeRpcServerOptions } from '../runtime/runtime-rpc/runtime-rpc-pairing-types'
 import { existsSync, statSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { app } from 'electron'
@@ -16,6 +17,41 @@ export function getBundledWebClientRoot(): string | undefined {
     join(appPath, '..', 'web')
   ]
   return roots.find((root) => existsSync(join(root, 'web-index.html')))
+}
+
+export function getRuntimeNetworkOptions(
+  serveOptions: ServeOptions | null,
+  mobile: boolean,
+  dev: boolean
+): Omit<OrcaRuntimeRpcServerOptions, 'runtime' | 'userDataPath'> {
+  if (!mobile) {
+    return { enableWebSocket: false, exposeNetworkByDefault: false }
+  }
+  // Why: parallel E2E Electron instances would race the fixed port (EADDRINUSE); port 0 gives each a random OS-assigned port.
+  const isE2E = Boolean(process.env.ORCA_E2E_USER_DATA_DIR)
+  const requestedE2EWsPort = process.env.ORCA_E2E_RUNTIME_WS_PORT
+  const e2eWsPort = requestedE2EWsPort === undefined ? 0 : Number(requestedE2EWsPort)
+  if (isE2E && (!Number.isInteger(e2eWsPort) || e2eWsPort < 0 || e2eWsPort > 65_535)) {
+    throw new Error(`Invalid ORCA_E2E_RUNTIME_WS_PORT value: ${requestedE2EWsPort}`)
+  }
+  // Why: pin dev to 6769 so `pnpm dev` doesn't race packaged Orca on 6768 and fall back to a random port, breaking deterministic mobile pairing/repro (STA-1511).
+  const devWsPort = dev && !isE2E ? 6769 : undefined
+  return {
+    enableWebSocket: true,
+    // Why: STA-2370 — the desktop app binds the WS listener to loopback until the user pairs a device;
+    // `orca serve` is an explicit remote opt-in, and E2E keeps the wide bind its harness connects over.
+    exposeNetworkByDefault: Boolean(serveOptions) || isE2E,
+    ...(isE2E ? { wsPort: e2eWsPort } : {}),
+    ...(devWsPort !== undefined ? { wsPort: devWsPort } : {}),
+    ...(serveOptions?.wsPort !== undefined
+      ? {
+          wsPort: serveOptions.wsPort,
+          // Why: only explicit `orca serve --port` overrides a stale STA-1511 fallback (issue #8535); default/dev stay fallback-first for pairing stability.
+          preferPinnedWsPort: true
+        }
+      : {}),
+    webClientRoot: getBundledWebClientRoot()
+  }
 }
 
 async function renderTerminalPairingQr(pairingUrl: string): Promise<string | null> {

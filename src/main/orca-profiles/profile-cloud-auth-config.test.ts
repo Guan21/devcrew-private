@@ -12,6 +12,22 @@ vi.mock('electron', () => ({
 }))
 
 describe('Orca cloud auth config', () => {
+  it('keeps the DevCrew relay disabled even with saved cloud configuration', () => {
+    vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+    try {
+      const env = {
+        ORCA_CLOUD_API_URL: 'https://cloud.example.com',
+        ORCA_CLOUD_CLIENT_ID: 'existing-client',
+        ORCA_CLOUD_DEV_AUTH: '1'
+      }
+      expect(getOrcaCloudAuthConfig(env, true).configured).toBe(false)
+      expect(isOrcaCloudDevAuthEnabled(env, false)).toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('reports unconfigured without both API URL and client ID', () => {
     expect(getOrcaCloudAuthConfig({})).toEqual({
       configured: false,

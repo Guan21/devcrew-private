@@ -32,6 +32,7 @@ export type TimelineItemViewModel = {
   occurredAt: string
   occurredAtMs: number
   timeLabel: string
+  timeTitle?: string
   actor: TimelineItemActorViewModel
   status: TimelineItemStatus
   badges: string[]

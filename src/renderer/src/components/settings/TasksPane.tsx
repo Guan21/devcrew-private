@@ -1,3 +1,4 @@
+import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
 import { useState } from 'react'
 import { Github, Gitlab } from 'lucide-react'
 import type { GlobalSettings } from '../../../../shared/global-settings-types'
@@ -93,6 +94,8 @@ const PROVIDER_META: Record<
 }
 
 export function TasksPane({ settings, updateSettings }: TasksPaneProps): React.JSX.Element {
+  const linearEnabled = getOrcaBuildProfile() !== 'devcrew'
+  const providers = linearEnabled ? TASK_PROVIDERS : TASK_PROVIDERS.filter((id) => id !== 'linear')
   const visibleProviders = normalizeVisibleTaskProviders(settings.visibleTaskProviders)
   const openSettingsPage = useAppStore((s) => s.openSettingsPage)
   const openSettingsTarget = useAppStore((s) => s.openSettingsTarget)
@@ -102,14 +105,14 @@ export function TasksPane({ settings, updateSettings }: TasksPaneProps): React.J
   useIntegrationProviderStatusRefresh()
 
   // Warn only about started-then-stalled setup; untouched providers are the default.
-  const stalledVisible = getStalledVisibleTaskProviders(TASK_PROVIDERS, readinessByProvider)
+  const stalledVisible = getStalledVisibleTaskProviders(providers, readinessByProvider)
   // Sticky across rechecks so expanded Linear install terminals are not unmounted.
   // Claim during render (not an effect): a layout effect elsewhere can force a
   // sync re-render before passive effects flush and collapse the open card.
   // useState (not a ref write) keeps render pure for React Doctor.
   const [previousAutoExpanded, setPreviousAutoExpanded] = useState<TaskProvider | null>(null)
   const autoExpandedProvider = resolveStickyAutoExpandedTaskProvider({
-    providers: TASK_PROVIDERS,
+    providers,
     readinessByProvider,
     previousAutoExpanded
   })
@@ -125,7 +128,7 @@ export function TasksPane({ settings, updateSettings }: TasksPaneProps): React.J
 
     const nextProviders = isVisible
       ? visibleProviders.filter((entry) => entry !== provider)
-      : TASK_PROVIDERS.filter((entry) => entry === provider || visibleProviders.includes(entry))
+      : providers.filter((entry) => entry === provider || visibleProviders.includes(entry))
 
     updateSettings({
       visibleTaskProviders: nextProviders,
@@ -150,10 +153,14 @@ export function TasksPane({ settings, updateSettings }: TasksPaneProps): React.J
             'auto.components.settings.TasksPane.setupTitle',
             'Task management setup'
           )}
-          description={translate(
-            'auto.components.settings.TasksPane.setupDescription',
-            'Finish connect + visibility for each provider in one place. Linear also needs the agent skill so coding agents can read and update tickets. At least one provider must stay visible.'
-          )}
+          description={
+            linearEnabled
+              ? translate(
+                  'auto.components.settings.TasksPane.setupDescription',
+                  'Finish connect + visibility for each provider in one place. Linear also needs the agent skill so coding agents can read and update tickets. At least one provider must stay visible.'
+                )
+              : undefined
+          }
         />
 
         {stalledVisible.length > 0 ? (
@@ -182,14 +189,18 @@ export function TasksPane({ settings, updateSettings }: TasksPaneProps): React.J
 
         <SearchableSetting
           title={translate('auto.components.settings.TasksPane.f71d8a9dd3', 'Task Providers')}
-          description={translate(
-            'auto.components.settings.TasksPane.providersDescription',
-            'Each card walks through connection (and skill, for Linear) plus whether it appears in Tasks.'
-          )}
+          description={
+            linearEnabled
+              ? translate(
+                  'auto.components.settings.TasksPane.providersDescription',
+                  'Each card walks through connection (and skill, for Linear) plus whether it appears in Tasks.'
+                )
+              : undefined
+          }
           keywords={getTasksPaneSearchKeywords()}
           className="space-y-3 py-2"
         >
-          {TASK_PROVIDERS.map((provider) => {
+          {providers.map((provider) => {
             const meta = PROVIDER_META[provider]
             const readiness = readinessByProvider[provider]
             const Icon = meta.Icon
@@ -259,10 +270,11 @@ export function TasksPane({ settings, updateSettings }: TasksPaneProps): React.J
           >
             {translate('auto.components.settings.TasksPane.integrationsLink', 'Integrations')}
           </Button>
-          {translate(
-            'auto.components.settings.TasksPane.skillHint',
-            '. After Linear is connected, usage examples stay under Settings → Linear.'
-          )}
+          {linearEnabled &&
+            translate(
+              'auto.components.settings.TasksPane.skillHint',
+              '. After Linear is connected, usage examples stay under Settings → Linear.'
+            )}
         </p>
       </section>
     </div>

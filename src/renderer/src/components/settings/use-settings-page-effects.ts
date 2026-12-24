@@ -1,3 +1,4 @@
+import { isSettingsSectionEnabled } from './settings-section-visibility'
 import { useEffect } from 'react'
 import { toast } from 'sonner'
 import { useAppStore } from '../../store'
@@ -62,7 +63,7 @@ export function useSettingsPageEffects(
   }, [fetchKeybindings, fetchSettings])
 
   useEffect(() => {
-    if (!showDesktopOnlySettings) {
+    if (!showDesktopOnlySettings || !isSettingsSectionEnabled('voice')) {
       setVoiceModelStatesLoading(false)
       return
     }
@@ -166,6 +167,10 @@ export function useSettingsPageEffects(
       settingsNavigationTarget.repoId,
       repoIdToRepresentative
     )
+    if (!isSettingsSectionEnabled(paneSectionId)) {
+      clearSettingsTarget()
+      return
+    }
     // Why: select the target repo's host before scrolling so its host-specific subsection anchor renders and the scroll lands.
     const targetRepoId = resolveSettingsTargetRepoId(
       settingsNavigationTarget,

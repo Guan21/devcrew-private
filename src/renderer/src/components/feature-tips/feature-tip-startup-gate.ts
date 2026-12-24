@@ -1,3 +1,4 @@
+import { isFeatureTipAvailable } from './feature-tip-modal-state'
 import type { FeatureTipId } from '../../../../shared/feature-tips'
 import {
   getCompletedFeatureTipIds,
@@ -57,6 +58,6 @@ export function getFeatureTipsAppOpenDecision(args: {
     })
   })
 
-  const nextTip = unseenTips[0]
+  const nextTip = unseenTips.find(isFeatureTipAvailable)
   return nextTip ? { kind: 'open', tipId: nextTip.id } : { kind: 'skip' }
 }

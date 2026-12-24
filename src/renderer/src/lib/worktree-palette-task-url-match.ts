@@ -1,3 +1,4 @@
+import { isCapabilityEnabledForBuildProfile } from '../../../shared/corporate-build-profile'
 import { foldComparableGitHubHost } from '../../../shared/git-remote-host-alias'
 import {
   matchGitRemoteKeyParts,
@@ -134,7 +135,7 @@ export function parseCmdJTaskSourceUrl(query: string): CmdJTaskSourceUrl | null 
   }
 
   const linear = parseLinearIssueUrlIntent(trimmed)
-  if (linear) {
+  if (linear && isCapabilityEnabledForBuildProfile('linear')) {
     return { provider: 'linear', intent: linear }
   }
 

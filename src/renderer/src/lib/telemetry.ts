@@ -1,6 +1,7 @@
 // Typed renderer-side wrapper around the preload bridge: gives call sites EventMap type safety, while main stays the single validator.
 // Security invariant: the renderer bundles no PostHog SDK — the sole client lives in main, off the renderer's attack surface.
 
+import { isCapabilityEnabledForBuildProfile } from '../../../shared/corporate-build-profile'
 import type { EventName, EventProps } from '../../../shared/telemetry-events'
 import type { TelemetryConsentState } from '../../../shared/telemetry-consent-types'
 
@@ -27,6 +28,9 @@ function isTelemetryConsentState(x: unknown): x is TelemetryConsentState {
 }
 
 export function track<N extends EventName>(name: N, props: EventProps<N>): void {
+  if (!isCapabilityEnabledForBuildProfile('telemetry')) {
+    return
+  }
   // Why: telemetry is fire-and-forget and must never throw into the renderer; log (don't rethrow/silently swallow) so IPC failures leave a breadcrumb.
   try {
     void window.api?.telemetryTrack?.(name, props as Record<string, unknown>)?.catch((err) => {
@@ -39,6 +43,9 @@ export function track<N extends EventName>(name: N, props: EventProps<N>): void 
 
 // Returns a Promise (resolves, never rejects) so callers can await ordering a settings write after the opt-in event.
 export function setOptIn(optedIn: boolean): Promise<void> {
+  if (!isCapabilityEnabledForBuildProfile('telemetry')) {
+    return Promise.resolve()
+  }
   try {
     return (
       window.api?.telemetrySetOptIn?.(optedIn)?.catch((err) => {
@@ -53,6 +60,9 @@ export function setOptIn(optedIn: boolean): Promise<void> {
 
 // Fails closed to `pending_banner` when the bridge is missing, so the UI never shows a live toggle we can't confirm.
 export async function getConsentState(): Promise<TelemetryConsentState> {
+  if (!isCapabilityEnabledForBuildProfile('telemetry')) {
+    return { effective: 'disabled', reason: 'orca_disabled' }
+  }
   try {
     const result = await window.api?.telemetryGetConsentState?.()
     return isTelemetryConsentState(result) ? result : { effective: 'pending_banner' }
@@ -65,6 +75,9 @@ export async function getConsentState(): Promise<TelemetryConsentState> {
 // Banner ✕ = silent persisted opt-in: unlike setOptIn(true) it must NOT emit telemetry_opted_in (user declined to intervene, didn't opt in).
 // Returns a Promise (resolves, never rejects) so callers can await ordering a settings fetch after the acknowledge persists.
 export function acknowledgeBanner(): Promise<void> {
+  if (!isCapabilityEnabledForBuildProfile('telemetry')) {
+    return Promise.resolve()
+  }
   try {
     return (
       window.api?.telemetryAcknowledgeBanner?.()?.catch((err) => {

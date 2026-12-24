@@ -1,9 +1,10 @@
+import { resolveEnabledEnvironment } from './resolve-enabled-environment'
 import { getPreferredPairingOffer } from '../../shared/runtime-environments'
 import {
   ELECTRON_REMOTE_RUNTIME_CLIENT_CAPABILITIES,
   REMOTE_RUNTIME_SHARED_CONTROL_CAPABILITY
 } from '../../shared/protocol-version'
-import { resolveEnvironment, markEnvironmentUsed } from '../../shared/runtime-environment-store'
+import { markEnvironmentUsed } from '../../shared/runtime-environment-store'
 import { isOrchestrationMutation } from '../../shared/orchestration-rpc-contract'
 import type {
   RuntimeOrchestrationEnvelope,
@@ -55,7 +56,7 @@ export async function getRuntimeEnvironmentStatus(
   timeoutMs?: number,
   options?: { observeOnly?: true }
 ): Promise<RuntimeRpcResponse<RuntimeStatus>> {
-  const environment = resolveEnvironment(userDataPath, selector)
+  const environment = resolveEnabledEnvironment(userDataPath, selector)
   const pairing = getPreferredPairingOffer(environment)
   const evidence = captureRuntimeEnvironmentCapabilityEvidence(environment.id, pairing)
   let response: RuntimeRpcResponse<RuntimeStatus>
@@ -127,7 +128,7 @@ export async function callRuntimeEnvironment(
   envelope?: RuntimeOrchestrationEnvelope,
   options?: { signal?: AbortSignal }
 ): Promise<RuntimeRpcResponse<unknown>> {
-  const environment = resolveEnvironment(userDataPath, selector)
+  const environment = resolveEnabledEnvironment(userDataPath, selector)
   // Why: connection failures reject (they don't resolve as ok:false), so the
   // Tailscale hint is applied to the thrown error here — wrapping the resolved
   // value would miss the in-use connect/timeout case the toast surfaces.
@@ -139,7 +140,7 @@ export async function callRuntimeEnvironment(
       environment.id,
       method,
       async () => {
-        const currentEnvironment = resolveEnvironment(userDataPath, environment.id)
+        const currentEnvironment = resolveEnabledEnvironment(userDataPath, environment.id)
         const revisionFailure = runtimeEnvironmentRevisionFailure(
           currentEnvironment,
           expectedEnvironmentPairingRevision,
@@ -231,7 +232,7 @@ export async function subscribeRuntimeEnvironment(
   },
   isCurrent: () => boolean = () => true
 ): Promise<RemoteRuntimeSubscription> {
-  const environment = resolveEnvironment(userDataPath, selector)
+  const environment = resolveEnabledEnvironment(userDataPath, selector)
   const pairing = getPreferredPairingOffer(environment)
   const effectiveTimeoutMs = timeoutMs ?? DEFAULT_REMOTE_RUNTIME_TIMEOUT_MS
   let markedUsed = false

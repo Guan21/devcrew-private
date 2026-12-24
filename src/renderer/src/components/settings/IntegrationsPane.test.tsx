@@ -41,6 +41,18 @@ describe('IntegrationsPane', () => {
     expect(markup).toContain('issue trackers DevCrew can use')
   })
 
+  it('retains Jira connection actions without Linear in the DevCrew desktop', () => {
+    vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+    try {
+      const markup = renderPane()
+      expect(markup).toContain('Jira connect action')
+      expect(markup).not.toContain('Linear connect action')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('uses corporate product identity in provider descriptions', () => {
     globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
 

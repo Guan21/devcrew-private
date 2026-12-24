@@ -1,7 +1,10 @@
 import { translate } from '@/i18n/i18n'
 import { createLocalizedCatalog } from '@/i18n/localized-catalog'
 import { translateSearchKeyword } from './settings-search-keywords'
-import { isCapabilityEnabledForBuildProfile } from '../../../../shared/corporate-build-profile'
+import {
+  getOrcaBuildProfile,
+  isCapabilityEnabledForBuildProfile
+} from '../../../../shared/corporate-build-profile'
 
 const getDefaultGeneralSupportSearchEntries = createLocalizedCatalog(() => [
   {
@@ -26,6 +29,15 @@ const getDefaultGeneralSupportSearchEntries = createLocalizedCatalog(() => [
 export function getGeneralSupportSearchEntries(): ReturnType<
   typeof getDefaultGeneralSupportSearchEntries
 > {
+  if (getOrcaBuildProfile() === 'devcrew') {
+    return getDefaultGeneralSupportSearchEntries().map((entry) => ({
+      ...entry,
+      description: translate(
+        'auto.components.settings.GeneralSupportSection.f2d4f877b2',
+        'Open GitHub'
+      )
+    }))
+  }
   return isCapabilityEnabledForBuildProfile('star-nag')
     ? getDefaultGeneralSupportSearchEntries()
     : []

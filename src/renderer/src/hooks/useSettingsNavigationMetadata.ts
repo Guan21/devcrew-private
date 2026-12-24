@@ -1,3 +1,4 @@
+import { isSettingsSectionEnabled } from '@/components/settings/settings-section-visibility'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
@@ -16,7 +17,6 @@ import type { SettingsNavSection } from '@/lib/settings-navigation-types'
 import {
   getOrcaBuildProfile,
   isCapabilityEnabledForBuildProfile,
-  type CorporateBuildCapability,
   type OrcaBuildProfile
 } from '../../../shared/corporate-build-profile'
 import { isWebClientLocation } from '@/lib/web-client-location'
@@ -85,7 +85,8 @@ export function buildSettingsNavigationMetadata({
     isWindowsTerminalHost,
     isWebClient,
     managedBrowserCreationEnabled,
-    mobileEmulatorCreationEnabled,
+    mobileEmulatorCreationEnabled:
+      mobileEmulatorCreationEnabled && isCapabilityEnabledForBuildProfile('emulator', buildProfile),
     buildProfile,
     isDev,
     isLinearConnected,
@@ -102,29 +103,7 @@ export function buildSettingsNavigationMetadata({
     ...buildInterfaceSettingsSections(options),
     ...buildRemoteSettingsSections(options, runtimeEnvironmentsSearchEntry, reposById)
   ]
-  return filterSettingsNavigationSectionsForBuildProfile(sections, buildProfile)
-}
-
-const SETTINGS_SECTION_CAPABILITY = {
-  'computer-use': 'computer-use',
-  'mobile-emulator': 'emulator',
-  mobile: 'mobile',
-  'orca-account': 'cloud-relay',
-  plugins: 'plugins',
-  servers: 'cloud-relay',
-  'share-skills': 'skills',
-  ssh: 'ssh-remote',
-  voice: 'speech'
-} as const satisfies Partial<Record<string, CorporateBuildCapability>>
-
-function filterSettingsNavigationSectionsForBuildProfile(
-  sections: readonly SettingsNavSection[],
-  buildProfile: OrcaBuildProfile
-): SettingsNavSection[] {
-  return sections.filter((section) => {
-    const capability = SETTINGS_SECTION_CAPABILITY[section.id]
-    return capability === undefined || isCapabilityEnabledForBuildProfile(capability, buildProfile)
-  })
+  return sections.filter((section) => isSettingsSectionEnabled(section.id, buildProfile))
 }
 
 export function useSettingsNavigationMetadata(): SettingsNavSection[] {

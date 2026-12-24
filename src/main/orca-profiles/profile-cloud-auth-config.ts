@@ -1,3 +1,4 @@
+import { isCapabilityEnabledForBuildProfile } from '../../shared/corporate-build-profile'
 import { app } from 'electron'
 
 export type OrcaCloudAuthConfig = {
@@ -72,7 +73,7 @@ export function getOrcaCloudAuthConfig(
   const configuredApiBaseUrl = env.ORCA_CLOUD_API_URL?.trim()
   const apiBaseUrl = configuredApiBaseUrl ? cleanEndpointUrl(configuredApiBaseUrl) : null
   const clientId = env.ORCA_CLOUD_CLIENT_ID?.trim()
-  if (!apiBaseUrl || !clientId) {
+  if (!isCapabilityEnabledForBuildProfile('cloud-relay') || !apiBaseUrl || !clientId) {
     return {
       configured: false,
       setupMessage: 'DevCrew Cloud sign-in is not configured for this build.'
@@ -127,5 +128,10 @@ export function isOrcaCloudDevAuthEnabled(
   env: NodeJS.ProcessEnv = process.env,
   packaged: boolean = isPackagedOrcaBuild()
 ): boolean {
-  return env.ORCA_CLOUD_DEV_AUTH === '1' && env.NODE_ENV !== 'production' && !packaged
+  return (
+    isCapabilityEnabledForBuildProfile('cloud-relay') &&
+    env.ORCA_CLOUD_DEV_AUTH === '1' &&
+    env.NODE_ENV !== 'production' &&
+    !packaged
+  )
 }

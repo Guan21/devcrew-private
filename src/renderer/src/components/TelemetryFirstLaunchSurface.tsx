@@ -17,6 +17,7 @@
 // round-trip through IPC.
 
 import { useState } from 'react'
+import { isCapabilityEnabledForBuildProfile } from '../../../shared/corporate-build-profile'
 import { useAppStore } from '../store'
 import { FirstLaunchBanner } from './FirstLaunchBanner'
 
@@ -30,7 +31,7 @@ export function TelemetryFirstLaunchSurface(): React.JSX.Element | null {
   const fetchSettings = useAppStore((s) => s.fetchSettings)
   const [dismissedThisSession, setDismissedThisSession] = useState(false)
 
-  if (!settings || dismissedThisSession) {
+  if (!settings || dismissedThisSession || !isCapabilityEnabledForBuildProfile('telemetry')) {
     return null
   }
 

@@ -177,6 +177,24 @@ describe('onboarding feature setup runner', () => {
     expect(deps.clipboardWrites).toEqual([result.skillInstallCommand])
   })
 
+  it('ignores saved Computer Use and Linear choices in DevCrew while keeping orchestration', async () => {
+    vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+    const deps = createDeps()
+    const restricted = {
+      browserUse: false,
+      computerUse: true,
+      orchestration: false,
+      linearTickets: true
+    }
+    expect(buildOnboardingFeatureSetupSkillCommand(restricted)).toBeNull()
+    const result = await runOnboardingFeatureSetup({ ...restricted, orchestration: true }, deps)
+    expect(result.selectedIds).toEqual(['orchestration'])
+    expect(result.skillInstallCommand).toBe(ORCHESTRATION_ONLY_SKILL_INSTALL_COMMAND)
+    expect(deps.getComputerUsePermissionStatus).not.toHaveBeenCalled()
+    expect(deps.openComputerUsePermissionSetup).not.toHaveBeenCalled()
+  })
+
   it('excludes restricted skills and permissions from Corporate onboarding', async () => {
     globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
     const deps = createDeps()

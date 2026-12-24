@@ -1,3 +1,4 @@
+import { isSettingsSectionEnabled } from './settings-section-visibility'
 import { useMemo } from 'react'
 import type { TaskProvider } from '../../../../shared/task-providers'
 import {
@@ -38,6 +39,7 @@ export function useTaskSourceProviderReadiness(
     loading: linearSkillLoading,
     settled: linearSkillSettled
   } = useInstalledAgentSkillNames(LINEAR_AGENT_SKILL_NAMES, {
+    enabled: isSettingsSectionEnabled('linear'),
     discoveryTarget: activeSkillRuntime.discoveryTarget,
     sourceKinds: GLOBAL_AGENT_SKILL_SOURCE_KINDS
   })

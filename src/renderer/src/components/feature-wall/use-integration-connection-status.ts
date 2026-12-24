@@ -1,3 +1,4 @@
+import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
 import { useAppStore } from '@/store'
 import { getLocalPreflightContext, localPreflightContextKey } from '@/lib/local-preflight-context'
 import { getProviderRuntimeContextKey } from '@/lib/provider-runtime-context'
@@ -164,9 +165,11 @@ export function deriveIntegrationConnectionStatus(
   const giteaConnected =
     reviewReadyForConnection && isGiteaReviewConfigured(facts.preflightStatus?.gitea)
 
-  const linearStatusCurrent = facts.linearStatusContextKey === facts.providerRuntimeContextKey
+  const linearEnabled = getOrcaBuildProfile() !== 'devcrew'
+  const linearStatusCurrent =
+    linearEnabled && facts.linearStatusContextKey === facts.providerRuntimeContextKey
   const jiraStatusCurrent = facts.jiraStatusContextKey === facts.providerRuntimeContextKey
-  const linearChecking = !linearStatusCurrent || !facts.linearStatusChecked
+  const linearChecking = linearEnabled && (!linearStatusCurrent || !facts.linearStatusChecked)
   const jiraChecking = !jiraStatusCurrent || !facts.jiraStatusChecked
   const linearConnected =
     !linearChecking && linearStatusCurrent && facts.linearStatus.connected === true

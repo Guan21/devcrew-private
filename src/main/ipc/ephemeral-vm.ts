@@ -1,3 +1,4 @@
+import { isCapabilityEnabledForBuildProfile } from '../../shared/corporate-build-profile'
 import { app, ipcMain } from 'electron'
 import type { Store } from '../persistence'
 import {
@@ -71,6 +72,21 @@ export function registerEphemeralVmHandlers(store: Store, pluginService?: Plugin
   ipcMain.removeHandler('ephemeralVm:provision')
   ipcMain.removeHandler('ephemeralVm:cancelProvision')
   registerEphemeralVmRuntimeHandlers(store)
+  // VM recipes return either an SSH target or a paired runtime after provisioning.
+  if (
+    !isCapabilityEnabledForBuildProfile('ssh-remote') &&
+    !isCapabilityEnabledForBuildProfile('cloud-relay')
+  ) {
+    ipcMain.handle('ephemeralVm:listRecipes', () => ({
+      status: 'error',
+      repoPath: null,
+      recipes: [],
+      diagnostics: [],
+      message: 'Remote VM recipes are unavailable in this build.'
+    }))
+    ipcMain.handle('ephemeralVm:listRecipeCatalog', () => [])
+    return
+  }
 
   ipcMain.handle('ephemeralVm:listRecipes', async (_event, args: { repoId: string }) => {
     return listRecipes(store, args.repoId, await getApprovedPluginVmRecipes(pluginService))

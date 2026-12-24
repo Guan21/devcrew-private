@@ -1,3 +1,4 @@
+import { isCapabilityEnabledForBuildProfile } from '../../shared/corporate-build-profile'
 import { app } from 'electron'
 import { OrcaRuntimeService } from '../runtime/orca-runtime'
 import { getLocalPtyProvider, getSshPtyProvider, clearProviderPtyState } from '../ipc/pty'
@@ -11,7 +12,7 @@ import { isAgentStatusHooksEnabled } from '../agent-hooks/managed-agent-hook-con
 import { getDaemonProvider } from '../daemon/daemon-init'
 import type { TerminalSideEffectBatch } from '../../shared/terminal-side-effect-facts'
 import type { OrchestrationEnvironmentTransport } from '../runtime/orchestration/environment-transport'
-import { resolveEnvironment } from '../../shared/runtime-environment-store'
+import { resolveEnabledEnvironment } from '../ipc/resolve-enabled-environment'
 import { getPreferredPairingOffer } from '../../shared/runtime-environments'
 import { fingerprintOrchestrationPeer } from '../runtime/orchestration/environment-transport'
 import { callRuntimeEnvironment } from '../ipc/runtime-environment-transport-routing'
@@ -43,7 +44,7 @@ export function initializeMainProcessRuntime(): OrcaRuntimeService {
   }
   const orchestrationEnvironmentTransport: OrchestrationEnvironmentTransport = {
     resolve: (selector) => {
-      const environment = resolveEnvironment(app.getPath('userData'), selector)
+      const environment = resolveEnabledEnvironment(app.getPath('userData'), selector)
       const pairing = getPreferredPairingOffer(environment)
       return {
         environmentId: environment.id,
@@ -122,7 +123,7 @@ export function initializeMainProcessRuntime(): OrcaRuntimeService {
       }),
     buildAgentHookPtyEnv: () =>
       isAgentStatusHooksEnabled(state.store?.getSettings()) ? agentHookServer.buildPtyEnv() : {},
-    orchestrationEnvironmentTransport,
+    ...(isCapabilityEnabledForBuildProfile('cloud-relay') && { orchestrationEnvironmentTransport }),
     skillTransactionRecovery: state.skillTransactionRecovery
   })
   state.runtime = runtime

@@ -251,8 +251,18 @@ export function validateCommandAndFlags(
   if (!isCliCommandEnabledForBuildProfile(spec.path, profile)) {
     throw new RuntimeClientError(
       'invalid_argument',
-      `Command unavailable in corporate build: ${spec.path.join(' ')}`
+      `Command unavailable in ${profile} build: ${spec.path.join(' ')}`
     )
+  }
+
+  if (
+    profile === 'devcrew' &&
+    ((spec.path[0] === 'vm' && (parsed.flags.has('connect') || parsed.flags.has('provision'))) ||
+      parsed.flags.has('environment') ||
+      parsed.flags.has('pairing-code') ||
+      (parsed.flags.has('host') && parsed.flags.get('host') !== 'local'))
+  ) {
+    throw new RuntimeClientError('invalid_argument', 'Remote targets are unavailable in DevCrew.')
   }
 
   if (parsed.positionalFlagConflicts && parsed.positionalFlagConflicts.length > 0) {

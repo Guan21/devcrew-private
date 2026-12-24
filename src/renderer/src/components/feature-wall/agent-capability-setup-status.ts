@@ -54,6 +54,7 @@ export function useAgentCapabilitySetupStatus(): AgentCapabilitySetupStatus {
     sourceKinds: GLOBAL_AGENT_SKILL_SOURCE_KINDS
   })
   const computerUseSkill = useInstalledAgentSkill(COMPUTER_USE_SKILL_NAME, {
+    enabled: isCapabilityEnabledForBuildProfile('computer-use'),
     runtimeTarget,
     discoveryTarget,
     sourceKinds: GLOBAL_AGENT_SKILL_SOURCE_KINDS
@@ -64,7 +65,7 @@ export function useAgentCapabilitySetupStatus(): AgentCapabilitySetupStatus {
     sourceKinds: GLOBAL_AGENT_SKILL_SOURCE_KINDS
   })
   const computerUsePermissionStatus = useComputerUsePermissionStatus(
-    getOrcaBuildProfile() !== 'corporate' && computerUseSkill.installed
+    isCapabilityEnabledForBuildProfile('computer-use') && computerUseSkill.installed
   )
   const readiness: AgentCapabilityReadiness = useMemo(
     () => ({
@@ -114,7 +115,7 @@ export function getDefaultAgentCapabilitySetupSelection(
     // Why: Computer Use has OS permission setup in addition to the skill install.
     // Keep it selected when permissions still need action, even if the skill exists.
     computerUse:
-      getOrcaBuildProfile() !== 'corporate' &&
+      isCapabilityEnabledForBuildProfile('computer-use') &&
       (!readiness.computerUseSkillInstalled ||
         (!readiness.computerUseReady && !readiness.computerUseUnavailable)),
     orchestration: !readiness.orchestrationSkillInstalled,
@@ -310,4 +311,7 @@ function useComputerUsePermissionStatus(enabled: boolean): {
 
   return status
 }
-import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
+import {
+  getOrcaBuildProfile,
+  isCapabilityEnabledForBuildProfile
+} from '../../../../shared/corporate-build-profile'

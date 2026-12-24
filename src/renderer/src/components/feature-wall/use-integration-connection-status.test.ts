@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   deriveIntegrationConnectionStatus,
   deriveIntegrationFlowState,
@@ -42,6 +42,23 @@ function statusFacts(overrides: Partial<StatusFacts> = {}): StatusFacts {
     ...overrides
   }
 }
+
+describe('DevCrew tracker setup', () => {
+  it('does not wait for a disabled provider or count stale Linear credentials', () => {
+    vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+    try {
+      const pending = deriveIntegrationConnectionStatus(statusFacts({ linearStatusChecked: false }))
+      expect(pending.trackerChecking).toBe(false)
+      const connected = deriveIntegrationConnectionStatus(
+        statusFacts({ linearStatus: { connected: true }, jiraStatus: { connected: true } })
+      )
+      expect(connected.taskSourceNames).toEqual(['Jira'])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
 
 describe('deriveIntegrationStepStates', () => {
   it('starts with review active and tasks upcoming when nothing is connected', () => {

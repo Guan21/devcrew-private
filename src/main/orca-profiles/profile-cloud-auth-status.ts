@@ -1,3 +1,4 @@
+import { isCapabilityEnabledForBuildProfile } from '../../shared/corporate-build-profile'
 import type { OrcaProfileAuthStatus } from '../../shared/orca-profiles'
 import type { ActiveOrcaProfileState } from './profile-index-store'
 import { getOrcaCloudAuthConfig, isOrcaCloudDevAuthEnabled } from './profile-cloud-auth-config'
@@ -11,7 +12,7 @@ export function getOrcaProfileAuthStatusFromProfile(
   const devAuthEnabled = isOrcaCloudDevAuthEnabled()
   const configured = configState.configured || devAuthEnabled
   const cloud = active.profile.cloud
-  if (!cloud) {
+  if (!cloud || !isCapabilityEnabledForBuildProfile('cloud-relay')) {
     return {
       activeProfileId: active.profile.id,
       configured,

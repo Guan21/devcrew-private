@@ -1,3 +1,4 @@
+import { isCapabilityEnabledForBuildProfile } from '../../../../../shared/corporate-build-profile'
 import type { LinearConnectionStatus } from '../../../../../shared/linear/workspace-types'
 import type { LinearSlice, LinearSliceGet, LinearSliceSet } from './linear-slice-contract'
 import { linearStatus } from '@/runtime/runtime-linear-client'
@@ -19,6 +20,9 @@ export function createLinearStatusActions(
 ): Pick<LinearSlice, 'checkLinearConnection'> {
   return {
     checkLinearConnection: async (force = false) => {
+      if (!isCapabilityEnabledForBuildProfile('linear')) {
+        return
+      }
       const contextKey = getProviderRuntimeContextKey(get().settings)
       const inflightStatusRequest = getInflightStatusRequest()
       if (inflightStatusRequest && !force && inflightStatusRequest.contextKey === contextKey) {

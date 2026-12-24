@@ -1,3 +1,4 @@
+import { isCapabilityEnabledForBuildProfile } from '../../../../shared/corporate-build-profile'
 import type {
   FeatureWallSetupStep,
   FeatureWallSetupStepId
@@ -54,10 +55,15 @@ const getLocalizedFeatureWallSetupChecklistCopyById = createLocalizedCatalog(
         'auto.components.feature.wall.feature.wall.setup.checklist.localized.copy.fee5557b02',
         'Enable DevCrew CLI'
       ),
-      description: translate(
-        'auto.components.feature.wall.feature.wall.setup.checklist.localized.copy.7bcb4097fa',
-        'Register the DevCrew shell command and install agent skills for browser, computer, and orchestration workflows.'
-      )
+      description: isCapabilityEnabledForBuildProfile('computer-use')
+        ? translate(
+            'auto.components.feature.wall.feature.wall.setup.checklist.localized.copy.7bcb4097fa',
+            'Register the DevCrew shell command and install agent skills for browser, computer, and orchestration workflows.'
+          )
+        : translate(
+            'auto.components.floating.terminal.FloatingTerminalOrchestrationDialog.6f0aed26b8',
+            'Install the DevCrew CLI and orchestration skill so agents can coordinate through DevCrew.'
+          )
     },
     'task-sources': {
       name: translate(

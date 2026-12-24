@@ -225,11 +225,11 @@ function TimelineRow({ item }: { item: TimelineItemViewModel }): React.JSX.Eleme
   const Icon = categoryIcon[item.category]
   const target = item.related.pullRequest && getSafeReviewTargetUrl(item.related.pullRequest)
   return (
-    <li className="grid grid-cols-[3.25rem_1.75rem_minmax(0,1fr)] gap-3 border-b border-border/70 px-4 py-3 last:border-b-0">
+    <li className="grid grid-cols-[minmax(3.25rem,max-content)_1.75rem_minmax(0,1fr)] gap-3 border-b border-border/70 px-4 py-3 last:border-b-0">
       <time
+        className="whitespace-nowrap pt-1 font-mono text-xs text-muted-foreground"
         dateTime={item.occurredAt}
-        title={item.occurredAt}
-        className="pt-1 font-mono text-xs text-muted-foreground"
+        title={item.timeTitle}
       >
         {item.timeLabel}
       </time>

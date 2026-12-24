@@ -3,7 +3,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { getDefaultSettings } from '../../../shared/constants'
 import {
   selectAppRootSurfacePetEnabled,
@@ -14,6 +14,19 @@ import {
 type SurfaceState = Parameters<typeof selectAppRootSurfaceVoiceEnabled>[0]
 
 describe('app root surface settings selectors', () => {
+  it('ignores an enabled voice preference in DevCrew without rewriting the setting', () => {
+    const settings = getDefaultSettings('/tmp')
+    const voice = { ...settings.voice!, enabled: true }
+    vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+    try {
+      expect(selectAppRootSurfaceVoiceEnabled({ settings: { ...settings, voice } })).toBe(false)
+      expect(voice.enabled).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('does not rerender for an unrelated settings replacement', () => {
     const store = createStore<SurfaceState>(() => ({ settings: getDefaultSettings('/tmp') }))
     let renderCount = 0

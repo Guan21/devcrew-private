@@ -37,6 +37,7 @@ describe('resolveConsent', () => {
   })
 
   afterEach(() => {
+    vi.unstubAllGlobals()
     for (const k of ENV_KEYS_UNDER_TEST) {
       if (savedEnv[k] === undefined) {
         delete process.env[k]
@@ -47,6 +48,18 @@ describe('resolveConsent', () => {
   })
 
   // ── Env-var overrides (non-persistent, highest precedence) ──────────
+
+  it.each([true, false, null])('ignores stored DevCrew opt-in %s', (optedIn) => {
+    vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+    const settings = settingsWithTelemetry({
+      optedIn,
+      installId: 'x',
+      existedBeforeTelemetryRelease: true
+    })
+    expect(resolveConsent(settings)).toEqual({ effective: 'disabled', reason: 'orca_disabled' })
+    expect(settings.telemetry?.optedIn).toBe(optedIn)
+  })
 
   it('returns do_not_track when DO_NOT_TRACK=1', () => {
     process.env.DO_NOT_TRACK = '1'

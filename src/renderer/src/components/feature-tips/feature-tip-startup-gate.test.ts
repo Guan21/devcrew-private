@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { getDefaultOnboardingState, getDefaultVoiceSettings } from '../../../../shared/constants'
 import type { CliInstallStatus } from '../../../../shared/cli-install-types'
 import type { GlobalSettings } from '../../../../shared/global-settings-types'
@@ -42,6 +42,28 @@ function makeCliStatus(overrides: Partial<CliInstallStatus> = {}): CliInstallSta
 }
 
 describe('feature tip startup gate', () => {
+  it('does not prompt DevCrew users to enable voice dictation', () => {
+    vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+    try {
+      expect(
+        getFeatureTipsAppOpenDecision({
+          activeModal: 'none',
+          cliInstalled: true,
+          featureTipsSeenIds: ['orca-cli', 'cmd-j-palette'],
+          featureInteractions: {},
+          onboarding: existingUserOnboarding,
+          persistedUIReady: true,
+          promptedThisSession: false,
+          settings: makeSettings(),
+          suppressedByOnboardingThisSession: false
+        })
+      ).toEqual({ kind: 'skip' })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('opens the CLI feature tip first for an existing user on app open', () => {
     expect(
       getFeatureTipsAppOpenDecision({

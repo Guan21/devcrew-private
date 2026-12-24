@@ -67,6 +67,7 @@ vi.mock('./runtime-environment-request-connections', () => ({
   closeRemoteRuntimeRequestConnection: closeRemoteRuntimeRequestConnectionMock
 }))
 
+import { callRuntimeEnvironment } from './runtime-environment-transport-routing'
 import { registerRuntimeEnvironmentHandlers } from './runtime-environments'
 import { channelHandlerLookup, pairingCode } from './runtime-environments-ipc-test-harness'
 
@@ -109,6 +110,24 @@ describe('registerRuntimeEnvironmentHandlers', () => {
 
   afterEach(() => {
     rmSync(userDataPath, { recursive: true, force: true })
+  })
+
+  it('prevents remote calls without clearing saved DevCrew environments', async () => {
+    vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+    try {
+      activeRuntimeEnvironmentId = 'saved'
+      registerRuntimeEnvironmentHandlers(store as never)
+      expect(handleMock.mock.calls.map(([name]) => name)).toEqual(['runtimeEnvironments:list'])
+      expect(await handler('runtimeEnvironments:list')(null, undefined)).toEqual([])
+      await expect(callRuntimeEnvironment(userDataPath, 'saved', 'status', {})).rejects.toThrow(
+        'Remote environments are unavailable'
+      )
+      expect(store.updateSettings).not.toHaveBeenCalled()
+      expect(sendRemoteRuntimeRequestMock).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('keeps browser and terminal heavy streams on dedicated subscription sockets', async () => {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Repo } from '../../../shared/repo-types'
 import type { Worktree } from '../../../shared/worktree/types'
 import {
@@ -65,6 +65,19 @@ function gitHubRepo(canonicalKey: string): Repo {
 }
 
 describe('parseCmdJTaskSourceUrl', () => {
+  it('keeps Jira URL lookup without initiating a Linear preview in DevCrew', () => {
+    vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+    try {
+      expect(parseCmdJTaskSourceUrl('https://linear.app/stably/issue/STA-4052')).toBeNull()
+      expect(
+        parseCmdJTaskSourceUrl('https://company.atlassian.net/browse/ORCA-123')?.provider
+      ).toBe('jira')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('parses GitHub issue and pull URLs', () => {
     expect(parseCmdJTaskSourceUrl('https://github.com/stablyai/orca/issues/14198')).toEqual({
       provider: 'github',

@@ -8,6 +8,7 @@ import {
   specPaths,
   validateCommandAndFlags
 } from './args'
+import { printDevCrewHelp } from './devcrew-help'
 import { readOrcaCliVersion } from './cli-version'
 import { dispatch } from './dispatch'
 import {
@@ -86,20 +87,20 @@ export async function main(
     return
   }
   const parsed = normalizeCommandPositionals(COMMAND_SPECS, parseArgs(argv, COMMAND_PATHS))
+  const profile = resolveCliBuildProfile()
   const helpPath = resolveHelpPath(parsed)
-  if (helpPath !== null) {
-    printHelp(COMMAND_SPECS, helpPath)
-    if (
-      helpPath.length > 0 &&
-      !findCommandSpec(COMMAND_SPECS, helpPath) &&
-      !isCommandGroup(helpPath)
-    ) {
+  if (helpPath !== null || parsed.commandPath.length === 0) {
+    const path = helpPath ?? []
+    if (profile === 'devcrew') {
+      if (!printDevCrewHelp(COMMAND_SPECS, path)) {
+        process.exitCode = 1
+      }
+      return
+    }
+    printHelp(COMMAND_SPECS, path)
+    if (path.length > 0 && !findCommandSpec(COMMAND_SPECS, path) && !isCommandGroup(path)) {
       process.exitCode = 1
     }
-    return
-  }
-  if (parsed.commandPath.length === 0) {
-    printHelp(COMMAND_SPECS, [])
     return
   }
   const json = parsed.flags.has('json')
@@ -108,7 +109,7 @@ export async function main(
     // Why: CLI syntax and flag errors should be reported before any runtime
     // lookup so users do not get misleading "Orca is not running" failures for
     // simple command typos or unsupported flags.
-    validateCommandAndFlags(COMMAND_SPECS, parsed, resolveCliBuildProfile())
+    validateCommandAndFlags(COMMAND_SPECS, parsed, profile)
     const RuntimeClientClass = await loadRuntimeClientClass()
     const ignoreRemoteSelection = shouldIgnoreRemoteSelection(parsed.commandPath)
     const pairingCode = ignoreRemoteSelection ? null : parsed.flags.get('pairing-code')

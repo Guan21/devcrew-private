@@ -10,6 +10,7 @@ import {
 } from '../../shared/orchestration-rpc-contract'
 import type { PairingOffer } from '../../shared/pairing'
 import { launchOrcaApp } from './launch'
+import { resolveCliBuildProfile } from '../packaged-build-profile'
 import { getDefaultUserDataPath, readMetadata } from './metadata'
 import { getCliStatus, projectRemoteAppStatus } from './status'
 import { sendRequest } from './transport'
@@ -68,6 +69,9 @@ export class RuntimeClient {
     cliExecutable = resolveOrchestrationCliExecutable(),
     originalArgs?: readonly string[]
   ) {
+    if ((remotePairingCode || environmentSelector) && resolveCliBuildProfile() === 'devcrew') {
+      throw new RuntimeClientError('invalid_argument', 'Remote targets are unavailable in DevCrew.')
+    }
     this.userDataPath = userDataPath
     this.requestTimeoutMs = requestTimeoutMs
     this.environmentSelector = environmentSelector

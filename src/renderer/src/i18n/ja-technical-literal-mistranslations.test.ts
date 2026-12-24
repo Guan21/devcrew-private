@@ -32,6 +32,10 @@ function findByKey(node: unknown, key: string): string | undefined {
 }
 
 describe('ja technical literal / sense fixes', () => {
+  it('keeps the workspace directory example usable as a literal path', () => {
+    expect(findByKey(ja, '6f7a8b9cad')).toContain('.devcrew/worktrees')
+  })
+
   it('translates the source control Push action as プッシュ, not 押す', () => {
     expect(findByKey(ja, '95550cff15')).toBe('プッシュ')
   })

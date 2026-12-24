@@ -49,6 +49,19 @@ describe('checkOrcaStarred', () => {
     __resetOrcaStarCheckForTests()
   })
 
+  it('skips upstream star reads and writes entirely in DevCrew', async () => {
+    vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+    try {
+      await expect(checkOrcaStarred()).resolves.toBeNull()
+      await expect(starOrca()).resolves.toBe(false)
+      expect(acquireMock).not.toHaveBeenCalled()
+      expect(ghExecFileAsyncMock).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('returns true only for an included successful GitHub response', async () => {
     ghExecFileAsyncMock.mockResolvedValueOnce({ stdout: 'HTTP/2.0 204 No Content\r\n', stderr: '' })
 

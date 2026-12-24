@@ -2,7 +2,7 @@ import type { SettingsSearchEntry } from './settings-search'
 import { createLocalizedCatalog } from '@/i18n/localized-catalog'
 import { translate } from '@/i18n/i18n'
 import { translateSearchKeyword } from './settings-search-keywords'
-import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
+import { isSettingsSectionEnabled } from './settings-section-visibility'
 
 export const getLeftSidebarAppearanceEntry = createLocalizedCatalog((): SettingsSearchEntry => ({
   title: translate(
@@ -196,7 +196,7 @@ const getDefaultSidebarEntries = createLocalizedCatalog((): SettingsSearchEntry[
 
 export function getSidebarEntries(): SettingsSearchEntry[] {
   const entries = getDefaultSidebarEntries()
-  if (getOrcaBuildProfile() === 'corporate') {
+  if (!isSettingsSectionEnabled('mobile')) {
     return entries
   }
   return [...entries.slice(0, 2), getMobileSidebarEntry(), ...entries.slice(2)]

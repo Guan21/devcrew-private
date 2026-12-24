@@ -37,12 +37,15 @@ import type {
   TimelineItemViewModel
 } from './project-pulse-types'
 
-function formatTimeLabel(occurredAt: string): { label: string; ms: number } {
+const localTime = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' })
+const localDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'long' })
+
+function formatTimeLabel(occurredAt: string): { label: string; title?: string; ms: number } {
   const ms = Date.parse(occurredAt)
   if (Number.isNaN(ms)) {
     return { label: '--:--', ms: 0 }
   }
-  return { label: occurredAt.match(/T(\d{2}:\d{2})/)?.[1] ?? '--:--', ms }
+  return { label: localTime.format(ms), title: localDate.format(ms), ms }
 }
 
 function actorViewModel(actor: DevelopmentEventActor): TimelineItemActorViewModel {
@@ -85,6 +88,7 @@ function baseItem(
   | 'occurredAt'
   | 'occurredAtMs'
   | 'timeLabel'
+  | 'timeTitle'
   | 'actor'
   | 'related'
 > {
@@ -98,6 +102,7 @@ function baseItem(
     occurredAt: event.occurredAt,
     occurredAtMs: time.ms,
     timeLabel: time.label,
+    timeTitle: time.title,
     actor: actorViewModel(event.actor),
     related: {
       taskId: event.taskId,

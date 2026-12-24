@@ -152,6 +152,19 @@ describe('TasksPane', () => {
     container = null
   })
 
+  it('keeps Jira without showing a previously configured Linear workspace in DevCrew', () => {
+    vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+    try {
+      const markup = renderPane()
+      expect(markup).toContain('Jira')
+      expect(markup).not.toMatch(/linear/i)
+      expect(markup).not.toContain(INCOMPLETE_BANNER)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('frames Task Sources as a guided setup hub, not visibility-only toggles', () => {
     const markup = renderPane()
 

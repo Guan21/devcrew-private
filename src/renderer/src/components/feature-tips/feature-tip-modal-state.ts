@@ -1,3 +1,4 @@
+import { isCapabilityEnabledForBuildProfile } from '../../../../shared/corporate-build-profile'
 import type { GlobalSettings } from '../../../../shared/global-settings-types'
 import type { FeatureInteractionState } from '../../../../shared/feature-interactions'
 import {
@@ -9,6 +10,10 @@ import {
   type FeatureTipId
 } from '../../../../shared/feature-tips'
 
+export function isFeatureTipAvailable(tip: FeatureTip): boolean {
+  return tip.id !== 'voice-dictation' || isCapabilityEnabledForBuildProfile('speech')
+}
+
 export function getFeatureTipForModal(args: {
   cliInstalled: boolean
   modalData: Record<string, unknown>
@@ -18,7 +23,7 @@ export function getFeatureTipForModal(args: {
 }): FeatureTip | null {
   const modalTipId = isFeatureTipId(args.modalData.tipId) ? args.modalData.tipId : null
   if (modalTipId) {
-    return FEATURE_TIPS.find((tip) => tip.id === modalTipId) ?? null
+    return FEATURE_TIPS.find((tip) => tip.id === modalTipId && isFeatureTipAvailable(tip)) ?? null
   }
 
   const pendingTips = getOrderedUnseenFeatureTips({
@@ -30,5 +35,5 @@ export function getFeatureTipForModal(args: {
     })
   })
 
-  return pendingTips[0] ?? null
+  return pendingTips.find(isFeatureTipAvailable) ?? null
 }

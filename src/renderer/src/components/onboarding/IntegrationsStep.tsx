@@ -137,7 +137,10 @@ export function GitHubRow(props: { compact?: boolean } = {}): React.JSX.Element 
   )
 }
 
-export function LinearRow(props: { compact?: boolean } = {}): React.JSX.Element {
+export function LinearRow(props: { compact?: boolean } = {}): React.JSX.Element | null {
+  if (getOrcaBuildProfile() === 'devcrew') {
+    return null
+  }
   return getOrcaBuildProfile() === 'corporate' ? (
     <p className="text-xs text-muted-foreground">
       {translate(
@@ -283,10 +286,12 @@ export function IntegrationsStep(): React.JSX.Element {
               )}
             </span>
             <span className="text-[13px] leading-relaxed text-muted-foreground">
-              {translate(
-                'auto.components.onboarding.IntegrationsStep.277f30eb34',
-                'Linear, GitLab, Bitbucket, Azure DevOps, Gitea, and Jira live in Settings > Integrations.'
-              )}
+              {getOrcaBuildProfile() === 'devcrew'
+                ? 'GitLab, Bitbucket, Azure DevOps, Gitea, Jira'
+                : translate(
+                    'auto.components.onboarding.IntegrationsStep.277f30eb34',
+                    'Linear, GitLab, Bitbucket, Azure DevOps, Gitea, and Jira live in Settings > Integrations.'
+                  )}
             </span>
           </div>
         </div>

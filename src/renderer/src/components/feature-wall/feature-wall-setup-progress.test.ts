@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { FeatureWallSetupProgressInput } from './feature-wall-setup-progress'
 import { getFeatureWallSetupProgress } from './feature-wall-setup-progress'
 import {
@@ -42,7 +42,25 @@ function makeWorktree(
 
 describe('getFeatureWallSetupProgress', () => {
   afterEach(() => {
+    vi.unstubAllGlobals()
     delete globalThis.__ORCA_BUILD_PROFILE__
+  })
+
+  it('completes DevCrew capability setup without Computer Use', () => {
+    vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+    const input = makeInput({
+      browserUseSkillInstalled: true,
+      computerUseSkillInstalled: false,
+      computerUsePermissionsReady: false,
+      orchestrationSkillInstalled: true
+    })
+    expect(getFeatureWallSetupProgress(input).stepDone['agent-capabilities']).toBe(true)
+    expect(
+      getFeatureWallSetupProgress({ ...input, orchestrationSkillInstalled: false }).stepDone[
+        'agent-capabilities'
+      ]
+    ).toBe(false)
   })
 
   it('tracks Add 2 projects from durable git repo count', () => {

@@ -307,6 +307,9 @@ export const electronViteConfig: UserConfig = {
   },
   preload: {
     define: {
+      'globalThis.__DEVCREW_INTERNAL_BETA__': JSON.stringify(
+        process.env.DEVCREW_INTERNAL_BETA === '1'
+      ),
       'globalThis.__ORCA_BUILD_PROFILE__': ORCA_BUILD_PROFILE_LITERAL
     },
     build: {
@@ -317,6 +320,9 @@ export const electronViteConfig: UserConfig = {
   },
   renderer: {
     define: {
+      'globalThis.__DEVCREW_INTERNAL_BETA__': JSON.stringify(
+        process.env.DEVCREW_INTERNAL_BETA === '1'
+      ),
       'globalThis.__ORCA_BUILD_PROFILE__': ORCA_BUILD_PROFILE_LITERAL
     },
     resolve: {

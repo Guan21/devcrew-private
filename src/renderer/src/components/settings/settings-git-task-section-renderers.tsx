@@ -1,3 +1,5 @@
+import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
+import { getTaskVisibilityDescription } from './tasks-search'
 import { CommitMessageAiPane } from './CommitMessageAiPane'
 import { GitPane } from './GitPane'
 import { GitProviderApiBudgetPane } from './GitProviderApiBudgetPane'
@@ -52,10 +54,14 @@ export function renderTasksSettingsSection(context: SettingsRenderContext): Reac
     <SettingsSection
       id="tasks"
       title={translate('auto.components.settings.Settings.11faa2f7dd', 'Task Sources')}
-      description={translate(
-        'auto.components.settings.Settings.tasksDescription',
-        'Connect providers, install the Linear skill, and choose what appears in Tasks.'
-      )}
+      description={
+        getOrcaBuildProfile() === 'devcrew'
+          ? getTaskVisibilityDescription()
+          : translate(
+              'auto.components.settings.Settings.tasksDescription',
+              'Connect providers, install the Linear skill, and choose what appears in Tasks.'
+            )
+      }
       searchEntries={navigation.getSectionSearchEntries('tasks')}
     >
       {view.isSectionMounted('tasks') ? (

@@ -1,3 +1,4 @@
+import { isCapabilityEnabledForBuildProfile } from '../../shared/corporate-build-profile'
 import { app, ipcMain } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { resolveEnvironment } from '../../shared/runtime-environment-store'
@@ -85,6 +86,11 @@ export function registerRuntimeEnvironmentHandlers(store: Store): void {
     ipcMain.removeHandler(channel)
   }
   ipcMain.removeAllListeners('runtimeEnvironments:subscriptionBinary')
+
+  if (!isCapabilityEnabledForBuildProfile('cloud-relay')) {
+    ipcMain.handle('runtimeEnvironments:list', () => [])
+    return
+  }
 
   registerRuntimeEnvironmentConnectivityHandlers({
     store,

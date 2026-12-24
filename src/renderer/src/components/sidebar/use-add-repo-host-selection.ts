@@ -1,3 +1,4 @@
+import { isCapabilityEnabledForBuildProfile } from '../../../../shared/corporate-build-profile'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAppStore } from '@/store'
 import { toast } from 'sonner'
@@ -52,6 +53,8 @@ export function useAddRepoHostSelection({
         const parsed = parseExecutionHostId(host.id)
         return (
           !(isWebClient && parsed?.kind === 'local') &&
+          (parsed?.kind !== 'ssh' || isCapabilityEnabledForBuildProfile('ssh-remote')) &&
+          (parsed?.kind !== 'runtime' || isCapabilityEnabledForBuildProfile('cloud-relay')) &&
           (parsed?.kind !== 'runtime' || !ephemeralRuntimeEnvironmentIds.has(parsed.environmentId))
         )
       }),

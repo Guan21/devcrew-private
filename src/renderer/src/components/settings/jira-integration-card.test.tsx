@@ -92,6 +92,17 @@ describe('JiraIntegrationCard account scope', () => {
     container?.remove()
     container = null
     mocks.store.current = null
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps the local Jira connection without offering removed servers in DevCrew', async () => {
+    vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+    installStore({ activeRuntimeEnvironmentId: null })
+    const rendered = await renderCard()
+    expect(rendered.textContent).toContain('jira@example.test')
+    expect(rendered.textContent).toContain('Account scope:')
+    expect(rendered.textContent).not.toMatch(/Remote (DevCrew )?Servers/)
   })
 
   it('shows remote-server account ownership and opens Hosts settings', async () => {

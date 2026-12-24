@@ -61,7 +61,7 @@ export function OpenInApplicationIcon({
   size?: number
 }): React.JSX.Element {
   const preset = getOpenInAppPreset(application)
-  if (preset && getOrcaBuildProfile() !== 'corporate') {
+  if (preset && getOrcaBuildProfile() === 'default') {
     return (
       <img
         src={`https://www.google.com/s2/favicons?domain=${preset.faviconDomain}&sz=64`}

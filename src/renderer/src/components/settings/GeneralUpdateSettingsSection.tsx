@@ -259,7 +259,7 @@ function GeneralUpdateSettingsContent(): React.JSX.Element {
         </p>
       </SearchableSetting>
       {channelSwitcherRevealed ? <ReleaseChannelSection /> : null}
-      <GeneralRemoteServerUpdates />
+      {getOrcaBuildProfile() === 'default' && <GeneralRemoteServerUpdates />}
     </section>
   )
 }

@@ -1,3 +1,5 @@
+import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
+import { getDiagnosticsEntry } from './privacy-search'
 import { DeveloperPermissionsPane } from './DeveloperPermissionsPane'
 import { PrivacyPane } from './PrivacyPane'
 import { RuntimeEnvironmentsPane } from './RuntimeEnvironmentsPane'
@@ -81,14 +83,21 @@ export function renderDeveloperPermissionsSettingsSection(
 
 export function renderPrivacySettingsSection(context: SettingsRenderContext): React.JSX.Element {
   const { model, navigation, view } = context
+  const diagnostics = getOrcaBuildProfile() === 'devcrew' ? getDiagnosticsEntry() : null
   return (
     <SettingsSection
       id="privacy"
-      title={translate('auto.components.settings.Settings.d7e3f62d70', 'Privacy & Telemetry')}
-      description={translate(
-        'auto.components.settings.Settings.c1b43dc4e2',
-        'Anonymous usage data and telemetry controls.'
-      )}
+      title={
+        diagnostics?.title ??
+        translate('auto.components.settings.Settings.d7e3f62d70', 'Privacy & Telemetry')
+      }
+      description={
+        diagnostics?.description ??
+        translate(
+          'auto.components.settings.Settings.c1b43dc4e2',
+          'Anonymous usage data and telemetry controls.'
+        )
+      }
       searchEntries={navigation.getSectionSearchEntries('privacy')}
     >
       {view.isSectionMounted('privacy') ? <PrivacyPane settings={model.settings} /> : null}

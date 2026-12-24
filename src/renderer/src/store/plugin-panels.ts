@@ -1,3 +1,4 @@
+import { isCapabilityEnabledForBuildProfile } from '../../../shared/corporate-build-profile'
 import { useEffect, useMemo } from 'react'
 import { create } from 'zustand'
 import type { PluginHostListEntry, PluginHostPanel } from '../../../preload/api-types'
@@ -124,6 +125,9 @@ let changeSubscriptionStarted = false
 /** Kicks off the startup fetch and subscribes to main-process change pushes
  *  (install/remove/enable/dev-reload); safe to call repeatedly. */
 export function ensurePluginPanelsLoaded(): void {
+  if (!isCapabilityEnabledForBuildProfile('plugins')) {
+    return
+  }
   const { fetchStatus, fetchPlugins } = usePluginPanelsStore.getState()
   if (fetchStatus === 'idle') {
     void fetchPlugins()

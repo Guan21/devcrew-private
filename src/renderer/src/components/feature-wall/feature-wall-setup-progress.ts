@@ -1,3 +1,4 @@
+import { isCapabilityEnabledForBuildProfile } from '../../../../shared/corporate-build-profile'
 import type { FeatureInteractionState } from '../../../../shared/feature-interactions'
 import { hasFeatureInteraction } from '../../../../shared/feature-interactions'
 import {
@@ -47,8 +48,9 @@ export function getFeatureWallSetupProgress(
 ): FeatureWallSetupProgress {
   const agentCapabilitiesDone =
     input.browserUseSkillInstalled &&
-    input.computerUseSkillInstalled &&
-    (input.computerUsePermissionsReady || input.computerUseUnavailable === true) &&
+    (!isCapabilityEnabledForBuildProfile('computer-use') ||
+      (input.computerUseSkillInstalled &&
+        (input.computerUsePermissionsReady || input.computerUseUnavailable === true))) &&
     input.orchestrationSkillInstalled
   const stepDone: Record<FeatureWallSetupStepId, boolean> = {
     'default-agent':

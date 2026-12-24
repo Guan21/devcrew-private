@@ -23,7 +23,10 @@ import {
 } from './agent-capability-setup-status'
 import { FullDiskAccessSetupPrompt } from './FullDiskAccessSetupPrompt'
 import { translate } from '@/i18n/i18n'
-import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
+import {
+  getOrcaBuildProfile,
+  isCapabilityEnabledForBuildProfile
+} from '../../../../shared/corporate-build-profile'
 
 export function AgentCapabilitiesSetupAction(props: {
   onOrchestrationSkillInstalledChange: (installed: boolean) => void
@@ -238,7 +241,7 @@ function AgentCapabilitySetupControls(props: {
         onChange={props.onFeatureSetupChange}
         installStatus={props.installStatus}
       />
-      {getOrcaBuildProfile() !== 'corporate' ? <FullDiskAccessSetupPrompt /> : null}
+      {isCapabilityEnabledForBuildProfile('computer-use') ? <FullDiskAccessSetupPrompt /> : null}
       {showSetupAction ? (
         <div className="mt-6 flex items-center">
           <Button
@@ -281,7 +284,7 @@ function AgentCapabilitySetupChecklist(props: {
     <section className="mt-6">
       <div className="grid gap-3 md:grid-cols-3">
         {AGENT_CAPABILITY_SETUP_ROWS.filter(
-          (row) => getOrcaBuildProfile() !== 'corporate' || row.id !== 'computerUse'
+          (row) => isCapabilityEnabledForBuildProfile('computer-use') || row.id !== 'computerUse'
         ).map((row) => {
           const selected = props.value[row.id]
           const installStatus = props.installStatus[row.id]

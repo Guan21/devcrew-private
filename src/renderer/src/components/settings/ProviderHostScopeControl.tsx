@@ -1,3 +1,4 @@
+import { isSettingsSectionEnabled } from './settings-section-visibility'
 import { ServerCog } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useAppStore } from '@/store'
@@ -18,6 +19,15 @@ export function ProviderHostScopeControl({
   const openSettingsPage = useAppStore((state) => state.openSettingsPage)
   const openSettingsTarget = useAppStore((state) => state.openSettingsTarget)
 
+  const label = translate(
+    'auto.components.settings.ProviderHostScopeControl.scope_label',
+    '{{value0}}: {{value1}}',
+    { value0: labelPrefix, value1: scope.label }
+  )
+  if (!isSettingsSectionEnabled('servers')) {
+    return <div className={className}>{label}</div>
+  }
+
   const openHostsSettings = (): void => {
     openSettingsPage()
     openSettingsTarget({ pane: 'servers', repoId: null, sectionId: 'default-runtime' })
@@ -29,13 +39,7 @@ export function ProviderHostScopeControl({
         {/* Why: integration cards can become narrow while Settings navigation
         remains visible, so the action must wrap before scope copy collapses. */}
         <div className="min-w-[min(14rem,100%)] flex-1">
-          <span className="font-medium text-foreground">
-            {translate(
-              'auto.components.settings.ProviderHostScopeControl.scope_label',
-              '{{value0}}: {{value1}}',
-              { value0: labelPrefix, value1: scope.label }
-            )}
-          </span>
+          <span className="font-medium text-foreground">{label}</span>
           <div className="mt-0.5 text-muted-foreground">{scope.description}</div>
         </div>
         <Button

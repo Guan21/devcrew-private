@@ -183,6 +183,18 @@ describe('createUISlice hydratePersistedUI', () => {
     expect(store.getState().activeView).toBe('review')
   })
 
+  it('falls back to the terminal for a previously open Mobile view in DevCrew', () => {
+    vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+    try {
+      const store = createUIStore()
+      store.getState().hydratePersistedUI(makePersistedUI({ activeView: 'mobile' }), 'startup')
+      expect(store.getState().activeView).toBe('terminal')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('restores a default-on view (mobile) even when its nav button is hidden', () => {
     const store = createUIStore()
     store.setState({

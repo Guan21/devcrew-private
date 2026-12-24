@@ -1,4 +1,8 @@
 import type React from 'react'
+import { useState } from 'react'
+import { useAppStore } from '@/store'
+import { Button } from '@/components/ui/button'
+import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
 import type { GlobalSettings } from '../../../../shared/global-settings-types'
 import { OpenInMenuSetting } from './OpenInMenuSetting'
 import { SearchableSetting } from './SearchableSetting'
@@ -36,6 +40,9 @@ export function GeneralWorkspaceSettingsSection({
         )}
       />
 
+      {settings.activeRuntimeEnvironmentId?.trim() && getOrcaBuildProfile() === 'devcrew' && (
+        <ReturnToLocalWorkspace />
+      )}
       <WorkspaceDirectorySetting settings={settings} updateSettings={updateSettings} />
 
       <div
@@ -232,5 +239,50 @@ export function GeneralWorkspaceSettingsSection({
         </SearchableSetting>
       </div>
     </section>
+  )
+}
+
+function ReturnToLocalWorkspace(): React.JSX.Element {
+  const selectRuntime = useAppStore((state) => state.setActiveRuntimeEnvironmentPreference)
+  const [state, setState] = useState<'idle' | 'pending' | 'error'>('idle')
+
+  async function switchToLocal(): Promise<void> {
+    setState('pending')
+    try {
+      setState((await selectRuntime(null)) ? 'idle' : 'error')
+    } catch {
+      setState('error')
+    }
+  }
+
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-muted-foreground">
+        {translate(
+          'auto.components.settings.GeneralWorkspaceSettingsSection.localRecovery',
+          'Remote servers are unavailable in this version. Switch to this computer to use local projects, Jira and Team. Saved connections will be kept.'
+        )}
+      </p>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        onClick={() => void switchToLocal()}
+        disabled={state === 'pending'}
+      >
+        {translate(
+          'auto.components.settings.GeneralWorkspaceSettingsSection.switchLocal',
+          'Switch to this computer'
+        )}
+      </Button>
+      {state === 'error' && (
+        <p role="alert" className="text-sm text-destructive">
+          {translate(
+            'auto.components.settings.GeneralWorkspaceSettingsSection.switchLocalFailed',
+            'Could not switch to this computer. Try again.'
+          )}
+        </p>
+      )}
+    </div>
   )
 }

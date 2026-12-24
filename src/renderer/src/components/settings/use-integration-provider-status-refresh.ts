@@ -1,3 +1,4 @@
+import { isSettingsSectionEnabled } from './settings-section-visibility'
 import { useEffect } from 'react'
 import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
 
@@ -28,7 +29,7 @@ export function useIntegrationProviderStatusRefresh(): void {
     if (getOrcaBuildProfile() === 'corporate') {
       return
     }
-    if (!linearStatusCurrent || !linearStatusChecked) {
+    if (isSettingsSectionEnabled('linear') && (!linearStatusCurrent || !linearStatusChecked)) {
       void checkLinearConnection()
     }
     if (!jiraStatusCurrent || !jiraStatusChecked) {

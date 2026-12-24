@@ -4,7 +4,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CommonProps } from '../../shared/telemetry-events'
 import type { Store } from '../persistence'
-import { getTelemetryPostHogHost, _setShuttingDownForTests, track, trackAppOpenedOnce } from './client'
+import {
+  getTelemetryPostHogHost,
+  _setShuttingDownForTests,
+  persistBannerAcknowledgeWithoutEmitting,
+  setOptIn,
+  track,
+  trackAppOpenedOnce
+} from './client'
 import {
   BASE_COMMON,
   cleanupTelemetryClientTest,
@@ -25,6 +32,7 @@ describe('track()', () => {
   })
 
   afterEach(() => {
+    vi.unstubAllGlobals()
     cleanupTelemetryClientTest(state.envStash)
   })
 
@@ -119,6 +127,20 @@ describe('track()', () => {
     trackAppOpenedOnce()
     expect(mock.capture).toHaveBeenCalledTimes(1)
     expect(mock.capture.mock.calls[0]![0].event).toBe('app_opened')
+  })
+
+  it('blocks DevCrew telemetry even with prior consent, a host and a live transport', async () => {
+    vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+    expect(getTelemetryPostHogHost({ ORCA_POSTHOG_HOST: 'https://example.com' })).toBeNull()
+    track('app_opened', {})
+    await setOptIn('settings', false)
+    await setOptIn('settings', true)
+    await persistBannerAcknowledgeWithoutEmitting()
+    expect(store.updateSettings).not.toHaveBeenCalled()
+    expect(mock.capture).not.toHaveBeenCalled()
+    expect(mock.optOut).not.toHaveBeenCalled()
+    expect(mock.optIn).not.toHaveBeenCalled()
   })
 
   it('has no default PostHog host without explicit telemetry configuration', () => {

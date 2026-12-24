@@ -7,6 +7,12 @@ import { getDefaultSettings } from '../../../../shared/constants'
 import { GeneralWorkspaceSettingsSection } from './GeneralWorkspaceSettingsSection'
 import type { ReactNode } from 'react'
 
+const selectRuntime = vi.hoisted(() => vi.fn())
+vi.mock('@/store', () => ({
+  useAppStore: (select: (s: unknown) => unknown) =>
+    select({ settingsSearchQuery: '', setActiveRuntimeEnvironmentPreference: selectRuntime })
+}))
+
 vi.mock('./WorkspaceDirectorySetting', () => ({ WorkspaceDirectorySetting: () => null }))
 vi.mock('./OpenInMenuSetting', () => ({ OpenInMenuSetting: () => null }))
 vi.mock('@/components/ui/tooltip', () => ({
@@ -27,17 +33,21 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  vi.unstubAllGlobals()
+  selectRuntime.mockReset()
 })
 
 function renderSection(
   updateSettings: (updates: object) => void | Promise<void>,
   options: {
+    runtimeId?: string
     defaultsSupported?: boolean
     sourceDefaultsSupported?: boolean
     worktreeVisibilityDefaults?: ReturnType<typeof getDefaultSettings>['worktreeVisibilityDefaults']
   } = {}
 ): void {
   const settings = getDefaultSettings('/home/user')
+  settings.activeRuntimeEnvironmentId = options.runtimeId ?? null
   settings.worktreeVisibilityDefaults = options.worktreeVisibilityDefaults
   act(() => {
     root.render(
@@ -146,4 +156,24 @@ describe('GeneralWorkspaceSettingsSection external visibility', () => {
     const sourceId = defaults.customSources[0].id
     expect(defaults.sourcePreferences.custom).toEqual({ [sourceId]: 'hide' })
   })
+})
+
+it('offers local recovery only for an old nonempty remote selection and waits for a click', async () => {
+  vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
+  vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+  renderSection(vi.fn())
+  expect(container.textContent).not.toContain('Switch to this computer')
+  renderSection(vi.fn(), { runtimeId: 'saved-host' })
+  expect(selectRuntime).not.toHaveBeenCalled()
+  const button = Array.from(container.querySelectorAll('button')).find(
+    (b) => b.textContent === 'Switch to this computer'
+  )
+  expect(button).toBeDefined()
+  selectRuntime.mockResolvedValue(false)
+  await act(async () => button?.click())
+  expect(selectRuntime).toHaveBeenCalledWith(null)
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('Try again')
+  selectRuntime.mockResolvedValue(true)
+  await act(async () => button?.click())
+  expect(container.querySelector('[role="alert"]')).toBeNull()
 })

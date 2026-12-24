@@ -1,3 +1,4 @@
+import { isCapabilityEnabledForBuildProfile } from '../../../../shared/corporate-build-profile'
 import { useState } from 'react'
 import { AddRepoHostSelector } from './AddRepoHostSelector'
 import type { useAddRepoHostSelection } from './use-add-repo-host-selection'
@@ -19,8 +20,16 @@ export function AddRepoHostSelectorSlot({
         onOpenChange={hostSelection.setHostSelectorOpen}
         onSelectHost={(hostId) => void hostSelection.handleSelectAddProjectHost(hostId)}
         onConnectHost={(hostId) => void hostSelection.handleConnectAddProjectHost(hostId)}
-        onAddSshHost={() => setAddRemoteHostMode('ssh')}
-        onAddRemoteServer={() => setAddRemoteHostMode('server')}
+        onAddSshHost={
+          isCapabilityEnabledForBuildProfile('ssh-remote')
+            ? () => setAddRemoteHostMode('ssh')
+            : undefined
+        }
+        onAddRemoteServer={
+          isCapabilityEnabledForBuildProfile('cloud-relay')
+            ? () => setAddRemoteHostMode('server')
+            : undefined
+        }
       />
       <AddRemoteHostDialog mode={addRemoteHostMode} onOpenChange={setAddRemoteHostMode} />
     </>

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Store } from '../persistence'
 
 const {
@@ -211,6 +211,10 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
   return { promise, resolve }
 }
 
+function getHandler(channel: string): ((...args: unknown[]) => unknown) | undefined {
+  return handleMock.mock.calls.find(([name]) => name === channel)?.[1]
+}
+
 function getClosedHandlers(mainWindowOnMock: MockFn): (() => void)[] {
   return mainWindowOnMock.mock.calls
     .filter(([event]) => event === 'closed')
@@ -220,13 +224,9 @@ function getClosedHandlers(mainWindowOnMock: MockFn): (() => void)[] {
 // Updater setup is deferred to first paint; fire the captured ready-to-show
 // handler and flush its setImmediate hop.
 async function fireReadyToShow(mainWindow: MainWindowStub): Promise<void> {
-  const handler = mainWindow.once.mock.calls.find(([event]) => event === 'ready-to-show')?.[1] as
-    | (() => void)
-    | undefined
+  const handler = mainWindow.once.mock.calls.find(([event]) => event === 'ready-to-show')?.[1]
   handler?.()
-  await new Promise((resolve) => {
-    setImmediate(resolve)
-  })
+  await new Promise<void>((resolve) => setImmediate(resolve))
 }
 
 describe('attachMainWindowServices', () => {
@@ -236,13 +236,19 @@ describe('attachMainWindowServices', () => {
     systemPreferencesGetMediaAccessStatusMock.mockReturnValue('granted')
   })
 
-  it('gives host-local catalog notifiers the runtime', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each([false, true])('keeps local handlers with DevCrew enabled = %s', (beta) => {
+    vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', beta)
     const runtime = createRuntime()
-
     attachMainWindowServices(createMainWindow() as never, createStore(), runtime as never)
-
     expect(setRepoRemoteClientNotifierMock).toHaveBeenCalledWith(runtime)
     expect(setWorktreeCatalogRemoteClientNotifierMock).toHaveBeenCalledWith(runtime)
+    expect(registerPtyHandlersMock).toHaveBeenCalledOnce()
+    const channels = handleMock.mock.calls.map(([name]) => name)
+    expect(channels.includes('ssh:listTargets')).toBe(!beta)
+    expect(channels.includes('remoteWorkspace:get')).toBe(!beta)
   })
 
   it('reloads the app renderer through main and marks expected renderer teardown', async () => {
@@ -259,7 +265,7 @@ describe('attachMainWindowServices', () => {
     )
 
     expect(removeHandlerMock).toHaveBeenCalledWith('app:reload')
-    const reloadHandler = handleMock.mock.calls.find(([channel]) => channel === 'app:reload')?.[1]
+    const reloadHandler = getHandler('app:reload')
     expect(reloadHandler).toBeTypeOf('function')
 
     await reloadHandler?.({ sender: mainWindow.webContents })
@@ -356,9 +362,7 @@ describe('attachMainWindowServices', () => {
     consumePendingTccPromptNoticeMock.mockReturnValue({ claimId: 1, promptCount: 3 })
     attachMainWindowServices(mainWindow as never, createStore(), createRuntime() as never)
 
-    const handler = handleMock.mock.calls.find(
-      ([channel]) => channel === 'macosTccPrompts:consumePending'
-    )?.[1]
+    const handler = getHandler('macosTccPrompts:consumePending')
     expect(handler?.({ sender: { id: 999 } })).toBeNull()
     expect(consumePendingTccPromptNoticeMock).not.toHaveBeenCalled()
     expect(handler?.({ sender: mainWindow.webContents })).toEqual({ claimId: 1, promptCount: 3 })
@@ -369,9 +373,7 @@ describe('attachMainWindowServices', () => {
     const mainWindow = createMainWindow()
     attachMainWindowServices(mainWindow as never, createStore(), createRuntime() as never)
 
-    const handler = handleMock.mock.calls.find(
-      ([channel]) => channel === 'macosTccPrompts:acknowledgePending'
-    )?.[1]
+    const handler = getHandler('macosTccPrompts:acknowledgePending')
     handler?.({ sender: { id: 999 } }, 7)
     handler?.({ sender: mainWindow.webContents }, Number.NaN)
     expect(acknowledgePendingTccPromptNoticeMock).not.toHaveBeenCalled()
@@ -385,9 +387,7 @@ describe('attachMainWindowServices', () => {
     attachMainWindowServices(mainWindow as never, createStore(), createRuntime() as never)
     releasePendingTccPromptNoticeMock.mockClear()
 
-    const handler = handleMock.mock.calls.find(
-      ([channel]) => channel === 'macosTccPrompts:releasePending'
-    )?.[1]
+    const handler = getHandler('macosTccPrompts:releasePending')
     handler?.({ sender: { id: 999 } }, 7)
     handler?.({ sender: mainWindow.webContents }, Number.NaN)
     expect(releasePendingTccPromptNoticeMock).not.toHaveBeenCalled()
@@ -479,7 +479,7 @@ describe('attachMainWindowServices', () => {
       { onBeforeRendererReload }
     )
 
-    const reloadHandler = handleMock.mock.calls.find(([channel]) => channel === 'app:reload')?.[1]
+    const reloadHandler = getHandler('app:reload')
     await reloadHandler?.({ sender: { id: 999 } })
 
     expect(onBeforeRendererReload).not.toHaveBeenCalled()
@@ -500,7 +500,7 @@ describe('attachMainWindowServices', () => {
       { onBeforeRendererReload }
     )
 
-    const reloadHandler = handleMock.mock.calls.find(([channel]) => channel === 'app:reload')?.[1]
+    const reloadHandler = getHandler('app:reload')
     mainWindow.isDestroyed?.mockReturnValue(true)
     Object.defineProperty(mainWindow, 'webContents', {
       get: () => {
@@ -527,7 +527,7 @@ describe('attachMainWindowServices', () => {
       { onBeforeRendererReload }
     )
 
-    const reloadHandler = handleMock.mock.calls.find(([channel]) => channel === 'app:reload')?.[1]
+    const reloadHandler = getHandler('app:reload')
     mainWindow.webContents.isDestroyed?.mockReturnValue(true)
     await reloadHandler?.({ sender: mainWindow.webContents })
 

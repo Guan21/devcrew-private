@@ -6073,6 +6073,9 @@
           "7173352632": "idle"
         },
         "GeneralWorkspaceSettingsSection": {
+          "localRecovery": "Los servidores remotos no están disponibles en esta versión. Cambia a este equipo para usar proyectos locales, Jira y Team. Se conservarán las conexiones guardadas.",
+          "switchLocal": "Cambiar a este equipo",
+          "switchLocalFailed": "No se pudo cambiar a este equipo. Inténtalo de nuevo.",
           "3d538a98f7": "Elige las apps disponibles en el menú Abrir en de un espacio de trabajo.",
           "008f92085f": "Abrir en aplicaciones",
           "824b98a0d9": "Muestra una confirmación antes de eliminar automatizaciones y su historial de ejecución.",

@@ -1,3 +1,4 @@
+import { isCapabilityEnabledForBuildProfile } from '../../../shared/corporate-build-profile'
 import { app } from 'electron'
 import { registerAppHandlers } from '../app'
 import { registerCliHandlers } from '../cli'
@@ -153,7 +154,9 @@ export function registerCoreHandlers(
   registerGitHubHandlers(store, stats)
   registerGitLabHandlers(store)
   registerHostedReviewHandlers(store, stats)
-  registerLinearHandlers()
+  if (isCapabilityEnabledForBuildProfile('linear')) {
+    registerLinearHandlers()
+  }
   registerJiraHandlers()
   registerBitbucketHandlers()
   registerFeedbackHandlers()
@@ -175,7 +178,9 @@ export function registerCoreHandlers(
   // not load-bearing; both register independent ipcMain channels.
   registerDiagnosticsHandlers()
   registerTerminalRenderDesyncEvidenceHandler()
-  registerComputerUsePermissionHandlers()
+  if (isCapabilityEnabledForBuildProfile('computer-use')) {
+    registerComputerUsePermissionHandlers()
+  }
   registerSettingsHandlers(store, agentAwakeService)
   registerSkillsHandlers(store, runtime)
   registerSkillDeleteIpcHandlers(store, runtime)
@@ -187,7 +192,7 @@ export function registerCoreHandlers(
       void pluginService?.reconcileActivationState()
     })
   }
-  if (pluginService) {
+  if (pluginService && isCapabilityEnabledForBuildProfile('plugins')) {
     registerPluginHandlers(store, pluginService, runtime, marketplaceServices)
   }
   registerTelemetryHandlers(store)
@@ -202,8 +207,10 @@ export function registerCoreHandlers(
   registerPetHandlers()
   registerSessionHandlers(store)
   registerUIHandlers(store, { isDashboardPopoutRenderer })
-  registerEmulatorFrameStreamHandlers()
-  registerEmulatorVideoStreamHandlers()
+  if (isCapabilityEnabledForBuildProfile('emulator')) {
+    registerEmulatorFrameStreamHandlers()
+    registerEmulatorVideoStreamHandlers()
+  }
   registerWorkspaceSpaceHandlers(store)
   registerWorkspacePortHandlers(store)
   registerLocalhostWorktreeLabelHandlers(store)
@@ -216,21 +223,26 @@ export function registerCoreHandlers(
   registerRuntimeHandlers(runtime)
   registerRuntimeEnvironmentHandlers(store)
   registerEphemeralVmHandlers(store, pluginService)
-  registerAiVaultHandlers({
+  const vault: Parameters<typeof registerAiVaultHandlers>[0] = {
     ensureStructuredSessionOwnership: () => runtime.ensureStructuredAgentSessionHost(),
     getAdditionalCodexHomePaths: lifecycleOptions.getAdditionalAiVaultCodexHomePaths,
-    prepareSessionResume: lifecycleOptions.prepareAiVaultSessionResume,
-    getActiveRuntimeAiVaultHostInfos: () =>
-      getSavedRuntimeAiVaultHostInfos(app.getPath('userData')),
-    scanRuntimeAiVaultSessions: async (environmentId, args, options) =>
-      scanRuntimeAiVaultSessions(app.getPath('userData'), environmentId, args, options),
-    resolveRuntimeAiVaultSessionTitles: async (environmentId, args) =>
-      resolveRuntimeAiVaultSessionTitles(app.getPath('userData'), environmentId, args),
-    prepareRuntimeSessionResume: async (environmentId, args) =>
+    prepareSessionResume: lifecycleOptions.prepareAiVaultSessionResume
+  }
+  if (isCapabilityEnabledForBuildProfile('cloud-relay')) {
+    vault.getActiveRuntimeAiVaultHostInfos = () =>
+      getSavedRuntimeAiVaultHostInfos(app.getPath('userData'))
+    vault.scanRuntimeAiVaultSessions = (environmentId, args, options) =>
+      scanRuntimeAiVaultSessions(app.getPath('userData'), environmentId, args, options)
+    vault.resolveRuntimeAiVaultSessionTitles = (environmentId, args) =>
+      resolveRuntimeAiVaultSessionTitles(app.getPath('userData'), environmentId, args)
+    vault.prepareRuntimeSessionResume = (environmentId, args) =>
       prepareRuntimeAiVaultSessionResume(app.getPath('userData'), environmentId, args)
-  })
+  }
+  registerAiVaultHandlers(vault)
   registerNativeChatHandlers()
   registerClipboardHandlers(store)
   registerUpdaterHandlers(store)
-  registerSpeechHandlers(store)
+  if (isCapabilityEnabledForBuildProfile('speech')) {
+    registerSpeechHandlers(store)
+  }
 }

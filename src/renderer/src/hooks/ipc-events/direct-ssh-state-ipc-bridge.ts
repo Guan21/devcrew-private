@@ -1,3 +1,4 @@
+import { isCapabilityEnabledForBuildProfile } from '../../../../shared/corporate-build-profile'
 import { canConnectSshStatus } from '@/ssh/ssh-connection-recoverability'
 import type { DirectSshAuthority, SshConnectionState } from '../../../../shared/ssh-types'
 import { useAppStore } from '../../store'
@@ -14,6 +15,9 @@ export function registerDirectSshStateIpcBridge(
   unsubs: (() => void)[],
   runtime: DirectSshBridgeRuntime
 ): void {
+  if (!isCapabilityEnabledForBuildProfile('ssh-remote')) {
+    return
+  }
   const {
     reconnectAuthorityByTarget,
     reconnectCoordinator,

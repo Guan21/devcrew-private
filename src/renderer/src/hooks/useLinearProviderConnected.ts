@@ -1,3 +1,4 @@
+import { isCapabilityEnabledForBuildProfile } from '../../../shared/corporate-build-profile'
 import { getProviderRuntimeContextKey } from '@/lib/provider-runtime-context'
 import { useAppStore } from '@/store'
 
@@ -10,6 +11,7 @@ export function useLinearProviderConnected(): boolean {
   // unrelated Linear metadata and settings updates do not rerender the palette.
   return useAppStore(
     (state) =>
+      isCapabilityEnabledForBuildProfile('linear') &&
       state.linearStatusContextKey === getProviderRuntimeContextKey(state.settings) &&
       state.linearStatus.connected
   )

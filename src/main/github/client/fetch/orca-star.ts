@@ -1,3 +1,4 @@
+import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
 import { ghExecFileAsync, acquire, release } from '../../gh-utils'
 export const ORCA_REPO = 'stablyai/orca'
 
@@ -19,6 +20,9 @@ let inFlightStarCheck: Promise<boolean | null> | null = null
  * Returns true if starred, false if not, null if unable to determine (gh unavailable).
  */
 export function checkOrcaStarred(): Promise<boolean | null> {
+  if (getOrcaBuildProfile() === 'devcrew') {
+    return Promise.resolve(null)
+  }
   // Why: five independent callers (landing button, settings section, threshold
   // nag, agent-value moment, force-show) can ask at once and none of them knows
   // about the others. Without coalescing, each forks its own `gh`, and four
@@ -63,6 +67,9 @@ async function runOrcaStarredCheck(): Promise<boolean | null> {
  * Star the Orca repo for the authenticated user.
  */
 export async function starOrca(): Promise<boolean> {
+  if (getOrcaBuildProfile() === 'devcrew') {
+    return false
+  }
   await acquire()
   try {
     await ghExecFileAsync(['api', '-X', 'PUT', `user/starred/${ORCA_REPO}`], {

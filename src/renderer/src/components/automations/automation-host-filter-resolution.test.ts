@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { AutomationHostFilter } from '../../../../shared/automation-host-filter'
 import { hostStableKey } from '../../../../shared/automation-owner-key'
 import type { StableAutomationCatalogRef } from '../../../../shared/automation-owner-ref'
@@ -65,6 +65,29 @@ const desktopOrphan: StableAutomationCatalogRef = {
   authority: { kind: 'desktop' },
   selector: { kind: 'orphan' }
 }
+
+it('keeps local automations visible without dropping a disabled saved host in DevCrew', () => {
+  vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
+  vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+  try {
+    for (const host of [desktopSsh('host-1'), runtimeSelf]) {
+      const filter = filterFor(host)
+      const catalog = catalogOf({
+        desktop: { label: 'Local Mac', ssh: mirror({ targetsHydrated: false }) },
+        runtimeCatalogSettled: false
+      })
+      expect(resolveAutomationHostFilter({ filter, catalog })).toEqual({
+        effective: { kind: 'all' },
+        status: 'all',
+        entry: null,
+        announceFallback: false
+      })
+      expect(filter).toEqual({ kind: 'host', host })
+    }
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
 
 describe('resolveAutomationHostFilter', () => {
   it('passes All hosts through untouched', () => {

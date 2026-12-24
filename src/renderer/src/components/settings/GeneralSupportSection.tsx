@@ -8,7 +8,10 @@ import { Separator } from '../ui/separator'
 import { SearchableSetting } from './SearchableSetting'
 import { SettingsSubsectionHeader } from './SettingsFormControls'
 import { translate } from '@/i18n/i18n'
-import { isCapabilityEnabledForBuildProfile } from '../../../../shared/corporate-build-profile'
+import {
+  getOrcaBuildProfile,
+  isCapabilityEnabledForBuildProfile
+} from '../../../../shared/corporate-build-profile'
 
 type SupportState =
   | 'loading'
@@ -26,6 +29,15 @@ type GeneralSupportSectionProps = {
 export function GeneralSupportSection({
   hasPrecedingSections
 }: GeneralSupportSectionProps): React.JSX.Element | null {
+  if (getOrcaBuildProfile() === 'devcrew') {
+    return (
+      <SupportSection
+        state="web-fallback"
+        hasPrecedingSections={hasPrecedingSections}
+        onStarClick={() => window.api.shell.openUrl('https://github.com/Guan21/devcrew-private')}
+      />
+    )
+  }
   if (!isCapabilityEnabledForBuildProfile('star-nag')) {
     return null
   }
@@ -165,10 +177,14 @@ function SupportRow({
         'auto.components.settings.GeneralSupportSection.6922c1fa2b',
         'Star DevCrew on GitHub'
       )}
-      description={translate(
-        'auto.components.settings.GeneralSupportSection.511782265b',
-        'Support the project with a GitHub star.'
-      )}
+      description={
+        state === 'web-fallback'
+          ? translate('auto.components.settings.GeneralSupportSection.f2d4f877b2', 'Open GitHub')
+          : translate(
+              'auto.components.settings.GeneralSupportSection.511782265b',
+              'Support the project with a GitHub star.'
+            )
+      }
       keywords={['star', 'github', 'support', 'feedback', 'like']}
       className="flex items-center justify-between gap-4 py-2"
     >

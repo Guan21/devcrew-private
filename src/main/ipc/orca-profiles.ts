@@ -1,3 +1,4 @@
+import { isCapabilityEnabledForBuildProfile } from '../../shared/corporate-build-profile'
 import { app, ipcMain } from 'electron'
 import type { Store } from '../persistence'
 import { relaunchApp, type AppRelaunchReason } from '../app-relaunch'
@@ -82,12 +83,7 @@ function transferProjectArgsFromUnknown(args: unknown): TransferOrcaProfileProje
   if (!sourceProfileId || !targetProfileId || !repoId || (mode !== 'move' && mode !== 'copy')) {
     throw new Error('invalid_orca_profile_project_transfer')
   }
-  return {
-    sourceProfileId,
-    targetProfileId,
-    repoId,
-    mode
-  }
+  return { sourceProfileId, targetProfileId, repoId, mode }
 }
 
 function findProjectsByPathArgsFromUnknown(args: unknown): FindOrcaProfileProjectsByPathArgs {
@@ -268,6 +264,10 @@ export function registerOrcaProfileHandlers(
         getProfileUserDataPath()
       )
   )
+
+  if (!isCapabilityEnabledForBuildProfile('cloud-relay')) {
+    return
+  }
 
   ipcMain.handle(
     'orcaProfiles:connectCurrent',

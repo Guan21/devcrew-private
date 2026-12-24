@@ -6,6 +6,7 @@
 // runtime only and never mutate `GlobalSettings.telemetry.optedIn`. Unsetting
 // the variable on the next launch restores the user's stored preference.
 
+import { isCapabilityEnabledForBuildProfile } from '../../shared/corporate-build-profile'
 import type { GlobalSettings } from '../../shared/global-settings-types'
 import type { TelemetryConsentState } from '../../shared/telemetry-consent-types'
 
@@ -79,7 +80,10 @@ export function resolveConsent(settings: GlobalSettings): ConsentState {
     return { effective: 'disabled', reason: 'do_not_track' }
   }
   // Precedence 2: product-specific kill switch.
-  if (isEnvVarTruthy('ORCA_TELEMETRY_DISABLED')) {
+  if (
+    !isCapabilityEnabledForBuildProfile('telemetry') ||
+    isEnvVarTruthy('ORCA_TELEMETRY_DISABLED')
+  ) {
     return { effective: 'disabled', reason: 'orca_disabled' }
   }
   // Precedence 3: CI detection. Any presence (not just truthy) counts — many

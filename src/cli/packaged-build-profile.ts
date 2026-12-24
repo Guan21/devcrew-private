@@ -29,10 +29,14 @@ export function resolveCliBuildProfile(
   env: Record<string, string | undefined> = process.env,
   packageJsonPath = join(__dirname, '..', 'package.json')
 ): OrcaBuildProfile {
-  const marker = readCliMetadata(packageJsonPath)?.orcaBuildProfile
+  const metadata = readCliMetadata(packageJsonPath)
+  const marker = metadata?.orcaBuildProfile
   const packagedProfile = marker === undefined ? null : normalizeOrcaBuildProfile(marker)
   if (packagedProfile === 'corporate') {
     return 'corporate'
+  }
+  if (metadata?.devcrewInternalBeta === true) {
+    return 'devcrew'
   }
   if (env.ORCA_BUILD_PROFILE !== undefined) {
     return normalizeOrcaBuildProfile(env.ORCA_BUILD_PROFILE)

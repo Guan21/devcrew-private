@@ -94,10 +94,14 @@ export function renderIntegrationsSettingsSection(
     <SettingsSection
       id="integrations"
       title={translate('auto.components.settings.Settings.c9ca101a3b', 'Integrations')}
-      description={translate(
-        'auto.components.settings.Settings.b07041697f',
-        'Connect GitHub, GitLab, Linear, and source-hosting services.'
-      )}
+      description={
+        getOrcaBuildProfile() === 'devcrew'
+          ? 'GitHub, GitLab, Bitbucket, Azure DevOps, Gitea, Jira'
+          : translate(
+              'auto.components.settings.Settings.b07041697f',
+              'Connect GitHub, GitLab, Linear, and source-hosting services.'
+            )
+      }
       searchEntries={navigation.getSectionSearchEntries('integrations')}
       bodyClassName="rounded-none border-0 bg-transparent p-0 shadow-none"
     >

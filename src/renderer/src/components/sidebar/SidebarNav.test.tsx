@@ -276,6 +276,10 @@ describe('SidebarNav', () => {
     expect(shouldShowMobileButton({})).toBe(false)
   })
 
+  it('does not restore Mobile from a saved preference in DevCrew', () => {
+    expect(shouldShowMobileButton({ showMobileButton: true }, 'devcrew')).toBe(false)
+  })
+
   it('hides the Mobile entry in corporate builds', async () => {
     globalThis.__ORCA_BUILD_PROFILE__ = 'corporate'
 

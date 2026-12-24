@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { arch as osArch, platform as osPlatform, release as osRelease } from 'node:os'
+import { isCapabilityEnabledForBuildProfile } from '../../shared/corporate-build-profile'
 import { getAppEnvironment } from '../../shared/app-environment'
 import { PostHog } from 'posthog-node'
 import type { CommonProps, EventName, EventProps, OptInVia } from '../../shared/telemetry-events'
@@ -52,6 +53,9 @@ let testTransportEnabled = false
 let appOpenedTrackedThisSession = false
 
 export function getTelemetryPostHogHost(env: NodeJS.ProcessEnv = process.env): string | null {
+  if (!isCapabilityEnabledForBuildProfile('telemetry')) {
+    return null
+  }
   const resolved = resolveCorporateConfiguredEndpoint({
     capability: 'telemetry-posthog',
     configuredEndpoint: env.ORCA_POSTHOG_HOST,
@@ -81,7 +85,11 @@ export function initTelemetry(store: Store): void {
   // Reset per session: the "no app_opened until banner resolution" invariant is per-launch, not per-install.
   appOpenedTrackedThisSession = false
 
-  if (!TELEMETRY_ENABLED || !IS_OFFICIAL_BUILD) {
+  if (
+    !TELEMETRY_ENABLED ||
+    !IS_OFFICIAL_BUILD ||
+    !isCapabilityEnabledForBuildProfile('telemetry')
+  ) {
     return
   }
 
@@ -182,7 +190,7 @@ export function track<N extends EventName>(name: N, props: EventProps<N>): void 
   }
 
   // (1) Shutdown gate: late IPC arrivals must not enqueue against a flushing client.
-  if (shuttingDown) {
+  if (shuttingDown || !isCapabilityEnabledForBuildProfile('telemetry')) {
     return
   }
   if (!posthog || !commonProps || !storeRef) {
@@ -219,7 +227,7 @@ export function track<N extends EventName>(name: N, props: EventProps<N>): void 
 }
 
 export async function setOptIn(via: OptInVia, optedIn: boolean): Promise<void> {
-  if (!storeRef) {
+  if (!storeRef || !isCapabilityEnabledForBuildProfile('telemetry')) {
     return
   }
   const settings = storeRef.getSettings()
@@ -283,7 +291,7 @@ export async function setOptIn(via: OptInVia, optedIn: boolean): Promise<void> {
 // `telemetry_opted_in/out` event; here `app_opened` fires but no opt-in event does. Don't add a
 // `via`/emit param — give a new silent-opt-in surface its own named function.
 export async function persistBannerAcknowledgeWithoutEmitting(): Promise<void> {
-  if (!storeRef) {
+  if (!storeRef || !isCapabilityEnabledForBuildProfile('telemetry')) {
     return
   }
   const settings = storeRef.getSettings()

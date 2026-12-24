@@ -44,7 +44,10 @@ export function isStatusBarItemEnabledForBuildProfile(
   item: StatusBarItem,
   profile: OrcaBuildProfile = getOrcaBuildProfile()
 ): boolean {
-  if (item === 'ssh' || item === 'resource-usage' || item === 'ports') {
+  if (item === 'ssh') {
+    return profile !== 'devcrew'
+  }
+  if (item === 'resource-usage' || item === 'ports') {
     return true
   }
   return isProviderSettingsSurfaceEnabledForBuildProfile(item, profile)

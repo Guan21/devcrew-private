@@ -1,3 +1,4 @@
+import { isCapabilityEnabledForBuildProfile } from '../../../shared/corporate-build-profile'
 import { useEffect } from 'react'
 import { create } from 'zustand'
 import {
@@ -49,6 +50,9 @@ export const usePluginLanguagePackStore = create<PluginLanguagePackState>()((set
 }))
 
 export function ensurePluginLanguagePacksLoaded(): void {
+  if (!isCapabilityEnabledForBuildProfile('plugins')) {
+    return
+  }
   const state = usePluginLanguagePackStore.getState()
   if (!state.loaded) {
     void state.fetchPacks()

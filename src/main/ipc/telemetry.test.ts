@@ -91,7 +91,15 @@ describe('telemetry IPC handlers', () => {
     _resetStoreForTests()
   })
   afterEach(() => {
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
+  })
+
+  it('omits all telemetry channels in DevCrew', () => {
+    vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+    registerWith({ installId: 'old', existedBeforeTelemetryRelease: true, optedIn: true })
+    expect(handlers.size).toBe(0)
   })
 
   it('registers all four channels', () => {

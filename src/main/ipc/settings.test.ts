@@ -206,6 +206,32 @@ describe('registerSettingsHandlers', () => {
     )
   })
 
+  it('allows returning to local without reactivating a saved remote host in DevCrew', () => {
+    vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+    try {
+      registerSettingsHandlers(store as never)
+      const handler = handleMock.mock.calls.find(
+        (call) => call[0] === 'settings:set-active-runtime-environment-preference'
+      )?.[1] as (
+        event: typeof settingsInvokeEvent,
+        args: { environmentId: string | null }
+      ) => unknown
+      expect(() => handler(settingsInvokeEvent, { environmentId: 'windows-2' })).toThrow(
+        'unavailable'
+      )
+      expect(store.updateSettings).not.toHaveBeenCalled()
+      handler(settingsInvokeEvent, { environmentId: null })
+      expect(store.updateSettings).toHaveBeenCalledWith(
+        { activeRuntimeEnvironmentId: null },
+        { notifyListeners: true, originWebContentsId: 1 }
+      )
+      expect(resolveEnvironmentMock).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('persists Active Server only through the dedicated preference channel', () => {
     store.updateSettings.mockReturnValue({ activeRuntimeEnvironmentId: 'windows-2' })
     registerSettingsHandlers(store as never)

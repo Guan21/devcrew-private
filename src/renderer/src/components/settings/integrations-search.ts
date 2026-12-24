@@ -1,8 +1,9 @@
+import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
 import { translate } from '@/i18n/i18n'
 import { translateSearchKeyword } from './settings-search-keywords'
 import { createLocalizedCatalog } from '@/i18n/localized-catalog'
 
-export const getIntegrationsPaneSearchEntries = createLocalizedCatalog(() => [
+const getCoreIntegrations = createLocalizedCatalog(() => [
   {
     title: translate(
       'auto.components.settings.integrations.search.f16e41cc72',
@@ -189,7 +190,11 @@ export const getIntegrationsPaneSearchEntries = createLocalizedCatalog(() => [
         'disconnect'
       )
     ]
-  },
+  }
+])
+
+const getAllIntegrations = createLocalizedCatalog(() => [
+  ...getCoreIntegrations(),
   {
     title: translate(
       'auto.components.settings.integrations.search.b027b4b318',
@@ -223,3 +228,7 @@ export const getIntegrationsPaneSearchEntries = createLocalizedCatalog(() => [
     ]
   }
 ])
+
+export function getIntegrationsPaneSearchEntries(profile = getOrcaBuildProfile()) {
+  return profile === 'devcrew' ? getCoreIntegrations() : getAllIntegrations()
+}

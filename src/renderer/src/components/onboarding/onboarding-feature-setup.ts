@@ -1,4 +1,7 @@
-import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
+import {
+  getOrcaBuildProfile,
+  isCapabilityEnabledForBuildProfile
+} from '../../../../shared/corporate-build-profile'
 import type { CliInstallStatus } from '../../../../shared/cli-install-types'
 import type {
   ComputerUsePermissionSetupResult,
@@ -41,7 +44,7 @@ export type OnboardingFeatureSetupSelection = Record<OnboardingFeatureSetupId, b
 
 export const DEFAULT_ONBOARDING_FEATURE_SETUP_SELECTION: OnboardingFeatureSetupSelection = {
   browserUse: true,
-  computerUse: getOrcaBuildProfile() !== 'corporate',
+  computerUse: isCapabilityEnabledForBuildProfile('computer-use'),
   orchestration: true,
   linearTickets: false
 }
@@ -51,12 +54,6 @@ export const ONBOARDING_FEATURE_SETUP_IDS: readonly OnboardingFeatureSetupId[] =
   'computerUse',
   'orchestration',
   'linearTickets'
-]
-
-const ONBOARDING_PROGRESS_FEATURE_SETUP_IDS: readonly OnboardingFeatureSetupId[] = [
-  'browserUse',
-  'computerUse',
-  'orchestration'
 ]
 
 const FEATURE_SKILL_NAMES: Record<OnboardingFeatureSetupId, string> = {
@@ -105,13 +102,21 @@ export type OnboardingFeatureSetupDeps = {
 export function hasSelectedOnboardingFeatureSetup(
   selection: OnboardingFeatureSetupSelection
 ): boolean {
-  return ONBOARDING_FEATURE_SETUP_IDS.some((id) => selection[id])
+  return selectedOnboardingFeatureSetupIds(selection).length > 0
 }
 
 export function selectedOnboardingFeatureSetupIds(
   selection: OnboardingFeatureSetupSelection
 ): OnboardingFeatureSetupId[] {
-  return ONBOARDING_FEATURE_SETUP_IDS.filter((id) => selection[id])
+  return ONBOARDING_FEATURE_SETUP_IDS.filter((id) => {
+    if (id === 'computerUse' && !isCapabilityEnabledForBuildProfile('computer-use')) {
+      return false
+    }
+    if (id === 'linearTickets' && !isCapabilityEnabledForBuildProfile('linear')) {
+      return false
+    }
+    return selection[id]
+  })
 }
 
 export function buildOnboardingFeatureSetupClipboardText(
@@ -162,7 +167,7 @@ export function onboardingFeatureSetupTelemetrySelection(
 function selectedOnboardingProgressFeatureSetupIds(
   selection: OnboardingFeatureSetupSelection
 ): OnboardingFeatureSetupId[] {
-  return ONBOARDING_PROGRESS_FEATURE_SETUP_IDS.filter((id) => selection[id])
+  return selectedOnboardingFeatureSetupIds(selection).filter((id) => id !== 'linearTickets')
 }
 
 export function onboardingFeatureSetupRunTelemetry(
@@ -213,9 +218,6 @@ export async function runOnboardingFeatureSetup(
   runtimeContext?: OnboardingFeatureSetupRuntimeContext
 ): Promise<OnboardingFeatureSetupResult> {
   const corporate = getOrcaBuildProfile() === 'corporate'
-  if (corporate) {
-    selection = { ...selection, computerUse: false, linearTickets: false }
-  }
   const agentRuntime =
     corporate || runtimeContext?.installDisabledReason ? undefined : runtimeContext?.agentRuntime
   const deps = explicitDeps ?? createOnboardingFeatureSetupDeps(agentRuntime)
@@ -278,7 +280,7 @@ export async function runOnboardingFeatureSetup(
     warnings.push({ featureId: 'cli', message: formatFeatureSetupError(error) })
   }
 
-  if (selection.computerUse) {
+  if (selectedIds.includes('computerUse')) {
     try {
       const status = await deps.getComputerUsePermissionStatus()
       // Missing macOS helpers report permissions as not granted; avoid opening unavailable setup.

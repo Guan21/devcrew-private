@@ -7194,6 +7194,9 @@
           "e3b9d21c07": "is available. Update DevCrew through your system package manager — DevCrew cannot install this release itself."
         },
         "GeneralWorkspaceSettingsSection": {
+          "localRecovery": "Remote servers are unavailable in this version. Switch to this computer to use local projects, Jira and Team. Saved connections will be kept.",
+          "switchLocal": "Switch to this computer",
+          "switchLocalFailed": "Could not switch to this computer. Try again.",
           "3d538a98f7": "Choose apps available from a workspace's Open in menu.",
           "008f92085f": "Open In Apps",
           "824b98a0d9": "Show a confirmation before deleting automations and their run history.",

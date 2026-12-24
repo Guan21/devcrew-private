@@ -11,7 +11,7 @@ import { LAN_TEAM_CHANNEL, type LanTeamApi } from '../../shared/lan-team'
 
 const lanTeam: LanTeamApi = {
   async command(input) {
-    if (getOrcaBuildProfile() === 'default') {
+    if (getOrcaBuildProfile() !== 'corporate') {
       try {
         return await ipcRenderer.invoke(LAN_TEAM_CHANNEL, input)
       } catch {
@@ -24,7 +24,7 @@ const lanTeam: LanTeamApi = {
 
 /** Renderer never supplies Project, Repository, PR, HEAD, token or revision values. */
 export const projectSourceApi: ProjectSourceApi = {
-  ...(getOrcaBuildProfile() === 'default' &&
+  ...(getOrcaBuildProfile() !== 'corporate' &&
   !process.defaultApp &&
   globalThis.window?.location.protocol === 'file:' &&
   window.top === window

@@ -1,9 +1,10 @@
+import { isCapabilityEnabledForBuildProfile } from '../../../shared/corporate-build-profile'
 import type { AppState } from '../store/types'
 
 type AppRootSurfaceSettingsState = Pick<AppState, 'settings'>
 
 export function selectAppRootSurfaceVoiceEnabled(state: AppRootSurfaceSettingsState): boolean {
-  return state.settings?.voice?.enabled === true
+  return isCapabilityEnabledForBuildProfile('speech') && state.settings?.voice?.enabled === true
 }
 
 export function selectAppRootSurfacePetEnabled(state: AppRootSurfaceSettingsState): boolean {

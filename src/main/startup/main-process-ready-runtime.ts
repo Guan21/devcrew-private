@@ -49,7 +49,9 @@ export async function initializeReadyRuntimeServices(): Promise<void> {
   const runtime = initializeMainProcessRuntime()
   initializeMainProcessAutomations()
   configureRuntimeServices(runtime)
-  await initializeMainProcessPlugins(runtime)
+  if (isCapabilityEnabledForBuildProfile('plugins')) {
+    await initializeMainProcessPlugins(runtime)
+  }
   if (isCapabilityEnabledForBuildProfile('star-nag')) {
     state.starNag = new StarNagService(store, state.stats!)
     state.starNag.start()
@@ -78,8 +80,10 @@ export async function initializeReadyRuntimeServices(): Promise<void> {
   })
   // Emulator bridge (serve-sim). macOS-only feature (gated in CLI/runtime); always ship like agent-browser.
   // Why: externally started serve-sim processes must stay independent — only Orca-managed/attached helpers belong to a workspace.
-  state.emulatorBridge = new EmulatorBridge()
-  runtime.setEmulatorBridge(state.emulatorBridge)
+  if (isCapabilityEnabledForBuildProfile('emulator')) {
+    state.emulatorBridge = new EmulatorBridge()
+    runtime.setEmulatorBridge(state.emulatorBridge)
+  }
   // Why: worktree deletion renames the checkout aside and deletes it in the background, so a quit or
   // crash mid-delete can leave the moved directory on disk. Why deferred: the sweep's recursive
   // readdir/rm runs on the same libuv threadpool the window's first paint and worktree-catalog

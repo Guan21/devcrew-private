@@ -1,3 +1,4 @@
+import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
 import { useEffect, useState } from 'react'
 import { ShieldCheck } from 'lucide-react'
 import { useMountedRef } from '@/hooks/useMountedRef'
@@ -48,7 +49,15 @@ export function computeBlockedReason(consent: TelemetryConsentState | null): Blo
   return null
 }
 
-export function PrivacyPane({ settings }: PrivacyPaneProps): React.JSX.Element {
+export function PrivacyPane(props: PrivacyPaneProps): React.JSX.Element {
+  return getOrcaBuildProfile() === 'devcrew' ? (
+    <PrivacyDiagnosticsSection />
+  ) : (
+    <TelemetryPrivacyPane {...props} />
+  )
+}
+
+function TelemetryPrivacyPane({ settings }: PrivacyPaneProps): React.JSX.Element {
   const [consent, setConsent] = useState<TelemetryConsentState | null>(null)
   const [inFlight, setInFlight] = useState(false)
   const mountedRef = useMountedRef()

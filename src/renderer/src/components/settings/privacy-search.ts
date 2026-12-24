@@ -6,6 +6,18 @@ import { translate } from '@/i18n/i18n'
 import { translateSearchKeyword } from './settings-search-keywords'
 import { createLocalizedCatalog } from '@/i18n/localized-catalog'
 
+export const getDiagnosticsEntry = createLocalizedCatalog(() => ({
+  title: translate('auto.components.settings.privacy.search.6d258d2ed6', 'Diagnostics'),
+  description: translate(
+    'auto.components.settings.privacy.search.8b08f32366',
+    'App diagnostics and support sharing controls.'
+  ),
+  keywords: [
+    ...translateSearchKeyword('auto.components.settings.privacy.search.c0494ff48a', 'diagnostics'),
+    ...translateSearchKeyword('auto.components.settings.privacy.search.1686c07fee', 'support')
+  ]
+}))
+
 export const getPrivacyPaneSearchEntries = createLocalizedCatalog(() => [
   {
     title: translate('auto.components.settings.privacy.search.5c508bad41', 'Privacy & Telemetry'),
@@ -43,20 +55,7 @@ export const getPrivacyPaneSearchEntries = createLocalizedCatalog(() => [
       ...translateSearchKeyword('auto.components.settings.privacy.search.ead1deded2', 'share')
     ]
   },
-  {
-    title: translate('auto.components.settings.privacy.search.6d258d2ed6', 'Diagnostics'),
-    description: translate(
-      'auto.components.settings.privacy.search.8b08f32366',
-      'App diagnostics and support sharing controls.'
-    ),
-    keywords: [
-      ...translateSearchKeyword(
-        'auto.components.settings.privacy.search.c0494ff48a',
-        'diagnostics'
-      ),
-      ...translateSearchKeyword('auto.components.settings.privacy.search.1686c07fee', 'support')
-    ]
-  },
+  getDiagnosticsEntry(),
   {
     title: translate(
       'auto.components.settings.privacy.search.e058a3c98d',

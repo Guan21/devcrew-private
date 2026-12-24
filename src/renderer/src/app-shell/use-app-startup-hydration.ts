@@ -1,3 +1,4 @@
+import { isCapabilityEnabledForBuildProfile } from '../../../shared/corporate-build-profile'
 import { useEffect, useRef } from 'react'
 import { syncZoomCSSVar } from '@/lib/ui-zoom'
 import { installCodexDetachedPaneRestartExecutor } from '@/components/terminal-pane/codex-detached-pane-restart-scheduler'
@@ -235,7 +236,7 @@ export function useAppStartupHydration(onOnboardingLoaded: (state: OnboardingSta
           const connectionIds = (sessionRead.session.activeConnectionIdsAtShutdown ?? []).filter(
             (targetId) => !isRuntimeOwnedSshTargetId(targetId)
           )
-          if (connectionIds.length > 0) {
+          if (isCapabilityEnabledForBuildProfile('ssh-remote') && connectionIds.length > 0) {
             try {
               // Why scoped: an unreachable host used to hold every restored terminal — local ones
               // included — for the full reconnect timeout. Only the targets whose panes mount as

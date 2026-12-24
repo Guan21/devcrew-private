@@ -161,7 +161,15 @@ describe('ProjectPulsePage', () => {
     const row = container?.querySelector('ol > li')
     expect(row?.textContent).toContain('Keep receipts')
     expect(row?.textContent).toContain(commit.source)
-    expect(row?.querySelector('time')?.dateTime).toBe(commit.occurredAt)
+    const timestamp = row?.querySelector('time')
+    const instant = new Date(commit.occurredAt)
+    expect(timestamp?.dateTime).toBe(commit.occurredAt)
+    expect(timestamp?.textContent).toBe(
+      instant.toLocaleTimeString(undefined, { timeStyle: 'short' })
+    )
+    expect(timestamp?.title).toBe(
+      instant.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'long' })
+    )
     expect(row?.querySelector(`[title="${sha}"]`)).not.toBeNull()
     expect(row?.textContent).not.toContain('redacted-value')
   })

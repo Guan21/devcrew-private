@@ -26,6 +26,7 @@ import { translate } from '@/i18n/i18n'
 import { lazyWithRetry } from '@/lib/lazy-with-retry'
 import {
   getOrcaBuildProfile,
+  isTopLevelViewEnabledForBuildProfile,
   type OrcaBuildProfile
 } from '../../../../shared/corporate-build-profile'
 import type { GlobalSettings } from '../../../../shared/global-settings-types'
@@ -36,7 +37,7 @@ export function shouldShowMobileButton(
   settings: Partial<Pick<GlobalSettings, 'showMobileButton'>> | null | undefined,
   buildProfile: OrcaBuildProfile = getOrcaBuildProfile()
 ): boolean {
-  if (buildProfile === 'corporate') {
+  if (!isTopLevelViewEnabledForBuildProfile('mobile', buildProfile)) {
     return false
   }
   return settings?.showMobileButton === true

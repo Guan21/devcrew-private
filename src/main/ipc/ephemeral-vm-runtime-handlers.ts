@@ -1,3 +1,4 @@
+import { isCapabilityEnabledForBuildProfile } from '../../shared/corporate-build-profile'
 import { app, ipcMain } from 'electron'
 import type { Store } from '../persistence'
 import {
@@ -206,6 +207,12 @@ export function registerEphemeralVmRuntimeHandlers(store: Store): void {
         return runtime
       }
       const recipeContext = getRuntimeRecipeContext(store, userDataPath, runtime.id)
+      if (
+        !isCapabilityEnabledForBuildProfile('ssh-remote') &&
+        !isCapabilityEnabledForBuildProfile('cloud-relay')
+      ) {
+        throw new Error('Remote VM recipes are unavailable in this build.')
+      }
       const result = await resumeEphemeralVmRuntime({
         userDataPath,
         repoPath: recipeContext.repo.repo.path,

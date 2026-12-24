@@ -1,3 +1,4 @@
+import { isCapabilityEnabledForBuildProfile } from '../../../../shared/corporate-build-profile'
 import React from 'react'
 import { FolderPlus, LoaderCircle, PlugZap } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -152,8 +153,12 @@ export function NewWorkspaceComposerProjectSection({
             recipes={ephemeralVmRecipes}
             recipeValue={selectedEphemeralVmRecipeId}
             onRecipeChange={onEphemeralVmRecipeChange}
-            onAddSshHost={handleAddSshHost}
-            onAddRemoteServer={handleAddRemoteServer}
+            onAddSshHost={
+              isCapabilityEnabledForBuildProfile('ssh-remote') ? handleAddSshHost : undefined
+            }
+            onAddRemoteServer={
+              isCapabilityEnabledForBuildProfile('cloud-relay') ? handleAddRemoteServer : undefined
+            }
             onConnectHost={handleConnectRunTargetHost}
             onSetLocation={handleSetLocation}
           />

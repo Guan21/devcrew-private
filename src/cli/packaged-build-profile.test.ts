@@ -5,6 +5,19 @@ import { describe, expect, it } from 'vitest'
 import { resolveCliBuildProfile } from './packaged-build-profile'
 
 describe('packaged CLI build profile', () => {
+  it('keeps the installed Beta local even if the environment requests default features', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'devcrew-cli-profile-'))
+    try {
+      const path = join(dir, 'package.json')
+      writeFileSync(
+        path,
+        JSON.stringify({ orcaBuildProfile: 'default', devcrewInternalBeta: true })
+      )
+      expect(resolveCliBuildProfile({ ORCA_BUILD_PROFILE: 'default' }, path)).toBe('devcrew')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
   it('uses the packaged output marker when no runtime override is present', () => {
     const dir = mkdtempSync(join(tmpdir(), 'orca-cli-profile-'))
     const packageJsonPath = join(dir, 'package.json')

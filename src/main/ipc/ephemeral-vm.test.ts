@@ -133,9 +133,19 @@ describe('registerEphemeralVmHandlers', () => {
   })
 
   afterEach(() => {
+    vi.unstubAllGlobals()
     if (originalPlatform) {
       Object.defineProperty(process, 'platform', originalPlatform)
     }
+  })
+
+  it('keeps VM records without provisioning an unreachable remote host in DevCrew', () => {
+    vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+    registerEphemeralVmHandlers({} as never)
+    expect(handlers.has('ephemeralVm:provision')).toBe(false)
+    expect(handlers.has('ephemeralVm:listRuntimes')).toBe(true)
+    expect(handlers.has('ephemeralVm:cleanup')).toBe(true)
   })
 
   it('lists recipes from local repo orca.yaml', async () => {

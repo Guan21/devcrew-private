@@ -1,3 +1,4 @@
+import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
 import {
   ALL_AUTOMATION_HOSTS_FILTER,
   automationHostFilterStableKey,
@@ -132,6 +133,13 @@ export function resolveAutomationHostFilter(
 ): AutomationHostFilterResolution {
   const stableKey = automationHostFilterStableKey(input.filter)
   if (input.filter.kind === 'all' || stableKey === null) {
+    return ALL_RESOLUTION
+  }
+  // Disabled hosts never hydrate. Keep the saved filter intact for other builds.
+  if (
+    getOrcaBuildProfile() === 'devcrew' &&
+    (input.filter.host.authority.kind === 'runtime' || input.filter.host.selector.kind === 'ssh')
+  ) {
     return ALL_RESOLUTION
   }
   const entry = input.catalog.byStableKey.get(stableKey)

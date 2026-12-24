@@ -1,3 +1,4 @@
+import { isCapabilityEnabledForBuildProfile } from '../../shared/corporate-build-profile'
 import { app, ipcMain, powerMonitor, session } from 'electron'
 import { is } from '@electron-toolkit/utils'
 import os from 'node:os'
@@ -113,6 +114,11 @@ export function runMainProcessPreflight(options: MainProcessPreflightOptions): b
     process.argv = normalizeServeModeArgv(process.argv)
   }
   state.isServeMode = process.argv.includes('--serve')
+  if (state.isServeMode && !isCapabilityEnabledForBuildProfile('cloud-relay')) {
+    process.stderr.write('Remote serving is unavailable in this build.\n')
+    app.exit(1)
+    return false
+  }
   // Fail before Chromium's missing-display teardown can segfault (#13719).
   if (app.isPackaged && !state.isServeMode && !hasUsableLinuxDisplay()) {
     process.stderr.write(`${MISSING_LINUX_DISPLAY_MESSAGE}\n`)

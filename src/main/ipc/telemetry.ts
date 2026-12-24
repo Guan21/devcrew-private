@@ -10,6 +10,7 @@
 // compromised renderer can't misreport it.
 
 import { ipcMain } from 'electron'
+import { isCapabilityEnabledForBuildProfile } from '../../shared/corporate-build-profile'
 import { consumeConsentMutationToken } from '../telemetry/burst-cap'
 import { persistBannerAcknowledgeWithoutEmitting, setOptIn, track } from '../telemetry/client'
 import { getCohortAtEmit } from '../telemetry/cohort-classifier'
@@ -52,6 +53,9 @@ function deriveOptInVia(store: Store, incomingOptedIn: boolean): OptInVia {
 }
 
 export function registerTelemetryHandlers(store: Store): void {
+  if (!isCapabilityEnabledForBuildProfile('telemetry')) {
+    return
+  }
   storeRef = store
 
   ipcMain.handle('telemetry:track', (_event, name: unknown, props: unknown): void => {

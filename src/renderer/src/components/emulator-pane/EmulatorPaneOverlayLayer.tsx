@@ -1,3 +1,4 @@
+import { isCapabilityEnabledForBuildProfile } from '../../../../shared/corporate-build-profile'
 import { memo, useCallback, useMemo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useAppStore } from '@/store'
@@ -83,7 +84,10 @@ const EmulatorPaneOverlayLayer = memo(function EmulatorPaneOverlayLayer({
   }, [groups])
 
   const simulatorTabs = useMemo(
-    () => unifiedTabs.filter((t) => t.contentType === 'simulator'),
+    () =>
+      isCapabilityEnabledForBuildProfile('emulator')
+        ? unifiedTabs.filter((t) => t.contentType === 'simulator')
+        : [],
     [unifiedTabs]
   )
 

@@ -628,6 +628,42 @@ describe('registerCoreHandlers', () => {
     )
   })
 
+  it('keeps DevCrew local capabilities available without registering removed services', async () => {
+    vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+    try {
+      vi.resetModules()
+      const mod = await import('./register-core-handlers')
+      const stub = {} as never
+      mod.registerCoreHandlers(
+        stub,
+        { getAgentBrowserBridge: () => null } as never,
+        stub,
+        stub,
+        stub,
+        stub,
+        stub,
+        stub,
+        stub
+      )
+      expect(registerLinearHandlersMock).not.toHaveBeenCalled()
+      expect(registerComputerUsePermissionHandlersMock).not.toHaveBeenCalled()
+      expect(registerSpeechHandlersMock).not.toHaveBeenCalled()
+      expect(registerEmulatorFrameStreamHandlersMock).not.toHaveBeenCalled()
+      expect(registerEmulatorVideoStreamHandlersMock).not.toHaveBeenCalled()
+      expect(registerSkillsHandlersMock).toHaveBeenCalledOnce()
+      expect(registerJiraHandlersMock).toHaveBeenCalledOnce()
+      expect(registerNativeChatHandlersMock).toHaveBeenCalledOnce()
+      expect(registerAiVaultHandlersMock).toHaveBeenCalledOnce()
+      expect(
+        registerAiVaultHandlersMock.mock.calls[0]?.[0].scanRuntimeAiVaultSessions
+      ).toBeUndefined()
+      expect(registerRuntimeHandlersMock).toHaveBeenCalledOnce()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('only registers IPC handlers once but always updates web contents id', () => {
     // The first test already called registerCoreHandlers, so the module-level
     // guard is now set. beforeEach reset all mocks, so call counts are 0.

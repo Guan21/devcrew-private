@@ -1,3 +1,4 @@
+import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
 import type { RpcAnyMethod } from '../core'
 import { STATUS_METHODS } from './status'
 import { AI_VAULT_METHODS } from './ai-vault'
@@ -47,6 +48,8 @@ import { STRUCTURED_AGENT_SESSION_METHODS } from './structured-agent-session'
 import { ARTIFACT_METHODS } from './artifacts'
 import { AGENT_HOOK_METHODS } from './agent-hooks'
 
+const devCrew = getOrcaBuildProfile() === 'devcrew'
+
 // Why: a flat manifest keeps registration order explicit and provides one
 // grep-point for "what methods does the RPC server expose?" — useful when
 // auditing the security boundary or wiring new CLI commands.
@@ -74,7 +77,7 @@ export const ALL_RPC_METHODS: readonly RpcAnyMethod[] = [
   ...DIAGNOSTICS_METHODS,
   ...ACCOUNT_METHODS,
   ...PREFLIGHT_METHODS,
-  ...COMPUTER_METHODS,
+  ...(devCrew ? [] : COMPUTER_METHODS),
   ...SESSION_TAB_METHODS,
   ...NATIVE_CHAT_METHODS,
   ...FILE_METHODS,
@@ -82,20 +85,20 @@ export const ALL_RPC_METHODS: readonly RpcAnyMethod[] = [
   ...GITHUB_METHODS,
   ...GITLAB_METHODS,
   ...HOSTED_REVIEW_METHODS,
-  ...LINEAR_METHODS,
-  ...LINEAR_AGENT_ACCESS_METHODS,
+  ...(devCrew ? [] : LINEAR_METHODS),
+  ...(devCrew ? [] : LINEAR_AGENT_ACCESS_METHODS),
   ...JIRA_METHODS,
-  ...SSH_METHODS,
-  ...SPEECH_METHODS,
+  ...(devCrew ? [] : SSH_METHODS),
+  ...(devCrew ? [] : SPEECH_METHODS),
   ...WORKSPACE_PORT_METHODS,
-  ...PLUGIN_METHODS,
+  ...(devCrew ? [] : PLUGIN_METHODS),
   ...SKILL_METHODS,
   ...CLIPBOARD_METHODS,
   ...HOST_CAPABILITY_METHODS,
   ...RUNTIME_CLIENT_CAPABILITY_METHODS,
   ...CLIENT_EVENT_METHODS,
   ...CLIENT_UI_METHODS,
-  ...EMULATOR_METHODS,
-  ...PAIRING_METHODS,
+  ...(devCrew ? [] : EMULATOR_METHODS),
+  ...(devCrew ? [] : PAIRING_METHODS),
   ...UPDATER_METHODS
 ]

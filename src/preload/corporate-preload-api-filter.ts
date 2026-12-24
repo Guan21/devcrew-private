@@ -94,13 +94,18 @@ export function filterPreloadApiForBuildProfile<T extends object>(
   api: T,
   profile: OrcaBuildProfile = getOrcaBuildProfile()
 ): T {
-  if (profile !== 'corporate') {
+  if (profile === 'default') {
     return api
   }
 
   const filtered = { ...api } as Record<string, unknown>
-  delete filtered.harnessControl
-  if (isBridgeNamespace(filtered.sessionNativeExecution)) {
+  if (profile === 'devcrew') {
+    delete filtered.remoteWorkspace
+  }
+  if (profile === 'corporate') {
+    delete filtered.harnessControl
+  }
+  if (profile === 'corporate' && isBridgeNamespace(filtered.sessionNativeExecution)) {
     filtered.sessionNativeExecution = {
       enabled: async () => false,
       authorize: async () => ({ availability: 'NOT_PROVEN' }),
@@ -109,7 +114,7 @@ export function filterPreloadApiForBuildProfile<T extends object>(
       onInvalidated: () => () => {}
     }
   }
-  if (isBridgeNamespace(filtered.runProjectAssignment)) {
+  if (profile === 'corporate' && isBridgeNamespace(filtered.runProjectAssignment)) {
     const disabledAssignment = () =>
       Promise.reject(new Error('Run assignment disabled in corporate build'))
     filtered.runProjectAssignment = {

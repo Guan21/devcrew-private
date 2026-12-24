@@ -1,3 +1,4 @@
+import { isCapabilityEnabledForBuildProfile } from '../../../shared/corporate-build-profile'
 import { useMemo } from 'react'
 import { buildSearchableBrowserPages } from '@/lib/browser-palette-page-entries'
 import { searchBrowserPages, type SearchableBrowserPage } from '@/lib/browser-palette-search'
@@ -122,7 +123,7 @@ export function useWorktreeJumpPaletteOpenTabs({
     [browserPageEntries, deferredQuery, paletteSearchContext]
   )
   const simulatorTabEntries = useMemo<SearchableSimulatorTab[]>(() => {
-    if (!paletteStatusInputsActive) {
+    if (!paletteStatusInputsActive || !isCapabilityEnabledForBuildProfile('emulator')) {
       return EMPTY_SIMULATOR_TAB_ENTRIES
     }
     return buildSearchableSimulatorTabs({

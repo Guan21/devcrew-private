@@ -1,3 +1,4 @@
+import { isSettingsSectionEnabled } from './settings-section-visibility'
 import {
   AzureDevOpsIntegrationCard,
   BitbucketIntegrationCard,
@@ -63,7 +64,7 @@ export function IntegrationsPane(): React.JSX.Element {
             </p>
           ) : (
             <>
-              <LinearIntegrationCard />
+              {isSettingsSectionEnabled('linear') && <LinearIntegrationCard />}
               <JiraIntegrationCard />
             </>
           )}

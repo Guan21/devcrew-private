@@ -1,4 +1,5 @@
 import type React from 'react'
+import { getOrcaBuildProfile } from '../../../shared/corporate-build-profile'
 import { ClaudeIcon, DroidIcon, OpenAIIcon } from '@/components/status-bar/icons'
 import openClaudeLogoUrl from '../../../../resources/openclaude-logo.png?url'
 import type { TuiAgent } from '../../../shared/tui-agent'
@@ -377,7 +378,7 @@ export function AgentIcon({
       />
     )
   }
-  if (catalogEntry?.faviconDomain) {
+  if (catalogEntry?.faviconDomain && getOrcaBuildProfile() === 'default') {
     // Why: agents without a published SVG icon or bundled favicon fall back to
     // their site favicon via Google's favicon service — same source the README
     // uses for the agent badge list.

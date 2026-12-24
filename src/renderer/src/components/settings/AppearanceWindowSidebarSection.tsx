@@ -28,7 +28,7 @@ import {
 } from './appearance-sidebar-search'
 import { translate } from '@/i18n/i18n'
 import { matchesSettingsSearch, normalizeSettingsSearchQuery } from './settings-search'
-import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
+import { isSettingsSectionEnabled } from './settings-section-visibility'
 import { isStatusBarItemEnabledForBuildProfile } from './corporate-provider-surface-policy'
 
 type AppearanceWindowSidebarSectionProps = {
@@ -80,7 +80,6 @@ export function AppearanceWindowSidebarSection({
   const usagePercentageDisplayEntry = getUsagePercentageDisplayEntry()
   const leftSidebarAppearanceEntry = getLeftSidebarAppearanceEntry()
   const sidebarEntries = getSidebarEntries()
-  const isCorporateBuild = getOrcaBuildProfile() === 'corporate'
   const workspaceCardLayoutEntry = getWorkspaceCardLayoutEntry()
   const layoutEntries = getLayoutEntries()
   const statusBarTitle = translate(
@@ -288,7 +287,7 @@ export function AppearanceWindowSidebarSection({
                     />
                   </SearchableSetting>
 
-                  {!isCorporateBuild && (
+                  {isSettingsSectionEnabled('mobile') && (
                     <SearchableSetting
                       title={translate(
                         'auto.components.settings.AppearancePane.9da1020447',

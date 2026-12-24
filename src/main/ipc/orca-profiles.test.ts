@@ -93,6 +93,23 @@ describe('registerOrcaProfileHandlers', () => {
     vi.useRealTimers()
   })
 
+  it('keeps local profiles without registering DevCrew cloud account mutations', () => {
+    vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
+    vi.stubGlobal('__DEVCREW_INTERNAL_BETA__', true)
+    try {
+      registerOrcaProfileHandlers(makeStoreMock() as never)
+      expect(handlers.has('orcaProfiles:list')).toBe(true)
+      expect(handlers.has('orcaProfiles:createLocal')).toBe(true)
+      expect(handlers.has('orcaProfiles:connectCurrent')).toBe(false)
+      expect(handlers.has('orcaProfiles:createCloudLinked')).toBe(false)
+      expect(handlers.has('orcaProfiles:refreshAuth')).toBe(false)
+      expect(handlers.has('orcaProfiles:signOutCurrent')).toBe(false)
+      expect(handlers.has('orcaProfiles:selectOrg')).toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('registers list and create handlers', async () => {
     const listState = {
       activeProfileId: 'local-default',

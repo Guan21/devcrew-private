@@ -6851,6 +6851,9 @@
           "7173352632": "idle"
         },
         "GeneralWorkspaceSettingsSection": {
+          "localRecovery": "Les serveurs distants sont indisponibles dans cette version. Utilisez cet ordinateur pour accéder aux projets locaux, à Jira et à Team. Les connexions enregistrées seront conservées.",
+          "switchLocal": "Utiliser cet ordinateur",
+          "switchLocalFailed": "Impossible de passer sur cet ordinateur. Réessayez.",
           "3d538a98f7": "Choisissez les applications proposées dans le menu « Ouvrir dans » d'un espace de travail.",
           "008f92085f": "Applications « Ouvrir dans »",
           "824b98a0d9": "Demander confirmation avant de supprimer des automatisations et leur historique d'exécution.",

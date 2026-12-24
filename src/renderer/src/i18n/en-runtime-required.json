@@ -1,14 +1,4 @@
 {
-  "corporate": {
-    "cli": {
-      "registrationPrompt": "DevCrew needs to register its CLI on PATH.",
-      "registrationPromptDescription": "Approve the system prompt so skill setup can use the DevCrew CLI command."
-    },
-    "skills": {
-      "bundled": "Install trusted bundled skills on this device without downloading packages. WSL and SSH installation is unavailable. Existing skill names are retained for compatibility.",
-      "restricted": "This skill requires an external service or download that is unavailable without administrator authorization."
-    }
-  },
   "agentsSidebarIntro": {
     "migrated": {
       "action": "Open Agents"
@@ -1224,7 +1214,6 @@
           "workspaceCardLayoutGuidance": "Managed from the workspace sidebar."
         },
         "AutoRenameBranchFromWorkSetting": {
-          "5d569f5199": ". DevCrew generates only the final segment, like",
           "ef787db0e3": "Auto-Rename Branch"
         },
         "AutoRenameBranchPromptEditor": {
@@ -1258,7 +1247,6 @@
           "6930feda9e": "Use DevCrew from your terminal to open the app, manage worktrees, and interact with DevCrew terminals.",
           "8a9b784c60": "stale",
           "8d96213669": "remove",
-          "a030816e3e": "This removes the shell command symlink. DevCrew itself remains installed.",
           "cliSkillCorporateDescription": "Enables agents to use {{productName}} workspace, terminal, and progress commands.",
           "cliSkillTerminalAria": "CLI skill install terminal",
           "cliSkillTerminalTitle": "CLI skill setup",
@@ -1467,9 +1455,9 @@
         },
         "MobileSettingsPane": {
           "9a3c280e49": "GitHub Releases",
+          "androidApkLabel": "Android APK",
           "b0088412a1": "or the Android APK from",
-          "c8491c17ef": "Control DevCrew from your phone by scanning a QR code. Beta / early preview - expect bugs and breaking changes. Get the iOS app from the",
-          "androidApkLabel": "Android APK"
+          "c8491c17ef": "Control DevCrew from your phone by scanning a QR code. Beta / early preview - expect bugs and breaking changes. Get the iOS app from the"
         },
         "NotificationsPane": {
           "274af61bc0": "system",
@@ -1573,7 +1561,6 @@
           "9abb9be3bc": "Set Up",
           "dd72ed437a": "Choose which task providers appear in the Tasks page and sidebar.",
           "e1578cd4bc": "Workflows",
-          "linearDescription": "How Linear works in DevCrew, setup checklist, agent skill, and example prompts.",
           "mobile_group": "Mobile"
         },
         "SettingsFormControls": {
@@ -1651,7 +1638,6 @@
         "WslCliRegistration": {
           "41a1480d3e": "install",
           "7c3bb36706": "remove",
-          "d8216eb22e": "This removes the WSL shell command. DevCrew itself remains installed on Windows.",
           "e2b0ee267f": "stale"
         },
         "agent-awake-copy": {
@@ -1787,7 +1773,6 @@
             "5baf51c4d9": "open claude",
             "5d9ba08673": "copilot",
             "5fdf1dc2d1": "omp",
-            "79ff46776e": "Check for app updates and install a newer DevCrew version.",
             "8436ff6f8e": "Proxy Bypass Rules",
             "882c4896fd": "opencode",
             "8ea37a05bc": "agent",
@@ -1801,7 +1786,6 @@
             "e3b1d42f95": "Proxy URL for DevCrew network requests and local terminal children.",
             "e55d62dfa4": "launchpad",
             "eb8946b2c9": "Hosts that should bypass the configured HTTP proxy.",
-            "externalWorktreesDescription": "Choose whether worktrees created outside DevCrew appear by default.",
             "f472e97440": "aider"
           }
         },
@@ -1886,14 +1870,6 @@
           }
         },
         "terminal": {
-          "search": {
-            "warp_import": {
-              "description": "Import Warp themes as DevCrew terminal themes."
-            },
-            "yaml_import": {
-              "description": "Import theme YAML files as DevCrew terminal themes."
-            }
-          },
           "windows": {
             "search": {
               "02c772582a": "linux",
@@ -2022,6 +1998,16 @@
         "SetupScriptPromptCard": {
           "dcaa645da5": "ok"
         },
+        "SidebarFeedbackDialog": {
+          "26108d3699": "Join Discord",
+          "3460258a54": "Follow on X",
+          "5b120b9634": "Submit anonymously",
+          "8de03e23c5": "Submit with your typed feedback only, or connect `gh` to include GitHub identity.",
+          "9b33530b3d": "Other ways to reach us",
+          "c9e5ea0791": "GitHub:",
+          "d20439c560": "Checking GitHub identity…",
+          "d245c4ef6c": "GitHub issues"
+        },
         "SidebarHeader": {
           "49f62c5665": "Workspace board",
           "5c9c7c16aa": "Add a project to create workspaces",
@@ -2040,12 +2026,12 @@
         "SidebarSettingsHelpMenu": {
           "4e8f5710d3": "Couldn't restart DevCrew.",
           "5161eef55d": "Restarting DevCrew…",
-          "ad3d3ed7f1": "Restart DevCrew",
-          "d396773ef0": "checking",
           "5687ab246a": "GitHub",
           "5f83d86d92": "Changelog",
+          "ad3d3ed7f1": "Restart DevCrew",
           "c4f8e1b72a": "X",
           "cdc87f897e": "Docs",
+          "d396773ef0": "checking",
           "eb9884e55b": "Discord"
         },
         "SidebarToolbar": {
@@ -2147,16 +2133,6 @@
               }
             }
           }
-        },
-        "SidebarFeedbackDialog": {
-          "26108d3699": "Join Discord",
-          "3460258a54": "Follow on X",
-          "5b120b9634": "Submit anonymously",
-          "8de03e23c5": "Submit with your typed feedback only, or connect `gh` to include GitHub identity.",
-          "9b33530b3d": "Other ways to reach us",
-          "c9e5ea0791": "GitHub:",
-          "d20439c560": "Checking GitHub identity…",
-          "d245c4ef6c": "GitHub issues"
         }
       },
       "skills": {
@@ -2624,6 +2600,9 @@
           "MobileDriverOverlay": {
             "3eed73394f": "Your keyboard is paused"
           },
+          "TerminalErrorToast": {
+            "a7e2fd2699": "file an issue"
+          },
           "TerminalRemoteRuntimeReconnectBanner": {
             "retryingBody": "DevCrew will retry for up to one minute. This terminal will resume if the connection returns."
           },
@@ -2637,9 +2616,6 @@
                 "29c031b49a": "Uploading {{value0}} file{{value1}} to runtime…"
               }
             }
-          },
-          "TerminalErrorToast": {
-            "a7e2fd2699": "file an issue"
           }
         },
         "quick": {
@@ -2738,21 +2714,11 @@
         "f6300deb8b": "New Browser Tab"
       },
       "useSettingsNavigationMetadata": {
-        "5235c215ca": "Choose which task providers appear in the Tasks page and sidebar.",
         "b351014180": "DevCrew stats plus Claude, Codex, OpenCode token analytics and Grok subscription usage.",
         "linearDescription": "How Linear works in DevCrew, setup checklist, agent skill, and example prompts."
       }
     },
     "lib": {
-      "agent": {
-        "skill": {
-          "cli": {
-            "prerequisite": {
-              "windowsPathUnknown": "DevCrew could not check your Windows user PATH"
-            }
-          }
-        }
-      },
       "browser": {
         "cookie": {
           "import": {
@@ -2905,6 +2871,15 @@
           "readyOneOne": "1 workspace found, with 1 cleanup suggestion."
         }
       }
+    }
+  },
+  "corporate": {
+    "cli": {
+      "registrationPrompt": "DevCrew needs to register its CLI on PATH.",
+      "registrationPromptDescription": "Approve the system prompt so skill setup can use the DevCrew CLI command."
+    },
+    "skills": {
+      "restricted": "This skill requires an external service or download that is unavailable without administrator authorization."
     }
   },
   "dashboard": {

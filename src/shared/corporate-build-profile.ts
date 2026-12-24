@@ -1,3 +1,4 @@
+import { isInternalBeta } from './internal-beta'
 import type { TuiAgent } from './tui-agent'
 import type { TopLevelView } from './ui-chrome-types'
 import { recognizeAgentCommandLineFromCommandLine } from './agent-process-recognition'
@@ -9,7 +10,7 @@ import {
 
 export const ORCA_BUILD_PROFILE_ENV_VAR = 'ORCA_BUILD_PROFILE'
 
-export type OrcaBuildProfile = 'default' | 'corporate'
+export type OrcaBuildProfile = 'default' | 'corporate' | 'devcrew'
 
 export type CorporateBuildCapability =
   | 'ai-vault'
@@ -81,24 +82,26 @@ export class CorporateHostedMergePolicyError extends Error {
   }
 }
 
-const CORPORATE_DISABLED_CAPABILITIES = new Set<CorporateBuildCapability>([
-  'ai-vault',
+const DEVCREW_DISABLED_CAPABILITIES = new Set<CorporateBuildCapability>([
   'cloud-relay',
   'computer-use',
   'emulator',
   'mobile',
-  'native-chat',
   'plugins',
-  'jira',
   'linear',
-  'skills',
   'speech',
   'star-nag',
   'ssh-remote',
   'telemetry'
 ])
 
-const CORPORATE_DISABLED_TOP_LEVEL_VIEWS = new Set<TopLevelView>(['mobile'])
+const CORPORATE_DISABLED_CAPABILITIES = new Set<CorporateBuildCapability>([
+  ...DEVCREW_DISABLED_CAPABILITIES,
+  'ai-vault',
+  'native-chat',
+  'jira',
+  'skills'
+])
 
 const CORPORATE_CLI_COMMAND_CAPABILITIES = new Map<string, CorporateBuildCapability>([
   ['computer', 'computer-use'],
@@ -115,6 +118,10 @@ export function normalizeOrcaBuildProfile(value: unknown): OrcaBuildProfile {
 export function getOrcaBuildProfile(): OrcaBuildProfile {
   const buildProfile = (globalThis as { __ORCA_BUILD_PROFILE__?: OrcaBuildProfile })
     .__ORCA_BUILD_PROFILE__
+  // Keep the native execution stamp independent of the desktop feature selection.
+  if (buildProfile === 'default' && isInternalBeta()) {
+    return 'devcrew'
+  }
   if (buildProfile !== undefined) {
     return normalizeOrcaBuildProfile(buildProfile)
   }
@@ -128,6 +135,9 @@ export function isCapabilityEnabledForBuildProfile(
   capability: CorporateBuildCapability,
   profile: OrcaBuildProfile = getOrcaBuildProfile()
 ): boolean {
+  if (profile === 'devcrew') {
+    return !DEVCREW_DISABLED_CAPABILITIES.has(capability)
+  }
   return profile !== 'corporate' || !CORPORATE_DISABLED_CAPABILITIES.has(capability)
 }
 
@@ -135,7 +145,7 @@ export function isTopLevelViewEnabledForBuildProfile(
   view: TopLevelView,
   profile: OrcaBuildProfile = getOrcaBuildProfile()
 ): boolean {
-  return profile !== 'corporate' || !CORPORATE_DISABLED_TOP_LEVEL_VIEWS.has(view)
+  return view !== 'mobile' || isCapabilityEnabledForBuildProfile('mobile', profile)
 }
 
 export function isTuiAgentAllowedForBuildProfile(
@@ -297,6 +307,14 @@ export function isCliCommandEnabledForBuildProfile(
 ): boolean {
   if (profile === 'corporate' && commandPath[0] === 'skills') {
     return ['list', 'get', 'installed', 'install'].includes(commandPath[1] ?? '')
+  }
+  if (
+    profile === 'devcrew' &&
+    ['environment', 'host', 'ssh', 'pairing', 'plugins', 'speech', 'mobile'].includes(
+      commandPath[0] ?? ''
+    )
+  ) {
+    return false
   }
   const capability = CORPORATE_CLI_COMMAND_CAPABILITIES.get(commandPath[0] ?? '')
   return capability ? isCapabilityEnabledForBuildProfile(capability, profile) : true

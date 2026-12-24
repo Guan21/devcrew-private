@@ -1,3 +1,4 @@
+import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
 import { Fragment, useState } from 'react'
 import {
   AzureDevOpsIntegrationCard,
@@ -156,10 +157,15 @@ export function ConnectIntegrationsList(): React.JSX.Element {
                 <span className="font-semibold text-foreground">
                   {status.codeHostTaskProviderName}
                 </span>{' '}
-                {translate(
-                  'auto.components.feature.wall.ConnectIntegrationsList.code_host_tasks_summary',
-                  'issues available as tasks · add Linear or Jira if your team plans work there'
-                )}
+                {getOrcaBuildProfile() === 'devcrew'
+                  ? translate(
+                      'auto.components.feature.wall.ConnectIntegrationsList.3dddb2d565',
+                      'connected for tasks'
+                    )
+                  : translate(
+                      'auto.components.feature.wall.ConnectIntegrationsList.code_host_tasks_summary',
+                      'issues available as tasks · add Linear or Jira if your team plans work there'
+                    )}
               </>
             )
           }
@@ -172,7 +178,7 @@ export function ConnectIntegrationsList(): React.JSX.Element {
           }
         >
           <IntegrationCardGroup>
-            <LinearIntegrationCard />
+            {getOrcaBuildProfile() !== 'devcrew' && <LinearIntegrationCard />}
             <JiraIntegrationCard />
           </IntegrationCardGroup>
           <p className="px-1 pt-0.5 text-[12px] leading-snug text-muted-foreground">
