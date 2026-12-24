@@ -135,7 +135,10 @@ export function expectedBetaVersion(commit) {
   if (commit === 'd3f716574c6014a8d81b3c24cc1e72dd40281270') {
     return '1.4.197-beta.2'
   }
-  return commit === 'bcd5676791bb1c52bc2209c1c7e04c7511756168' ? '1.4.197-beta.1' : '1.4.197-beta.5'
+  if (commit === 'e3e22d3a33958686e3d5fc03f800484f1a7367bb') {
+    return '1.4.197-beta.5'
+  }
+  return commit === 'bcd5676791bb1c52bc2209c1c7e04c7511756168' ? '1.4.197-beta.1' : '1.4.197-beta.6'
 }
 
 export function candidateSampler(dist, executable) {

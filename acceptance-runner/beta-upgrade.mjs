@@ -50,6 +50,21 @@ export function checkSettings(data, workspace, phase, alreadyMigrated = false) {
   assert.equal(data.showMobileButton, alreadyMigrated || phase !== 'migrated')
 }
 
+// Playwright serializes this function. Never call a provider or emit credential values.
+export function desktopScope(root = window) {
+  const api = root.api
+  return {
+    topLevelFile: root.top === root && root.location.protocol === 'file:',
+    team: typeof api?.projectSource?.lanTeam?.command === 'function',
+    harness: typeof api?.harnessControl?.request === 'function',
+    jira: typeof api?.jira?.connect === 'function',
+    aiVault: typeof api?.aiVault?.listSessions === 'function',
+    nativeChat: typeof api?.nativeChat?.readSession === 'function',
+    skills: typeof api?.skills?.discover === 'function',
+    remoteWorkspaceAbsent: !!api && !Object.hasOwn(api, 'remoteWorkspace')
+  }
+}
+
 export async function bounded(work, ms) {
   const controller = new AbortController()
   try {
@@ -318,6 +333,13 @@ async function exercise(env, phase, mode = testMode(env)) {
         { profile, version }
       )
       assertHidden(proof)
+      if (mode.kind === 'candidate-upgrade' && phase !== 'previous') {
+        probe = 'desktopScope'
+        report.desktopScope ??= {}
+        const scope = await bounded(() => page.evaluate(desktopScope), 45000)
+        report.desktopScope[phase] = scope
+        assert(Object.values(scope).every((value) => value === true))
+      }
     })
     probe = 'profile'
     const page = await app.firstWindow({ timeout: 15000 })
@@ -475,8 +497,8 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
       const root = join(realpathSync.native(process.env.RUNNER_TEMP), 'beta-transition')
       assert(!existsSync(join(root, 'profile')))
       const prior = candidate(process.env.TARGET, mode.old)
-      assert.equal(await hash(join(root, `${mode.old}.dmg`)), prior.installer)
-      assert.equal(await hash(join(root, `${mode.current}.dmg`)), mode.to.installer)
+      assert.equal(await hash(join(root, `${mode.old}.${mode.ext}`)), prior.installer)
+      assert.equal(await hash(join(root, `${mode.current}.${mode.ext}`)), mode.to.installer)
     } else {
       await exercise(process.env, action, { ...mode, checks: stages })
       process.exit(process.exitCode ?? 0)

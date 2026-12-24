@@ -11,6 +11,7 @@ import {
   candidate,
   checkSettings,
   checkInstalled,
+  desktopScope,
   controlProfile,
   testMode
 } from './beta-upgrade.mjs'
@@ -228,4 +229,37 @@ test('the public Beta 4 to 5 upgrade preserves existing migration markers', () =
     }
   }
   assert.equal(hashes.size, 6)
+})
+
+test('candidate preload proof is read-only and fails with legacy or missing desktop bridges', () => {
+  const unused = () => assert.fail('provider must not be called')
+  const api = {
+    projectSource: { lanTeam: { command: unused } },
+    harnessControl: { request: unused },
+    jira: { connect: unused },
+    aiVault: { listSessions: unused },
+    nativeChat: { readSession: unused },
+    skills: { discover: unused }
+  }
+  const root = { api, location: { protocol: 'file:' } }
+  root.top = root
+  assert.deepEqual(desktopScope(root), {
+    topLevelFile: true,
+    team: true,
+    harness: true,
+    jira: true,
+    aiVault: true,
+    nativeChat: true,
+    skills: true,
+    remoteWorkspaceAbsent: true
+  })
+  for (const key of Object.keys(api)) {
+    root.api = { ...api, [key]: undefined }
+    assert(Object.values(desktopScope(root)).includes(false))
+  }
+  root.api = { ...api, remoteWorkspace: {} }
+  assert.equal(desktopScope(root).remoteWorkspaceAbsent, false)
+  assert.equal(desktopScope({ ...root, top: null }).topLevelFile, false)
+  root.location.protocol = 'https:'
+  assert.equal(desktopScope(root).topLevelFile, false)
 })

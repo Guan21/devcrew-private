@@ -16,10 +16,10 @@ node "$driver" candidate-plan > "$root/versions"
 previous=$(sed -n '1p' "$root/versions")
 replacement=$(sed -n '2p' "$root/versions")
 case "$CANDIDATE_FROM/$previous" in
-  beta2/1.4.197-beta.2|beta4/1.4.197-beta.4) ;;
+  beta2/1.4.197-beta.2|beta4/1.4.197-beta.4|beta5/1.4.197-beta.5) ;;
   *) exit 1 ;;
 esac
-test "$replacement" = 1.4.197-beta.5
+test "$replacement" = 1.4.197-beta.6
 curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 150 --retry 2 \
   -o "$root/$previous.dmg" "https://github.com/Guan21/devcrew-private/releases/download/v$previous/DevCrew-Beta-$previous-$TARGET.dmg"
 node "$driver" candidate-verify

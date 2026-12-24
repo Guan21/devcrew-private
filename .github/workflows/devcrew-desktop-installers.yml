@@ -10,9 +10,9 @@ on:
         default: windows-x64
         options: [windows-x64, macos-x64, macos-arm64, windows-recheck, qa-reply, upgrade-windows-x64, upgrade-macos-x64, upgrade-macos-arm64]
       candidate_from:
-        description: Mac components only. Upgrade a single real predecessor first. The later component checks share its system Keychain.
+        description: Components only. Beta 5 on all desktops, Beta 2 or 4 on Mac. Mac upgrades run first and share the Keychain.
         type: choice
-        options: [none, beta2, beta4]
+        options: [none, beta2, beta4, beta5]
         default: none
         required: false
       upgrade_pair:
@@ -149,8 +149,8 @@ jobs:
       ORCA_BACKGROUND_LAUNCH: '1'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       ORCA_POWERSHELL_BIN: pwsh
-      ORCA_BUILD_COMMIT: 'e3e22d3a33958686e3d5fc03f800484f1a7367bb'
-      PRODUCT_TREE: '8c65efa55134bbbea2871fc1422c91eb2ccb2a9c'
+      ORCA_BUILD_COMMIT: '47cec1c26c7a2233ba5e6a2bb5de02ab76398443'
+      PRODUCT_TREE: '704f956e71cde0ac2796b4c888ff9913c2164563'
       TARGET: ${{ inputs.target }}
     defaults:
       run:
@@ -224,7 +224,7 @@ jobs:
         run: |
           exec > "$RUNNER_TEMP/regression.log" 2>&1
           unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
-          pnpm test src/main/host/deferred-secret-protection-report.test.ts src/main/host/electron-secret-store.test.ts src/main/host/secret-protection-report.test.ts src/main/startup/secret-protection-report-deferral-wiring.test.ts src/main/protected-secret-persistence.test.ts src/main/lan-team/identity.test.ts src/main/startup/configure-process.test.ts src/renderer/src/app-shell/project-activity-refresh.test.tsx src/renderer/src/components/project-pulse/ImpactReviewDelivery.test.tsx src/renderer/src/components/project-pulse/ImpactReviewPanel.test.tsx src/renderer/src/components/run-project-assignment/ src/renderer/src/components/settings/RepositoryHooksSection.test.ts src/renderer/src/components/settings/repository-hook-settings-draft.test.ts src/renderer/src/components/settings/use-repository-hook-settings-draft.test.tsx src/main/cli/cli-installer-windows-path.test.ts src/main/github/project-source-main-refresh.test.ts src/main/ipc/settings.test.ts src/main/ipc/worktree-logic-wsl.test.ts src/main/ipc/worktree-logic.test.ts src/renderer/src/app-shell/ProjectPulseDesktopPage.test.tsx src/renderer/src/app-shell/project-activity-routing.test.tsx src/renderer/src/app-shell/project-execution-events.test.ts src/renderer/src/app-shell/project-git-events.test.ts src/renderer/src/app-shell/project-hosted-review.test.ts src/renderer/src/components/project-pulse/ProjectPulsePage.test.tsx src/renderer/src/components/project-pulse/project-pulse-projection.test.ts src/renderer/src/components/review-queue/ReviewQueuePage.test.tsx src/renderer/src/components/settings/RepositoryWorktreeDefaultsSection.test.tsx src/renderer/src/components/settings/WorkspaceDirectorySetting.test.tsx src/renderer/src/components/sidebar/create-project-defaults.test.ts src/renderer/src/components/sidebar/useCreateProjectDefaults.test.ts src/renderer/src/store/project-source-selection-retirement.test.ts src/renderer/src/web/web-preload-api-workspace-catalog.test.ts src/shared/review-queue-projection.test.ts src/shared/worktree/ownership.test.ts config/scripts/trim-windows-icon-source.test.mjs src/main/app-icon.test.ts src/main/tray/system-tray.test.ts src/renderer/src/app-shell/TitlebarLeftControls.test.tsx src/renderer/src/components/onboarding/OnboardingFlow.test.tsx src/renderer/src/components/sidebar/SidebarSettingsHelpMenu.test.tsx src/renderer/src/components/Landing.test.tsx src/renderer/src/components/sidebar/SidebarNav.test.tsx src/renderer/src/components/settings/RepositoryHooksYamlStatus.test.tsx src/main/persistence/loading-store/prepare-loaded-terminal-settings.brand.test.ts src/shared/constants.test.ts src/main/computer/macos-computer-use-permissions.test.ts src/main/ipc/notifications-delivery-gating.test.ts config/scripts/internal-beta-packaging.test.mjs src/main/cli/internal-beta-registration.test.ts src/main/startup/dev-instance-identity.test.ts src/main/startup/configure-process.test.ts src/cli/runtime/beta-metadata.test.ts src/main/daemon/daemon-host-relocation.test.ts src/main/daemon/daemon-launched-child.test.ts src/main/daemon/pty-subprocess-env-inheritance.test.ts src/main/crash-reporting/crashpad-capture.test.ts src/main/updater-release-builds.test.ts src/main/updater.build-channel-selection.test.ts src/main/updater.startup-scheduling.test.ts src/renderer/src/components/project-map/ src/renderer/src/app-shell/ProjectMapDesktopPage src/renderer/src/app-shell/project-map-navigation src/main/lan-team/ src/main/team-observation-journal.test.ts src/main/offline-team-project-observations.test.ts src/main/offline-team-project-v1.test.ts src/shared/team-development-event.test.ts src/shared/lan-change-impact.test.ts src/shared/harness/ src/cli/harness/ src/renderer/src/components/harness/ src/main/harness/ src/main/runtime/rpc/methods/orchestration/harness-pulse.test.ts src/main/runtime/runtime-rpc/runtime-rpc-local-admission.test.ts src/preload/corporate-preload-api-filter.test.ts src/main/startup/desktop-startup-ordering.test.ts --maxWorkers=1 --no-file-parallelism --exclude '**/*.electron.test.*' --reporter=json --outputFile="$RUNNER_TEMP/regression.json"
+          pnpm test src/main/host/deferred-secret-protection-report.test.ts src/main/host/electron-secret-store.test.ts src/main/host/secret-protection-report.test.ts src/main/startup/secret-protection-report-deferral-wiring.test.ts src/main/protected-secret-persistence.test.ts src/main/lan-team/identity.test.ts src/main/startup/configure-process.test.ts src/renderer/src/app-shell/project-activity-refresh.test.tsx src/renderer/src/components/project-pulse/ImpactReviewDelivery.test.tsx src/renderer/src/components/project-pulse/ImpactReviewPanel.test.tsx src/renderer/src/components/run-project-assignment/ src/renderer/src/components/settings/RepositoryHooksSection.test.ts src/renderer/src/components/settings/repository-hook-settings-draft.test.ts src/renderer/src/components/settings/use-repository-hook-settings-draft.test.tsx src/main/cli/cli-installer-windows-path.test.ts src/main/github/project-source-main-refresh.test.ts src/main/ipc/settings.test.ts src/main/ipc/worktree-logic-wsl.test.ts src/main/ipc/worktree-logic.test.ts src/renderer/src/app-shell/ProjectPulseDesktopPage.test.tsx src/renderer/src/app-shell/project-activity-routing.test.tsx src/renderer/src/app-shell/project-execution-events.test.ts src/renderer/src/app-shell/project-git-events.test.ts src/renderer/src/app-shell/project-hosted-review.test.ts src/renderer/src/components/project-pulse/ProjectPulsePage.test.tsx src/renderer/src/components/project-pulse/project-pulse-projection.test.ts src/renderer/src/components/review-queue/ReviewQueuePage.test.tsx src/renderer/src/components/settings/RepositoryWorktreeDefaultsSection.test.tsx src/renderer/src/components/settings/WorkspaceDirectorySetting.test.tsx src/renderer/src/components/sidebar/create-project-defaults.test.ts src/renderer/src/components/sidebar/useCreateProjectDefaults.test.ts src/renderer/src/store/project-source-selection-retirement.test.ts src/renderer/src/web/web-preload-api-workspace-catalog.test.ts src/shared/review-queue-projection.test.ts src/shared/worktree/ownership.test.ts config/scripts/trim-windows-icon-source.test.mjs src/main/app-icon.test.ts src/main/tray/system-tray.test.ts src/renderer/src/app-shell/TitlebarLeftControls.test.tsx src/renderer/src/components/onboarding/OnboardingFlow.test.tsx src/renderer/src/components/sidebar/SidebarSettingsHelpMenu.test.tsx src/renderer/src/components/Landing.test.tsx src/renderer/src/components/sidebar/SidebarNav.test.tsx src/renderer/src/components/settings/RepositoryHooksYamlStatus.test.tsx src/main/persistence/loading-store/prepare-loaded-terminal-settings.brand.test.ts src/shared/constants.test.ts src/main/computer/macos-computer-use-permissions.test.ts src/main/ipc/notifications-delivery-gating.test.ts config/scripts/internal-beta-packaging.test.mjs src/main/cli/internal-beta-registration.test.ts src/main/startup/dev-instance-identity.test.ts src/main/startup/configure-process.test.ts src/cli/runtime/beta-metadata.test.ts src/main/daemon/daemon-host-relocation.test.ts src/main/daemon/daemon-launched-child.test.ts src/main/daemon/pty-subprocess-env-inheritance.test.ts src/main/crash-reporting/crashpad-capture.test.ts src/main/updater-release-builds.test.ts src/main/updater.build-channel-selection.test.ts src/main/updater.startup-scheduling.test.ts src/renderer/src/components/project-map/ src/renderer/src/app-shell/ProjectMapDesktopPage src/renderer/src/app-shell/project-map-navigation src/main/lan-team/ src/main/team-observation-journal.test.ts src/main/offline-team-project-observations.test.ts src/main/offline-team-project-v1.test.ts src/shared/team-development-event.test.ts src/shared/lan-change-impact.test.ts src/shared/harness/ src/cli/harness/ src/renderer/src/components/harness/ src/main/harness/ src/main/runtime/rpc/methods/orchestration/harness-pulse.test.ts src/main/runtime/runtime-rpc/runtime-rpc-local-admission.test.ts src/preload/corporate-preload-api-filter.test.ts src/main/startup/desktop-startup-ordering.test.ts src/preload/devcrew-desktop-profile.test.ts src/cli/devcrew-help.test.ts src/cli/packaged-build-profile.test.ts src/main/runtime/rpc/devcrew-methods.test.ts src/renderer/src/hooks/settings-navigation-devcrew.test.ts src/renderer/src/components/settings/jira-integration-card.test.tsx src/renderer/src/components/settings/GeneralSupportSection.test.tsx src/renderer/src/components/TelemetryFirstLaunchSurface.test.tsx src/renderer/src/i18n/ja-technical-literal-mistranslations.test.ts --maxWorkers=1 --no-file-parallelism --exclude '**/*.electron.test.*' --reporter=json --outputFile="$RUNNER_TEMP/regression.json"
       - name: Verify native Project root custody
         id: native
         run: |
@@ -295,7 +295,7 @@ jobs:
           node config/scripts/record-installer-identity.mjs
       - name: Upgrade one public Mac predecessor before any candidate app launch
         id: candidate_upgrade
-        if: runner.os == 'macOS' && (inputs.candidate_from == 'beta2' || inputs.candidate_from == 'beta4')
+        if: runner.os == 'macOS' && (inputs.candidate_from == 'beta2' || inputs.candidate_from == 'beta4' || inputs.candidate_from == 'beta5')
         working-directory: .
         continue-on-error: true
         timeout-minutes: 18
@@ -384,6 +384,26 @@ jobs:
         run: |
           unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
           DEVCREW_ROLE_DIAGNOSTIC=1 DEVCREW_MEASURE_RESIDUAL=1 DEVCREW_DAEMON_FOLLOWUP=1 node v/acceptance-runner/beta-lifecycle.mjs > "$RUNNER_TEMP/lifecycle.log" 2>&1
+      - name: Upgrade published Beta 5 in a fresh directory after Windows lifecycle checks
+        id: windows_upgrade
+        if: runner.os == 'Windows' && inputs.candidate_from == 'beta5' && steps.lifecycle.outcome == 'success'
+        working-directory: .
+        timeout-minutes: 18
+        env:
+          CANDIDATE_FROM: ${{ inputs.candidate_from }}
+          DEVCREW_INTERNAL_BETA: '1'
+          ORCA_DISPOSABLE_NATIVE_UI: '1'
+        run: |
+          unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE
+          pwsh -NoProfile -NonInteractive -File v/acceptance-runner/windows-candidate.ps1
+      - name: Retain the isolated Windows transition verdict
+        if: always() && !cancelled() && (steps.windows_upgrade.outcome == 'success' || steps.windows_upgrade.outcome == 'failure')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: candidate-upgrade-beta5-${{ env.TARGET }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/beta-transition/upgrade.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Retain fixed lifecycle verdict
         if: always() && runner.os == 'Windows' && steps.lifecycle.outcome != 'skipped'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -440,7 +460,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - name: Require the requested candidate upgrade after component checks
-        if: always() && !cancelled() && runner.os == 'macOS' && (inputs.candidate_from == 'beta2' || inputs.candidate_from == 'beta4')
+        if: always() && !cancelled() && runner.os == 'macOS' && (inputs.candidate_from == 'beta2' || inputs.candidate_from == 'beta4' || inputs.candidate_from == 'beta5')
         working-directory: .
         run: |
           test "${{ steps.candidate_upgrade.outcome }}" = success
