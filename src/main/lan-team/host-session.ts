@@ -23,6 +23,9 @@ async function streamUpdates(
       return
     }
     channel.send(batch)
+    if (channel.drain) {
+      await channel.drain()
+    }
   }
 }
 
@@ -32,14 +35,24 @@ export async function serve(
   roster: Roster,
   scope: ReturnType<typeof teamScope>,
   board?: ReturnType<typeof createCollaboration>,
-  protocol?: string
+  protocol?: string,
+  relayDevice?: string
 ) {
   const { projectId } = scope
   const request = hello.parse(await receiveWithin(channel))
+  if (relayDevice && relayDevice !== request.publicKey) {
+    return
+  }
+  async function deny() {
+    channel.send({ type: 'denied' })
+    // The polling peer needs time to read its final encrypted refusal.
+    if (relayDevice) {
+      await receiveWithin(channel, 2500).catch(() => {})
+    }
+  }
   const role = await roster.authorize(request, channel)
   if (!role || channel.signal.aborted) {
-    channel.send({ type: 'denied' })
-    return
+    return deny()
   }
   const who = principal(request.publicKey)
   const session = await journal.authenticateMember(
@@ -60,8 +73,7 @@ export async function serve(
     !stream.isCurrent() ||
     journal.describeMembership(projectId, who)?.role !== role
   ) {
-    channel.send({ type: 'denied' })
-    return
+    return deny()
   }
   roster.attach(who.clientId, channel)
   channel.send({ type: 'approved', role, head: stream.cursor })

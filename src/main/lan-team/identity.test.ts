@@ -270,3 +270,32 @@ it('retains other pairings on updates and refuses duplicate or oversized archive
   owner.save({ projects: [] })
   expect(loadLanIdentity(root, store).saved()).toEqual({})
 })
+
+it('keeps only consented relay routes in protected profiles and binds hosted teams to this device', () => {
+  const root = folder(),
+    store = storage()
+  const identity = loadLanIdentity(root, store)
+  const relay = { endpoint: 'https://relay.test', host: identity.publicKey }
+  const hosted = { name: hosting.name, teamId: hosting.teamId, members: hosting.members, relay }
+  const paired = {
+    name: joined.name,
+    teamId: joined.teamId,
+    hostKey: joined.hostKey,
+    deviceName: joined.deviceName,
+    relay: { ...relay, host: publicKey() }
+  }
+  const saved = { hosting: hosted, paused: true, projects: [paired] }
+  identity.save(saved)
+  expect(loadLanIdentity(root, store).saved()).toEqual(saved)
+  expect(readFileSync(file(root), 'utf8')).not.toContain(relay.endpoint)
+  for (const invalid of [
+    { hosting: { ...hosting, relay } },
+    { joined: { ...joined, relay } },
+    { hosting: { ...hosted, relay: paired.relay } },
+    { projects: [{ ...hosted, relay: paired.relay }] },
+    { joined: { ...paired, relay: { ...paired.relay, endpoint: 'https://bad.test?key=secret' } } }
+  ]) {
+    expect(() => identity.save(invalid as LanSaved)).toThrow()
+    expect(loadLanIdentity(root, store).saved()).toEqual(saved)
+  }
+})

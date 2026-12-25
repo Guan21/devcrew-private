@@ -3,13 +3,8 @@ import { translate } from '@/i18n/i18n'
 import { useLanTeam } from './use-lan-team'
 import { MAX_LAN_PROJECTS, type LanState, type LanTeamApi } from '../../../../shared/lan-team'
 import { Button } from '../ui/button'
-import {
-  LanTeamSetup,
-  LanTeamDevices,
-  useLanText,
-  useRoleNames,
-  type Controls
-} from './LanTeamControls'
+import { LanTeamDevices, useLanText, useRoleNames } from './LanTeamControls'
+import { ConnectionSetup, RelayStatus } from './TeamConnection'
 import { LanTeamActivity, LanTeamInvite } from './LanTeamActivity'
 import { ProjectMapViews, type TeamView } from './ProjectMapViews'
 import type { MapWorkspace } from './map-workspace'
@@ -19,33 +14,6 @@ import { LanOwners } from './LanOwners'
 import { LanDependencies } from './LanDependencies'
 import { LanHandoffs } from './LanHandoffs'
 import { LanTeamReports } from './LanTeamReports'
-
-function ConnectionSetup({ state, send }: Controls) {
-  const text = useLanText()
-  const [vpn, setVpn] = useState(false)
-  return (
-    <div className="space-y-3">
-      <div role="group" aria-label={text('Connection type', '连接方式')} className="flex gap-1">
-        {['LAN', 'VPN'].map((mode) => {
-          const selected = vpn === (mode === 'VPN')
-          return (
-            <Button
-              key={mode}
-              type="button"
-              size="sm"
-              variant={selected ? 'secondary' : 'ghost'}
-              aria-pressed={selected}
-              onClick={() => setVpn(mode === 'VPN')}
-            >
-              {mode}
-            </Button>
-          )
-        })}
-      </div>
-      <LanTeamSetup key={vpn ? 'vpn' : 'lan'} vpn={vpn} state={state} send={send} />
-    </div>
-  )
-}
 
 function TeamMap({ snapshot, recentEvents }: Pick<LanState, 'snapshot' | 'recentEvents'>) {
   const [choice, remember] = useState<{ projectId: string; view: TeamView }>()
@@ -94,13 +62,41 @@ export function LanTeamPage({ api, workspace }: { api: LanTeamApi; workspace?: M
   const { mode, role, error, deviceId, name, address, snapshot } = state
   const target = state.teamId ? { teamId: state.teamId } : {}
   const labels = {
-    idle: text('LAN Team / VPN', '局域网团队 / VPN'),
+    idle: text('LAN Team / VPN / Relay', '局域网团队 / VPN / Relay'),
     hosting: text('Hosting', '本机已创建团队'),
-    joining: text('Waiting for approval', '等待批准'),
+    joining: state.relay ? text('Joining…', '正在加入…') : text('Waiting for approval', '等待批准'),
     connected: text('Connected', '已连接'),
     reconnecting: text('Reconnecting…', '正在重连…'),
     disconnected: text('Disconnected', '已断开')
   }
+  const relayFailures = {
+    unreachable: text(
+      'Endpoint unreachable. Check the address and network.',
+      '无法访问中继地址。请检查地址和网络。'
+    ),
+    authentication: text(
+      'Authentication failed. Check the device registration and clock.',
+      '身份认证失败。请检查设备注册状态和系统时间。'
+    ),
+    denied: text(
+      'Access denied. Check permissions with the host.',
+      '访问被拒绝。请与主机核对权限。'
+    ),
+    host_offline: text(
+      'Host offline. Ask the host to reconnect.',
+      '主机离线。请联系主机重新连接。'
+    ),
+    expired: text('Invite expired. Ask for a new invite.', '邀请码已过期。请索取新邀请码。'),
+    unavailable: text('Relay unavailable. Try again later.', '中继服务不可用。请稍后重试。'),
+    sync: text(
+      'Synchronization failed. Reconnect to refresh team data.',
+      '同步失败。请重连以刷新团队数据。'
+    )
+  }
+  const diagnostic = state.relay?.diagnostic && relayFailures[state.relay.diagnostic]
+  const connectionFailure =
+    diagnostic &&
+    (error === 'network' || error === 'denied' || error === 'expired' || error === 'invalid')
   const errors = {
     unavailable: text('Team service unavailable', '团队服务不可用'),
     denied: text('Permission denied or cancelled', '权限不足或操作已取消'),
@@ -130,13 +126,14 @@ export function LanTeamPage({ api, workspace }: { api: LanTeamApi; workspace?: M
       >
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="mr-auto break-all text-base font-semibold" aria-live="polite">
+            {mode !== 'idle' && state.relay && 'Relay · '}
             {mode !== 'idle' && state.vpn
               ? translate('auto.components.projectMap.lanVpnStatus', 'VPN · {{status}}', {
                   status: labels[mode]
                 })
               : labels[mode]}
             {name && ` · ${name}`}
-            {address && ` · ${address}`}
+            {!state.relay && address && ` · ${address}`}
             {role && role !== 'host' && ` · ${roles[role]}`}
           </h2>
           {mode === 'disconnected' && state.pausedTeamId && (
@@ -180,7 +177,13 @@ export function LanTeamPage({ api, workspace }: { api: LanTeamApi; workspace?: M
             </Button>
           </div>
         )}
-        {error && error !== 'outcome_unknown' && (
+        {state.relay && mode !== 'idle' && <RelayStatus relay={state.relay} />}
+        {diagnostic && mode !== 'idle' && (
+          <p role="alert" className="text-destructive">
+            {diagnostic}
+          </p>
+        )}
+        {error && error !== 'outcome_unknown' && !connectionFailure && (
           <p role="alert" className="text-destructive">
             {errors[error]}
           </p>
@@ -223,7 +226,9 @@ export function LanTeamPage({ api, workspace }: { api: LanTeamApi; workspace?: M
         {mode === 'idle' &&
           (state.projects?.length ?? 0) < MAX_LAN_PROJECTS &&
           error !== 'unavailable' &&
-          (error !== 'busy' || state.setupBusy) && <ConnectionSetup state={state} send={send} />}
+          (error !== 'busy' || state.setupBusy) && (
+            <ConnectionSetup state={state} send={send} failure={diagnostic} />
+          )}
         {mode !== 'idle' && (
           <p className="break-all text-xs text-muted-foreground">
             {(state.teamId || state.pausedTeamId) && (

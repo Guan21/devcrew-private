@@ -43,13 +43,20 @@ export function Choice({
   )
 }
 
-export function LanTeamSetup({ state, send, vpn }: Controls & { vpn: boolean }) {
+export function LanTeamSetup({
+  state,
+  send,
+  route
+}: Controls & { route: 'LAN' | 'VPN' | { relayEndpoint: string } }) {
+  const vpn = route === 'VPN'
+  const lan = route === 'LAN'
+  const relay = typeof route === 'object' ? route : null
   const text = useLanText()
   const [team, setTeam] = useState('')
   const [device, setDevice] = useState('')
   const [invite, setInvite] = useState('')
   const names = vpn ? state.vpnInterfaces : state.interfaceNames
-  const addresses = vpn ? Object.keys(names ?? {}) : state.addresses
+  const addresses = relay ? [] : vpn ? Object.keys(names ?? {}) : state.addresses
   const options = Object.fromEntries(
     addresses.map((ip) => {
       const name = names?.[ip]
@@ -75,10 +82,15 @@ export function LanTeamSetup({ state, send, vpn }: Controls & { vpn: boolean }) 
   if (selected && !address) {
     setSelected(null)
   }
-  const found = state.discovered?.find((o) => JSON.stringify(o) === choice)
+  const found = lan ? state.discovered?.find((o) => JSON.stringify(o) === choice) : undefined
   const code = invite.trim()
   const wrongInvite =
-    !!code && (vpn ? !/^DCV1\.[\w-]{32,1024}$/.test(code) : code.startsWith('DCV1.'))
+    !!code &&
+    (relay
+      ? !/^DCR1\.[\w-]{32,1024}$/.test(code)
+      : vpn
+        ? !/^DCV1\.[\w-]{32,1024}$/.test(code)
+        : /^DC[VR]1\./.test(code))
   const addressPicker = addresses.length ? (
     <div className="space-y-1">
       <p>
@@ -115,17 +127,6 @@ export function LanTeamSetup({ state, send, vpn }: Controls & { vpn: boolean }) 
   )
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">
-        {vpn
-          ? text(
-              'Use a trusted VPN that allows devices to reach each other. Paste a VPN invite and wait for host approval.',
-              '请使用允许设备互访的可信 VPN。加入团队时，粘贴 VPN 邀请码并等待主机批准。'
-            )
-          : text(
-              'Use a trusted LAN to share task updates and reviews. Each engineer controls their own agents.',
-              '在可信局域网内手动共享任务与复核进度。每位工程师独立管理自己的 Agent。'
-            )}
-      </p>
       {vpn && addressPicker}
       <div className="grid gap-4 md:grid-cols-2">
         <section className="space-y-3 rounded-xl border bg-card p-4 text-card-foreground">
@@ -134,16 +135,15 @@ export function LanTeamSetup({ state, send, vpn }: Controls & { vpn: boolean }) 
             {text('Team name', '团队名称')}
             <Input maxLength={48} value={team} onChange={(e) => setTeam(e.target.value)} />
           </label>
-          {!vpn && addressPicker}
+          {lan && addressPicker}
           <Button
             size="sm"
-            disabled={!address || !team.trim()}
+            disabled={!(relay ? relay.relayEndpoint : address) || !team.trim()}
             onClick={() =>
               send({
                 type: 'host',
                 name: team.trim(),
-                address,
-                ...(vpn ? { vpn: true as const } : {})
+                ...(relay ?? { address, ...(vpn ? { vpn: true as const } : {}) })
               })
             }
           >
@@ -153,7 +153,7 @@ export function LanTeamSetup({ state, send, vpn }: Controls & { vpn: boolean }) 
         <section className="space-y-3 rounded-xl border bg-card p-4 text-card-foreground">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-medium">{text('Join a team', '加入团队')}</h2>
-            {!vpn && (
+            {lan && (
               <Button
                 size="sm"
                 variant="outline"
@@ -174,7 +174,7 @@ export function LanTeamSetup({ state, send, vpn }: Controls & { vpn: boolean }) 
               )}
             </p>
           )}
-          {!vpn && state.discovered && (
+          {lan && state.discovered && (
             <div className="space-y-2 text-xs">
               {state.discovered.length
                 ? text(
@@ -219,26 +219,36 @@ export function LanTeamSetup({ state, send, vpn }: Controls & { vpn: boolean }) 
           </label>
           {wrongInvite && (
             <p role="alert" className="text-xs text-destructive">
-              {vpn
+              {relay
                 ? text(
-                    'Paste a complete VPN invite starting with DCV1.',
-                    '请粘贴以 DCV1. 开头的完整 VPN 邀请码。'
+                    'Paste a complete Relay invite starting with DCR1.',
+                    '请粘贴以 DCR1. 开头的完整中继邀请码。'
                   )
-                : text('Select VPN to use this invite.', '请选择 VPN 模式使用此邀请码。')}
+                : code.startsWith('DCR1.')
+                  ? text('Select Relay to use this invite.', '请选择 Relay 模式使用此邀请码。')
+                  : vpn
+                    ? text(
+                        'Paste a complete VPN invite starting with DCV1.',
+                        '请粘贴以 DCV1. 开头的完整 VPN 邀请码。'
+                      )
+                    : text('Select VPN to use this invite.', '请选择 VPN 模式使用此邀请码。')}
             </p>
           )}
           <Button
             size="sm"
             variant="outline"
             disabled={
-              !device.trim() || !code || wrongInvite || (vpn ? !address : !!choice && !found)
+              !device.trim() ||
+              !code ||
+              wrongInvite ||
+              (relay ? !relay.relayEndpoint : vpn ? !address : !!choice && !found)
             }
             onClick={() => {
               send({
                 type: 'join',
                 deviceName: device.trim(),
                 invite: code,
-                ...(vpn ? { vpnAddress: address } : found ? { found } : {})
+                ...(relay ?? (vpn ? { vpnAddress: address } : found ? { found } : {}))
               })
               setInvite('')
             }}
@@ -351,7 +361,7 @@ export function LanTeamDevices({ state, send }: Controls) {
       {!!state.pending?.length && (
         <section>
           <h3 className="mb-2 font-medium">
-            {state.vpn
+            {state.vpn || state.relay
               ? text(
                   'Pending approval · Verify the device ID with the engineer first',
                   '待批准 · 请先与工程师核对设备 ID'

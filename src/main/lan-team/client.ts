@@ -1,18 +1,19 @@
 import { randomUUID } from 'node:crypto'
-import { once } from 'node:events'
+import { connectDirect } from './direct-transport'
 import { setTimeout as delay } from 'node:timers/promises'
-import { WebSocket } from 'ws'
 import { z } from 'zod'
 import { publicKeyFromBase64, publicKeyToBase64 } from '../../shared/e2ee-crypto'
 import { parseLanCommand, type LanState } from '../../shared/lan-team'
 import type { LanCollaboration, LanCollaborationCommand } from '../../shared/lan-collaboration'
 import type { LanIdentity, LanSaved } from './identity'
-import { Rejected, challengeBytes, signWithin } from './client-proof'
+import { Rejected, challengeBytes, signWithin, sendHello } from './client-proof'
 import { clientAddresses } from './team-route'
 import { createLanProjection, visibleCollaboration } from './projection'
 import * as protocol from './protocol'
 import type { Failure, Publish, PublishResult } from './protocol'
-import { connectTeamChannel, TEAM_SOCKET_MAX_PAYLOAD, type TeamChannel } from './secure-socket'
+import { connectTeamChannel, type TeamChannel, type TeamFrameSocket } from './secure-socket'
+import { joinRelay } from './relay-transport'
+import { relayStatus, RelayFailure, reportFailure } from './relay-http'
 
 // A lost acknowledgement is a local observation, never a host verdict.
 type PublicationOutcome = PublishResult | 'outcome_unknown'
@@ -27,7 +28,8 @@ export function startLanClient(
   const destination = protocol.target.safeParse(joined)
   let paired = secret === undefined
   let state: LanState = { mode: paired ? 'reconnecting' : 'joining', addresses: [] }
-  let socket: WebSocket | undefined
+  let socket: TeamFrameSocket | undefined
+  const relay = joined.relay && relayStatus(joined.relay.endpoint, 'member')
   let channel: TeamChannel | undefined
   let pending: PromiseWithResolvers<PublicationOutcome> | undefined
   let replyTimer: ReturnType<typeof setTimeout> | undefined
@@ -38,6 +40,9 @@ export function startLanClient(
   function route() {
     if (signal.aborted || switched || !destination.success) {
       return false
+    }
+    if (destination.data.relay) {
+      return true
     }
     const matches = clientAddresses(destination.data)
     if (!matches.length) {
@@ -70,18 +75,10 @@ export function startLanClient(
     if (publicKeyToBase64(pin) !== team.hostKey) {
       throw new Rejected('invalid')
     }
-    const url = `ws://${team.address}:${team.port}/devcrew-team/v1`
-    const ws = new WebSocket(url, [...protocol.TEAM_PROTOCOLS], {
-      localAddress,
-      agent: false,
-      followRedirects: false,
-      handshakeTimeout: 6000,
-      maxPayload: TEAM_SOCKET_MAX_PAYLOAD,
-      perMessageDeflate: false
-    })
-    socket = ws
-    ws.on('error', () => ws.terminate())
-    await once(ws, 'open', { signal })
+    socket = team.relay
+      ? await joinRelay(identity, { teamId: team.teamId, relay: team.relay }, signal, relay!)
+      : await connectDirect(team, localAddress, signal)
+    const ws = socket
     if (!route()) {
       throw new Rejected('network')
     }
@@ -89,7 +86,7 @@ export function startLanClient(
     channel = link
     let watchdog: ReturnType<typeof setTimeout> | undefined
     function check() {
-      if (signal.aborted || link.signal.aborted || ws.readyState !== WebSocket.OPEN || !route()) {
+      if (signal.aborted || link.signal.aborted || ws.readyState !== ws.OPEN || !route()) {
         throw new Rejected('network')
       }
     }
@@ -112,27 +109,7 @@ export function startLanClient(
     link.signal.addEventListener('abort', clear, { once: true })
     try {
       check()
-      const enrollment =
-        secret === undefined
-          ? undefined
-          : await signWithin(
-              identity,
-              link,
-              protocol.enrollmentBytes(team, identity.publicKey, secret)
-            )
-      check()
-      link.send(
-        protocol.hello.parse({
-          type: 'hello',
-          ...(protocol.isLiveProtocol(ws.protocol) ? { live: true } : {}),
-          ...(protocol.supportsOverlaps(ws.protocol) ? { overlap: true } : {}),
-          teamId: team.teamId,
-          name: team.deviceName,
-          publicKey: identity.publicKey,
-          secret,
-          enrollment
-        })
-      )
+      await sendHello(identity, link, team, ws.protocol, secret, check)
       secret = undefined
       const { projectId } = protocol.teamScope(team)
       ws.on('ping', heartbeat)
@@ -161,7 +138,7 @@ export function startLanClient(
           mode: 'connected',
           ...(live ? { collaboration: visibleCollaboration(live, projected.snapshot) } : {}),
           name: team.name,
-          address: team.address,
+          ...(team.address ? { address: team.address } : {}),
           deviceId: device.clientId,
           role,
           addresses: [],
@@ -218,17 +195,32 @@ export function startLanClient(
 
   async function run() {
     while (!signal.aborted && !switched) {
+      let retryMs = 0
       let failure: Failure = 'network'
       try {
         if (!destination.success || (secret !== undefined && !/^[a-f0-9]{48}$/.test(secret))) {
           throw new Rejected('invalid')
         }
         await session(destination.data)
-      } catch (error) {
-        if (error instanceof Rejected) {
+      } catch (cause) {
+        const error = socket?.failure ?? cause
+        if (error instanceof RelayFailure) {
+          retryMs = error.retryMs
+          if (error.reason === 'authentication' || error.reason === 'denied') {
+            failure = 'denied'
+          }
+        } else if (error instanceof Rejected) {
           failure = error.reason
         } else if (error instanceof z.ZodError || error instanceof SyntaxError) {
           failure = 'invalid'
+        }
+        if (relay) {
+          reportFailure(
+            relay,
+            error,
+            paired && failure === 'network',
+            failure === 'denied' && error instanceof Rejected
+          )
         }
       } finally {
         stop()
@@ -239,9 +231,11 @@ export function startLanClient(
         state = { mode: paired ? 'disconnected' : 'idle', addresses: [], error: failure }
         return
       }
-      await delay(Math.min(10000, 250 * 2 ** Math.min(6, retries++)), undefined, { signal }).catch(
-        () => {}
-      )
+      await delay(
+        Math.max(retryMs, Math.min(10000, 250 * 2 ** Math.min(6, retries++))),
+        undefined,
+        { signal }
+      ).catch(() => {})
     }
   }
 
@@ -254,6 +248,12 @@ export function startLanClient(
       }
       if (state.mode !== 'idle' && state.mode !== 'disconnected' && !route()) {
         stop()
+      }
+      if (relay) {
+        return structuredClone({
+          ...state,
+          relay: { ...relay, sync: state.mode === 'connected' ? 'current' : relay.sync }
+        })
       }
       return structuredClone(joined.vpnBinding ? { ...state, vpn: true as const } : state)
     },

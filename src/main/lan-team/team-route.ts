@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto'
 import { isOnLan, listLanAddresses } from './network'
 import { vpnAvailable, vpnInterfaces, type VpnBinding } from './vpn-binding'
-import type { LanOffer } from '../../shared/lan-team'
+import type { LanOffer, LanCommand, LanState } from '../../shared/lan-team'
+import type { LanIdentity, LanSaved } from './identity'
 
 type Route = { address: string; vpnBinding?: VpnBinding }
 export function bindTeamAddress(address: string, vpn?: true): Route | null {
@@ -11,7 +13,46 @@ export function bindTeamAddress(address: string, vpn?: true): Route | null {
   return name ? { address, vpnBinding: { name, address } } : null
 }
 
-export function joinTeamAddress({ vpn, ...offer }: LanOffer, address?: string) {
+export function newTeamHost(
+  input: Extract<LanCommand, { type: 'host' }>,
+  identity: () => LanIdentity
+): LanSaved['hosting'] {
+  const team = { name: input.name, teamId: randomUUID(), members: [] }
+  if (input.relayEndpoint !== undefined) {
+    return { ...team, relay: { endpoint: input.relayEndpoint, host: identity().publicKey } }
+  }
+  const binding = bindTeamAddress(input.address, input.vpn)
+  return binding ? { ...team, ...binding, port: 0 } : undefined
+}
+
+export function savedConnection(saved: LanSaved): LanState | undefined {
+  const known = saved.hosting ?? saved.joined
+  if (!known) {
+    return undefined
+  }
+  const state: LanState = {
+    mode: 'disconnected',
+    name: known.name,
+    addresses: [],
+    ...(known.vpnBinding ? { vpn: true } : {}),
+    ...(saved.paused ? { pausedTeamId: known.teamId } : {})
+  }
+  if (known.relay) {
+    state.relay = {
+      endpoint: known.relay.endpoint,
+      role: saved.hosting ? 'host' : 'member',
+      status: saved.paused ? 'paused' : 'offline',
+      authenticated: false,
+      sync: 'stopped'
+    }
+  }
+  return state
+}
+
+export function joinTeamAddress(
+  { vpn, ...offer }: Extract<LanOffer, { address: string }>,
+  address?: string
+) {
   if (!vpn) {
     return !address && isOnLan(offer.address) ? offer : null
   }

@@ -198,7 +198,7 @@ export function attachLanTeam(
         }
         const { response } = await dialog.showMessageBox(window, {
           type: 'question',
-          title: 'LAN team',
+          title: 'DevCrew Team',
           message: prompt[0],
           detail: adapter ? `${prompt[1]}\nAdapter: ${adapter}` : prompt[1],
           buttons: ['Cancel', 'Confirm'],

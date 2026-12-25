@@ -36,6 +36,7 @@ function nextView(
       mode: next.mode,
       addresses: next.addresses,
       vpn: next.vpn,
+      relay: next.relay,
       error: next.error,
       teamId: next.teamId,
       pausedTeamId: next.pausedTeamId
@@ -79,6 +80,8 @@ function nextView(
     if (
       next.mode === 'hosting' &&
       next.vpn === previous.vpn &&
+      next.relay?.endpoint === previous.relay?.endpoint &&
+      next.teamId === previous.teamId &&
       next.snapshot?.projectId === previous.snapshot?.projectId &&
       previous.expiresAt &&
       previous.expiresAt > Date.now() &&

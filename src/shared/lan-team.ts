@@ -16,13 +16,13 @@ import {
 export const LAN_TEAM_CHANNEL = 'devCrew:lanTeam:command'
 export type LanRole = 'member' | 'reviewer' | 'tech-lead'
 export type LanOffer = {
-  vpn?: true
-  address: string
-  port: number
   name: string
   teamId: string
   hostKey: string
-}
+} & (
+  | { vpn?: true; address: string; port: number; relay?: never }
+  | { vpn?: never; address?: never; port?: never; relay: { endpoint: string; host: string } }
+)
 export type LanMember = {
   id: string
   name: string
@@ -49,8 +49,16 @@ export type LanCommand =
   | { type: 'park' | 'select'; teamId: string }
   | { type: 'status' | 'discover' | 'invite' }
   | { type: 'stop' | 'resume' | 'leave'; teamId?: string }
-  | { type: 'host'; name: string; address: string; vpn?: true }
-  | { type: 'join'; invite: string; deviceName: string; found?: LanOffer; vpnAddress?: string }
+  | { type: 'host'; name: string; address: string; vpn?: true; relayEndpoint?: never }
+  | { type: 'host'; name: string; address?: never; vpn?: never; relayEndpoint: string }
+  | {
+      type: 'join'
+      invite: string
+      deviceName: string
+      found?: LanOffer
+      vpnAddress?: string
+      relayEndpoint?: string
+    }
   | { type: 'approve' | 'role'; id: string; role: LanRole }
   | { type: 'reject' | 'remove'; id: string }
   | {
@@ -82,6 +90,21 @@ export type LanState = {
   interfaceNames?: Record<string, string>
   vpnInterfaces?: Record<string, string>
   vpn?: true
+  relay?: {
+    endpoint: string
+    role: 'host' | 'member'
+    status: 'connecting' | 'online' | 'retrying' | 'paused' | 'offline'
+    authenticated: boolean
+    sync: 'pending' | 'current' | 'stopped'
+    diagnostic?:
+      | 'unreachable'
+      | 'authentication'
+      | 'denied'
+      | 'host_offline'
+      | 'expired'
+      | 'unavailable'
+      | 'sync'
+  }
   name?: string
   address?: string
   deviceId?: string
@@ -125,6 +148,30 @@ export const lanOffer = z.strictObject({
   teamId: z.uuid(),
   hostKey: z.string().regex(/^[a-zA-Z0-9+/]{43}=$/)
 })
+export const relayEndpoint = z
+  .string()
+  .max(200)
+  .refine((value) => {
+    if (!URL.canParse(value)) {
+      return false
+    }
+    const url = new URL(value)
+    return (
+      url.protocol === 'https:' &&
+      value === url.origin &&
+      url.port !== '0' &&
+      /^[a-z0-9.:[\]-]+$/.test(url.host)
+    )
+  })
+const relayCommands = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('host'), name, relayEndpoint }),
+  z.strictObject({
+    type: z.literal('join'),
+    deviceName: name,
+    invite: z.string().regex(/^DCR1\.[\w-]{32,1024}$/),
+    relayEndpoint
+  })
+])
 const commands = z.discriminatedUnion('type', [
   ...collaborationCommands,
   setDependency,
@@ -153,6 +200,10 @@ const commands = z.discriminatedUnion('type', [
   })
 ])
 export function parseLanCommand(value: unknown): LanCommand | null {
+  if (value && typeof value === 'object' && 'relayEndpoint' in value) {
+    const relay = relayCommands.safeParse(value)
+    return relay.success ? relay.data : null
+  }
   const result = commands.safeParse(value)
   if (!result.success) {
     return null

@@ -119,7 +119,7 @@ function WorkModes({
             </p>
             <p className="text-xs text-muted-foreground">
               {text(
-                'Your sessions and files stay private. Existing LAN connections stay active until paused in Team.',
+                'Your sessions and files stay private. Existing connections stay active until paused in Team.',
                 '会话和文件不会通过团队共享。已有连接会保留，可在多人团队中暂停。'
               )}
             </p>

@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { mkdirSync } from 'node:fs'
 import {
@@ -9,7 +8,7 @@ import {
 } from '../../shared/lan-team'
 import { hasLanIdentity, loadLanIdentity, switchLanProject, type LanIdentity } from './identity'
 import { listLanOptions, discoverTeams } from './network'
-import { bindTeamAddress, joinTeamAddress } from './team-route'
+import { newTeamHost, joinTeamAddress, savedConnection } from './team-route'
 import { startLanHost } from './host'
 import { startLanClient } from './client'
 import { principal, readLanInvite, type Failure } from './protocol'
@@ -85,20 +84,13 @@ export function createLanController(
       return { ...active, deviceId: identity && principal(identity.publicKey).clientId }
     }
     const saved = identity?.saved()
-    const known = saved?.hosting ?? saved?.joined
-    return known
-      ? {
-          mode: 'disconnected',
-          name: known.name,
-          ...(known.vpnBinding ? { vpn: true } : {}),
-          addresses: [],
-          ...(saved?.paused ? { pausedTeamId: known.teamId } : {})
-        }
-      : idle()
+    return (saved && savedConnection(saved)) ?? idle()
   }
-  async function launchHost(config: Parameters<typeof startLanHost>[2]) {
+  async function launchHost(config: Parameters<typeof startLanHost>[2], freshRelay = false) {
     const signal = operation.signal
-    const launch = startLanHost(directory, getIdentity(), config, signal)
+    const launch = freshRelay
+      ? startLanHost(directory, getIdentity(), config, signal, true)
+      : startLanHost(directory, getIdentity(), config, signal)
     starting = launch
     try {
       const server = await launch
@@ -180,17 +172,11 @@ export function createLanController(
         return failure('unavailable')
       }
       if (input.type === 'host') {
-        const binding = bindTeamAddress(input.address, input.vpn)
-        if (!binding) {
+        const config = newTeamHost(input, getIdentity)
+        if (!config) {
           return failure('network')
         }
-        await launchHost({
-          ...binding,
-          port: 0,
-          name: input.name,
-          teamId: randomUUID(),
-          members: []
-        })
+        await launchHost(config, !!config.relay)
       } else {
         const parsed = readLanInvite(input.invite)
         if (!parsed) {
@@ -200,10 +186,24 @@ export function createLanController(
         if (parked.some((entry) => entry.teamId === offer.teamId)) {
           return failure('conflict')
         }
-        if (expiresAt <= Date.now()) {
-          return failure('expired')
+        if (offer.relay?.endpoint !== input.relayEndpoint) {
+          return failure('denied')
         }
-        const binding = joinTeamAddress(offer, input.vpnAddress)
+        if (expiresAt <= Date.now()) {
+          const expired = failure('expired')
+          if (offer.relay) {
+            expired.relay = {
+              endpoint: offer.relay.endpoint,
+              role: 'member',
+              status: 'offline',
+              authenticated: false,
+              sync: 'stopped',
+              diagnostic: 'expired'
+            }
+          }
+          return expired
+        }
+        const binding = offer.relay ? offer : joinTeamAddress(offer, input.vpnAddress)
         if (!binding) {
           return failure('network')
         }

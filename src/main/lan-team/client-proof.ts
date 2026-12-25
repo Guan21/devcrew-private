@@ -1,4 +1,4 @@
-import type { LanIdentity } from './identity'
+import type { LanIdentity, LanSaved } from './identity'
 import type { TeamChannel } from './secure-socket'
 import * as protocol from './protocol'
 import type { Failure } from './protocol'
@@ -38,4 +38,31 @@ export async function signWithin(identity: LanIdentity, channel: TeamChannel, by
     clearTimeout(timer)
     channel.signal.removeEventListener('abort', stop)
   }
+}
+
+export async function sendHello(
+  identity: LanIdentity,
+  link: TeamChannel,
+  team: NonNullable<LanSaved['joined']>,
+  version: string,
+  secret: string | undefined,
+  check: () => void
+) {
+  const enrollment =
+    secret === undefined
+      ? undefined
+      : await signWithin(identity, link, protocol.enrollmentBytes(team, identity.publicKey, secret))
+  check()
+  link.send(
+    protocol.hello.parse({
+      type: 'hello',
+      ...(protocol.isLiveProtocol(version) ? { live: true } : {}),
+      ...(protocol.supportsOverlaps(version) ? { overlap: true } : {}),
+      teamId: team.teamId,
+      name: team.deviceName,
+      publicKey: identity.publicKey,
+      secret,
+      enrollment
+    })
+  )
 }

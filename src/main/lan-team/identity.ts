@@ -14,6 +14,7 @@ import { MAX_LAN_PROJECTS } from '../../shared/lan-team'
 import { z } from 'zod'
 import { generateKeyPair, publicKeyFromBase64, publicKeyToBase64 } from '../../shared/e2ee-crypto'
 import { classifyRemotePairingHostname } from '../../shared/remote-pairing-address'
+import { deviceKey as edKey, relayBinding } from './protocol'
 import { vpnBinding, privateVpnAddress, type VpnBinding } from './vpn-binding'
 import { bestEffortFsyncDirectorySync, writeDurableSecureJsonFile } from '../../shared/secure-file'
 
@@ -36,26 +37,16 @@ function canonical(encoded: string, length: number) {
   const bytes = Buffer.from(encoded, 'base64')
   return bytes.length === length && bytes.toString('base64') === encoded
 }
-const edKey = z
-  .string()
-  .length(60)
-  .refine((value) => {
-    if (!canonical(value, 44)) {
-      return false
-    }
-    const key = createPublicKey({ format: 'der', type: 'spki', key: Buffer.from(value, 'base64') })
-    return (
-      key.asymmetricKeyType === 'ed25519' &&
-      key.export({ format: 'der', type: 'spki' }).toString('base64') === value
-    )
-  })
 const boxKey = z
   .string()
   .length(44)
   .refine((value) => canonical(value, 32))
+const absent = z.never().optional()
+const team = { teamId: z.uuid(), name }
+const relayed = { ...team, relay: relayBinding, address: absent, port: absent, vpnBinding: absent }
 const location = {
-  teamId: z.uuid(),
-  name,
+  ...team,
+  relay: absent,
   address: z.string().refine(isIPv4),
   vpnBinding: vpnBinding.optional(),
   port: z.number().int().min(1024).max(65535)
@@ -80,10 +71,15 @@ function validLocation(value: { address: string; vpnBinding?: VpnBinding }) {
       : value.vpnBinding.address !== value.address)
   )
 }
-const hosting = z.strictObject({ ...location, members }).refine(validLocation)
-const joined = z
-  .strictObject({ ...location, hostKey: boxKey, deviceName: name })
-  .refine(validLocation)
+const hosting = z.union([
+  z.strictObject({ ...location, members }).refine(validLocation),
+  z.strictObject({ ...relayed, members })
+])
+const peer = { hostKey: boxKey, deviceName: name }
+const joined = z.union([
+  z.strictObject({ ...location, ...peer }).refine(validLocation),
+  z.strictObject({ ...relayed, ...peer })
+])
 const savedState = z
   .strictObject({
     paused: z.boolean().optional(),
@@ -203,7 +199,10 @@ export function loadLanIdentity(directory: string, storage: Storage): LanIdentit
       throw new Error('LAN identity mismatch')
     }
     function validateHost(state: LanSaved) {
-      for (const entry of [state.joined, ...(state.projects ?? [])]) {
+      for (const entry of [state.hosting, state.joined, ...(state.projects ?? [])]) {
+        if (entry?.relay && 'members' in entry && entry.relay.host !== record.publicKey) {
+          throw new Error('Invalid relay host identity')
+        }
         if (
           entry &&
           'hostKey' in entry &&

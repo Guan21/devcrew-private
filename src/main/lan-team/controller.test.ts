@@ -2,7 +2,13 @@ import { mkdtempSync, rmSync, existsSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
+import {
+  createCipheriv,
+  createDecipheriv,
+  randomBytes,
+  generateKeyPairSync,
+  randomUUID
+} from 'node:crypto'
 import { expect, it, vi, afterEach } from 'vitest'
 import { createLanController } from './controller'
 import { readLanInvite, teamScope } from './protocol'
@@ -120,6 +126,9 @@ it('requires matching discovery, approval and fresh invitations across three iso
   const code = invite.invitation!
   const parsed = readLanInvite(code)!
   expect(parsed.offer.name).toBe('Studio')
+  if (parsed.offer.relay) {
+    throw new Error('Direct discovery produced a relay invitation')
+  }
   const joinRequest = {
     type: 'join',
     deviceName: 'Laptop',
@@ -517,3 +526,35 @@ it('enforces externally restricted project roles when a paired device reconnects
     policy.close()
   }
 }, 30000)
+
+it('rejects an expired or unapproved relay invitation before device initialization', async () => {
+  const a = profile()
+  const endpoint = 'https://company.test'
+  const host = generateKeyPairSync('ed25519')
+    .publicKey.export({ type: 'spki', format: 'der' })
+    .toString('base64')
+  const offer = {
+    name: 'Team',
+    teamId: randomUUID(),
+    hostKey: randomBytes(32).toString('base64'),
+    relay: { endpoint, host }
+  }
+  const body = Buffer.from(
+    JSON.stringify({ offer, expiresAt: Date.now() - 1, secret: randomBytes(24).toString('hex') })
+  ).toString('base64url')
+  const command = {
+    type: 'join',
+    deviceName: 'A',
+    invite: `DCR1.${body}`,
+    relayEndpoint: endpoint
+  } as const
+  expect((await a.service.command({ ...command, relayEndpoint: 'https://other.test' })).error).toBe(
+    'denied'
+  )
+  expect(await a.service.command(command)).toMatchObject({
+    mode: 'idle',
+    error: 'expired',
+    relay: { endpoint, diagnostic: 'expired' }
+  })
+  expect(existsSync(a.dir)).toBe(false)
+})

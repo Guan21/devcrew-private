@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { vpnBinding } from './vpn-binding'
 import { collaborationView, type LanCollaboration } from '../../shared/lan-collaboration'
 import {
+  relayEndpoint,
   lanOffer,
   lanLabel,
   lanRole,
@@ -16,8 +17,26 @@ import type { TeamDevelopmentEvent } from '../../shared/team-development-event'
 import type { OfflineTeamProjectClient } from '../offline-team-project-journal'
 import type { TeamChannel } from './secure-socket'
 
+export const deviceKey = z
+  .string()
+  .length(60)
+  .refine((value) => {
+    try {
+      return !!devicePublicKey(value)
+    } catch {
+      return false
+    }
+  })
+export const relayBinding = z.strictObject({ endpoint: relayEndpoint, host: deviceKey })
+const absent = z.never().optional()
+const relayOffer = lanOffer
+  .omit({ address: true, port: true })
+  .extend({ relay: relayBinding, address: absent, port: absent })
 export const invitation = z.strictObject({
-  offer: lanOffer.extend({ vpn: z.literal(true).optional() }),
+  offer: z.union([
+    lanOffer.extend({ vpn: z.literal(true).optional(), relay: absent }),
+    relayOffer.extend({ vpn: absent })
+  ]),
   secret: z.string().regex(/^[a-f0-9]{48}$/),
   expiresAt: z.number().int().positive()
 })
@@ -26,14 +45,17 @@ export type Publish = Extract<LanCommand, { type: 'publish' }>
 export type Failure = NonNullable<LanState['error']>
 export type PublishResult = 'ok' | 'denied' | 'invalid' | 'conflict'
 
+function invitePrefix(offer: LanOffer) {
+  return offer.relay ? 'DCR1' : offer.vpn ? 'DCV1' : 'DCT1'
+}
 export function readLanInvite(text: string): Invitation | null {
   try {
-    if (!/^DC[TV]1\.[\w-]{32,1024}$/.test(text)) {
+    if (!/^DC[TVR]1\.[\w-]{32,1024}$/.test(text)) {
       return null
     }
     const value = JSON.parse(Buffer.from(text.slice(5), 'base64url').toString('utf8'))
     const result = invitation.safeParse(value)
-    return result.success && !!result.data.offer.vpn === text.startsWith('DCV1.')
+    return result.success && invitePrefix(result.data.offer) === text.slice(0, 4)
       ? result.data
       : null
   } catch {
@@ -47,7 +69,7 @@ export function createInvite(offer: LanOffer) {
   return {
     secret,
     expiresAt,
-    code: `${offer.vpn ? 'DCV1' : 'DCT1'}.${Buffer.from(JSON.stringify({ offer, secret, expiresAt })).toString('base64url')}`
+    code: `${invitePrefix(offer)}.${Buffer.from(JSON.stringify({ offer, secret, expiresAt })).toString('base64url')}`
   }
 }
 
@@ -193,10 +215,10 @@ export function isCurrentLiveView(
     advances(prior?.dependencies, next.dependencies) && advances(prior?.ownership, next.ownership)
   )
 }
-export const target = lanOffer.extend({
-  deviceName: lanLabel(48),
-  vpnBinding: vpnBinding.optional()
-})
+export const target = z.union([
+  lanOffer.extend({ deviceName: lanLabel(48), vpnBinding: vpnBinding.optional(), relay: absent }),
+  relayOffer.extend({ deviceName: lanLabel(48), vpnBinding: absent })
+])
 export const liveFrame = z.strictObject({ type: z.literal('team.live'), view: collaborationView })
 export const denied = z.strictObject({ type: z.literal('denied') })
 export const result = z.strictObject({

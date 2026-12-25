@@ -2,10 +2,19 @@ import { isDeepStrictEqual } from 'node:util'
 import type { LanCommand } from '../../shared/lan-team'
 import { readLanInvite } from './protocol'
 
+function relayConsent(endpoint: string, name: string, hostKey?: string) {
+  return `Relay: ${endpoint}\nTeam: ${name}\n${
+    hostKey ? `Host key prefix: ${hostKey.slice(0, 12)}\n` : ''
+  }Verify this endpoint is approved. The relay sees device public keys and routing metadata. Team content is end-to-end encrypted. Save this route and reconnect on startup until paused.`
+}
+
 export function confirmation(input: LanCommand): [string, string] | null {
   const target = 'teamId' in input && input.teamId ? `Team ID: ${input.teamId}\n` : ''
   switch (input.type) {
     case 'host':
+      if (input.relayEndpoint) {
+        return ['Host a Team through this relay?', relayConsent(input.relayEndpoint, input.name)]
+      }
       if (input.vpn) {
         return [
           'Host an invite-only VPN team?',
@@ -20,6 +29,15 @@ export function confirmation(input: LanCommand): [string, string] | null {
       const offer = readLanInvite(input.invite)?.offer
       if (!offer || (input.found && !isDeepStrictEqual(input.found, offer))) {
         return null
+      }
+      if (offer.relay?.endpoint !== input.relayEndpoint) {
+        return null
+      }
+      if (offer.relay) {
+        return [
+          'Join a Team through this relay?',
+          relayConsent(offer.relay.endpoint, offer.name, offer.hostKey)
+        ]
       }
       if (offer.vpn && input.vpnAddress) {
         return [
@@ -48,7 +66,7 @@ export function confirmation(input: LanCommand): [string, string] | null {
     case 'remove':
       return ['Remove this team member?', `Device: ${input.id}`]
     case 'stop':
-      return ['Pause LAN networking?', `${target}Keep the saved team connection in this profile.`]
+      return ['Pause Team networking?', `${target}Keep the saved team connection in this profile.`]
     case 'park':
       return [
         'Save this paused team for later?',
@@ -60,15 +78,15 @@ export function confirmation(input: LanCommand): [string, string] | null {
         `Team ID: ${input.teamId}\nNetworking will stay paused until you reconnect.`
       ]
     case 'resume':
-      return ['Resume LAN networking?', `${target}Reconnect to the team saved in this profile.`]
+      return ['Resume Team networking?', `${target}Reconnect to the team saved in this profile.`]
     case 'leave':
       return [
-        'Forget this LAN team permanently?',
+        'Forget this team permanently?',
         `${target}Stop networking and remove this profile’s team link. If you host the team, its history stays on disk but the old team will no longer be available.`
       ]
     case 'report':
       return [
-        'Save a report for the LAN team?',
+        'Save a report for the team?',
         `${target}Task: ${input.taskId}\nReport: ${input.eventType}\nReported source: ${input.producer}\nTime: ${input.observedAt}\nEvent ID: ${input.eventId}\nThe host saves this report with your device ID. Team members can read it. Task status stays unchanged.`
       ]
     case 'publish':
@@ -78,7 +96,7 @@ export function confirmation(input: LanCommand): [string, string] | null {
       ]
     case 'share':
       return [
-        'Share this activity with the LAN team?',
+        'Share this activity with the team?',
         `${target}Task: ${input.taskId}\nSource: ${input.agent} · ${input.phase}\n` +
           `Share status changes and only the paths listed below for up to 30 minutes. All compatible members can see these details. No file contents.\n${input.paths.join('\n') || '(no paths)'}`
       ]
@@ -101,7 +119,7 @@ export function confirmation(input: LanCommand): [string, string] | null {
       ]
     case 'handoff':
       return [
-        'Send a task handoff through the LAN host?',
+        'Send a task handoff through the team host?',
         `${target}Recipient device: ${input.recipientId}\nTask: ${input.taskId}\nTarget: ${input.targetAgent} · ${input.intent}\nInclude up to 4 team evidence IDs. No files or conversation will be sent. This cannot start an agent.`
       ]
     case 'dismissHandoff':

@@ -1,3 +1,5 @@
+import { generateKeyPairSync } from 'node:crypto'
+import { createInvite } from './protocol'
 import { EventEmitter } from 'node:events'
 import type { BrowserWindow, MessageBoxOptions } from 'electron'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -548,4 +550,38 @@ it('confirms the team, owner device, task and revision before an ownership chang
   }
   await f.invoke({ ...input, deviceId: null })
   expect(f.first.command).toHaveBeenCalledExactlyOnceWith({ ...input, deviceId: null })
+})
+
+it('requires explicit native consent for the exact relay origin on host and join', async () => {
+  const f = fixture()
+  await f.finish()
+  const endpoint = 'https://company.test'
+  const host = generateKeyPairSync('ed25519')
+    .publicKey.export({ type: 'spki', format: 'der' })
+    .toString('base64')
+  const ticket = createInvite({
+    name: offer.name,
+    teamId: offer.teamId,
+    hostKey: offer.hostKey,
+    relay: { endpoint, host }
+  })
+  const action = { type: 'join', deviceName: 'A', invite: ticket.code, relayEndpoint: endpoint }
+  expect((await f.invoke({ ...action, relayEndpoint: 'https://different.test' })).error).toBe(
+    'invalid'
+  )
+  expect((await f.invoke({ ...action, found: offer })).error).toBe('invalid')
+  expect(electron.confirm).not.toHaveBeenCalled()
+  electron.confirm.mockResolvedValue({ response: 0 })
+  for (const request of [action, { type: 'host', name: 'Project', relayEndpoint: endpoint }]) {
+    expect((await f.invoke(request)).error).toBe('denied')
+    const detail = electron.confirm.mock.calls.at(-1)![1].detail
+    expect(detail).toContain(endpoint)
+    for (const word of [ticket.secret, ticket.code, host, offer.hostKey]) {
+      expect(detail).not.toContain(word)
+    }
+  }
+  expect(f.first.command).not.toHaveBeenCalled()
+  electron.confirm.mockResolvedValue({ response: 1 })
+  await f.invoke(action)
+  expect(f.first.command).toHaveBeenCalledExactlyOnceWith(action)
 })

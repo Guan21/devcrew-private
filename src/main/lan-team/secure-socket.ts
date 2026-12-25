@@ -1,6 +1,6 @@
 import { hkdfSync, randomBytes } from 'node:crypto'
 import nacl from 'tweetnacl'
-import type { RawData, WebSocket } from 'ws'
+import type { RawData } from 'ws'
 import {
   decryptBytes,
   deriveSharedKey,
@@ -14,8 +14,31 @@ const sequenceBytes = 8
 const boxOverhead = nacl.box.nonceLength + nacl.box.overheadLength
 export const TEAM_SOCKET_MAX_PAYLOAD = maxJsonBytes + sequenceBytes + boxOverhead
 
+// The transport only sees binary frames. Keys and the reader live above it.
+export type TeamFrameSocket = {
+  readonly OPEN: number
+  readonly readyState: number
+  readonly bufferedAmount: number
+  readonly protocol: string
+  readonly failure?: Error
+  drain?(): Promise<void>
+  on(event: 'message', listener: (data: RawData, binary: boolean) => void): void
+  on(event: 'error' | 'ping', listener: () => void): void
+  once(event: 'close', listener: () => void): void
+  off(event: 'message', listener: (data: RawData, binary: boolean) => void): void
+  off(event: 'ping', listener: () => void): void
+  send(
+    frame: Uint8Array,
+    options: { binary: true; compress: false },
+    callback: (error?: Error) => void
+  ): void
+  terminate(): void
+  close(): void
+}
+
 type Keys = ReturnType<typeof generateKeyPair>
 export type TeamChannel = {
+  drain?(): Promise<void>
   send(value: unknown): void
   receive(): Promise<unknown>
   close(): void
@@ -50,7 +73,7 @@ function directions(
 }
 
 function establish(
-  socket: WebSocket,
+  socket: TeamFrameSocket,
   role: { host: Keys } | { pin: Uint8Array }
 ): Promise<TeamChannel> {
   const ready = Promise.withResolvers<TeamChannel>()
@@ -105,6 +128,7 @@ function establish(
   }
   const channel: TeamChannel = {
     signal: lifetime.signal,
+    drain: socket.drain?.bind(socket),
     close: () => finish(false),
     send(value) {
       try {
@@ -248,12 +272,12 @@ function establish(
   return ready.promise
 }
 
-export function acceptTeamChannel(socket: WebSocket, hostKeys: Keys): Promise<TeamChannel> {
+export function acceptTeamChannel(socket: TeamFrameSocket, hostKeys: Keys): Promise<TeamChannel> {
   return establish(socket, { host: hostKeys })
 }
 
 export function connectTeamChannel(
-  socket: WebSocket,
+  socket: TeamFrameSocket,
   hostPublicKey: Uint8Array
 ): Promise<TeamChannel> {
   return establish(socket, { pin: hostPublicKey })
