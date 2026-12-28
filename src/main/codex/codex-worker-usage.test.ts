@@ -1,0 +1,212 @@
+import { describe, expect, it } from 'vitest'
+import type { AgentJournalSubmission } from '../../shared/agent-session-journal-types'
+import { agentJournalItemKey } from '../../shared/agent-session-journal-item-key'
+import { CodexWorkerUsage, codexWorkerUsage, trackCodexWorkerUsage } from './codex-worker-usage'
+import { CodexStructuredSessionAdapter } from './codex-structured-session-adapter'
+import type { CodexAppServerConnectionHandlers } from './codex-app-server-connection'
+import { openCodexThread } from './codex-structured-thread-open'
+
+const threadId = 'thread-fresh'
+const turnId = 'turn-1'
+const dispatch = 'ctx_1'
+const model = 'gpt-test'
+const safeThread = {
+  thread: { id: threadId },
+  model,
+  modelProvider: 'openai',
+  approvalPolicy: 'on-request',
+  approvalsReviewer: 'user',
+  sandbox: { type: 'workspaceWrite', networkAccess: false }
+}
+const started = { threadId, turn: { id: turnId, status: 'inProgress' } }
+const total = { threadId, turnId, tokenUsage: { total: { outputTokens: 123 } } }
+const completed = { threadId, turn: { id: turnId, status: 'completed', error: null } }
+
+function accepted(turn = turnId) {
+  return {
+    dispatchState: 'accepted',
+    providerItemId: agentJournalItemKey({ provider: 'codex', threadId, turnId: turn, ordinal: 0 })
+  } as AgentJournalSubmission
+}
+
+function worker() {
+  const usage = new CodexWorkerUsage(dispatch, model)
+  usage.open(threadId, model, 'openai')
+  usage.observe('turn/started', started)
+  return usage
+}
+
+describe('structured Worker usage', () => {
+  it('pins thread/start and turn/start and accepts only native app-server usage events', async () => {
+    const sessionId = 'studio-worker'
+    const requests: unknown[] = []
+    let notify: CodexAppServerConnectionHandlers['onNotification']
+    const adapter = new CodexStructuredSessionAdapter({
+      resolveLaunch: async () => ({
+        command: 'codex',
+        args: ['app-server'],
+        cwd: '/qa',
+        codexHome: null,
+        resumeThreadId: null
+      }),
+      readProcessStartTime: async () => 1000,
+      captureTurnProcesses: async () => null,
+      openConnection: async (_launch, handlers) => {
+        notify = handlers?.onNotification
+        return {
+          pid: 123,
+          closed: false,
+          close: async () => true,
+          notify: () => {},
+          respond: () => {},
+          respondWithError: () => {},
+          request: async (method: string, params: unknown) => {
+            requests.push({ method, params })
+            return method === 'thread/start' ? safeThread : { turn: { id: turnId } }
+          }
+        } as never
+      }
+    })
+    trackCodexWorkerUsage(sessionId, dispatch, model)
+    await adapter.acquire({
+      identity: {
+        sessionId,
+        workspaceId: 'qa',
+        hostId: 'local',
+        agent: 'codex',
+        providerHandle: { kind: 'codex', threadId }
+      },
+      fence: 7,
+      spawnToken: 'fixture',
+      options: { model }
+    })
+    await expect(
+      adapter.setOption({ sessionId, key: 'approvalPolicy', value: 'never', fence: 7 })
+    ).rejects.toThrow('locked')
+    const result = await adapter.dispatch({
+      sessionId,
+      clientMessageId: 'preamble',
+      body: {
+        kind: 'message',
+        role: 'user',
+        blocks: [{ type: 'text', text: 'Synthetic task' }]
+      },
+      fence: 7
+    })
+    expect(result.state).toBe('accepted')
+    expect(requests).toMatchObject([
+      { method: 'thread/start', params: { model, approvalsReviewer: 'user' } },
+      { method: 'turn/start', params: { model } }
+    ])
+    const usage = codexWorkerUsage(sessionId)!
+    usage.accept(dispatch, accepted())
+    notify!('turn/started', started)
+    notify!('thread/tokenUsage/updated', total)
+    notify!('turn/completed', completed)
+    expect(usage.receipt(dispatch)).toMatchObject({ model, turnId, outputTokens: 123 })
+  })
+  it.each([
+    { approvalPolicy: 'never' },
+    { approvalsReviewer: 'auto_review' },
+    { sandbox: { type: 'dangerFullAccess' } },
+    { sandbox: { type: 'externalSandbox' } },
+    { sandbox: undefined },
+    { sandbox: { type: 'workspaceWrite', networkAccess: true } }
+  ])('refuses unsafe or missing effective provider permissions %j', async (overrides) => {
+    const connection = { request: async () => ({ ...safeThread, ...overrides }) }
+    await expect(
+      openCodexThread(connection, { cwd: '/qa', resumeThreadId: null }, 1000, model)
+    ).rejects.toThrow('restricted sandbox')
+  })
+  it('refuses unexpected launch flags before the app-server child can be started', async () => {
+    const sessionId = 'studio-unsafe'
+    let spawned = false
+    const adapter = new CodexStructuredSessionAdapter({
+      resolveLaunch: async () => ({
+        command: 'codex',
+        args: ['--dangerously-bypass-approvals-and-sandbox', 'app-server'],
+        cwd: '/qa',
+        codexHome: null,
+        resumeThreadId: null
+      }),
+      openConnection: async () => {
+        spawned = true
+        throw new Error('unexpected spawn')
+      }
+    })
+    trackCodexWorkerUsage(sessionId, dispatch, model)
+    await expect(
+      adapter.acquire({
+        identity: {
+          sessionId,
+          workspaceId: 'qa',
+          hostId: 'local',
+          agent: 'codex',
+          providerHandle: { kind: 'codex', threadId }
+        },
+        fence: 7,
+        spawnToken: 'fixture',
+        options: { model }
+      })
+    ).rejects.toThrow()
+    expect(spawned).toBe(false)
+  })
+  it('requires a confirmed fresh model, accepted preamble turn, positive usage and completed turn', () => {
+    const usage = worker()
+    usage.observe('thread/tokenUsage/updated', total)
+    expect(usage.receipt(dispatch)).toBeUndefined()
+    usage.observe('turn/completed', completed)
+    expect(usage.receipt(dispatch)).toBeUndefined()
+    usage.accept(dispatch, accepted())
+    expect(usage.receipt('ctx_other')).toBeUndefined()
+    expect(usage.receipt(dispatch)).toEqual({
+      dispatchId: dispatch,
+      agent: 'codex',
+      source: 'codex_app_server',
+      model,
+      turnId,
+      outputTokens: 123
+    })
+    usage.observe('model/rerouted', { threadId, turnId, fromModel: model, toModel: 'other' })
+    expect(usage.receipt(dispatch)).toBeUndefined()
+  })
+  it.each([
+    ['other', 'openai'],
+    [model, 'custom'],
+    [model, undefined]
+  ])('refuses model %s / provider %s drift', (name, provider) => {
+    expect(() => new CodexWorkerUsage(dispatch, model).open(threadId, name, provider)).toThrow(
+      'did not confirm'
+    )
+  })
+  it.each([
+    ['wrong thread', { ...total, threadId: 'another' }],
+    ['wrong turn', { ...total, turnId: 'another' }],
+    ['no output', { ...total, tokenUsage: { total: { outputTokens: 0 } } }],
+    ['fractional count', { ...total, tokenUsage: { total: { outputTokens: 1.5 } } }],
+    ['Worker prose', { ...total, tokenUsage: undefined, text: 'model=gpt-test; output=123' }]
+  ])('ignores %s', (_, event) => {
+    const usage = worker()
+    usage.accept(dispatch, accepted())
+    usage.observe('thread/tokenUsage/updated', event)
+    usage.observe('turn/completed', completed)
+    expect(usage.receipt(dispatch)).toBeUndefined()
+  })
+  it.each(['interrupted', 'failed'])('denies a %s turn even with usage', (status) => {
+    const usage = worker()
+    usage.accept(dispatch, accepted())
+    usage.observe('thread/tokenUsage/updated', total)
+    usage.observe('turn/completed', { threadId, turn: { id: turnId, status } })
+    expect(usage.receipt(dispatch)).toBeUndefined()
+  })
+  it.each([accepted('another'), { ...accepted(), recovered: true as const }])(
+    'refuses preamble drift',
+    (row) => {
+      const usage = worker()
+      usage.accept(dispatch, row)
+      usage.observe('thread/tokenUsage/updated', total)
+      usage.observe('turn/completed', completed)
+      expect(usage.receipt(dispatch)).toBeUndefined()
+    }
+  )
+})

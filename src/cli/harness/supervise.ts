@@ -1,5 +1,6 @@
 import { pinCoordinator } from './coordinator-binding'
 import type { DesktopControl } from './connect'
+import { studioExecution, type ModelReceipt } from './studio-execution'
 import { schedulingBudget } from './budget'
 import { assertAgentAllowedForBuildProfile } from '../../shared/corporate-build-profile'
 import { supervisionFailure, supervisionMessage } from './supervision-failure'
@@ -24,6 +25,7 @@ import {
   type Attempt,
   type Observation,
   requireProof,
+  checkTask,
   checkObservation,
   confirmLaunch,
   type Launch
@@ -36,7 +38,7 @@ export type StagingGuard = {
 }
 
 export async function supervise(
-  { client, flags }: HandlerContext,
+  context: HandlerContext,
   plan: HarnessPlan,
   target: ExecutionTarget,
   from: string,
@@ -45,6 +47,7 @@ export async function supervise(
   control?: DesktopControl,
   collect?: (receipt: VerifiedReport) => void
 ) {
+  const { client, flags } = context
   const { run, worktree, maxParallel, budgetMs } = target
   const profile = resolveCliBuildProfile()
   for (const task of plan.manifest.tasks) {
@@ -53,6 +56,7 @@ export async function supervise(
   const budget = schedulingBudget(plan.manifest, budgetMs)
   const { timeLeft } = budget
   const attempts = new Map<string, Attempt>()
+  const modelEvidence: ModelReceipt[] = []
   const reviews: Review[] = []
   const pinnedResults = new Map<string, string>()
   const tasks = new Map(plan.manifest.tasks.map((task) => [task.id, task]))
@@ -62,19 +66,21 @@ export async function supervise(
     maxParallel,
     digest: plan.digest,
     executionDigest: target.executionDigest,
+    ...(target.studioDigest ? { studioDigest: target.studioDigest, modelEvidence } : {}),
     ...budget.report(attempts, tasks),
     ...(plan.manifest.repair ? { reviews } : {}),
     tasks: [...attempts.values()]
   })
   let operation: NonNullable<HarnessPulse['gap']> = 'binding'
   try {
-    const { pinned, check, read, runtimeId, checkHistory, taskRows } = await pinCoordinator(
-      client,
-      target,
-      from,
-      timeLeft,
-      control?.verify
-    )
+    const binding = await pinCoordinator(client, target, from, timeLeft, control?.verify)
+    const { pinned, read, runtimeId, checkHistory, taskRows } = binding
+    const studio = studioExecution(context, plan, target, binding)
+    requireProof(!studio || mode === 'status' || control?.approvedNode, 'approval_missing')
+    async function check() {
+      await binding.check()
+      studio?.verify()
+    }
     const checkpoint = target.checkpoint
       ? new Checkpoint(
           target.checkpoint,
@@ -104,6 +110,11 @@ export async function supervise(
       operation = 'dispatch_history'
       await checkHistory(attempts)
     } else {
+      if (studio) {
+        await taskRows(attempts)
+        await checkHistory(attempts)
+        await check()
+      }
       checkpoint?.create()
       await append()
     }
@@ -118,43 +129,15 @@ export async function supervise(
         const task = tasks.get(attempt.id)!
         const row = rows.get(attempt.taskId)
         const deps = task.dependsOn.map((id) => attempts.get(id)!)
-        requireProof(
-          row?.run_id === run &&
-            row.spec === task.spec &&
-            row.task_title === `[${task.role}] ${task.id}` &&
-            JSON.stringify(JSON.parse(row.deps)) === JSON.stringify(deps.map((dep) => dep.taskId)),
-          'task_changed'
-        )
-        requireProof(!['blocked', 'failed'].includes(row.status), 'task_blocked_or_failed')
+        checkTask(row, task, run, attempt, deps, pinnedResults, !!checkpoint, recovering)
         if (attempt.state === 'queued') {
-          requireProof(
-            (row.status === 'pending' || row.status === 'ready') &&
-              !row.dispatch_id &&
-              (!checkpoint || row.result == null),
-            'unexpected_dispatch'
-          )
           if (row.status === 'ready' && deps.every((dep) => dep.state === 'succeeded')) {
             next ??= attempt
           }
           continue
         }
         if (attempt.state === 'succeeded') {
-          requireProof(row.status === 'completed', 'task_changed')
-          if (pinnedResults.has(row.id)) {
-            requireProof(row.result === pinnedResults.get(row.id), 'review_changed')
-          }
           continue
-        }
-        requireProof(
-          row.status === 'completed' ||
-            (row.status === 'dispatched' && row.dispatch_id === attempt.dispatchId),
-          'task_dispatch_changed'
-        )
-        if (recovering) {
-          requireProof(
-            deps.every((dep) => dep.state === 'succeeded'),
-            'dependency_unverified'
-          )
         }
         operation = 'worker_read'
         const observed = read(
@@ -173,7 +156,15 @@ export async function supervise(
         if (row.status === 'completed') {
           requireProof(settled, 'completion_unverified')
           const review = plan.manifest.repair && task.role === 'review'
-          if (recovering || review) {
+          if (studio) {
+            const proof = await studio.prove(attempt, observed, timeLeft)
+            requireProof(
+              !modelEvidence.some((item) => item.turnDigest === proof.turnDigest),
+              'reused_model_evidence'
+            )
+            modelEvidence.push(proof)
+          }
+          if (recovering || review || studio) {
             requireProof(typeof row.result === 'string', 'review_evidence')
             operation = 'inbox'
             const inbox = read(
@@ -219,7 +210,8 @@ export async function supervise(
           flags.get('approve'),
           pinnedResults,
           needsRepair ? 'repair' : next?.id,
-          active
+          active,
+          studio ? modelEvidence : undefined
         )
         if (state) {
           return { ...report(), ...state }
@@ -261,6 +253,10 @@ export async function supervise(
       }
       if (!atLimit && next && active < maxParallel) {
         operation = 'binding'
+        if (studio) {
+          requireProof(control?.approvedNode === next.id, 'approval_changed')
+          await checkHistory(attempts)
+        }
         await check()
         const task = tasks.get(next.id)!
         checkpoint?.save(true)
@@ -274,6 +270,7 @@ export async function supervise(
             from,
             worktree,
             agent: task.agent,
+            ...(studio ? { model: studio.target.studioModel, requireModelEvidence: true } : {}),
             devMode: isDevCliInvocation()
           })
         )

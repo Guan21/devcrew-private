@@ -99,6 +99,7 @@ export async function createStructuredWorkerSessionForWorktree(args: {
   dispatchId: string
   /** `--model`/`--effort`; the session seeds them exactly as a saved selection is seeded. */
   launchPreferences?: AgentLaunchPreferences
+  requireModelEvidence?: boolean
   effects: WorkerEffect[]
 }): Promise<Awaited<ReturnType<typeof createStructuredWorkerSession>>> {
   if (args.agent !== 'claude' && args.agent !== 'codex') {
@@ -108,11 +109,15 @@ export async function createStructuredWorkerSessionForWorktree(args: {
     )
   }
   const options = narrowStructuredLaunchSeedOptions(args.launchPreferences)
+  if (args.requireModelEvidence && (args.agent !== 'codex' || !options?.model)) {
+    throw new OrchestrationError('agent_unconfigured', 'A pinned Codex worker model is required.')
+  }
   const created = await createStructuredWorkerSession({
     runtime: args.runtime,
     worktreeId: args.worktreeId,
     agent: args.agent,
     dispatchId: args.dispatchId,
+    ...(args.requireModelEvidence ? { requireModelEvidence: true } : {}),
     ...(options ? { options } : {}),
     onJournalActivity: (sessionId) =>
       args.runtime.notifyStructuredSessionJournalActivity?.(sessionId)

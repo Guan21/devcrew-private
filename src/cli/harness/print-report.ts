@@ -36,7 +36,16 @@ export async function printExecutionReport(context: HandlerContext, plan: Harnes
   }
   if (flags.has('receipt')) {
     if (
-      ['run', 'worktree', 'max-parallel', 'checkpoint', 'pause-after'].some((k) => flags.has(k))
+      [
+        'run',
+        'worktree',
+        'max-parallel',
+        'checkpoint',
+        'pause-after',
+        'studio',
+        'expected-digest',
+        'codex-model'
+      ].some((k) => flags.has(k))
     ) {
       invalid('Choose either a saved receipt or a live checkpoint.')
     }
@@ -75,7 +84,10 @@ export async function printExecutionReport(context: HandlerContext, plan: Harnes
     invalid('Missing worker evidence.')
   }
   if (json) {
-    console.log(JSON.stringify({ ok: true, result: { ...report, receipts } }, null, 2))
+    const studio = status.studioDigest
+      ? { studioDigest: status.studioDigest, modelEvidence: status.modelEvidence }
+      : {}
+    console.log(JSON.stringify({ ok: true, result: { ...report, receipts, ...studio } }, null, 2))
     return
   }
   const lines = receipts.map(
@@ -84,6 +96,16 @@ export async function printExecutionReport(context: HandlerContext, plan: Harnes
   console.log(
     [
       reportMarkdown(report),
+      ...(status.studioDigest
+        ? [
+            `Studio binding SHA-256: ${status.studioDigest}`,
+            ...(status.modelEvidence ?? []).map(
+              (e) =>
+                `- ${e.id} · ${e.dispatchId} · ${e.model} · ${e.outputTokens} output tokens · turn SHA-256 ${e.turnDigest}`
+            ),
+            ''
+          ]
+        : []),
       '## Rechecked worker receipts',
       '',
       '| Dispatch | Message | Reported files | Summary SHA-256 |',

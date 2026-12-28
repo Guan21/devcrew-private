@@ -12,32 +12,48 @@ type Props = {
   review: Review
   changes: Changes
   stale: boolean
+  locked: boolean
+  onLock: (locked: boolean) => void
   onReview: () => void
   onLocate: (issue: ReviewIssue) => void
 }
 
-export function StudioReview({ review, changes, stale, onReview, onLocate }: Props) {
-  const [message, setMessage] = useState('')
-  const [file, setFile] = useState('')
+export function StudioReview({
+  review,
+  changes,
+  stale,
+  locked,
+  onLock,
+  onReview,
+  onLocate
+}: Props) {
+  const [result, setResult] = useState<{ review: Review; message: string; file?: string }>()
+  const current = result?.review === review && !stale ? result : undefined
   const [saving, setSaving] = useState(false)
   async function save() {
     setSaving(true)
-    setFile('')
-    setMessage('')
+    setResult(undefined)
     try {
-      const result = await window.api.fs.saveDownloadedFile({
+      const saved = await window.api.fs.saveDownloadedFile({
         suggestedName: 'harness-rehearsal.json',
         content: JSON.stringify({ ...review, changes }, null, 2),
         encoding: 'utf8'
       })
-      if (!result.canceled) {
-        setFile(result.destinationPath?.split(/[\\/]/).at(-1) ?? '')
-        setMessage(translate('harness.studioSaved', 'Rehearsal saved.'))
+      if (!saved.canceled) {
+        setResult({
+          review,
+          file: saved.destinationPath?.split(/[\\/]/).at(-1),
+          message: translate('harness.studioSaved', 'Rehearsal saved.')
+        })
       }
     } catch {
-      setMessage(
-        translate('harness.saveError', 'Unable to save the workflow. Choose another location.')
-      )
+      setResult({
+        review,
+        message: translate(
+          'harness.saveError',
+          'Unable to save the workflow. Choose another location.'
+        )
+      })
     } finally {
       setSaving(false)
     }
@@ -48,11 +64,16 @@ export function StudioReview({ review, changes, stale, onReview, onLocate }: Pro
         <h2 className="mr-auto flex items-center gap-2 font-medium">
           <ListChecks /> Workflow Review
         </h2>
-        <Button size="sm" variant="outline" disabled={stale || saving} onClick={() => void save()}>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={locked || stale || saving}
+          onClick={() => void save()}
+        >
           <Download />
           {translate('harness.studioExport', 'Export plan and findings')}
         </Button>
-        <Button size="sm" onClick={onReview}>
+        <Button size="sm" disabled={locked} onClick={onReview}>
           {translate('harness.studioCheck', 'Review again')}
         </Button>
       </div>
@@ -62,9 +83,15 @@ export function StudioReview({ review, changes, stale, onReview, onLocate }: Pro
           'Export includes the input, instructions and test plans in plain text. Remove sensitive data first.'
         )}
       </p>
-      {message && !stale && <p role="status">{message}</p>}
-      {!stale && file && review.manifest && review.coverage && (
-        <StudioPreflight file={file} manifest={review.manifest} />
+      {current && <p role="status">{current.message}</p>}
+      {current?.file && review.manifest && review.coverage && (
+        <StudioPreflight
+          file={current.file}
+          manifest={review.manifest}
+          review={review}
+          locked={locked}
+          onLock={onLock}
+        />
       )}
       {stale ? (
         <p role="status">

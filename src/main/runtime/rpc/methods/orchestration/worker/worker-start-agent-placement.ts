@@ -160,6 +160,7 @@ async function createWorkerAgentSurface(
       worktreeId,
       agent: args.agent as TuiAgent,
       dispatchId: args.dispatchId,
+      ...(args.params.requireModelEvidence ? { requireModelEvidence: true } : {}),
       ...(args.launchPreferences ? { launchPreferences: args.launchPreferences } : {}),
       effects: args.effects
     })

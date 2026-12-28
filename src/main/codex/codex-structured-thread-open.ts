@@ -18,6 +18,7 @@ export type CodexOpenedThread = {
   historyPath: string | null
   historyMode?: 'legacy' | 'paginated'
   model?: string
+  modelProvider?: string
   effort?: string
 }
 
@@ -63,7 +64,8 @@ async function resumeCodexThread(
 export async function openCodexThread(
   connection: Pick<CodexAppServerConnection, 'request'>,
   launch: { cwd: string; resumeThreadId: string | null; resumePath?: string | null },
-  timeoutMs: number | undefined
+  timeoutMs: number | undefined,
+  workerModel?: string
 ): Promise<CodexOpenedThread> {
   const resumeParams = launch.resumeThreadId
     ? {
@@ -74,7 +76,14 @@ export async function openCodexThread(
     : null
   const opened = resumeParams
     ? await resumeCodexThread(connection, resumeParams, timeoutMs)
-    : await connection.request('thread/start', { cwd: launch.cwd }, { timeoutMs })
+    : await connection.request(
+        'thread/start',
+        {
+          cwd: launch.cwd,
+          ...(workerModel ? { model: workerModel, approvalsReviewer: 'user' } : {})
+        },
+        { timeoutMs }
+      )
   const threadId = readCodexThreadId(opened)
   if (!threadId) {
     throw new Error('codex app-server did not name the thread it opened')
@@ -83,6 +92,17 @@ export async function openCodexThread(
     throw new Error(`codex app-server resumed ${threadId} instead of ${launch.resumeThreadId}`)
   }
   const result = opened as Record<string, unknown>
+  if (workerModel) {
+    const sandbox = result.sandbox as { type?: unknown; networkAccess?: unknown } | null
+    if (
+      result.approvalsReviewer !== 'user' ||
+      (result.approvalPolicy !== 'on-request' && result.approvalPolicy !== 'untrusted') ||
+      (sandbox?.type !== 'workspaceWrite' && sandbox?.type !== 'readOnly') ||
+      (sandbox.networkAccess !== undefined && sandbox.networkAccess !== false)
+    ) {
+      throw new Error('Codex did not confirm a restricted sandbox with manual user approvals.')
+    }
+  }
   const thread =
     typeof result.thread === 'object' && result.thread !== null
       ? (result.thread as Record<string, unknown>)
@@ -97,6 +117,9 @@ export async function openCodexThread(
       ? { historyMode: thread.historyMode }
       : {}),
     ...(model ? { model } : {}),
+    ...(workerModel && typeof result.modelProvider === 'string'
+      ? { modelProvider: result.modelProvider }
+      : {}),
     ...(effort ? { effort } : {})
   }
 }

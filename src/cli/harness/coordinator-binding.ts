@@ -11,7 +11,7 @@ import type { ExecutionTarget } from './plan'
 import { requireProof, type Attempt } from './worker-proof'
 import { verifyInventory, type Inventory } from './checkpoint'
 
-type TaskRow = {
+export type TaskRow = {
   id: string
   run_id: string
   status: string

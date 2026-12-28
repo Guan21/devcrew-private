@@ -1,6 +1,9 @@
 import type { CommandSpec } from '../command-spec'
 
 const targeted = ['file', 'run', 'worktree', 'max-parallel', 'checkpoint', 'pause-after']
+const studioFlags = ['studio', 'expected-digest', 'codex-model']
+const studio =
+  '[--studio <rehearsal.json> --expected-digest <binding-digest> --codex-model <model-id>]'
 const recovery =
   '--file <path> --run <run-id> --worktree identity:<key> --checkpoint <dir> [--max-parallel <1-4>] [--pause-after <starts>]'
 
@@ -61,24 +64,32 @@ export const HARNESS_COMMAND_SPECS: CommandSpec[] = [
     path: ['harness', 'connect'],
     destructive: true,
     summary: 'Wait for local desktop approval on this bound coordinator and stream task progress',
-    usage:
-      'orca harness connect --file <path> --run <run-id> --worktree identity:<key> --checkpoint <dir> --digest <manifest-digest> [--max-parallel <1-4>] [--json]',
-    allowedFlags: ['file', 'run', 'worktree', 'checkpoint', 'digest', 'max-parallel'],
+    usage: `orca harness connect --file <path> --run <run-id> --worktree identity:<key> --checkpoint <dir> --digest <manifest-digest> [--max-parallel <1-4>] ${studio} [--json]`,
+    allowedFlags: [
+      'file',
+      'run',
+      'worktree',
+      'checkpoint',
+      'digest',
+      'max-parallel',
+      ...studioFlags
+    ],
     notes: [
-      'Keep this coordinator open. Each start or resume needs desktop confirmation. Pausing stops new dispatches only.'
+      'Keep this coordinator open. Each start or resume needs desktop confirmation. Pausing stops new dispatches only.',
+      'Studio requires a separate reviewed export, its exact preflight binding and a matching v1 file. One structured Codex start per approval. Repeat the same flags for recovery.'
     ]
   },
   {
     path: ['harness', 'status'],
     summary: 'Check a local checkpoint against the current Run without scheduling work',
-    usage: `orca harness status ${recovery} [--json]`,
-    allowedFlags: targeted
+    usage: `orca harness status ${recovery} ${studio} [--json]`,
+    allowedFlags: [...targeted, ...studioFlags]
   },
   {
     path: ['harness', 'report'],
     summary: 'Export a read-only workflow report from a checkpoint or saved JSON result',
-    usage: `orca harness report ${recovery} [--evidence details --json] [--json] | orca harness report --file <path> --receipt <result.json> [--json]`,
-    allowedFlags: [...targeted, 'receipt', 'evidence'],
+    usage: `orca harness report ${recovery} ${studio} [--evidence details --json] [--json] | orca harness report --file <path> --receipt <result.json> [--json]`,
+    allowedFlags: [...targeted, 'receipt', 'evidence', ...studioFlags],
     notes: [
       'Prints Markdown by default. Imported results are unverified. Detailed JSON includes potentially sensitive worker text and reported filenames from a live checkpoint.'
     ]

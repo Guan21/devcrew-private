@@ -83,6 +83,55 @@ it('locates AC3, invalidates a stale review and rechecks the saved draft without
   expect(container.querySelector('#plan-AC3')).toBeNull()
 })
 
+it.each([false, true])(
+  'rechecks accepted suggestions without carrying over an old export or granting approval (mapped: %s)',
+  async (mapped) => {
+    save.mockResolvedValue({ canceled: false, destinationPath: 'orders.json' })
+    await click('Order filters')
+    await click('Confirm input')
+    if (mapped) {
+      fill('plan-AC3', 'Verify empty state.')
+      await click('Review again')
+      await click('Export plan')
+      expect(container.textContent).toContain('Check the execution target')
+    }
+    await click('I have approval')
+    const prompt = container.querySelector<HTMLTextAreaElement>('textarea[readonly]')!
+    const input = prompt
+      .closest('details')!
+      .querySelector<HTMLTextAreaElement>('textarea:not([readonly])')!
+    const { fingerprint } = JSON.parse(prompt.value.split('\n').at(-1)!)
+    const append = 'Start with visible rows and check they disappear after an empty search.'
+    input.value = JSON.stringify({
+      ac: 'AC3',
+      task: 'test',
+      evidence: '清空旧列表',
+      append,
+      fingerprint
+    })
+    await click('Check suggestion')
+    expect(prompt.isConnected).toBe(false)
+    expect(container.textContent).toContain(append)
+    expect(container.textContent).not.toContain('Draft changed')
+    await click('Accept addition')
+    expect(button('Export plan').disabled).toBe(false)
+    expect(container.textContent).not.toContain('Check the execution target')
+    await click('Export plan')
+    const result = JSON.parse(save.mock.calls.at(-1)![0].content)
+    expect(
+      result.changes.find((change: { label: string }) => change.label === 'test')?.after
+    ).toContain(append)
+    expect(result.issues).toContainEqual(
+      expect.objectContaining({ code: 'design-approval', severity: 'wait' })
+    )
+    expect(result.manifest === null).toBe(!mapped)
+    expect(result.issues.some((item: { code: string }) => item.code === 'missing-test')).toBe(
+      !mapped
+    )
+    expect(result.workersStarted).toBe(0)
+  }
+)
+
 it('requires a fresh mapping after changing even one line in the same input', async () => {
   await click('Your PBI')
   fill('studio-pbi', 'Feature: Inventory\nAC1: Show totals')
@@ -181,4 +230,50 @@ it('offers only read-only preflight commands for a saved, current and complete r
   expect(section.textContent).toContain('--expected-digest')
   fill('plan-AC3', 'New plan')
   expect(container.textContent).not.toContain('harness preflight')
+})
+it('exports the same reviewed execution version and only polls for an authenticated connection', async () => {
+  const request = vi.fn().mockResolvedValue(null)
+  vi.stubGlobal('api', { fs: { saveDownloadedFile: save }, harnessControl: { request } })
+  save
+    .mockResolvedValueOnce({ canceled: false, destinationPath: 'C:/private/review.json' })
+    .mockResolvedValueOnce({ canceled: false, destinationPath: 'C:/private/exec.json' })
+  await click('Order filters')
+  await click('Confirm input')
+  fill('plan-AC3', 'Clear stale orders')
+  await click('Review again')
+  await click('Export plan')
+  const section = [...container.querySelectorAll('details')].find((e) =>
+    e.textContent?.includes('Check the execution target')
+  )!
+  const [run, worktree, model, prior] = section.querySelectorAll('input')
+  const change = (el: HTMLInputElement, v: string) =>
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, v)
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  change(run, 'run_sample')
+  change(worktree, 'identity:wt2:local:two')
+  change(model, 'codex-qa')
+  change(prior, 'b'.repeat(64))
+  await act(async () => {
+    button('Save execution manifest').click()
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2), { timeout: 5000 })
+  })
+  const parsed = JSON.parse(save.mock.calls[0][0].content)
+  expect(JSON.parse(save.mock.calls[1][0].content)).toEqual(parsed.manifest)
+  expect(section.textContent).toContain('connect --file exec.json')
+  expect(section.textContent).toContain('--studio review.json --expected-digest')
+  expect(section.textContent).not.toContain('Start execution')
+  expect(request).toHaveBeenCalledWith({
+    type: 'status',
+    target: expect.objectContaining({
+      studioDigest: 'b'.repeat(64),
+      studioModel: 'codex-qa',
+      studioPbiDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+      studioReviewDigest: expect.stringMatching(/^[a-f0-9]{64}$/)
+    })
+  })
+  change(model, 'other')
+  expect(prior.value).toBe('')
+  expect(section.textContent).not.toContain('connect --file')
 })

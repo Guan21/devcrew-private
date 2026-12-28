@@ -16,22 +16,49 @@ function matches(view: HarnessView | null, target: HarnessTarget) {
     other.digest === target.digest &&
     other.run === target.run &&
     other.worktree === target.worktree &&
-    other.maxParallel === target.maxParallel
+    other.maxParallel === target.maxParallel &&
+    other.studioDigest === target.studioDigest &&
+    other.studioReviewDigest === target.studioReviewDigest &&
+    other.studioPbiDigest === target.studioPbiDigest &&
+    other.studioModel === target.studioModel
   )
 }
-export function LiveHarness({ target, plan }: { target: HarnessTarget; plan?: DesktopPlan }) {
+export function LiveHarness({
+  target,
+  plan,
+  onLock
+}: {
+  target: HarnessTarget
+  plan?: DesktopPlan
+  onLock?: (locked: boolean) => void
+}) {
   const [view, setView] = useState<HarnessView | null>(null)
   const [busy, setBusy] = useState(false)
   const [declined, setDeclined] = useState(false)
   const requesting = useRef(false)
   const version = useRef(0)
-  const { digest, run, worktree, maxParallel } = target
+  const {
+    digest,
+    run,
+    worktree,
+    maxParallel,
+    studioDigest,
+    studioReviewDigest,
+    studioPbiDigest,
+    studioModel
+  } = target
   useEffect(() => {
     const api = window.api.harnessControl
     if (!api) {
       return
     }
-    const selected = { digest, run, worktree, maxParallel }
+    const selected = {
+      digest,
+      run,
+      worktree,
+      maxParallel,
+      ...(studioDigest && { studioDigest, studioReviewDigest, studioPbiDigest, studioModel })
+    }
     let closed = false
     let reading = false
     async function poll() {
@@ -57,8 +84,23 @@ export function LiveHarness({ target, plan }: { target: HarnessTarget; plan?: De
       closed = true
       clearInterval(timer)
     }
-  }, [digest, run, worktree, maxParallel])
+  }, [
+    digest,
+    run,
+    worktree,
+    maxParallel,
+    studioDigest,
+    studioReviewDigest,
+    studioPbiDigest,
+    studioModel
+  ])
   const current = matches(view, target) ? view : null
+  // A lost connection must not unlock an execution whose outcome is unknown.
+  useEffect(() => {
+    if (current && onLock) {
+      onLock(current.phase !== 'completed')
+    }
+  }, [current, onLock])
   async function submit(type: HarnessAction) {
     const api = window.api.harnessControl
     if (!api || !current || requesting.current || current.queued) {
@@ -94,7 +136,9 @@ export function LiveHarness({ target, plan }: { target: HarnessTarget; plan?: De
   const phases = phaseLabels()
   const states = taskLabels()
   const actions = {
-    start: translate('harness.liveStart', 'Approve start'),
+    start: studioDigest
+      ? translate('harness.studioStart', 'Start execution')
+      : translate('harness.liveStart', 'Approve start'),
     pause: translate('harness.livePause', 'Pause scheduling'),
     resume: translate('harness.liveResume', 'Renew allowance and resume')
   }
@@ -115,20 +159,29 @@ export function LiveHarness({ target, plan }: { target: HarnessTarget; plan?: De
             ? translate('harness.liveUnavailable', 'No current coordinator update')
             : phases[current.phase]}
         </span>
-        {action && (
-          <Button
-            type="button"
-            size="sm"
-            data-harness-action={action}
-            disabled={busy || !!current?.queued}
-            onClick={() => void submit(action)}
-          >
-            {action === 'pause' ? <Pause /> : <Play />}
-            {current?.queued
-              ? translate('harness.livePending', 'Awaiting coordinator')
-              : actions[action]}
-          </Button>
+        {current?.studioNext && (
+          <code>
+            {current.studioNext} · {studioModel}
+          </code>
         )}
+        {action &&
+          (!studioDigest ||
+            action === 'pause' ||
+            (current?.maxStarts === 1 &&
+              plan?.manifest.tasks.some((t) => t.id === current?.studioNext))) && (
+            <Button
+              type="button"
+              size="sm"
+              data-harness-action={action}
+              disabled={busy || !!current?.queued}
+              onClick={() => void submit(action)}
+            >
+              {action === 'pause' ? <Pause /> : <Play />}
+              {current?.queued
+                ? translate('harness.livePending', 'Awaiting coordinator')
+                : actions[action]}
+            </Button>
+          )}
       </div>
       {declined && (
         <p className="text-xs text-muted-foreground">

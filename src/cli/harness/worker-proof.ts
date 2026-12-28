@@ -1,4 +1,6 @@
 import type { HarnessPulse } from '../../shared/harness/control'
+import type { HarnessManifest } from '../../shared/harness/manifest'
+import type { TaskRow } from './coordinator-binding'
 
 export type Attempt = {
   id: string
@@ -6,6 +8,7 @@ export type Attempt = {
   dispatchId?: string
   state: 'queued' | 'starting' | 'running' | 'succeeded'
 }
+type Selection = { agent: string | null; model: string | null }
 export type Observation = {
   dispatch: { id: string; runId: string; taskId: string; status: string; assigneeHandle?: string }
   worker: {
@@ -13,7 +16,19 @@ export type Observation = {
     state: string
     stage: string
     worktreeId: string
-    startOptions: { agent: string; worktree: string }
+    startOptions: {
+      agent: string
+      worktree: string
+      launch?: { requested: Selection; effective: Selection | null }
+    }
+    modelEvidence?: {
+      source: 'codex_app_server'
+      dispatchId: string
+      agent: 'codex'
+      model: string
+      turnId: string
+      outputTokens: number
+    }
   }
   observation?: { agentWait?: unknown; status: string; exactWorker: boolean }
   projection: {
@@ -37,6 +52,51 @@ export class UnverifiableWorker extends Pause {
 export function requireProof(value: unknown, reason: string): asserts value {
   if (!value) {
     throw new Pause(reason)
+  }
+}
+
+export function checkTask(
+  row: TaskRow | undefined,
+  task: HarnessManifest['tasks'][number],
+  run: string,
+  attempt: Attempt,
+  deps: Attempt[],
+  pinnedResults: Map<string, string>,
+  checkpointed: boolean,
+  recovering: boolean
+): asserts row is TaskRow {
+  requireProof(
+    row?.run_id === run &&
+      row.spec === task.spec &&
+      row.task_title === `[${task.role}] ${task.id}` &&
+      JSON.stringify(JSON.parse(row.deps)) === JSON.stringify(deps.map((dep) => dep.taskId)),
+    'task_changed'
+  )
+  requireProof(!['blocked', 'failed'].includes(row.status), 'task_blocked_or_failed')
+  if (attempt.state === 'queued') {
+    requireProof(
+      (row.status === 'pending' || row.status === 'ready') &&
+        !row.dispatch_id &&
+        (!checkpointed || row.result == null),
+      'unexpected_dispatch'
+    )
+  } else if (attempt.state === 'succeeded') {
+    requireProof(row.status === 'completed', 'task_changed')
+    if (pinnedResults.has(row.id)) {
+      requireProof(row.result === pinnedResults.get(row.id), 'review_changed')
+    }
+  } else {
+    requireProof(
+      row.status === 'completed' ||
+        (row.status === 'dispatched' && row.dispatch_id === attempt.dispatchId),
+      'task_dispatch_changed'
+    )
+    if (recovering) {
+      requireProof(
+        deps.every((dep) => dep.state === 'succeeded'),
+        'dependency_unverified'
+      )
+    }
   }
 }
 

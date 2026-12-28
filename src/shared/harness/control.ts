@@ -1,12 +1,31 @@
 import { z } from 'zod'
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/)
-const target = z.strictObject({
-  digest,
-  run: z.string().regex(/^run_[a-zA-Z0-9_-]{1,120}$/),
-  worktree: z.string().regex(/^identity:wt2:local:[a-zA-Z0-9_-]{1,128}$/),
-  maxParallel: z.number().int().min(1).max(4)
-})
+const target = z
+  .strictObject({
+    studioDigest: digest.optional(),
+    studioReviewDigest: digest.optional(),
+    studioPbiDigest: digest.optional(),
+    studioModel: z
+      .string()
+      .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,511}$/)
+      .optional(),
+    digest,
+    run: z.string().regex(/^run_[a-zA-Z0-9_-]{1,120}$/),
+    worktree: z.string().regex(/^identity:wt2:local:[a-zA-Z0-9_-]{1,128}$/),
+    maxParallel: z.number().int().min(1).max(4)
+  })
+  .refine((t) =>
+    t.studioDigest
+      ? !!t.studioReviewDigest &&
+        !!t.studioPbiDigest &&
+        !!t.studioModel &&
+        !/^(auto|default)$/i.test(t.studioModel) &&
+        t.maxParallel === 1
+      : t.studioReviewDigest === undefined &&
+        t.studioPbiDigest === undefined &&
+        t.studioModel === undefined
+  )
 const action = z.enum(['start', 'resume', 'pause'])
 const task = z.strictObject({
   id: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,47}$/),
@@ -25,6 +44,10 @@ export const harnessPulseSchema = z
     seq: z.number().int().positive(),
     generation: z.number().int().nonnegative(),
     target,
+    studioNext: z
+      .string()
+      .regex(/^[A-Za-z][A-Za-z0-9_-]{0,47}$/)
+      .optional(),
     phase: z.enum(['ready', 'running', 'resumable', 'completed', 'blocked', 'unverifiable']),
     gap: z
       .enum([
@@ -65,6 +88,12 @@ export const harnessPulseSchema = z
     totalEstimatedUsdCents: z.number().int().nonnegative().optional()
   })
   .refine((p) => (p.phase === 'resumable') === (p.resumeDigest !== undefined))
+  .refine((p) =>
+    p.target.studioDigest
+      ? p.maxStarts === 1 &&
+        (p.phase === 'ready' || p.phase === 'resumable') === (p.studioNext !== undefined)
+      : p.studioNext === undefined
+  )
   .refine(
     (p) =>
       (p.phase === 'unverifiable') === (p.gap !== undefined) &&
@@ -75,6 +104,7 @@ export const harnessRequestSchema = z.union([
   z.strictObject({ type: action, target, sessionId: z.uuid(), revision: z.uuid() })
 ])
 export const harnessReplySchema = z.strictObject({
+  studioDigest: digest.optional(),
   sessionId: z.uuid(),
   seq: z.number().int().positive(),
   command: z.enum(['start', 'resume', 'pause', 'wait'])

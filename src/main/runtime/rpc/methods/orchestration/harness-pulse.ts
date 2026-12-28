@@ -1,9 +1,9 @@
-import { createHash } from 'node:crypto'
 import { harnessPulseSchema } from '../../../../../shared/harness/control'
-import { harnessControl } from '../../../../harness/control'
+import { harnessAuthorityKey, harnessControl } from '../../../../harness/control'
 import { OrchestrationError } from '../../../orchestration/orchestration-error'
 import { defineMethod } from '../../core'
 import { resolveRunScope } from './runs/run-scope'
+import { supportsWorkerModelEvidence } from './worker/worker-model-evidence'
 
 function denied(): never {
   throw new OrchestrationError(
@@ -16,7 +16,7 @@ function denied(): never {
 export const HARNESS_PULSE_METHOD = defineMethod({
   name: 'orchestration.harnessPulse',
   params: harnessPulseSchema,
-  handler: (params, context) => {
+  handler: async (params, context) => {
     const { runtime, orchestrationCompatibilityEvidence: evidence } = context
     if (
       context.authenticatedLocalSocket !== true ||
@@ -28,6 +28,21 @@ export const HARNESS_PULSE_METHOD = defineMethod({
       evidence.host !== undefined
     ) {
       denied()
+    }
+    const { studioDigest } = params.target
+    let studioPath: string | undefined
+    if (studioDigest) {
+      if (
+        !runtime.verifyOrchestrationCompatibilityCaller(evidence, {
+          currentRuntimeLaunchSufficient: true
+        })
+      ) {
+        denied()
+      }
+      studioPath = (await supportsWorkerModelEvidence(runtime, params.target.worktree)) ?? undefined
+      if (!studioPath) {
+        denied()
+      }
     }
     const authority = runtime.verifyOrchestrationCompatibilityCaller(evidence, {
       currentRuntimeLaunchSufficient: true
@@ -61,9 +76,13 @@ export const HARNESS_PULSE_METHOD = defineMethod({
     ) {
       denied()
     }
-    const authorityKey = createHash('sha256')
-      .update(JSON.stringify([runtime.getRuntimeId(), terminalHandle, paneKey, processIncarnation]))
-      .digest('hex')
-    return harnessControl.pulse(params, authorityKey)
+    const authorityKey = harnessAuthorityKey(
+      runtime.getRuntimeId(),
+      terminalHandle,
+      paneKey,
+      processIncarnation
+    )
+    const reply = harnessControl.pulse(params, authorityKey, studioPath)
+    return studioDigest ? { ...reply, studioDigest } : reply
   }
 })

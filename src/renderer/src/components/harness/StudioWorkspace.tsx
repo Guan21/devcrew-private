@@ -11,6 +11,7 @@ import { StudioReview, CoverageEditor, type Review } from './StudioReview'
 import { changesSince, reviewDraft, type Rehearsal } from './studio-rehearsal'
 
 export default function StudioWorkspace({ initial }: { initial: Rehearsal }) {
+  const [locked, setLocked] = useState(false)
   const [draft, setDraft] = useState(initial)
   const [selected, setSelected] = useState(initial.manifest.tasks[0].id)
   const [editing, setEditing] = useState(!!initial.coverage)
@@ -24,17 +25,24 @@ export default function StudioWorkspace({ initial }: { initial: Rehearsal }) {
   const heading = useRef<HTMLDivElement>(null)
   const stale = checked !== draft
   function check() {
-    const next = reviewDraft(draft)
+    checkDraft(draft)
+  }
+  function checkDraft(current: Rehearsal) {
+    const next = reviewDraft(current)
     if (!base) {
       setBase(next)
     }
+    setDraft(current)
     setReview(next)
-    setChecked(draft)
+    setChecked(current)
     setEditing(false)
     setPreview(false)
     heading.current?.scrollIntoView?.({ block: 'start' })
   }
   function locate(issue: ReviewIssue) {
+    if (locked) {
+      return
+    }
     if (issue.target === 'pbi') {
       setEditing(true)
       return
@@ -74,7 +82,7 @@ export default function StudioWorkspace({ initial }: { initial: Rehearsal }) {
             {translate('harness.studioNewPbi', 'Use with a new PBI')}
           </Button>
         )}
-        {draft.coverage && review && (
+        {!locked && draft.coverage && review && (
           <Button size="sm" variant="outline" onClick={() => setEditing(!editing)}>
             {editing
               ? translate('harness.studioReturn', 'Return to review')
@@ -111,23 +119,30 @@ export default function StudioWorkspace({ initial }: { initial: Rehearsal }) {
         <>
           <p className="break-all text-xs text-muted-foreground">
             {review.pbi.feature && <strong>{review.pbi.feature} · </strong>}
-            {translate(
-              'harness.studioNoRun',
-              'Rehearsal only. No agents started. Input, model and rules cannot be verified by the current coordinator.'
-            )}
+            {locked
+              ? translate(
+                  'harness.studioLocked',
+                  'Execution version locked. Check live status before reconnecting.'
+                )
+              : translate(
+                  'harness.studioDraftMode',
+                  'Local review starts no agents. Only a verified coordinator can request execution.'
+                )}
           </p>
           <StudioReview
             key={stale ? 'changed' : 'checked'}
             review={review}
             stale={stale}
             changes={changes}
+            locked={locked}
+            onLock={setLocked}
             onReview={check}
             onLocate={locate}
           />
-          {!stale && review.coverage && (
+          {!locked && !stale && review.coverage && (
             <ReviewSuggestions
               review={review}
-              onChange={(manifest) => setDraft({ ...draft, manifest })}
+              onChange={(manifest) => checkDraft({ ...draft, manifest })}
             />
           )}
           {preview && !stale && (
@@ -162,7 +177,7 @@ export default function StudioWorkspace({ initial }: { initial: Rehearsal }) {
               onChange={(manifest) => setDraft({ ...draft, manifest })}
               selectedId={selected}
               onSelect={setSelected}
-              readOnly={false}
+              readOnly={locked}
               layoutKey={draft.layoutKey}
             />
             {stage && (
@@ -172,7 +187,7 @@ export default function StudioWorkspace({ initial }: { initial: Rehearsal }) {
               </p>
             )}
           </div>
-          {draft.coverage && !invalidPbi && (
+          {!locked && draft.coverage && !invalidPbi && (
             <CoverageEditor
               rows={draft.coverage}
               review={review}

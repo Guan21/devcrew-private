@@ -27,7 +27,7 @@ Confirm the parsed input. In the built-in example, follow the AC3 finding to the
 
 **Save steps** keeps reusable instructions in the personal template store after confirmation. It leaves out the run's PBI and coverage table. Remove any sensitive details from custom instructions. **Export plan and findings** writes a plain-text rehearsal including the input, findings and differences. Open that file in Studio to review it again. It is not an execution manifest or an approval.
 
-**Draft from session** accepts a selected redacted excerpt. Check the cited lines before accepting suggestions. If your organization allows external review, the blank review template binds a pasted suggestion to the current review. Provide only approved redacted material to the approved model yourself. Studio does not transmit the session or authenticate the origin of pasted advice. Inspect the change, accept or discard it and review again. No suggestion can approve design or satisfy a missing test by itself.
+**Draft from session** accepts a selected redacted excerpt. Check the cited lines before accepting suggestions. If your organization allows external review, the blank review template binds a pasted suggestion to the current review. Provide only approved redacted material to the approved model yourself. Studio does not transmit the session or authenticate the origin of pasted advice. Inspect the change, accept or discard it and inspect the automatic rule check after acceptance. No suggestion can approve design or satisfy a missing test by itself.
 
 ## Check a Studio target
 
@@ -37,7 +37,20 @@ After exporting a reviewed plan, expand **Check the execution target**. Use a ma
 orca harness preflight --file rehearsal.json --run <run-id> --worktree "identity:<local-worktree-key>" --codex-model <model-id> --json
 ```
 
-Supply `--claude-model` as well if the plan uses Claude. Specify the requested model for every agent in the plan. Repeat with `--expected-digest <bindingDigest>` to check for changes. The command inspects the current Run, empty task and worker history, worktree, PBI, rule version, coverage, exceptions and requested models. A mismatch stops the check. The result cannot attest to the model used by a provider or authorize a launch. Keep Studio plans in rehearsal mode until the execution host can verify these facts at dispatch and resume.
+Supply `--claude-model` as well if the plan uses Claude. Specify the requested model for every agent in the plan. Repeat with `--expected-digest <bindingDigest>` to check for changes. The command inspects the current Run, empty task and worker history, worktree, PBI, rule version, coverage, exceptions and requested models. A mismatch stops the check. The result cannot attest to the model used by a provider or authorize a launch. A connected Studio run requires the packaged personal build, an authenticated local coordinator and a host that can verify structured Codex usage. If these requirements are unavailable, keep the plan in rehearsal mode.
+
+### Connect the reviewed Studio version
+
+Use one explicit Codex model for all nodes, no repair loop, one start per approval and parallelism 1. Choose manual approvals and keep the sandbox enabled. The host must support structured native Codex chat, use chat for new agent tabs, and have no custom launcher, bypass arguments or provider overrides. A regular terminal worker cannot produce this usage evidence.
+
+1. In the target panel, enter the exact binding digest from preflight. Save the execution manifest under a **different** JSON filename beside the rehearsal, outside the worker checkout.
+2. Review both files, the target and the budget. Run the displayed connection command in the authenticated terminal. Keep the same files, Run, generation, model and checkpoint for recovery. Never start a second supervisor.
+3. Check the next node, input and target before confirming each native prompt. Approve development only after reviewing the design. A missing or mismatched update removes the action. Losing contact does not prove that a worker exited.
+4. For inspection, repeat the connection options with **status** or **report** instead of **connect**, omitting the connect-only manifest digest flag. Inspect the dispatch and actual usage alongside the independent test output. Worker completion alone leaves acceptance pending.
+
+```bash
+orca harness connect --file workflow.json --studio rehearsal.json --expected-digest <bindingDigest> --codex-model <model-id> --run <run-id> --worktree "identity:<local-worktree-key>" --max-parallel 1 --checkpoint devcrew-<run-id> --digest <manifest-digest> --json
+```
 
 ## Prepare a workflow on the desktop
 

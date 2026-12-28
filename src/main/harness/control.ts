@@ -1,5 +1,6 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
+import { inspectStudioInput } from '../../shared/harness/studio/worktree-input'
 import type {
   HarnessAction,
   HarnessPulse,
@@ -15,11 +16,23 @@ type Entry = {
   seen: number
   pending?: { type: HarnessAction; valid: () => boolean }
   lease?: () => boolean
+  approvedNode?: string
+  checkout?: string
   consuming?: HarnessAction
   history: HarnessView['history']
 }
 const liveMs = 12_000
 const retainedMs = 2 * 60 * 60_000
+export function harnessAuthorityKey(
+  runtimeId: string,
+  terminalHandle: string,
+  paneKey: string,
+  processIncarnation: string
+) {
+  return createHash('sha256')
+    .update(JSON.stringify([runtimeId, terminalHandle, paneKey, processIncarnation]))
+    .digest('hex')
+}
 function sameSession(a: HarnessPulse, b: HarnessPulse) {
   return (
     a.sessionId === b.sessionId &&
@@ -48,12 +61,63 @@ export class HarnessControl {
     for (const entry of this.sessions.values()) {
       entry.pending = undefined
       entry.lease = undefined
+      entry.approvedNode = undefined
       entry.consuming = undefined
       entry.revision = randomUUID()
     }
   }
   private live(entry: Entry) {
     return this.now() - entry.seen < liveMs
+  }
+  hasStudioSession(run: string) {
+    return !!this.sessions.get(run)?.pulse.target.studioDigest
+  }
+  consumeStudioStart(args: {
+    run: string
+    generation: number
+    authority: string
+    from: string
+    worktree: string
+    model: string
+    taskId: string
+    path: string
+  }) {
+    const entry = this.sessions.get(args.run)
+    if (
+      !entry?.approvedNode ||
+      !entry.lease?.() ||
+      !this.live(entry) ||
+      entry.pending ||
+      entry.consuming ||
+      entry.authority !== args.authority
+    ) {
+      return false
+    }
+    const { phase, from, generation, target, tasks } = entry.pulse
+    if (
+      phase !== 'running' ||
+      from !== args.from ||
+      generation !== args.generation ||
+      !target.studioDigest ||
+      target.worktree !== args.worktree ||
+      target.studioModel !== args.model ||
+      !tasks.some(
+        (t) =>
+          t.id === entry.approvedNode &&
+          t.taskId === args.taskId &&
+          t.state === 'queued' &&
+          !t.dispatchId
+      )
+    ) {
+      return false
+    }
+    entry.approvedNode = undefined
+    try {
+      const { pbiDigest, checkout } = inspectStudioInput(args.path)
+      return pbiDigest === target.studioPbiDigest && checkout === entry.checkout
+    } catch {
+      return false
+    }
   }
   snapshot(target: HarnessTarget): HarnessView | null {
     const entry = this.sessions.get(target.run)
@@ -79,6 +143,7 @@ export class HarnessControl {
     } = entry.pulse
     return structuredClone({
       target,
+      ...(target.studioDigest ? { studioNext: entry.pulse.studioNext } : {}),
       phase,
       gap: entry.pulse.gap,
       sessionId,
@@ -114,8 +179,12 @@ export class HarnessControl {
     entry.revision = randomUUID()
     return this.snapshot(input.target)
   }
-  pulse(input: HarnessPulse, authority: string) {
+  pulse(input: HarnessPulse, authority: string, studioPath?: string) {
     const { sessionId, seq, target, phase, tasks } = input
+    const current = target.studioDigest && studioPath ? inspectStudioInput(studioPath) : undefined
+    if (target.studioDigest && (!current || current.pbiDigest !== target.studioPbiDigest)) {
+      throw new Error('Studio input unavailable')
+    }
     const now = this.now()
     for (const [key, item] of this.sessions) {
       if (now - item.seen >= retainedMs) {
@@ -126,6 +195,12 @@ export class HarnessControl {
     const continuing = prior?.pulse.sessionId === sessionId
     if (
       !authority ||
+      (prior?.pulse.target.studioDigest &&
+        (!isDeepStrictEqual(prior.pulse.target, target) ||
+          prior.checkout !== current?.checkout ||
+          prior.pulse.generation !== input.generation ||
+          prior.authority !== authority ||
+          prior.pulse.executionDigest !== input.executionDigest)) ||
       (continuing
         ? prior.authority !== authority ||
           seq !== prior.pulse.seq + 1 ||
@@ -136,16 +211,28 @@ export class HarnessControl {
     }
     const entry: Entry = continuing
       ? prior
-      : { pulse: input, authority, seen: now, revision: randomUUID(), history: [] }
+      : {
+          pulse: input,
+          authority,
+          checkout: current?.checkout,
+          seen: now,
+          revision: randomUUID(),
+          history: []
+        }
     const changed =
       !entry.history.length ||
       entry.pulse.phase !== phase ||
+      entry.pulse.studioNext !== input.studioNext ||
       entry.pulse.resumeDigest !== input.resumeDigest ||
       !isDeepStrictEqual(entry.pulse.tasks, tasks) ||
       entry.pulse.totalEstimatedUsdCents !== input.totalEstimatedUsdCents
     const pending = entry.pending
     entry.pending = undefined
     const fresh = this.live(entry)
+    if (target.studioDigest && !fresh) {
+      entry.lease = undefined
+      entry.approvedNode = undefined
+    }
     const revision = entry.revision
     let command: HarnessAction | 'wait' = 'wait'
     if (
@@ -159,6 +246,7 @@ export class HarnessControl {
       command = pending.type
       if (command === 'start' || command === 'resume') {
         entry.lease = pending.valid
+        entry.approvedNode = input.studioNext
       }
     }
     if (phase === 'running' && !entry.lease?.()) {
@@ -172,6 +260,7 @@ export class HarnessControl {
       (phase === 'resumable' && command !== 'resume')
     ) {
       entry.lease = undefined
+      entry.approvedNode = undefined
     }
     if (!fresh || changed || pending) {
       entry.revision = randomUUID()

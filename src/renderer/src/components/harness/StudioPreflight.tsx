@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { StudioConnection } from './StudioConnection'
+import type { Review } from './StudioReview'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { translate } from '@/i18n/i18n'
@@ -11,7 +13,19 @@ import { LocalWorktreePicker } from './LocalWorktreePicker'
 
 type Agent = HarnessManifest['tasks'][number]['agent']
 
-export function StudioPreflight({ file, manifest }: { file: string; manifest: HarnessManifest }) {
+export function StudioPreflight({
+  file,
+  manifest,
+  review,
+  locked,
+  onLock
+}: {
+  file: string
+  manifest: HarnessManifest
+  review: Review
+  locked: boolean
+  onLock: (locked: boolean) => void
+}) {
   const [run, setRun] = useState('')
   const [worktree, setWorktree] = useState('')
   const [models, setModels] = useState({ codex: '', claude: '' })
@@ -20,6 +34,10 @@ export function StudioPreflight({ file, manifest }: { file: string; manifest: Ha
   const linux =
     window.api?.platform?.get?.()?.platform === 'linux' || navigator.userAgent.includes('Linux')
   const cli = linux ? getOrcaCliCommandNameForPlatform('linux') : 'orca'
+  function changeWorktree(value: string) {
+    setWorktree(value)
+    setPrevious('')
+  }
   const valid =
     isCoordinatorFile(file) &&
     isHarnessPlacement(run, worktree, '1') &&
@@ -62,47 +80,77 @@ export function StudioPreflight({ file, manifest }: { file: string; manifest: Ha
           </p>
         ) : (
           <>
-            <Label className="grid gap-1">
-              {translate('harness.run', 'Run ID')}
-              <Input
-                value={run}
-                placeholder="run_…"
-                onChange={(e) => setRun(runInput(e.target.value))}
-              />
-            </Label>
-            <Label className="grid gap-1">
-              {translate('harness.worktree', 'Worktree identity')}
-              <Input
-                value={worktree}
-                placeholder="identity:wt2:local:…"
-                onChange={(e) => setWorktree(e.target.value.trim())}
-              />
-            </Label>
-            <LocalWorktreePicker onPick={setWorktree} />
-            {agents.map((agent) => (
-              <Label key={agent} className="grid gap-1">
-                {translate('harness.preflightModel', 'Requested model for {{agent}}', { agent })}
+            <fieldset className="space-y-3" disabled={locked}>
+              <Label className="grid gap-1">
+                {translate('harness.run', 'Run ID')}
                 <Input
-                  value={models[agent]}
-                  maxLength={512}
-                  onChange={(e) => setModels({ ...models, [agent]: e.target.value.trim() })}
+                  value={run}
+                  placeholder="run_…"
+                  onChange={(e) => {
+                    setRun(runInput(e.target.value))
+                    setPrevious('')
+                  }}
                 />
               </Label>
-            ))}
-            <Label className="grid gap-1">
-              {translate('harness.preflightDigest', 'Previous binding digest (optional)')}
-              <Input value={previous} onChange={(e) => setPrevious(e.target.value.trim())} />
-            </Label>
-            {command ? (
-              <code className="block select-text break-all rounded-md bg-muted p-3">{command}</code>
-            ) : (
-              <p className="text-muted-foreground">
-                {translate(
-                  'harness.preflightInvalid',
-                  'Enter a valid local target and specific model IDs to prepare the read-only command.'
-                )}
-              </p>
-            )}
+              <Label className="grid gap-1">
+                {translate('harness.worktree', 'Worktree identity')}
+                <Input
+                  value={worktree}
+                  placeholder="identity:wt2:local:…"
+                  onChange={(e) => changeWorktree(e.target.value.trim())}
+                />
+              </Label>
+              {!locked && <LocalWorktreePicker onPick={changeWorktree} />}
+              {agents.map((agent) => (
+                <Label key={agent} className="grid gap-1">
+                  {translate('harness.preflightModel', 'Requested model for {{agent}}', { agent })}
+                  <Input
+                    value={models[agent]}
+                    maxLength={512}
+                    onChange={(e) => {
+                      setModels({ ...models, [agent]: e.target.value.trim() })
+                      setPrevious('')
+                    }}
+                  />
+                </Label>
+              ))}
+              <Label className="grid gap-1">
+                {translate('harness.preflightDigest', 'Previous binding digest (optional)')}
+                <Input value={previous} onChange={(e) => setPrevious(e.target.value.trim())} />
+              </Label>
+            </fieldset>
+            {!locked &&
+              (command ? (
+                <code className="block select-text break-all rounded-md bg-muted p-3">
+                  {command}
+                </code>
+              ) : (
+                <p className="text-muted-foreground">
+                  {translate(
+                    'harness.preflightInvalid',
+                    'Enter a valid local target and specific model IDs to prepare the read-only command.'
+                  )}
+                </p>
+              ))}
+            {command &&
+              previous &&
+              window.api?.harnessControl &&
+              !manifest.repair &&
+              manifest.limits?.maxStarts === 1 &&
+              manifest.tasks.every((t) => t.agent === 'codex') && (
+                <StudioConnection
+                  key={JSON.stringify([run, worktree, models.codex, previous, file])}
+                  review={review}
+                  file={file}
+                  run={run}
+                  worktree={worktree}
+                  model={models.codex}
+                  binding={previous}
+                  linux={linux}
+                  onLock={onLock}
+                  locked={locked}
+                />
+              )}
           </>
         )}
       </div>

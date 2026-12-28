@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { readBoundedFile, type HarnessPlan } from './plan'
 import { repairBatch } from './repair'
 import { Pause, requireProof, type Attempt } from './worker-proof'
+import type { ModelReceipt } from './studio-execution'
 
 export type Mode = 'supervise' | 'status' | 'resume'
 type Tasks = Map<string, HarnessPlan['manifest']['tasks'][number]>
@@ -137,7 +138,8 @@ export class Checkpoint {
     approval: unknown,
     results: Map<string, string>,
     next: string | undefined,
-    active: number
+    active: number,
+    modelEvidence?: ModelReceipt[]
   ) {
     if (active && mode === 'status') {
       return { status: 'running' }
@@ -153,6 +155,7 @@ export class Checkpoint {
       this.sequence,
       [...this.attempts.values()],
       [...results],
+      ...(modelEvidence ? [modelEvidence] : []),
       next
     ])
     if (mode === 'status') {

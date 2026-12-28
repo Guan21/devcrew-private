@@ -15,6 +15,7 @@ import { openCodexAppServerConnection } from './codex-app-server-connection'
 import { codexProcessIdentity, codexProviderHandleLink } from './codex-structured-owner-identity'
 import { buildCodexStructuredChildEnvironment } from './codex-structured-child-environment'
 import { openCodexThread } from './codex-structured-thread-open'
+import { codexWorkerUsage } from './codex-worker-usage'
 import {
   closeCodexPublishedSession,
   handleCodexSessionExit
@@ -69,6 +70,7 @@ export async function acquireCodexStructuredSession(input: {
     notificationRetries
   } = input
   const sessionId = acquireInput.identity.sessionId
+  const usage = codexWorkerUsage(sessionId)
   const { previousAttempt, attempt } = acquisitions.start(sessionId)
   const acquisition = attempt.window
   let unbindReadingControl: (() => void) | undefined
@@ -105,6 +107,20 @@ export async function acquireCodexStructuredSession(input: {
         throw new AgentSessionPreSpawnError(error)
       })
     acquisitions.assertCurrent(sessionId, attempt)
+    if (
+      usage &&
+      (launch.resumeThreadId ||
+        launch.args.length !== 1 ||
+        launch.args[0] !== 'app-server' ||
+        acquireInput.options?.model !== usage.model ||
+        Object.keys(acquireInput.options).length !== 1)
+    ) {
+      throw new AgentSessionPreSpawnError(
+        new Error(
+          'Studio requires a fresh Codex worker with manual approvals and no launch overrides.'
+        )
+      )
+    }
     const connection = await open(
       {
         command: launch.command,
@@ -117,7 +133,10 @@ export async function acquireCodexStructuredSession(input: {
           input.deliver(
             acquisition,
             sessionId,
-            () => notificationRetries.handle(sessionId, method, params),
+            () => {
+              usage?.observe(method, params)
+              return notificationRetries.handle(sessionId, method, params)
+            },
             Buffer.byteLength(JSON.stringify(params ?? null), 'utf8')
           ),
         onServerRequest: (request) =>
@@ -162,8 +181,9 @@ export async function acquireCodexStructuredSession(input: {
       })
     }
     acquisitions.assertCurrent(sessionId, attempt)
-    const opened = await openCodexThread(connection, launch, deps.requestTimeoutMs)
+    const opened = await openCodexThread(connection, launch, deps.requestTimeoutMs, usage?.model)
     acquisitions.assertCurrent(sessionId, attempt)
+    usage?.open(opened.threadId, opened.model, opened.modelProvider)
     primaryThreadId = opened.threadId
     const restoreAdmission = translator?.restoreThread(opened.threadId, opened.thread ?? {})
     if (restoreAdmission && !restoreAdmission.accepted) {
@@ -194,6 +214,7 @@ export async function acquireCodexStructuredSession(input: {
     acquisitions.deleteIfCurrent(sessionId, attempt)
     const session: CodexSession = {
       connection,
+      ...(usage ? { workerUsage: usage } : {}),
       ...codexSessionLifecycle(acquireInput.fence, acquired.acquisitionGeneration as string),
       threadId: opened.threadId,
       historyPath: opened.historyPath,

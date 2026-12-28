@@ -1,4 +1,7 @@
-import { randomUUID } from 'node:crypto'
+import { randomUUID, createHash } from 'node:crypto'
+import { mkdtempSync, realpathSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import {
   harnessPulseSchema,
@@ -45,6 +48,102 @@ function setup() {
     }
   }
 }
+it.each(['once', 'pbi', 'stale', 'pause', 'revoke', 'path'])(
+  'binds a Studio start to the approved local task and input: %s',
+  (fault) => {
+    const { input } = setup()
+    let now = 1
+    const hub = new HarnessControl(() => now)
+    const path = realpathSync.native(mkdtempSync(join(tmpdir(), 'studio-lease-')))
+    const pbi = join(path, 'PBI.md')
+    writeFileSync(pbi, 'approved')
+    const target = {
+      ...input.target,
+      studioDigest: '2'.repeat(64),
+      studioModel: 'allowed',
+      studioPbiDigest: createHash('sha256').update('approved').digest('hex'),
+      studioReviewDigest: '3'.repeat(64)
+    }
+    const ready = { ...input, target, maxStarts: 1, studioNext: 'init' }
+    const args = {
+      path,
+      authority: 'owner',
+      taskId: 'task_0',
+      generation: 1,
+      from: input.from,
+      worktree: target.worktree,
+      run: target.run,
+      model: 'allowed'
+    }
+    try {
+      expect(harnessPulseSchema.safeParse(ready).success).toBe(true)
+      expect(harnessPulseSchema.safeParse({ ...ready, maxStarts: 2 }).success).toBe(false)
+      expect(
+        harnessPulseSchema.safeParse({
+          ...ready,
+          target: { ...target, studioPbiDigest: undefined }
+        }).success
+      ).toBe(false)
+      expect(() => hub.pulse(ready, 'owner')).toThrow()
+      hub.pulse(ready, 'owner', path)
+      expect(hub.hasStudioSession(target.run)).toBe(true)
+      expect(hub.snapshot(input.target)).toBeNull()
+      const approve = {
+        type: 'start' as const,
+        target,
+        sessionId: ready.sessionId,
+        revision: hub.snapshot(target)!.revision
+      }
+      expect(hub.queue(approve, () => true)?.queued).toBe('start')
+      expect(hub.pulse({ ...ready, seq: 2 }, 'owner', path).command).toBe('start')
+      expect(hub.consumeStudioStart(args)).toBe(false)
+      hub.pulse(
+        {
+          ...ready,
+          seq: 3,
+          phase: 'running',
+          studioNext: undefined,
+          tasks: [{ id: 'init', taskId: 'task_0', state: 'queued' }]
+        },
+        'owner',
+        path
+      )
+      if (fault === 'pause') {
+        hub.queue(
+          { ...approve, type: 'pause', revision: hub.snapshot(target)!.revision },
+          () => true
+        )
+      }
+      if (fault === 'pbi') {
+        writeFileSync(pbi, 'other')
+      }
+      if (fault === 'stale') {
+        now += 13000
+      }
+      if (fault === 'revoke') {
+        hub.revoke()
+      }
+      if (fault === 'path') {
+        args.path = join(path, 'missing')
+      }
+      for (const patch of [
+        { taskId: 'task_1' },
+        { authority: 'other' },
+        { model: 'other' },
+        { generation: 2 },
+        { worktree: 'other' }
+      ]) {
+        expect(hub.consumeStudioStart({ ...args, ...patch })).toBe(false)
+      }
+      expect(hub.consumeStudioStart(args)).toBe(fault === 'once')
+      expect(hub.consumeStudioStart(args)).toBe(false)
+      now += 13000
+      expect(() => hub.pulse({ ...input, sessionId: randomUUID() }, 'owner')).toThrow()
+    } finally {
+      rmSync(path, { recursive: true, force: true })
+    }
+  }
+)
 it('matches the entire proposal and delivers each click once', () => {
   const { hub, target, pulse, approve } = setup()
   expect(hub.snapshot({ ...target, maxParallel: 2 })).toBeNull()

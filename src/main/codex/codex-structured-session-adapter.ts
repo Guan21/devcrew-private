@@ -4,6 +4,7 @@ import type {
   AgentSessionJournalIdentity
 } from '../../shared/agent-session-journal-types'
 import { StructuredSessionCompaction } from '../native-chat/agent-session-wire/structured-session-compaction'
+import { AgentSessionOptionRejectedError } from '../native-chat/agent-session-wire/structured-agent-session-option-error'
 import { isCodexAppServerRequestError } from './codex-app-server-connection'
 import type {
   AgentSessionAcquisition,
@@ -200,6 +201,9 @@ export class CodexStructuredSessionAdapter implements StructuredAgentSessionAdap
     session.dispatchPending = true
     try {
       await this.turnCancellation.captureBaseline(session)
+      if (session.workerUsage && session.options.get('model') !== session.workerUsage.model) {
+        return { state: 'rejected', reason: 'The reviewed worker model changed.' }
+      }
       return await dispatchCodexTurn(session, input, this.deps.requestTimeoutMs)
     } finally {
       session.dispatchPending = false
@@ -269,6 +273,11 @@ export class CodexStructuredSessionAdapter implements StructuredAgentSessionAdap
   ): Promise<Readonly<Record<string, string>>> {
     if (!isCodexTurnOptionKey(input.key)) {
       throw new Error(`codex app-server has no thread option named ${input.key}`)
+    }
+    if (this.session(input.sessionId).workerUsage) {
+      throw new AgentSessionOptionRejectedError(
+        new Error('Studio worker options are locked for the reviewed turn.')
+      )
     }
     return applyCodexStructuredSessionOption(
       this.session(input.sessionId),

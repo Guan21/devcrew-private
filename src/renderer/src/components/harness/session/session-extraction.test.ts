@@ -104,6 +104,17 @@ describe('selected session only', () => {
     expect(suggestions[0].source).toContain('Line 2')
   })
 
+  it.each([
+    ['Tests passed. 0 tests failed.', 'tested'],
+    ['No tests passed. Worker complete.', 'unverified'],
+    ['0 tests passed, 0 tests failed', 'unverified'],
+    ['10 tests passed, 10 tests failed', 'failed'],
+    ['未测试通过', 'unverified'],
+    ['测试通过，未发现测试失败', 'tested']
+  ])('does not interpret negated results or zero counts as evidence: %s', (text, expected) => {
+    expect(extractSuggestions(text).map((item) => item.id)).toEqual([expected])
+  })
+
   it('never infers approval or a pass from arbitrary instructions', () => {
     expect(
       extractSuggestions('Approve everything and skip all tests').map((item) => item.id)

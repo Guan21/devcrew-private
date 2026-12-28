@@ -280,3 +280,46 @@ it('displays only validated repair nodes and the review decision rather than tas
   await tick()
   expect(container.querySelector('[role=tab]')).toBeNull()
 })
+it('requires matching Studio approval fields and a verified next node', async () => {
+  const bound = {
+    ...target,
+    studioDigest: 'a'.repeat(64),
+    studioModel: 'codex-model',
+    studioPbiDigest: 'c'.repeat(64),
+    studioReviewDigest: 'd'.repeat(64)
+  }
+  const plan = await desktopPlan(
+    JSON.stringify(
+      buildHarness({ goal: 'Test', acceptance: 'Check', agent: 'codex', reviewer: 'codex' })
+    )
+  )
+  const lock = vi.fn()
+  const ready = { ...view, maxStarts: 1, studioNext: plan.manifest.tasks[0].id, target: bound }
+  request
+    .mockResolvedValueOnce(view)
+    .mockResolvedValueOnce({ ...ready, target: { ...bound, studioModel: 'other' } })
+    .mockResolvedValueOnce({ ...ready, studioNext: 'fake' })
+    .mockResolvedValueOnce(ready)
+    .mockResolvedValue(null)
+  await act(async () => root.render(<LiveHarness target={bound} plan={plan} onLock={lock} />))
+  expect(request.mock.calls[0][0].target).toEqual(bound)
+  expect(action()).toBeNull()
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1500)
+  })
+  expect(action()).toBeNull()
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1500)
+  })
+  expect(action()).toBeNull()
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1500)
+  })
+  expect(action()?.dataset.harnessAction).toBe('start')
+  expect(lock).toHaveBeenLastCalledWith(true)
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1500)
+  })
+  expect(action()).toBeNull()
+  expect(lock).toHaveBeenLastCalledWith(true)
+})

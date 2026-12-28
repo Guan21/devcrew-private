@@ -12,6 +12,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { codexWorkerUsage, trackCodexWorkerUsage } from '../../../codex/codex-worker-usage'
 import { isDefinitiveAgentSessionCreateRefusal } from '../../../../shared/agent-session-definitive-refusal'
 import type { AgentJournalMessageItem } from '../../../../shared/agent-session-journal-types'
 import type { StructuredAgentSessionHost } from '../../../native-chat/agent-session-wire/structured-agent-session-host'
@@ -82,10 +83,14 @@ export async function createStructuredWorkerSession(args: {
   dispatchId: string
   /** The dispatch's own `--model`/`--effort`, already narrowed to the seedable string subset. */
   options?: Readonly<Record<string, string>>
+  requireModelEvidence?: boolean
   /** Retried whenever the session's journal moves, which is the structured idle edge. */
   onJournalActivity: (sessionId: string) => void
 }): Promise<{ identity: StructuredWorkerIdentity; host: StructuredAgentSessionHost }> {
   const sessionId = randomUUID()
+  if (args.requireModelEvidence && args.agent === 'codex' && args.options?.model) {
+    trackCodexWorkerUsage(sessionId, args.dispatchId, args.options.model)
+  }
   // Registered BEFORE the session is created, because `attach` is what spawns the provider child
   // and the child's environment is read from this registry at spawn time. Registering afterwards
   // ships a worker with no ORCA_TERMINAL_HANDLE, whose bare `orca orchestration check` then
@@ -247,6 +252,7 @@ export async function sendStructuredWorkerPreamble(args: {
   }
   const submission = result.value.submission
   if (submission.dispatchState === 'accepted') {
+    codexWorkerUsage(args.sessionId)?.accept(args.dispatchId, submission)
     return
   }
   if (submission.dispatchState === 'rejected') {

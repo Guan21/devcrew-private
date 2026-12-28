@@ -8,6 +8,7 @@ import {
 } from '../../orchestration-worker-start-mode'
 import { resolveOrchestrationCaller } from '../runs/run-scope'
 import { WorkerStartParams } from './worker-start-schema'
+import { guardStudioPlacement } from './worker-model-evidence'
 import {
   isWorkerStartTimeoutWithinTimerLimit,
   resolveWorkerStartReadinessTimeoutMs
@@ -18,10 +19,8 @@ export const ORCHESTRATION_WORKER_START_METHODS: RpcMethod[] = [
   defineMethod({
     name: 'orchestration.workerStart',
     params: WorkerStartParams,
-    handler: async (
-      params,
-      { runtime, orchestrationMutation, orchestrationCompatibilityEvidence }
-    ) => {
+    handler: async (params, context) => {
+      const { runtime, orchestrationMutation, orchestrationCompatibilityEvidence } = context
       if (!isWorkerStartTimeoutWithinTimerLimit(params.timeoutMs)) {
         throw new OrchestrationError(
           'invalid_argument',
@@ -53,6 +52,7 @@ export const ORCHESTRATION_WORKER_START_METHODS: RpcMethod[] = [
         params,
         settings: readWorkerStartModeSettings(runtime)
       })
+      guardStudioPlacement(params, run, mode.mode)
       if (params.on) {
         // A remote worker is always a terminal agent; the mode receipt rides along so the
         // coordinator still learns why its structured default did not apply.
@@ -67,6 +67,7 @@ export const ORCHESTRATION_WORKER_START_METHODS: RpcMethod[] = [
         return receipt && typeof receipt === 'object' ? { ...receipt, mode } : receipt
       }
       return startLocalWorker({
+        context,
         params: { ...params, timeoutMs: readinessTimeoutMs },
         runtime,
         db,

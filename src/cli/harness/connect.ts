@@ -10,14 +10,18 @@ import { pinCoordinator } from './coordinator-binding'
 import { readHarnessPlan, type ExecutionTarget, type HarnessPlan } from './plan'
 import type { Mode } from './checkpoint'
 import type { Attempt } from './worker-proof'
+import { studioExecution } from './studio-execution'
+import { Pause } from './worker-proof'
 
 type Progress = {
+  next?: string
   tasks: Attempt[]
   reviews?: HarnessPulse['reviews']
   budget?: { totalEstimatedUsdCents?: number }
 }
 type Report = Progress & { status: string; resumeDigest?: string }
 export type DesktopControl = {
+  approvedNode?: string
   verify: (runtimeId: string | undefined, pinned: { workspace: string; generation: number }) => void
   pause: (report: Progress) => Promise<boolean>
   unverifiable: (report: Progress, gap: NonNullable<HarnessPulse['gap']>) => Promise<void>
@@ -62,6 +66,7 @@ export async function connectDesktop(
   const sessionId = randomUUID()
   const limit = previewBudget(plan.manifest)
   const binding = await pinCoordinator(client, target, from, () => 0)
+  const studio = studioExecution(context, plan, target, binding)
   let seq = 0
   async function pulse(
     phase: HarnessPulse['phase'],
@@ -75,7 +80,10 @@ export async function connectDesktop(
       seq: ++seq,
       from: from!,
       generation: binding.pinned.generation,
-      target: { run, worktree, maxParallel, digest: plan.digest },
+      target: { run, worktree, maxParallel, digest: plan.digest, ...studio?.target },
+      ...(studio && (phase === 'ready' || phase === 'resumable')
+        ? { studioNext: phase === 'ready' ? plan.order[0] : report.next }
+        : {}),
       executionDigest,
       phase,
       resumeDigest,
@@ -96,7 +104,12 @@ export async function connectDesktop(
     const reply = harnessReplySchema.safeParse(
       binding.read(await client.call('orchestration.harnessPulse', params, { timeoutMs: 5000 }))
     )
-    if (!reply.success || reply.data.sessionId !== sessionId || reply.data.seq !== seq) {
+    if (
+      !reply.success ||
+      reply.data.sessionId !== sessionId ||
+      reply.data.seq !== seq ||
+      reply.data.studioDigest !== target.studioDigest
+    ) {
       unavailable()
     }
     return reply.data.command
@@ -136,6 +149,12 @@ export async function connectDesktop(
     }
   }
   while (performance.now() < deadline) {
+    if (studio && !staged) {
+      await binding.taskRows(new Map())
+      await binding.checkHistory(new Map())
+      await binding.check()
+      studio.verify()
+    }
     const state = staged ? await execute(flags, 'status', control) : undefined
     if (state?.status === 'workers_succeeded') {
       await pulse('completed', state)
@@ -159,6 +178,13 @@ export async function connectDesktop(
       unavailable()
     }
     await binding.check()
+    studio?.verify()
+    if (studio) {
+      control.approvedNode = command === 'start' ? plan.order[0] : state?.next
+      if (!control.approvedNode) {
+        throw new Pause('approval_missing')
+      }
+    }
     if (performance.now() >= deadline || readHarnessPlan(cwd, file).digest !== plan.digest) {
       unavailable()
     }

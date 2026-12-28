@@ -179,6 +179,33 @@ it.each(['start', 'resume'])('requires explicit native approval to %s', async (t
   expect(mocks.revoke).toHaveBeenCalled()
 })
 
+it('names the reviewed Studio input and asks for design approval before development', async () => {
+  const f = fixture()
+  f.load()
+  const bound = {
+    ...target,
+    maxParallel: 1,
+    studioDigest: 'b'.repeat(64),
+    studioReviewDigest: 'c'.repeat(64),
+    studioPbiDigest: 'd'.repeat(64),
+    studioModel: 'codex-model'
+  }
+  mocks.snapshot.mockReturnValue({
+    ...view,
+    target: bound,
+    maxStarts: 1,
+    phase: 'resumable',
+    studioNext: 'develop'
+  })
+  mocks.prompt.mockResolvedValueOnce({ response: 0 })
+  expect(await f.invoke({ ...start, type: 'resume', target: bound })).toBeNull()
+  const prompt = mocks.prompt.mock.calls[0][1]
+  expect(prompt.buttons?.[1]).toMatch(/Approve design/)
+  for (const field of [bound.studioDigest, bound.studioPbiDigest, bound.studioModel, 'develop']) {
+    expect(prompt.detail).toContain(field)
+  }
+  expect(mocks.queue).not.toHaveBeenCalled()
+})
 it('queues a matching pause only while running, without native launch consent', async () => {
   const f = fixture()
   f.load()

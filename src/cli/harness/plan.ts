@@ -6,6 +6,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from '
 import { extname, resolve } from 'node:path'
 import { MAX_HARNESS_BYTES, parseHarness } from '../../shared/harness/manifest'
 import { workflowPreview, defaultMinutes, isHarnessPlacement } from '../../shared/harness/preview'
+import { isStudioModel } from '../../shared/harness/studio/rehearsal'
 
 export function readBoundedFile(cwd: string, file: string, maxBytes = MAX_HARNESS_BYTES) {
   const path = resolve(cwd, file)
@@ -109,7 +110,27 @@ export function executionTarget({ flags, cwd }: HandlerContext, plan: HarnessPla
       'Use --checkpoint and a positive pause count within the launch limit.'
     )
   }
+  const useStudio = ['studio', 'expected-digest', 'codex-model'].some((key) => flags.has(key))
+  const studioDigest = useStudio ? getRequiredStringFlag(flags, 'expected-digest') : undefined
+  if (
+    useStudio &&
+    (!getRequiredStringFlag(flags, 'studio') ||
+      !/^[a-f0-9]{64}$/.test(studioDigest!) ||
+      !isStudioModel(getRequiredStringFlag(flags, 'codex-model')) ||
+      !checkpoint ||
+      pauseAfter ||
+      parallel !== '1' ||
+      plan.manifest.repair ||
+      plan.manifest.limits?.maxStarts !== 1 ||
+      plan.manifest.tasks.some((task) => task.agent !== 'codex'))
+  ) {
+    throw new RuntimeClientError(
+      'invalid_argument',
+      'Studio requires the preflight binding, a checkpoint and one Codex start per native approval without repairs.'
+    )
+  }
   const target = {
+    ...(studioDigest ? { studioDigest } : {}),
     run,
     worktree,
     maxParallel: Number(parallel),

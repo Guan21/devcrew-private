@@ -28,6 +28,7 @@ export const WorkerStartParams = z
     terminal: OptionalString,
     agent: OptionalString,
     model: OptionalWorkerLaunchPreference,
+    requireModelEvidence: z.literal(true).optional(),
     effort: OptionalWorkerLaunchPreference,
     retryOf: OptionalString,
     timeoutMs: OptionalFiniteNumber,

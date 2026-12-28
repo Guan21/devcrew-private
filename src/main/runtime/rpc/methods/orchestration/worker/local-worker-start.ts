@@ -24,6 +24,8 @@ import { recordCreatedWorkerTerminalCustody } from './created-worker-terminal-cu
 import { tearDownFailedWorkerStart } from './failed-worker-start-teardown'
 import { requireWorkerAuthority, type WorkerEffect } from './worker-topology'
 import { prepareLocalWorkerStart } from './worker-start-validation'
+import { consumeStudioApproval } from './worker-model-evidence'
+import type { RpcContext } from '../../../core'
 import { deliverAndSettleWorkerStartReadiness } from './worker-start-readiness-settlement'
 
 type WorkerStartMutation = {
@@ -34,6 +36,7 @@ type WorkerStartMutation = {
 }
 
 export async function startLocalWorker(args: {
+  context?: RpcContext
   params: WorkerStartInput
   runtime: OrcaRuntimeService
   db: OrchestrationDb
@@ -94,6 +97,7 @@ export async function startLocalWorker(args: {
         : 'orchestration_default'
       : 'existing_worktree'
   }
+  consumeStudioApproval(params, run, mode.mode, resolvedWorktree, args.context)
   const started = db.createStartingWorkerDispatch({
     creator: resolveDispatchCreator(runtime, params.from),
     maxDepth: runtime.getNestedWorkerMaxDepth(),

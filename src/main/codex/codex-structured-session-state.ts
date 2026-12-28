@@ -10,6 +10,7 @@ import type { AgentSessionBackgroundTaskState } from '../../shared/agent-session
 import type { CodexBackgroundTaskTracker } from './codex-background-task-tracker'
 import type { CodexJournalTranslator } from './codex-structured-journal-translation'
 import type { CodexTurnProcessSnapshot } from './codex-structured-turn-processes'
+import type { CodexWorkerUsage } from './codex-worker-usage'
 import type { StructuredAgentSessionLifecycleEvent } from '../native-chat/agent-session-wire/structured-agent-session-adapter'
 
 export type CodexStructuredLaunch = {
@@ -65,6 +66,7 @@ export type CodexStructuredSessionAdapterDeps = {
 
 export type CodexSession = {
   connection: CodexAppServerConnection
+  workerUsage?: CodexWorkerUsage
   ended: boolean
   requestedClose: boolean
   fence: number

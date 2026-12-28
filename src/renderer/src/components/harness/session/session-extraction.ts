@@ -78,10 +78,17 @@ export function extractSuggestions(text: string): Suggestion[] {
       'Test a query with no matches after a successful search. Verify that stale results clear and the empty state appears.'
     )
   )
-  const failure = lines.findIndex((s) =>
-    /tests? failed|failing tests?|测试失败|テスト失敗/i.test(s)
+  // Preserve line numbers while excluding zero counts and negated outcomes.
+  const results = lines.map((s) =>
+    s.replace(
+      /\b(?:0|no)\s+(?:tests?\s+(?:passed|failed)|failing tests?)\b|(?:未发现|没有|未)测试(?:通过|失败)/gi,
+      ''
+    )
   )
-  const tested = lines.findIndex((s) => /tests? passed|测试通过|テスト成功/i.test(s))
+  const failure = results.findIndex((s) =>
+    /\b(?:tests? failed|failing tests?)\b|测试失败|テスト失敗/i.test(s)
+  )
+  const tested = results.findIndex((s) => /\btests? passed\b|测试通过|テスト成功/i.test(s))
   if (failure !== -1) {
     suggest(
       'failed',

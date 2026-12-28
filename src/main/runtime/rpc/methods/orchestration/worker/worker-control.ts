@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { codexWorkerUsage } from '../../../../../codex/codex-worker-usage'
+import { sessionIdFromStructuredWorkerIncarnation } from '../../../../structured-worker-identity'
 import { ORCHESTRATION_WORKER_READ_SOURCES } from '../../../../../../shared/orchestration-worker-output'
 import { contextOnlyAbandonWarning } from '../../../../orchestration/context-only-dispatch-release'
 import { OrchestrationError } from '../../../../orchestration/orchestration-error'
@@ -70,9 +72,17 @@ export const ORCHESTRATION_WORKER_CONTROL_METHODS: RpcMethod[] = [
       }
       const observation = await inspectWorkerTerminal(runtime, db, params.dispatch)
       const resource = db.getWorkerTerminalResourceByOwner(params.dispatch)
+      const sessionId = sessionIdFromStructuredWorkerIncarnation(dispatch.process_incarnation)
+      const modelEvidence =
+        sessionId &&
+        worker.runtime_epoch === runtime.getRuntimeId() &&
+        worker.state === 'succeeded' &&
+        dispatch.status === 'completed' &&
+        worker.agent_terminal_handle === dispatch.assignee_handle &&
+        codexWorkerUsage(sessionId)?.receipt(dispatch.id)
       return {
         dispatch: exposeDispatchContext(dispatch),
-        worker: exposeWorker(worker),
+        worker: { ...exposeWorker(worker), ...(modelEvidence ? { modelEvidence } : {}) },
         // Why: the fleet verdict, so worker-show and worker-list cannot disagree.
         projection: projectFleetWorker(runtime, db, params.dispatch),
         terminal: observation.exact ? observation.terminal : null,

@@ -23,6 +23,16 @@ function scope(view: HarnessView) {
     `Run: ${run}`,
     `Local worktree: ${worktree}`,
     `Workflow SHA-256: ${digest}`,
+    ...(view.target.studioDigest
+      ? [
+          `Studio binding SHA-256: ${view.target.studioDigest}`,
+          `PBI.md SHA-256: ${view.target.studioPbiDigest}`,
+          `Codex model: ${view.target.studioModel}. Next step: ${view.studioNext}.`,
+          ...(view.studioNext === 'develop'
+            ? ['Confirm that you reviewed and approve the design for this development step.']
+            : [])
+        ]
+      : []),
     `Execution SHA-256: ${view.executionDigest}`,
     `Up to ${view.maxStarts} starts, ${maxParallel} in parallel. Scheduling window: ${view.maxMinutes} min.`,
     ...(view.maxUsdCents === undefined
@@ -152,7 +162,14 @@ export function attachHarnessControl(
                 ? 'Start this workflow?'
                 : 'Resume this workflow with a fresh allowance?',
             detail,
-            buttons: ['Cancel', input.type === 'start' ? 'Start' : 'Resume'],
+            buttons: [
+              'Cancel',
+              view.studioNext === 'develop'
+                ? 'Approve design and start development'
+                : input.type === 'start'
+                  ? 'Start'
+                  : 'Resume'
+            ],
             cancelId: 0,
             defaultId: 0,
             noLink: true,
