@@ -410,12 +410,10 @@ it('keeps a nonzero test exit visible and never credits another dispatch', async
     ...current,
     testResult: { dispatchId: 'ctx_test', exitCode: 1, passed: 3, failed: 1 }
   }
-  request
-    .mockResolvedValueOnce(failed)
-    .mockResolvedValueOnce({
-      ...failed,
-      testResult: { ...failed.testResult, dispatchId: 'ctx_build' }
-    })
+  request.mockResolvedValueOnce(failed).mockResolvedValueOnce({
+    ...failed,
+    testResult: { ...failed.testResult, dispatchId: 'ctx_build' }
+  })
   await renderPlan(plan, current.target)
   expect(container.textContent).toContain('3 passed · 1 failed · Exit code 1')
   await tick()

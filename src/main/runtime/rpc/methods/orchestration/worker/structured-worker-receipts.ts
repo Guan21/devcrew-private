@@ -81,6 +81,7 @@ function acceptedReport(db: OrchestrationDb, dispatch: DispatchContextRow) {
   } catch {
     // Incomplete historical rows remain inspectable, never resumable.
   }
+  return undefined
 }
 
 export function structuredWorkerReceipts(
