@@ -32,6 +32,26 @@ type Execute = (
   control: DesktopControl
 ) => Promise<Report>
 
+const decisionTimeoutMs = 600_000
+type WaitingPhase = 'ready' | 'resumable' | 'blocked'
+
+function decisionExpired(phase: WaitingPhase): never {
+  const waitingFor = {
+    ready: 'desktop start approval',
+    resumable: 'desktop resume approval',
+    blocked: 'worker progress'
+  }[phase]
+  throw new RuntimeClientError(
+    'harness_control_unavailable',
+    `Timed out after 10 minutes waiting for ${waitingFor}. Active workers may continue. Check the Run, workers and checkpoint before reconnecting once from the same coordinator with the same Run and options. Do not repeat dispatches.`,
+    {
+      reason: phase === 'blocked' ? 'worker_wait_timeout' : 'desktop_approval_timeout',
+      phase,
+      timeoutMs: decisionTimeoutMs
+    }
+  )
+}
+
 function unavailable(): never {
   throw new RuntimeClientError(
     'harness_control_unavailable',
@@ -136,7 +156,8 @@ export async function connectDesktop(
     }
   }
   let staged = existsSync(target.checkpoint)
-  let deadline = performance.now() + 600_000
+  let deadline = performance.now() + decisionTimeoutMs
+  let waiting: WaitingPhase | undefined
   if (!staged) {
     const listing = binding.read(
       await client.call<{ runId: string; count: number; tasks: unknown[] }>(
@@ -166,6 +187,7 @@ export async function connectDesktop(
     }
     const command = await pulse(phase, state, state?.resumeDigest)
     if (command === 'wait') {
+      waiting = phase
       await delay(1800)
       continue
     }
@@ -185,7 +207,10 @@ export async function connectDesktop(
         throw new Pause('approval_missing')
       }
     }
-    if (performance.now() >= deadline || readHarnessPlan(cwd, file).digest !== plan.digest) {
+    if (performance.now() >= deadline) {
+      decisionExpired(phase)
+    }
+    if (readHarnessPlan(cwd, file).digest !== plan.digest) {
       unavailable()
     }
     const approved = new Map(flags)
@@ -199,7 +224,11 @@ export async function connectDesktop(
       unavailable()
     }
     staged = true
-    deadline = performance.now() + 600_000
+    waiting = undefined
+    deadline = performance.now() + decisionTimeoutMs
+  }
+  if (waiting) {
+    decisionExpired(waiting)
   }
   unavailable()
 }

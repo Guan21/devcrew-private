@@ -122,6 +122,19 @@ It waits up to ten minutes for each decision. A new Run must be empty.
 For an existing checkpoint the coordinator first verifies the live Run
 and its previous worker receipts.
 
+Open the desktop panel for the same workflow, Run and worktree before starting
+the connection. Approving the CLI command only lets the coordinator connect.
+Review the separate desktop confirmation to authorize a start or resume.
+
+After ten minutes, `harness_control_unavailable` can include a timeout reason
+in the JSON error data. `desktop_approval_timeout` means the start (`ready`)
+or resume (`resumable`) decision expired. `worker_wait_timeout` (`blocked`)
+means the coordinator was waiting for worker progress. Workers may still be
+running. Check the Run and dispatch inventory first. If a checkpoint exists,
+inspect it with `harness status`. Once the previous supervisor has exited and
+the state is verified, reconnect once from the same coordinator with the same
+Run, files and options. Do not create another Run or repeat dispatches.
+
 - **Approve start** opens a native confirmation. Check the Run, local
   worktree, workflow and execution digests, parallelism and allowance.
   Cancel is the default. The coordinator checks the file and binding again.
