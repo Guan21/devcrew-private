@@ -18,6 +18,7 @@ export function createUiTaskActions(set: UISliceSet, get: UISliceGet): Partial<U
     previousViewBeforeTasks: 'terminal',
     previousViewBeforeSettings: 'terminal',
     previousViewBeforeActivity: 'terminal',
+    previousViewBeforeHarness: 'terminal',
     previousViewBeforeProjectMap: 'terminal',
     previousViewBeforeReview: 'terminal',
     previousViewBeforeAutomations: 'terminal',

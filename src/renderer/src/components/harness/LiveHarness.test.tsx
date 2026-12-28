@@ -2,6 +2,8 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { buildHarness } from '../../../../shared/harness/builder'
+import { desktopPlan, type DesktopPlan } from './desktop-plan'
 import { LiveHarness } from './LiveHarness'
 import type { HarnessTarget, HarnessView } from '../../../../shared/harness/control'
 
@@ -113,4 +115,168 @@ it('separates the next allowance from the total estimate and shows receipt refer
   expect(container.textContent).toContain('45¢ per approval')
   expect(container.textContent).toContain('60¢ cumulative')
   expect(container.textContent).toContain('msg_1')
+})
+
+it('removes stale tasks on disconnect and never replays an uncertain start', async () => {
+  const stale = {
+    ...view,
+    phase: 'completed',
+    tasks: [{ id: 'test', taskId: 'task_a', dispatchId: 'ctx_old', state: 'succeeded' }]
+  }
+  request
+    .mockResolvedValueOnce(view)
+    .mockRejectedValueOnce(new Error('uncertain'))
+    .mockResolvedValueOnce(stale)
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce(view)
+  await render()
+  await act(async () => action()!.click())
+  expect(action()).toBeNull()
+  await tick()
+  expect(container.textContent).toContain('ctx_old')
+  await tick()
+  expect(container.textContent).not.toContain('ctx_old')
+  expect(action()).toBeNull()
+  await tick()
+  expect(request.mock.calls.filter(([input]) => input.type !== 'status')).toHaveLength(1)
+})
+
+it('withdraws the previous action during a stalled status read and ignores its late reply', async () => {
+  let finish!: (value: HarnessView) => void
+  const pending = new Promise<HarnessView>((resolve) => {
+    finish = resolve
+  })
+  request
+    .mockResolvedValueOnce(view)
+    .mockReturnValueOnce(pending)
+    .mockResolvedValueOnce({ ...view, phase: 'resumable' })
+  await render()
+  expect(action()?.dataset.harnessAction).toBe('start')
+  await act(async () => vi.advanceTimersByTimeAsync(15_000).then(() => {}))
+  expect(action()).toBeNull()
+  await act(async () => finish(view))
+  expect(action()).toBeNull()
+  await tick()
+  expect(action()?.dataset.harnessAction).toBe('resume')
+  expect(request.mock.calls.every(([input]) => input.type === 'status')).toBe(true)
+})
+
+async function liveFixture(repair = false) {
+  const plan = await desktopPlan(
+    JSON.stringify({
+      ...buildHarness({
+        agent: 'codex',
+        reviewer: 'claude',
+        goal: 'Build filters',
+        acceptance: 'Verify empty results'
+      }),
+      ...(repair && {
+        repair: { maxRounds: 1, spec: 'Repair missing state', retest: 'Check the fix' }
+      })
+    })
+  )
+  const current: HarnessView = {
+    ...view,
+    target: { ...target, digest: plan.digest },
+    phase: 'running',
+    tasks: [
+      { id: 'implement', taskId: 'task_build', dispatchId: 'ctx_build', state: 'succeeded' },
+      { id: 'test', taskId: 'task_test', dispatchId: 'ctx_test', state: 'running' },
+      { id: 'review', taskId: 'task_review', state: 'queued' }
+    ]
+  }
+  return { plan, current }
+}
+async function renderPlan(plan: DesktopPlan, selected: HarnessTarget) {
+  await act(async () => root.render(<LiveHarness target={selected} plan={plan} />))
+}
+
+async function expectCanvas() {
+  await vi.waitFor(async () => {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(container.querySelector('[role=tab][aria-selected=true]')?.textContent).toBe('Run')
+  })
+}
+
+it('locks the approved version, associates dispatches with their own nodes and hides on contact loss', async () => {
+  const { plan, current } = await liveFixture()
+  request.mockResolvedValueOnce(current).mockRejectedValueOnce(new Error('offline'))
+  await renderPlan(plan, current.target)
+  await expectCanvas()
+  const field = container.querySelector('textarea')!
+  expect(field.readOnly).toBe(true)
+  expect(field.value).toBe(plan.manifest.tasks[1].spec)
+  expect(container.textContent).toContain('run_example · task_test · ctx_test')
+  const rows = container.querySelectorAll<HTMLButtonElement>('[role=tabpanel] li button')
+  expect(rows).toHaveLength(3)
+  expect(rows[1].textContent).toContain('Running')
+  expect(rows[2].textContent).toContain('Queued')
+  act(() => rows[2].click())
+  expect(container.textContent).toContain('run_example · task_review')
+  expect(field.value).toBe(plan.manifest.tasks[2].spec)
+  expect(container.querySelector('[role=checkbox]')).toBeNull()
+  expect(request).toHaveBeenCalledTimes(1)
+  await tick()
+  expect(container.querySelector('[role=tab]')).toBeNull()
+  expect(container.textContent).not.toContain('ctx_test')
+})
+
+it('withdraws the canvas for an invalid dispatch, changed task ID, mismatched role or unknown status', async () => {
+  const { plan, current } = await liveFixture()
+  request.mockResolvedValueOnce(current)
+  await renderPlan(plan, current.target)
+  await expectCanvas()
+  const altered = structuredClone(plan)
+  altered.manifest.tasks[1].role = 'implement'
+  await renderPlan(altered, current.target)
+  expect(container.querySelector('[role=tab]')).toBeNull()
+  await renderPlan(plan, current.target)
+  await expectCanvas()
+  const [build, test, review] = current.tasks
+  for (const invalid of [
+    { tasks: [build, { ...test, dispatchId: build.dispatchId }, review] },
+    { tasks: [build, { ...test, taskId: build.taskId }, review] },
+    { tasks: [build, { ...test, id: 'other' }, review] },
+    { tasks: [build, { ...test, dispatchId: undefined }, review] },
+    {
+      phase: 'unverifiable',
+      gap: 'stale_status',
+      tasks: [build, { ...test, state: 'unverifiable' }, review]
+    },
+    { target: { ...current.target, digest: 'b'.repeat(64) } }
+  ]) {
+    request.mockResolvedValueOnce({ ...current, ...invalid })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+    expect(container.querySelector('[role=tab]')).toBeNull()
+  }
+})
+
+it('displays only validated repair nodes and the review decision rather than task completion', async () => {
+  const { plan, current } = await liveFixture(true)
+  current.tasks = [
+    ...current.tasks.map((task) => ({
+      ...task,
+      state: 'succeeded' as const,
+      dispatchId: task.dispatchId ?? 'ctx_review'
+    })),
+    { id: 'repair_1_fix', taskId: 'task_fix', dispatchId: 'ctx_fix', state: 'running' },
+    { id: 'repair_1_test', taskId: 'task_retest', state: 'queued' },
+    { id: 'repair_1_review', taskId: 'task_recheck', state: 'queued' }
+  ]
+  current.reviews = [
+    { taskId: 'task_review', dispatchId: 'ctx_review', messageId: 'msg_1', verdict: 'repair' }
+  ]
+  request.mockResolvedValueOnce(current).mockResolvedValueOnce({ ...current, reviews: [] })
+  await renderPlan(plan, current.target)
+  await expectCanvas()
+  const rows = container.querySelectorAll<HTMLButtonElement>('[role=tabpanel] li button')
+  expect(rows).toHaveLength(6)
+  expect(rows[2].textContent).toContain('Repair requested')
+  expect(container.querySelector('textarea')!.value).toBe('Repair missing state')
+  await tick()
+  expect(container.querySelector('[role=tab]')).toBeNull()
 })

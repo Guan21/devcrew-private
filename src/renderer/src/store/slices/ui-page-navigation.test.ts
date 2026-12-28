@@ -8,6 +8,7 @@ import type { FeatureInteractionState } from '../../../../shared/feature-interac
 import type { TaskSourceContext } from '../../../../shared/task-source-context'
 import type { AppState } from '../types'
 import type { JiraIssue } from '../../../../shared/jira-types'
+import { sanitizeHydratedActiveView } from './ui/ui-slice-hydration-sanitizers'
 import { createUIStore, makePersistedUI } from './ui-slice-test-harness'
 
 const mocks = vi.hoisted(() => ({
@@ -127,6 +128,27 @@ function makeGitLabWorkItem(overrides: Partial<GitLabWorkItem> = {}): GitLabWork
 }
 
 describe('createUISlice settings navigation', () => {
+  it('returns from Harness to the original page without changing the active workspace', () => {
+    const store = createUIStore()
+    store.setState({ activeRepoId: 'repo-1', activeWorktreeId: 'wt-1', activeView: 'automations' })
+    store.getState().openHarnessPage()
+    store.getState().openHarnessPage()
+    expect(store.getState().activeView).toBe('harness')
+    store.getState().closeHarnessPage()
+    expect(store.getState().activeView).toBe('automations')
+    expect(store.getState().activeWorktreeId).toBe('wt-1')
+    expect(store.getState().activeRepoId).toBe('repo-1')
+  })
+
+  it('only restores Harness on desktop', () => {
+    const store = createUIStore()
+    const saved = makePersistedUI({ activeView: 'harness' })
+    store.getState().hydratePersistedUI(saved, 'startup')
+    expect(store.getState().activeView).toBe('harness')
+    vi.stubGlobal('window', { __ORCA_WEB_CLIENT__: true })
+    expect(sanitizeHydratedActiveView(saved.activeView)).toBe('terminal')
+  })
+
   it('opens and closes Project Map without changing the active Agent workspace', () => {
     const store = createUIStore()
     store.setState({ activeRepoId: 'repo-1', activeWorktreeId: 'wt-1' })

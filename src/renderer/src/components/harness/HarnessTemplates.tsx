@@ -9,6 +9,7 @@ import { translate } from '@/i18n/i18n'
 import { MAX_HARNESS_BYTES } from '../../../../shared/harness/manifest'
 import { desktopPlan, type DesktopPlan } from './desktop-plan'
 
+const templatesChanged = 'devcrew:harness-templates-changed'
 const prefix = 'devcrew.harness-template.v1.'
 const templateName = z
   .string()
@@ -42,9 +43,14 @@ function entries() {
 function nameKey(name: string) {
   return name.trim().normalize('NFKC').toLowerCase()
 }
-type Props = { onLoad: (source: string) => void; plan?: DesktopPlan }
+type Props = {
+  onLoad?: (source: string) => void
+  plan?: DesktopPlan
+  readOnly?: boolean
+  defaultOpen?: boolean
+}
 
-export function HarnessTemplates({ plan, onLoad }: Props) {
+export function HarnessTemplates({ plan, onLoad, readOnly, defaultOpen }: Props) {
   const id = useId()
   const [name, setName] = useState('')
   const [consent, setConsent] = useState(false)
@@ -77,8 +83,16 @@ export function HarnessTemplates({ plan, onLoad }: Props) {
     if (!plan) {
       refresh()
     }
-    return () => current.abort()
-  }, [plan])
+    if (readOnly) {
+      window.addEventListener(templatesChanged, refresh)
+      window.addEventListener('storage', refresh)
+    }
+    return () => {
+      current.abort()
+      window.removeEventListener(templatesChanged, refresh)
+      window.removeEventListener('storage', refresh)
+    }
+  }, [plan, readOnly])
   async function save() {
     if (!plan || !valid || !consent || busy) {
       return
@@ -109,6 +123,7 @@ export function HarnessTemplates({ plan, onLoad }: Props) {
         throw new Error('Template ID already exists')
       }
       localStorage.setItem(key, JSON.stringify({ name: name.trim(), content, digest }))
+      window.dispatchEvent(new Event(templatesChanged))
       setName('')
       setConsent(false)
       toast.success(translate('harness.templateSaved', 'Template saved on this device'))
@@ -130,7 +145,7 @@ export function HarnessTemplates({ plan, onLoad }: Props) {
       if (checked.digest !== item.digest || localStorage.getItem(item.key) !== item.raw) {
         throw new Error('Template changed during validation')
       }
-      onLoad(checked.content)
+      onLoad?.(checked.content)
     } catch {
       unavailable()
     } finally {
@@ -146,6 +161,7 @@ export function HarnessTemplates({ plan, onLoad }: Props) {
         throw new Error('Template changed before deletion')
       }
       localStorage.removeItem(item.key)
+      window.dispatchEvent(new Event(templatesChanged))
       refresh()
     } catch {
       unavailable()
@@ -154,6 +170,7 @@ export function HarnessTemplates({ plan, onLoad }: Props) {
 
   return (
     <details
+      open={readOnly || defaultOpen || undefined}
       className="rounded-lg border p-3"
       onToggle={(event) => {
         if (!event.currentTarget.open) {
@@ -248,15 +265,17 @@ export function HarnessTemplates({ plan, onLoad }: Props) {
                   >
                     {translate('harness.templateLoad', 'Load')}
                   </Button>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    disabled={busy}
-                    onClick={() => setSelected(item)}
-                  >
-                    {translate('harness.templateDelete', 'Delete')}
-                  </Button>
+                  {!readOnly && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => setSelected(item)}
+                    >
+                      {translate('harness.templateDelete', 'Delete')}
+                    </Button>
+                  )}
                 </>
               )}
             </div>

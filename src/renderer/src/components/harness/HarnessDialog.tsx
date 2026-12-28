@@ -17,7 +17,7 @@ import { isCoordinatorFile } from './coordinator-commands'
 import { HarnessTemplates } from './HarnessTemplates'
 import { ExecutionReportPanel } from './ExecutionReport'
 
-export default function HarnessDialog() {
+export default function HarnessDialog({ onOpenStudio }: { onOpenStudio?: () => void }) {
   const [draft, setDraft] = useState(initialDraft)
   const [plan, setPlan] = useState<DesktopPlan>()
   const [file, setFile] = useState('')
@@ -40,10 +40,15 @@ export default function HarnessDialog() {
       change({ source, importedName: input.name })
     } catch {
       setError(
-        translate(
-          'harness.badImport',
-          'Cannot import this file. Check the format, UTF-8 encoding, task graph and 64 KiB limit.'
-        )
+        /^pbi(?:[-_]\d+)?\.(?:md|markdown)$/i.test(input.name)
+          ? translate(
+              'harness.pbiImport',
+              'This looks like a PBI. Open Harness Studio and use the PBI input instead.'
+            )
+          : translate(
+              'harness.badImport',
+              'Cannot import this file. Check the format, UTF-8 encoding, task graph and 64 KiB limit.'
+            )
       )
     } finally {
       setBusy(false)
@@ -159,6 +164,11 @@ export default function HarnessDialog() {
         </p>
       )}
       <DialogFooter className="flex-wrap items-center border-t px-6 py-4">
+        {!plan && empty && onOpenStudio && (
+          <Button type="button" variant="outline" disabled={busy} onClick={onOpenStudio}>
+            {translate('harness.openStudio', 'Open Harness Studio')}
+          </Button>
+        )}
         {plan && (
           <Button
             type="button"

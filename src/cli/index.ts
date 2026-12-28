@@ -160,6 +160,11 @@ export async function main(
     const remoteEnvironment =
       hostEnvironmentId ??
       (typeof environmentSelector === 'string' ? environmentSelector : suppressed)
+    const [group, action] = parsed.commandPath
+    const betaCoordinator =
+      profile === 'devcrew' &&
+      (group === 'harness' ||
+        (group === 'orchestration' && ['run-create', 'run-current', 'run-use'].includes(action)))
     let client: RuntimeClient | undefined
     await dispatch(parsed.commandPath, {
       flags: parsed.flags,
@@ -171,7 +176,8 @@ export async function main(
           remotePairingCode,
           remoteEnvironment,
           resolveOrchestrationCliExecutable(),
-          argv
+          argv,
+          betaCoordinator ? readOrcaCliVersion() : undefined
         )
         return client
       },

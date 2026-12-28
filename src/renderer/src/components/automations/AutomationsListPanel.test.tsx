@@ -6,9 +6,10 @@
  * returns no rows cannot take the query and the caret with it.
  */
 
-import { act } from 'react'
+import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { HarnessDialogHost } from '@/components/harness/HarnessLauncher'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { AutomationsListPanel } from './AutomationsListPanel'
 import {
@@ -68,6 +69,14 @@ const HOST_CATALOG = {
   notifyAuthorityChange: () => undefined
 } as unknown as AutomationHostCatalogView
 
+function PanelProviders({ children }: { children: ReactNode }) {
+  return (
+    <TooltipProvider>
+      <HarnessDialogHost>{children}</HarnessDialogHost>
+    </TooltipProvider>
+  )
+}
+
 function renderPanel(
   rows: readonly AutomationListRow[],
   query: string,
@@ -88,7 +97,7 @@ function renderPanel(
   const externalEntries = options.externalEntries ?? []
   act(() => {
     root.render(
-      <TooltipProvider>
+      <PanelProviders>
         <AutomationsListPanel
           hasListItems={rows.length > 0 || externalEntries.length > 0}
           hasFilteredListItems={rows.length > 0 || externalEntries.length > 0}
@@ -140,7 +149,7 @@ function renderPanel(
           onRefresh={() => undefined}
           isRefreshing={false}
         />
-      </TooltipProvider>
+      </PanelProviders>
     )
   })
 }

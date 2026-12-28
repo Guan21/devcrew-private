@@ -36,6 +36,17 @@ export const HARNESS_COMMAND_SPECS: CommandSpec[] = [
     notes: ['Review every instruction before staging tasks. Planning has no runtime effects.']
   },
   {
+    path: ['harness', 'preflight'],
+    summary:
+      'Compare a reviewed Studio export with the current local Run, PBI.md and requested models',
+    usage:
+      'orca harness preflight --file <rehearsal.json> --run <run-id> --worktree identity:<key> [--codex-model <id>] [--claude-model <id>] [--expected-digest <prior-binding>] [--json]',
+    allowedFlags: ['file', 'run', 'worktree', 'codex-model', 'claude-model', 'expected-digest'],
+    notes: [
+      'Read-only. Requires a dedicated empty Run. Specify a model for each agent used. No file is written and no execution approval is issued.'
+    ]
+  },
+  {
     path: ['harness', 'supervise'],
     destructive: true,
     summary: 'Stage and launch workers on one explicitly approved local worktree',

@@ -25,6 +25,7 @@ const allowed = new Set([
   'unauthorized',
   'method_not_found',
   'harness_control_unavailable',
+  'harness_runtime_mismatch',
   'terminal_not_found',
   'agent_not_found',
   'agent_unavailable',
@@ -67,4 +68,12 @@ export function supervisionFailure(error: unknown, operation: NonNullable<Harnes
     ...(reason === 'runtime_unverified' ? { runtimeCode } : {}),
     ...(isOrchestrationRetryRequestId(requestId) ? { requestId } : {})
   }
+}
+
+export function supervisionMessage(failure: ReturnType<typeof supervisionFailure>, run: string) {
+  const reason =
+    failure.runtimeCode === 'harness_runtime_mismatch'
+      ? 'runtime mismatch, use a new agent terminal in the matching DevCrew Beta installation'
+      : failure.reason
+  return `Supervision stopped (${reason}). Inspect Run ${run} before recovery. Active workers may continue.`
 }

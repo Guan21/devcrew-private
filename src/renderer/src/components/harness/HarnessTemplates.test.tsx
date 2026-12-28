@@ -91,6 +91,29 @@ it('only stores reviewed plans after plaintext opt-in, then loads canonical sour
   await click('Load')
   await vi.waitFor(() => expect(load).toHaveBeenCalledWith(plan.content))
 })
+it('shows existing templates in Studio and refreshes when a new one is saved', async () => {
+  const original = JSON.stringify({ name: 'Original', content: plan.content, digest: plan.digest })
+  localStorage.setItem('devcrew.harness-template.v1.original', original)
+  act(() =>
+    root.render(
+      <>
+        <HarnessTemplates readOnly onLoad={load} />
+        <HarnessTemplates plan={plan} onLoad={load} />
+      </>
+    )
+  )
+  expect(container.querySelector('details')?.open).toBe(true)
+  expect(container.textContent).toContain('Original')
+  expect(container.textContent).not.toContain('Delete')
+  enterName('Second')
+  consent()
+  await click('Save template')
+  await vi.waitFor(() => expect(container.textContent).toContain('Second'))
+  expect(localStorage.getItem('devcrew.harness-template.v1.original')).toBe(original)
+  expect(container.textContent).not.toContain('Delete')
+  await click('Load')
+  expect(load).toHaveBeenCalledWith(plan.content)
+})
 it('rejects duplicate and invalid names without overwriting a saved plan', async () => {
   await save()
   const original = localStorage.getItem(localStorage.key(0)!)

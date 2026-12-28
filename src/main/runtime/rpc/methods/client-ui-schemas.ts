@@ -98,6 +98,7 @@ const TopLevelViewSchema = z.enum([
   'tasks',
   'activity',
   'project-map',
+  'harness',
   'review',
   'automations',
   'space',

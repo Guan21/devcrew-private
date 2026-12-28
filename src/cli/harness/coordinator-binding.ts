@@ -27,7 +27,7 @@ type GateList = { runId: string; count: number; gates: unknown[] }
 
 export async function pinCoordinator(
   client: HandlerContext['client'],
-  { run, worktree }: ExecutionTarget,
+  { run, worktree }: Pick<ExecutionTarget, 'run' | 'worktree'>,
   from: string,
   timeLeft: () => number,
   verifyExisting?: (
@@ -73,7 +73,7 @@ export async function pinCoordinator(
         gates.gates.length === 0,
       'decision_gate'
     )
-    return { workspace: tree.id, generation: current.consumer_generation }
+    return { workspace: tree.id, generation: current.consumer_generation, path: tree.path }
   }
 
   // One lost local read may be repeated only under an existing pin. Never retry a mutation.
@@ -97,12 +97,14 @@ export async function pinCoordinator(
       return binding()
     }
   }
-  const pinned = verifyExisting ? await revalidate() : await binding()
+  const { path, ...pinned } = verifyExisting ? await revalidate() : await binding()
   verifyExisting?.(runtimeId, pinned)
   async function check() {
     const current = await revalidate()
     requireProof(
-      current.workspace === pinned.workspace && current.generation === pinned.generation,
+      current.workspace === pinned.workspace &&
+        current.generation === pinned.generation &&
+        current.path === path,
       'binding_changed'
     )
     timeLeft()
@@ -125,5 +127,5 @@ export async function pinCoordinator(
     )
     verifyInventory(run, attempts, inventory)
   }
-  return { pinned, check, read, runtimeId, checkHistory, taskRows }
+  return { pinned, path, check, read, runtimeId, checkHistory, taskRows }
 }

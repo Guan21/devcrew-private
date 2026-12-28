@@ -116,6 +116,7 @@ export type TopLevelView =
   | 'tasks'
   | 'activity'
   | 'project-map'
+  | 'harness'
   | 'review'
   | 'automations'
   | 'space'

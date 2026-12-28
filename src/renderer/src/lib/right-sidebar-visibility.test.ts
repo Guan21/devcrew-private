@@ -35,6 +35,7 @@ describe('right sidebar visibility helpers', () => {
       'tasks',
       'activity',
       'project-map',
+      'harness',
       'review',
       'automations',
       'space',

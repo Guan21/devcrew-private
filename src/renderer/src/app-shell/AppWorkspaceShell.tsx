@@ -17,6 +17,7 @@ const WorktreeCreationPanel = lazy(
   () => import('../components/worktree-creation/WorktreeCreationPanel')
 )
 const TaskPage = lazy(() => import('../components/task-page/TaskPage'))
+const HarnessStudio = lazy(() => import('../components/harness/HarnessStudio'))
 const AutomationsPage = lazy(() => import('../components/automations/AutomationsPage'))
 const ProjectPulsePage = lazy(() => import('./ProjectPulseDesktopPage'))
 const ProjectMapDesktopPage = lazy(() => import('./ProjectMapDesktopPage'))
@@ -73,6 +74,7 @@ function ActivePage({ layout }: { layout: AppChromeLayout }): React.JSX.Element 
       {activeView === 'skills' ? <SkillsPage /> : null}
       {activeView === 'artifacts' ? <ArtifactsPage /> : null}
       {activeView === 'tasks' ? <TaskPage /> : null}
+      {activeView === 'harness' ? <HarnessStudio /> : null}
       {activeView === 'automations' ? <AutomationsPage /> : null}
       {activeView === 'activity' ? <ProjectPulsePage /> : null}
       {activeView === 'project-map' ? <ProjectMapDesktopPage /> : null}
@@ -158,9 +160,10 @@ export function AppWorkspaceShell(props: {
               )
             ) : null}
             <div className="flex flex-col flex-1 min-w-0 min-h-0 overflow-hidden">
-              {/* Why: automations/artifacts own their page headers; the stacked titlebar would be an empty 36px stripe. */}
+              {/* Why: automations/harness/artifacts own their page headers; the stacked titlebar would be an empty 36px stripe. */}
               {layout.stackedSidebarOpen &&
               layout.activeView !== 'automations' &&
+              layout.activeView !== 'harness' &&
               layout.activeView !== 'artifacts' ? (
                 <div className="titlebar">{titlebarMainStrip}</div>
               ) : null}

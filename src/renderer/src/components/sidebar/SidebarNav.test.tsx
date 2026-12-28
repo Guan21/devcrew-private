@@ -14,6 +14,7 @@ import { PSEUDO_LOCALIZATION_LOCALE } from '../../i18n/pseudo-localization'
 const mocks = vi.hoisted(() => ({
   state: {} as Record<string, unknown>,
   openTaskPage: vi.fn(),
+  openHarnessPage: vi.fn(),
   openAutomationsPage: vi.fn(),
   openActivityPage: vi.fn(),
   openProjectMapPage: vi.fn(),
@@ -131,6 +132,7 @@ function setSidebarState({
     repos,
     activeView: 'worktrees',
     openTaskPage: mocks.openTaskPage,
+    openHarnessPage: mocks.openHarnessPage,
     openAutomationsPage: mocks.openAutomationsPage,
     openActivityPage: mocks.openActivityPage,
     openProjectMapPage: mocks.openProjectMapPage,
@@ -323,6 +325,26 @@ describe('SidebarNav', () => {
     await clickButton(reviewButton)
 
     expect(mocks.openReviewQueuePage).toHaveBeenCalledOnce()
+  })
+
+  it('keeps desktop Harness accessible with Automations hidden', async () => {
+    setSidebarState({ settings: { ...getDefaultSettings('/tmp'), showAutomationsButton: false } })
+    mocks.state.activeView = 'harness'
+    const container = await renderSidebarNav()
+    expect(queryButtonByText(container, 'Automations')).toBeNull()
+    const button = getButtonByText(container, 'Harness')
+    expect(button.getAttribute('aria-current')).toBe('page')
+    await clickButton(button)
+    expect(mocks.openHarnessPage).toHaveBeenCalledOnce()
+  })
+
+  it('keeps Harness off the web sidebar', async () => {
+    vi.stubGlobal('__ORCA_WEB_CLIENT__', true)
+    try {
+      expect(queryButtonByText(await renderSidebarNav(), 'Harness')).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('opens Project Map from an accessible selected sidebar entry', async () => {

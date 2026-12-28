@@ -1,7 +1,29 @@
+import type { HarnessManifest } from '../../../../shared/harness/manifest'
 import { expect, it } from 'vitest'
 import { coordinatorCommands, runInput } from './coordinator-commands'
 
 const target = {
+  manifest: {
+    version: 1 as const,
+    name: 'Review',
+    goal: 'Check a candidate',
+    tasks: [
+      {
+        id: 'build',
+        agent: 'codex' as const,
+        role: 'implement' as const,
+        spec: 'Build',
+        dependsOn: []
+      },
+      {
+        id: 'review',
+        agent: 'codex' as const,
+        role: 'review' as const,
+        spec: 'Check',
+        dependsOn: ['build']
+      }
+    ]
+  },
   file: 'workflow.v1.json',
   run: 'run_123',
   worktree: 'identity:wt2:local:qa-1',
@@ -70,11 +92,17 @@ it('summarizes matching reports, suggesting a command only for a resumable statu
     })
     expect(pasted({ ...bound, status: phase, tasks, resumeDigest })?.approved).toBeUndefined()
   }
-  const progress = pasted({
-    ...status,
-    tasks: [done, queued],
-    budget: { totalStarts: 1, totalEstimatedUsdCents: 45 }
-  })
+  const progress = pasted(
+    {
+      ...status,
+      tasks: [done, queued],
+      budget: { totalStarts: 1, totalEstimatedUsdCents: 45 }
+    },
+    {
+      ...target.manifest,
+      limits: { estimate: { maxUsdCents: 90, usdCentsPerStart: { codex: 45 } } }
+    }
+  )
   expect(progress?.action).toBe('resume')
   expect(progress?.progress).toEqual({
     status: 'resumable',
@@ -82,7 +110,7 @@ it('summarizes matching reports, suggesting a command only for a resumable statu
     total: 2,
     totalEstimatedUsdCents: 45
   })
-  expect(pasted({ ...status, next: 'repair', tasks: [done, reviewed] })?.action).toBe('resume')
+  expect(pasted({ ...status, next: 'repair', tasks: [done, reviewed] })?.invalidReceipt).toBe(true)
 })
 
 it('never offers resume after malformed, duplicated or inconsistent task and budget data', () => {
@@ -138,8 +166,8 @@ it('never offers resume after malformed, duplicated or inconsistent task and bud
   }
 })
 
-function pasted(result: unknown) {
-  return coordinatorCommands({ ...target, receipt: JSON.stringify({ ok: true, result }) })
+function pasted(result: unknown, manifest: HarnessManifest = target.manifest) {
+  return coordinatorCommands({ ...target, manifest, receipt: JSON.stringify({ ok: true, result }) })
 }
 
 it('returns only plan and status until a corresponding CLI receipt is pasted', () => {
@@ -248,4 +276,38 @@ it('requires successful CLI JSON and caps input at 256 KiB of UTF-8', () => {
       invalidReceipt: true
     })
   }
+})
+
+it('checks task identity, order and unmet dependencies against the reviewed workflow', () => {
+  for (const tasks of [
+    [{ ...done, id: 'another' }, queued],
+    [queued, done],
+    [{ ...done, state: 'queued', dispatchId: undefined }, queued],
+    [{ ...done, state: 'queued', dispatchId: undefined }, reviewed]
+  ]) {
+    expect(pasted({ ...status, tasks })).toEqual({ ...initial, invalidReceipt: true })
+  }
+})
+
+it('offers repair only after a matching review requested it', () => {
+  const manifest: HarnessManifest = {
+    ...target.manifest,
+    tasks: [
+      target.manifest.tasks[0],
+      { id: 'test', role: 'test', spec: 'Test', agent: 'codex', dependsOn: ['build'] },
+      { ...target.manifest.tasks[1], dependsOn: ['test'] }
+    ],
+    repair: { maxRounds: 1, spec: 'Fix', retest: 'Retest' }
+  }
+  const result = {
+    ...status,
+    next: 'repair',
+    tasks: [done, { ...done, id: 'test', taskId: 'task_3', dispatchId: 'ctx_c' }, reviewed]
+  }
+  const review = { taskId: 'task_2', dispatchId: 'ctx_b', messageId: 'msg_x', verdict: 'repair' }
+  expect(pasted({ ...result, reviews: [review] }, manifest)?.action).toBe('resume')
+  expect(pasted(result, manifest)?.invalidReceipt).toBe(true)
+  expect(
+    pasted({ ...result, reviews: [{ ...review, verdict: 'pass' }] }, manifest)?.invalidReceipt
+  ).toBe(true)
 })

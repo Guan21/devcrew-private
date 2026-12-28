@@ -1,9 +1,11 @@
+import { withTimeout } from '../../../../shared/promise-timeout-fallback'
 import { phaseLabels, taskLabels } from './execution-labels'
 import { useEffect, useRef, useState } from 'react'
 import { Activity, Pause, Play } from 'lucide-react'
 import type { HarnessAction, HarnessTarget, HarnessView } from '../../../../shared/harness/control'
 import { Button } from '@/components/ui/button'
 import { translate } from '@/i18n/i18n'
+import { LiveRunCanvas } from './canvas/LiveRunCanvas'
 import { ExecutionReportPanel } from './ExecutionReport'
 import type { DesktopPlan } from './desktop-plan'
 
@@ -20,7 +22,6 @@ function matches(view: HarnessView | null, target: HarnessTarget) {
 export function LiveHarness({ target, plan }: { target: HarnessTarget; plan?: DesktopPlan }) {
   const [view, setView] = useState<HarnessView | null>(null)
   const [busy, setBusy] = useState(false)
-  const [offline, setOffline] = useState(true)
   const [declined, setDeclined] = useState(false)
   const requesting = useRef(false)
   const version = useRef(0)
@@ -32,40 +33,35 @@ export function LiveHarness({ target, plan }: { target: HarnessTarget; plan?: De
     }
     const selected = { digest, run, worktree, maxParallel }
     let closed = false
-    let timer: ReturnType<typeof setTimeout>
+    let reading = false
     async function poll() {
-      if (!requesting.current) {
-        const generation = version.current
-        let value: HarnessView | null = null
-        try {
-          value = await api!.request({ type: 'status', target: selected })
-        } catch {
-          /* Contact loss is not completion. */
-        }
-        if (closed) {
-          return
-        }
-        if (generation === version.current) {
-          if (matches(value, selected)) {
-            setView(value)
-            setOffline(false)
-          } else {
-            setOffline(true)
-          }
-        }
+      if (reading || requesting.current) {
+        return
       }
-      timer = setTimeout(() => void poll(), 1500)
+      reading = true
+      const generation = version.current
+      const pending = Promise.resolve().then(() =>
+        api!.request({ type: 'status', target: selected })
+      )
+      const value = await withTimeout(pending, 5_000, null)
+      if (!closed && generation === version.current) {
+        setView(matches(value, selected) ? value : null)
+      }
+      // Discard a late reply without stacking more reads on a stalled coordinator.
+      await pending.catch(() => null)
+      reading = false
     }
+    const timer = setInterval(() => void poll(), 1500)
     void poll()
     return () => {
       closed = true
-      clearTimeout(timer)
+      clearInterval(timer)
     }
   }, [digest, run, worktree, maxParallel])
   const current = matches(view, target) ? view : null
   async function submit(type: HarnessAction) {
     const api = window.api.harnessControl
-    if (!api || !current || offline || requesting.current || current.queued) {
+    if (!api || !current || requesting.current || current.queued) {
       return
     }
     requesting.current = true
@@ -86,10 +82,10 @@ export function LiveHarness({ target, plan }: { target: HarnessTarget; plan?: De
         setView(result)
       } else {
         setDeclined(true)
-        setOffline(true)
+        setView(null)
       }
     } catch {
-      setOffline(true)
+      setView(null)
     } finally {
       requesting.current = false
       setBusy(false)
@@ -102,9 +98,8 @@ export function LiveHarness({ target, plan }: { target: HarnessTarget; plan?: De
     pause: translate('harness.livePause', 'Pause scheduling'),
     resume: translate('harness.liveResume', 'Renew allowance and resume')
   }
-  const action = offline
-    ? null
-    : current?.phase === 'ready'
+  const action =
+    current?.phase === 'ready'
       ? 'start'
       : current?.phase === 'running'
         ? 'pause'
@@ -116,7 +111,7 @@ export function LiveHarness({ target, plan }: { target: HarnessTarget; plan?: De
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="flex items-center gap-2 font-medium" role="status">
           <Activity className="size-4" />
-          {offline || !current
+          {!current
             ? translate('harness.liveUnavailable', 'No current coordinator update')
             : phases[current.phase]}
         </span>
@@ -143,7 +138,7 @@ export function LiveHarness({ target, plan }: { target: HarnessTarget; plan?: De
           )}
         </p>
       )}
-      {offline && (
+      {!current && (
         <p className="text-xs text-muted-foreground">
           {translate(
             'harness.liveOffline',
@@ -178,6 +173,11 @@ export function LiveHarness({ target, plan }: { target: HarnessTarget; plan?: De
               )}
           </p>
           {current.tasks.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              {translate('harness.unverifiedChecks', 'Tests unverified · Acceptance pending')}
+            </p>
+          )}
+          {current.tasks.length > 0 && (
             <ol className="divide-y rounded-md border bg-background px-3">
               {current.tasks.map((task) => (
                 <li key={task.taskId} className="py-2 text-xs [overflow-wrap:anywhere]">
@@ -192,6 +192,13 @@ export function LiveHarness({ target, plan }: { target: HarnessTarget; plan?: De
                 </li>
               ))}
             </ol>
+          )}
+          {!busy && plan && current.tasks.length > 0 && current.phase !== 'unverifiable' && (
+            <LiveRunCanvas
+              key={JSON.stringify([current.sessionId, current.executionDigest, current.target.run])}
+              plan={plan}
+              view={current}
+            />
           )}
           <details>
             <summary className="cursor-pointer text-xs font-medium">
@@ -217,9 +224,7 @@ export function LiveHarness({ target, plan }: { target: HarnessTarget; plan?: De
               {current.executionDigest}
             </code>
           </details>
-          {plan && !offline && current.tasks.length > 0 && (
-            <ExecutionReportPanel plan={plan} view={current} />
-          )}
+          {plan && current.tasks.length > 0 && <ExecutionReportPanel plan={plan} view={current} />}
         </>
       )}
     </section>

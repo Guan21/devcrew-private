@@ -10,6 +10,35 @@ and launch workers. Plans with `repair` require supervision. **Do not run
 both commands on the same Run.** Plans with resource limits also require
 supervision and a checkpoint.
 
+## Rehearse a PBI in Harness Studio
+
+Open **Harness → My workflows**. Choose the order-filter example to try the seven stages, or choose **Your PBI** to paste requirements or select a local Markdown file. Use one numbered acceptance criterion per line, for example:
+
+```text
+Feature: Order filters
+Story: I need to filter visible orders by status.
+AC1: Show all visible orders initially.
+AC2: Filter pending orders and return to page one.
+AC3: Clear old rows and show the empty state when nothing matches.
+AC4: Clear the filter and restore all visible orders on page one.
+```
+
+Confirm the parsed input. In the built-in example, follow the AC3 finding to the independent test stage. Add the missing test plan and choose **Review again**. Review the changes, dependencies and manual checks before exporting. The preview does not start an agent. A planned test, a test result and human acceptance are separate facts.
+
+**Save steps** keeps reusable instructions in the personal template store after confirmation. It leaves out the run's PBI and coverage table. Remove any sensitive details from custom instructions. **Export plan and findings** writes a plain-text rehearsal including the input, findings and differences. Open that file in Studio to review it again. It is not an execution manifest or an approval.
+
+**Draft from session** accepts a selected redacted excerpt. Check the cited lines before accepting suggestions. If your organization allows external review, the blank review template binds a pasted suggestion to the current review. Provide only approved redacted material to the approved model yourself. Studio does not transmit the session or authenticate the origin of pasted advice. Inspect the change, accept or discard it and review again. No suggestion can approve design or satisfy a missing test by itself.
+
+## Check a Studio target
+
+After exporting a reviewed plan, expand **Check the execution target**. Use a matching local coordinator with a dedicated, empty Run. The registered secondary worktree must already contain a regular `PBI.md` matching the reviewed UTF-8 input byte for byte. The check never creates, replaces or normalizes files. From the private export directory, run:
+
+```bash
+orca harness preflight --file rehearsal.json --run <run-id> --worktree "identity:<local-worktree-key>" --codex-model <model-id> --json
+```
+
+Supply `--claude-model` as well if the plan uses Claude. Specify the requested model for every agent in the plan. Repeat with `--expected-digest <bindingDigest>` to check for changes. The command inspects the current Run, empty task and worker history, worktree, PBI, rule version, coverage, exceptions and requested models. A mismatch stops the check. The result cannot attest to the model used by a provider or authorize a launch. Keep Studio plans in rehearsal mode until the execution host can verify these facts at dispatch and resume.
+
 ## Prepare a workflow on the desktop
 
 Open **Automations → Harness** in the desktop app. Drafting and preview

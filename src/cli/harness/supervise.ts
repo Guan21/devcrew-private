@@ -2,7 +2,7 @@ import { pinCoordinator } from './coordinator-binding'
 import type { DesktopControl } from './connect'
 import { schedulingBudget } from './budget'
 import { assertAgentAllowedForBuildProfile } from '../../shared/corporate-build-profile'
-import { supervisionFailure } from './supervision-failure'
+import { supervisionFailure, supervisionMessage } from './supervision-failure'
 import type { HarnessPulse } from '../../shared/harness/control'
 import type { HandlerContext } from '../dispatch'
 import { callOrchestrationMutation } from '../handlers/orchestration/mutation-request'
@@ -286,17 +286,13 @@ export async function supervise(
     }
   } catch (error) {
     const failure = supervisionFailure(error, operation)
-    const { reason, gap } = failure
+    const { gap } = failure
     if (gap && control && gap !== 'control' && gap !== 'binding') {
       await control.unverifiable(report(), gap).catch(() => undefined)
     }
-    throw new RuntimeClientError(
-      'harness_supervision_paused',
-      `Supervision stopped (${reason}). Inspect Run ${run} before recovery. Active workers may continue.`,
-      {
-        ...report(),
-        ...failure
-      }
-    )
+    throw new RuntimeClientError('harness_supervision_paused', supervisionMessage(failure, run), {
+      ...report(),
+      ...failure
+    })
   }
 }

@@ -8,6 +8,7 @@ const TOP_LEVEL_VIEW_LOOKUP: Record<TopLevelView, true> = {
   tasks: true,
   activity: true,
   'project-map': true,
+  harness: true,
   review: true,
   automations: true,
   space: true,

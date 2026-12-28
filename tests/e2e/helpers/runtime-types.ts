@@ -65,7 +65,6 @@ declare global {
   interface Window {
     __store?: AppStore
     __dictationMeterE2E?: { publish(meter: DictationMeterState): void }
-    __paneManagers?: Map<string, PaneManagerLike>
   }
 }
 

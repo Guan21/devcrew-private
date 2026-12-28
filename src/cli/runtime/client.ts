@@ -12,6 +12,7 @@ import type { PairingOffer } from '../../shared/pairing'
 import { launchOrcaApp } from './launch'
 import { resolveCliBuildProfile } from '../packaged-build-profile'
 import { getDefaultUserDataPath, readMetadata } from './metadata'
+import { betaCoordinatorCheck } from './beta-coordinator'
 import { getCliStatus, projectRemoteAppStatus } from './status'
 import { sendRequest } from './transport'
 import { RuntimeClientError, RuntimeRpcFailureError, type RuntimeRpcSuccess } from './types'
@@ -52,6 +53,7 @@ export class RuntimeClient {
   private readonly environmentSelector: string | null
   private readonly cliExecutable: string
   private readonly originalArgs: readonly string[] | undefined
+  private readonly checkBetaCoordinator?: ReturnType<typeof betaCoordinatorCheck>
   private readonly remoteCompat: RemoteRuntimeCompatGate
   private orchestrationContractCheck: Promise<void> | null = null
   private readonly orchestrationCompatibility = createOrchestrationCompatibilityEnvelope(
@@ -67,10 +69,14 @@ export class RuntimeClient {
     remotePairingCode = process.env.ORCA_PAIRING_CODE ?? process.env.ORCA_REMOTE_PAIRING ?? null,
     environmentSelector = process.env.ORCA_ENVIRONMENT ?? null,
     cliExecutable = resolveOrchestrationCliExecutable(),
-    originalArgs?: readonly string[]
+    originalArgs?: readonly string[],
+    betaVersion?: string | null
   ) {
     if ((remotePairingCode || environmentSelector) && resolveCliBuildProfile() === 'devcrew') {
       throw new RuntimeClientError('invalid_argument', 'Remote targets are unavailable in DevCrew.')
+    }
+    if (betaVersion !== undefined) {
+      this.checkBetaCoordinator = betaCoordinatorCheck(betaVersion)
     }
     this.userDataPath = userDataPath
     this.requestTimeoutMs = requestTimeoutMs
@@ -166,6 +172,9 @@ export class RuntimeClient {
       return response
     }
     const metadata = readMetadata(this.userDataPath)
+    if (this.checkBetaCoordinator) {
+      await this.checkBetaCoordinator(metadata, effectiveTimeoutMs)
+    }
     let response
     try {
       response = await sendRequest<TResult>(metadata, method, params, effectiveTimeoutMs, envelope)

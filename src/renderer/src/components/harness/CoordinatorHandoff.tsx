@@ -69,7 +69,14 @@ export function CoordinatorHandoff({
   const [confirmed, setConfirmed] = useState(false)
   const linux =
     window.api?.platform?.get?.()?.platform === 'linux' || navigator.userAgent.includes('Linux')
-  const commands = coordinatorCommands({ file, digest, ...target, receipt, linux })
+  const commands = coordinatorCommands({
+    manifest: plan.manifest,
+    file,
+    digest,
+    ...target,
+    receipt,
+    linux
+  })
   function field(key: keyof typeof target, label: string, hint: string) {
     return (
       <div className="min-w-0 space-y-2">
@@ -98,7 +105,7 @@ export function CoordinatorHandoff({
       <p className="text-xs text-muted-foreground">
         {translate(
           'harness.instructions',
-          'Use a local coordinator in the saved file’s private folder. Check the bound Run with orca orchestration run-current --json. Choose a secondary local worktree. Copying a command does not run it.'
+          'Confirm the terminal and CLI belong to this desktop installation. Use a local coordinator in the saved file’s private folder. Check the bound Run with orca orchestration run-current --json. Choose a secondary local worktree. Copying a command does not run it.'
         ).replace('orca orchestration', linux ? 'orca-ide orchestration' : 'orca orchestration')}
       </p>
       <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-3">

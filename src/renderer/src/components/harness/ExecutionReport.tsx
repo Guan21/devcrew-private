@@ -13,6 +13,7 @@ import {
   reportMarkdown,
   type ExecutionReport
 } from '../../../../shared/harness/report'
+import { ManualTestRecord, type TestRecord } from './ManualTestRecord'
 import type { DesktopPlan } from './desktop-plan'
 
 type Props = { plan: DesktopPlan; view?: HarnessView; receipt?: string }
@@ -36,7 +37,7 @@ function Summary({ report }: { report: ExecutionReport }) {
   const states = taskLabels()
   const [saving, setSaving] = useState(false)
   const busy = useRef(false)
-  async function save(format: 'json' | 'md') {
+  async function save(format: 'json' | 'md', record?: TestRecord) {
     if (busy.current) {
       return
     }
@@ -44,12 +45,19 @@ function Summary({ report }: { report: ExecutionReport }) {
     setSaving(true)
     try {
       const result = await window.api.fs.saveDownloadedFile({
-        suggestedName: `harness-${report.run}-${report.executionDigest.slice(0, 10)}.${format}`,
-        content: format === 'json' ? JSON.stringify(report, null, 2) : reportMarkdown(report),
+        suggestedName: record
+          ? `harness-${report.run}-${record.id}-manual.json`
+          : `harness-${report.run}-${report.executionDigest.slice(0, 10)}.${format}`,
+        content:
+          format === 'json' ? JSON.stringify(record ?? report, null, 2) : reportMarkdown(report),
         encoding: 'utf8'
       })
       if (!result.canceled) {
-        toast.success(translate('harness.reportSaved', 'Execution report saved'))
+        toast.success(
+          record
+            ? translate('harness.recordSaved', 'Test record saved')
+            : translate('harness.reportSaved', 'Execution report saved')
+        )
       }
     } catch {
       toast.error(
@@ -89,6 +97,7 @@ function Summary({ report }: { report: ExecutionReport }) {
           </p>
         )}
       </div>
+      <p>{translate('harness.unverifiedChecks', 'Tests unverified · Acceptance pending')}</p>
       <ol className="divide-y">
         {report.tasks.map((t) => (
           <li key={t.id} className="flex flex-wrap items-center justify-between gap-1 py-1.5">
@@ -102,6 +111,28 @@ function Summary({ report }: { report: ExecutionReport }) {
           </li>
         ))}
       </ol>
+      {report.phase !== 'unverifiable' &&
+        report.tasks.map((task) =>
+          task.role === 'test' && task.state === 'succeeded' && task.dispatchId ? (
+            <ManualTestRecord
+              key={JSON.stringify([
+                report.source,
+                report.digest,
+                report.run,
+                report.worktree,
+                report.maxParallel,
+                report.executionDigest,
+                task.id,
+                task.taskId,
+                task.dispatchId
+              ])}
+              report={report}
+              task={{ id: task.id, taskId: task.taskId, dispatchId: task.dispatchId }}
+              saving={saving}
+              save={(record) => void save('json', record)}
+            />
+          ) : null
+        )}
       <p className="text-muted-foreground">
         {translate(
           'harness.reportCaution',
@@ -219,7 +250,7 @@ export function ExecutionReportPanel({ plan, view, receipt }: Props) {
             )}
           </p>
         )}
-        {data && <Summary report={data} />}
+        {data && <Summary key={view?.sessionId} report={data} />}
       </div>
     </details>
   )

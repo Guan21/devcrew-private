@@ -7,6 +7,13 @@ import {
 
 export function createUiViewActions(set: UISliceSet, get: UISliceGet): Partial<UISlice> {
   return {
+    openHarnessPage: () =>
+      set((state) => ({
+        activeView: 'harness',
+        previousViewBeforeHarness:
+          state.activeView === 'harness' ? state.previousViewBeforeHarness : state.activeView
+      })),
+    closeHarnessPage: () => set((state) => ({ activeView: state.previousViewBeforeHarness })),
     openProjectMapPage: () => {
       set((state) => ({
         activeView: 'project-map',

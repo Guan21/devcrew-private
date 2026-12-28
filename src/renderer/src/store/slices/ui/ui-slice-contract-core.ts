@@ -109,6 +109,7 @@ export type UiViewHistory =
   | 'tasks'
   | 'activity'
   | 'project-map'
+  | 'harness'
   | 'review'
   | 'automations'
   | 'space'
@@ -145,6 +146,7 @@ export type UISliceCore = {
   previousViewBeforeTasks: Exclude<UiViewHistory, 'tasks'>
   previousViewBeforeSettings: Exclude<UiViewHistory, 'settings'>
   previousViewBeforeActivity: Exclude<UiViewHistory, 'activity'>
+  previousViewBeforeHarness: Exclude<UiViewHistory, 'harness'>
   previousViewBeforeProjectMap: Exclude<UiViewHistory, 'project-map'>
   previousViewBeforeReview: Exclude<UiViewHistory, 'review'>
   previousViewBeforeAutomations: Exclude<UiViewHistory, 'automations'>
@@ -168,6 +170,8 @@ export type UISliceCore = {
   closeTaskPage: () => void
   openActivityPage: () => void
   closeActivityPage: () => void
+  openHarnessPage: () => void
+  closeHarnessPage: () => void
   openProjectMapPage: () => void
   closeProjectMapPage: () => void
   openReviewQueuePage: () => void

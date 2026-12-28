@@ -1,10 +1,11 @@
-import { z } from 'zod'
-import { MAX_RECEIPT_BYTES } from '../../../../shared/harness/report'
+import type { HarnessManifest } from '../../../../shared/harness/manifest'
+import { MAX_RECEIPT_BYTES, reportFromReceipt } from '../../../../shared/harness/report'
 import { normalizeBrowserDownloadFilename } from '../../../../shared/browser-download-filename'
 import { isHarnessPlacement } from '../../../../shared/harness/preview'
 import { getOrcaCliCommandNameForPlatform } from '../../../../shared/orca-cli-command-name'
 
 type CoordinatorInput = {
+  manifest: HarnessManifest
   file: string
   digest: string
   run: string
@@ -31,93 +32,52 @@ type Progress = {
   totalEstimatedUsdCents?: number
 }
 
-const taskReceipt = z.object({
-  id: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,47}$/),
-  taskId: z.string().regex(/^task_[\w-]{1,128}$/),
-  dispatchId: z
-    .string()
-    .regex(/^ctx_[\w-]{1,128}$/)
-    .optional(),
-  state: z.enum(['queued', 'running', 'succeeded'])
-})
-const budgetReceipt = z
-  .object({
-    totalStarts: z.number().int().min(0).max(12).optional(),
-    totalEstimatedUsdCents: z.number().int().nonnegative().optional()
-  })
-  .optional()
-
 function summarize(
-  result: Record<string, unknown>,
-  budget: z.infer<typeof budgetReceipt>,
-  parallel: number
+  manifest: HarnessManifest,
+  digest: string,
+  receipt: string,
+  { status, next }: Record<string, unknown>
 ): Progress | null {
-  const { tasks, status } = result
   if (
-    !Array.isArray(tasks) ||
-    tasks.length < 2 ||
-    tasks.length > 12 ||
-    (status !== 'paused' &&
-      status !== 'running' &&
-      status !== 'workers_succeeded' &&
-      status !== 'resumable')
+    status !== 'paused' &&
+    status !== 'running' &&
+    status !== 'workers_succeeded' &&
+    status !== 'resumable'
   ) {
     return null
   }
-  const ids = new Set<string>()
-  const taskIds = new Set<string>()
-  const dispatchIds = new Set<string>()
-  const queued = new Set<string>()
-  let completed = 0
-  for (const item of tasks) {
-    const parsed = taskReceipt.safeParse(item)
-    if (!parsed.success) {
+  try {
+    const { tasks, completed, totalEstimatedUsdCents } = reportFromReceipt(
+      { manifest, digest },
+      receipt
+    )
+    if (status === 'running' && !tasks.some((task) => task.state === 'running')) {
       return null
     }
-    const { id, taskId, dispatchId, state } = parsed.data
-    if (ids.has(id) || taskIds.has(taskId)) {
-      return null
-    }
-    ids.add(id)
-    taskIds.add(taskId)
-    if (state === 'queued') {
-      if (dispatchId) {
+    if (status === 'resumable') {
+      const pending = tasks.filter((task) => task.state === 'queued')
+      if (pending.length) {
+        const definition = manifest.tasks.find((task) => task.id === next)
+        const ready = definition
+          ? definition.dependsOn.every((id) =>
+              tasks.some((task) => task.id === id && task.state === 'succeeded')
+            )
+          : pending[0].id === next
+        if (!ready || !pending.some((task) => task.id === next)) {
+          return null
+        }
+      } else if (next !== 'repair' || tasks.at(-1)?.review?.verdict !== 'repair') {
         return null
       }
-      queued.add(id)
-    } else {
-      if (!dispatchId || dispatchIds.has(dispatchId)) {
-        return null
-      }
-      dispatchIds.add(dispatchId)
-      if (state === 'succeeded') {
-        completed++
-      }
     }
-  }
-  const active = dispatchIds.size - completed
-  if (
-    (status === 'running' ? active === 0 : active !== 0) ||
-    active > parallel ||
-    (status === 'workers_succeeded' && completed !== tasks.length) ||
-    (budget?.totalStarts !== undefined && budget.totalStarts !== dispatchIds.size)
-  ) {
+    return {
+      status,
+      completed,
+      total: tasks.length,
+      ...(totalEstimatedUsdCents === undefined ? {} : { totalEstimatedUsdCents })
+    }
+  } catch {
     return null
-  }
-  if (
-    status === 'resumable' &&
-    (queued.size
-      ? typeof result.next !== 'string' || !queued.has(result.next)
-      : result.next !== 'repair')
-  ) {
-    return null
-  }
-  const totalEstimatedUsdCents = budget?.totalEstimatedUsdCents
-  return {
-    status,
-    completed,
-    total: tasks.length,
-    ...(totalEstimatedUsdCents === undefined ? {} : { totalEstimatedUsdCents })
   }
 }
 
@@ -171,6 +131,7 @@ export function runInput(text: string) {
 }
 
 export function coordinatorCommands({
+  manifest,
   file,
   digest,
   run,
@@ -226,11 +187,10 @@ export function coordinatorCommands({
       approved: `${cli} harness supervise ${args} --approve ${result.executionDigest} --json`
     }
   }
-  const budget = budgetReceipt.safeParse(result.budget)
-  if ('effect' in result || !budget.success) {
+  if ('effect' in result) {
     return invalid
   }
-  const progress = summarize(result, budget.data, Number(parallel))
+  const progress = summarize(manifest, digest, receipt, result)
   if (progress === null) {
     return invalid
   }
@@ -245,5 +205,5 @@ export function coordinatorCommands({
       approved: `${cli} harness resume ${args} --approve ${result.resumeDigest} --json`
     }
   }
-  return progress && !('resumeDigest' in result) ? { ...commands, progress } : invalid
+  return !('resumeDigest' in result) ? { ...commands, progress } : invalid
 }

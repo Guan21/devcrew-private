@@ -8,10 +8,12 @@ import {
   Files,
   FolderKanban,
   Search,
-  Smartphone
+  Smartphone,
+  Workflow
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useAppStore } from '@/store'
+import { isWebClientLocation } from '@/lib/web-client-location'
 import { cn } from '@/lib/utils'
 import { useShortcutKeyComboDetails } from '@/hooks/useShortcutLabel'
 import { ShortcutKeyCombo } from '@/components/ShortcutKeyCombo'
@@ -77,6 +79,7 @@ const SidebarNav = React.memo(function SidebarNav() {
   const openActivityPage = useAppStore((s) => s.openActivityPage)
   const openProjectMapPage = useAppStore((s) => s.openProjectMapPage)
   const openReviewQueuePage = useAppStore((s) => s.openReviewQueuePage)
+  const openHarnessPage = useAppStore((s) => s.openHarnessPage)
   const openAutomationsPage = useAppStore((s) => s.openAutomationsPage)
   const openMobilePage = useAppStore((s) => s.openMobilePage)
   const openArtifactsPage = useAppStore((s) => s.openArtifactsPage)
@@ -89,6 +92,7 @@ const SidebarNav = React.memo(function SidebarNav() {
   const showMobileButton = useAppStore((s) => shouldShowMobileButton(s.settings))
   const showArtifactsButton = useAppStore((s) => shouldShowArtifactsButton(s.settings))
   const showSkillsButton = useAppStore((s) => shouldShowSkillsButton(s.settings))
+  const harnessActive = activeView === 'harness'
   const automationsActive = activeView === 'automations'
   const activityActive = activeView === 'activity'
   const projectMapActive = activeView === 'project-map'
@@ -266,6 +270,29 @@ const SidebarNav = React.memo(function SidebarNav() {
           <HideSidebarMenu onHide={hideSkillsButton} />
         </ContextMenu>
       ) : null}
+      {!isWebClientLocation() && (
+        <button
+          type="button"
+          data-harness-studio-entry=""
+          onClick={openHarnessPage}
+          aria-current={harnessActive ? 'page' : undefined}
+          className={cn(
+            'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] font-medium tracking-tight transition-colors',
+            harnessActive
+              ? 'bg-worktree-sidebar-accent text-worktree-sidebar-accent-foreground'
+              : 'text-worktree-sidebar-foreground/60 hover:bg-worktree-sidebar-foreground/8'
+          )}
+        >
+          <Workflow
+            className={cn(
+              'size-4 shrink-0',
+              !harnessActive && 'text-worktree-sidebar-foreground/30'
+            )}
+            strokeWidth={harnessActive ? 2.25 : 1.75}
+          />
+          <span className="flex-1">{translate('harness.launch', 'Harness')}</span>
+        </button>
+      )}
       {showAutomationsButton ? (
         <ContextMenu>
           <ContextMenuTrigger asChild>

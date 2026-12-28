@@ -13,6 +13,7 @@ import {
 } from '../harness/plan'
 import { supervise, type StagingGuard } from '../harness/supervise'
 import { connectDesktop, type DesktopControl } from '../harness/connect'
+import { preflightCommand } from '../harness/preflight-command'
 import { printExecutionReport } from '../harness/print-report'
 import type { RepairBatch } from '../harness/repair'
 import { RuntimeClientError } from '../runtime/types'
@@ -259,6 +260,10 @@ export const HARNESS_HANDLERS: Record<string, CommandHandler> = {
       context.flags.has(key)
     )
     output(targeted ? { ...plan, ...executionTarget(context, plan) } : plan, context.json)
+  },
+  'harness preflight': async (context) => {
+    localOnly(context)
+    output(await preflightCommand(context), context.json)
   },
   'harness connect': async (context) => {
     const plan = preview(context)
