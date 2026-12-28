@@ -26,7 +26,7 @@ import {
   type Observation,
   requireProof,
   checkTask,
-  checkObservation,
+  InitialWorkerStatus,
   confirmLaunch,
   type Launch
 } from './worker-proof'
@@ -75,7 +75,9 @@ export async function supervise(
   try {
     const binding = await pinCoordinator(client, target, from, timeLeft, control?.verify)
     const { pinned, read, runtimeId, checkHistory, taskRows } = binding
+    const { workspace } = pinned
     const studio = studioExecution(context, plan, target, binding)
+    const startup = new InitialWorkerStatus(runtimeId)
     requireProof(!studio || mode === 'status' || control?.approvedNode, 'approval_missing')
     async function check() {
       await binding.check()
@@ -141,18 +143,13 @@ export async function supervise(
         }
         operation = 'worker_read'
         const observed = read(
-          await client.call<Observation>('orchestration.workerShow', {
-            dispatch: attempt.dispatchId
-          })
+          await client.call<Observation>(
+            'orchestration.workerShow',
+            { dispatch: attempt.dispatchId },
+            startup.timeout(attempt, timeLeft)
+          )
         )
-        const settled = checkObservation(
-          observed,
-          attempt,
-          run,
-          pinned.workspace,
-          worktree,
-          task.agent
-        )
+        const settled = startup.check(observed, attempt, run, workspace, worktree, task.agent)
         if (row.status === 'completed') {
           requireProof(settled, 'completion_unverified')
           const review = plan.manifest.repair && task.role === 'review'
@@ -224,6 +221,10 @@ export async function supervise(
       if (control && (!allDone || needsRepair) && (await control.pause(report()))) {
         return { ...report(), status: 'paused', reason: 'desktop_pause' }
       }
+      if (startup.waiting) {
+        await startup.delay(timeLeft)
+        continue
+      }
       const batch = needsRepair
         ? repairBatch(plan.manifest, reviews.length, attempts, rows)
         : undefined
@@ -275,6 +276,9 @@ export async function supervise(
           })
         )
         confirmLaunch(launch, next, run, attempts)
+        if (control && !client.isRemote) {
+          startup.watch(next)
+        }
         checkpoint?.save(false)
         continue
       }

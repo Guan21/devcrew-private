@@ -133,6 +133,7 @@ export function LiveHarness({
       setBusy(false)
     }
   }
+  const needsAttention = current?.phase === 'unverifiable' && current.gap === 'attention'
   const phases = phaseLabels()
   const states = taskLabels()
   const actions = {
@@ -157,7 +158,9 @@ export function LiveHarness({
           <Activity className="size-4" />
           {!current
             ? translate('harness.liveUnavailable', 'No current coordinator update')
-            : phases[current.phase]}
+            : needsAttention
+              ? translate('harness.workerAttention', 'Worker needs attention · Scheduling paused')
+              : phases[current.phase]}
         </span>
         {current?.studioNext && (
           <code>
@@ -203,10 +206,15 @@ export function LiveHarness({
         <>
           {current.gap && (
             <p role="alert" className="text-xs text-destructive">
-              {translate(
-                'harness.inspectWorker',
-                'Inspect the Run and worker before reconnecting. Work may still be running.'
-              )}{' '}
+              {needsAttention
+                ? translate(
+                    'harness.workerAttentionHint',
+                    'Check the worker tab for a pending approval or input request. Verify the Run and dispatch before reconnecting.'
+                  )
+                : translate(
+                    'harness.inspectWorker',
+                    'Inspect the Run and worker before reconnecting. Work may still be running.'
+                  )}{' '}
               <code>{current.gap}</code>
             </p>
           )}

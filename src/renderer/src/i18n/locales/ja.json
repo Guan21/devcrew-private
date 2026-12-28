@@ -15115,6 +15115,8 @@
     "starterRegressionLabel": "リグレッションの修正",
     "useRunResult": "Run ID または run-current の JSON を貼り付け",
     "liveUnverifiable": "Worker の状態を確認できないため、スケジュールを停止しました",
+    "workerAttention": "Worker の確認が必要です · スケジュールを一時停止しました",
+    "workerAttentionHint": "Worker タブで承認待ちのコマンドや入力要求を確認してください。再接続する前に Run とディスパッチを確認してください。",
     "inspectWorker": "再接続の前に Run と Worker を確認してください。処理が続いている可能性があります。",
     "liveCost": " · 承認ごとに {{limit}} セント · 累計見積額 {{total}} セント",
     "manualCommands": "手動コマンドと実行結果",

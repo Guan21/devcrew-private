@@ -57,11 +57,13 @@ export function supervisionFailure(error: unknown, operation: NonNullable<Harnes
           ? 'syntax_error'
           : 'unexpected'
   const gap =
-    error instanceof UnverifiableWorker
-      ? error.gap
-      : reason === 'runtime_unverified'
-        ? operation
-        : undefined
+    reason === 'human_input' && operation === 'worker_read'
+      ? ('attention' as const)
+      : error instanceof UnverifiableWorker
+        ? error.gap
+        : reason === 'runtime_unverified'
+          ? operation
+          : undefined
   return {
     reason,
     gap,

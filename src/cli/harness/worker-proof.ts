@@ -16,9 +16,12 @@ export type Observation = {
     state: string
     stage: string
     worktreeId: string
+    runtimeEpoch?: string | null
+    agentTerminalHandle?: string | null
     startOptions: {
       agent: string
       worktree: string
+      mode?: { mode: string }
       launch?: { requested: Selection; effective: Selection | null }
     }
     modelEvidence?: {
@@ -163,6 +166,94 @@ export function checkObservation(
     throw new UnverifiableWorker('attention')
   }
   return false
+}
+
+// A structured worker can accept input before the first provider status reaches the fleet.
+export class InitialWorkerStatus {
+  private attempt?: Attempt
+  private handle?: string
+  private until = 0
+  private retries = 0
+
+  constructor(private readonly runtimeId: string | undefined) {}
+
+  watch(attempt: Attempt) {
+    this.attempt = attempt
+    this.until = performance.now() + 4_000
+    this.retries = 0
+    this.handle = undefined
+  }
+
+  get waiting() {
+    return this.attempt !== undefined && this.handle !== undefined
+  }
+
+  private remaining(timeLeft: () => number) {
+    const left = Math.min(timeLeft(), this.until - performance.now())
+    if (left <= 0) {
+      throw new UnverifiableWorker('missing_status')
+    }
+    return left
+  }
+
+  timeout(attempt: Attempt, timeLeft: () => number) {
+    if (this.waiting && this.attempt === attempt) {
+      return { timeoutMs: Math.ceil(this.remaining(timeLeft)) }
+    }
+    return undefined
+  }
+
+  async delay(timeLeft: () => number) {
+    const ms = Math.min(900, this.remaining(timeLeft))
+    await new Promise((resolve) => setTimeout(resolve, ms))
+  }
+
+  check(...args: Parameters<typeof checkObservation>) {
+    const [value, attempt] = args
+    if (this.attempt !== attempt) {
+      return checkObservation(...args)
+    }
+
+    const { worker, dispatch, projection } = value
+    const handle = dispatch?.assigneeHandle
+    const structured =
+      !!this.runtimeId &&
+      worker?.runtimeEpoch === this.runtimeId &&
+      worker.startOptions?.mode?.mode === 'structured' &&
+      worker.startOptions.agent === 'codex' &&
+      typeof handle === 'string' &&
+      !!handle &&
+      worker.agentTerminalHandle === handle
+    if (this.waiting) {
+      requireProof(structured && this.handle === handle, 'worker_identity')
+      if (performance.now() >= this.until) {
+        throw new UnverifiableWorker('missing_status')
+      }
+    }
+    try {
+      const settled = checkObservation(...args)
+      this.attempt = undefined
+      return settled
+    } catch (error) {
+      if (
+        !(error instanceof UnverifiableWorker) ||
+        error.gap !== 'missing_status' ||
+        !structured ||
+        worker.stage !== 'input_accepted' ||
+        projection.liveness.verdict !== 'unverifiable' ||
+        projection.attention.requiresAction !== true ||
+        projection.attention.categories.length !== 1 ||
+        projection.attention.categories[0] !== 'unverifiable' ||
+        performance.now() >= this.until ||
+        this.retries >= 3
+      ) {
+        throw error
+      }
+      this.handle = handle
+      this.retries++
+      return false
+    }
+  }
 }
 
 export type Launch = {

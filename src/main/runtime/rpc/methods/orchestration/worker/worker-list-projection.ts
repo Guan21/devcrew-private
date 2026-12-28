@@ -5,6 +5,7 @@ import {
 } from '../../../../../../shared/orchestration-fleet-projection'
 import { resolveFleetWorkerOutcome } from '../../../../../../shared/orchestration-fleet-outcome-resolution'
 import type { WorkerTerminalListState } from '../../../../orchestration/worker-terminal-ownership'
+import { structuredFleetStatusReader } from './structured-fleet-status'
 import type { OrchestrationDb } from '../../../../orchestration/db'
 
 export type WorkerListPageParams = {
@@ -22,9 +23,17 @@ export function projectWorkerFleet(args: {
   now: number
   completeProjection?: boolean
 }) {
+  const readStructuredStatus = structuredFleetStatusReader(args.rows, args.now)
+  const statuses = [...args.statuses]
   const workers: FleetDurableWorker[] = args.rows.map((row) => {
+    const status = readStructuredStatus?.(row)
+    if (status) {
+      statuses.push(status.evidence)
+    }
     return {
       ...row,
+      pendingInput: row.pendingInput || !!status?.pendingInput,
+      pendingApproval: row.pendingApproval || !!status?.pendingApproval,
       outcome: resolveFleetWorkerOutcome({
         attemptOutcome: args.attentionFacts.get(row.dispatchId)?.outcome ?? 'outcome_unknown',
         workerState: row.workerState,
@@ -52,7 +61,7 @@ export function projectWorkerFleet(args: {
     return {
       ...projectOrchestrationFleet({
         workers,
-        statuses: args.statuses,
+        statuses,
         limit: args.limit,
         now: args.now
       }),
@@ -65,7 +74,7 @@ export function projectWorkerFleet(args: {
     projections.push(
       ...projectOrchestrationFleet({
         workers: workers.slice(offset, offset + ORCHESTRATION_FLEET_PAGE_MAX),
-        statuses: args.statuses,
+        statuses,
         limit: ORCHESTRATION_FLEET_PAGE_MAX,
         now: args.now
       }).workers

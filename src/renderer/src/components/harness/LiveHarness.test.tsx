@@ -323,3 +323,17 @@ it('requires matching Studio approval fields and a verified next node', async ()
   expect(action()).toBeNull()
   expect(lock).toHaveBeenLastCalledWith(true)
 })
+it('directs a human to the worker tab and never approves input from the live panel', async () => {
+  request.mockResolvedValue({
+    ...view,
+    phase: 'unverifiable',
+    gap: 'attention',
+    tasks: [{ id: 'implement', taskId: 'task_real', dispatchId: 'ctx_real', state: 'unverifiable' }]
+  })
+  await render()
+  expect(container.textContent).toContain('Worker needs attention')
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('approval or input')
+  expect(container.textContent).toContain('ctx_real')
+  expect(action()).toBeNull()
+  expect(request.mock.calls).toEqual([[{ type: 'status', target }]])
+})

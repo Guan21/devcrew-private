@@ -18422,6 +18422,8 @@
     "starterRegressionLabel": "Fix a regression",
     "useRunResult": "Paste a Run ID or run-current JSON",
     "liveUnverifiable": "Worker status unverified · scheduling stopped",
+    "workerAttention": "Worker needs attention · Scheduling paused",
+    "workerAttentionHint": "Check the worker tab for a pending approval or input request. Verify the Run and dispatch before reconnecting.",
     "inspectWorker": "Inspect the Run and worker before reconnecting. Work may still be running.",
     "liveCost": " · {{limit}}¢ per approval · {{total}}¢ cumulative estimate",
     "manualCommands": "Manual commands and receipts",

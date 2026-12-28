@@ -16735,6 +16735,8 @@
     "starterRegressionLabel": "Corriger une régression",
     "useRunResult": "Coller un ID de Run ou le JSON de run-current",
     "liveUnverifiable": "État du worker non vérifié · planification arrêtée",
+    "workerAttention": "Intervention requise · Planification en pause",
+    "workerAttentionHint": "Consultez les demandes d’approbation ou de saisie dans l’onglet du worker. Vérifiez le Run et l’affectation avant de vous reconnecter.",
     "inspectWorker": "Vérifiez le Run et le worker avant de vous reconnecter. Le travail peut se poursuivre.",
     "liveCost": " · {{limit}}¢ par autorisation · estimation cumulée de {{total}}¢",
     "manualCommands": "Commandes manuelles et résultats",
