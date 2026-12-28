@@ -169,8 +169,9 @@ describe('attach', () => {
     const result = await host.attach(CALLER, attachParams())
     expect(result).toMatchObject({ ok: true, replayed: false })
     const record = store.getRecord(SESSION)
-    expect(record?.lease.ownerProcess?.pid).toBe(4242)
-    expect(record?.lease.handoffStage).toBeNull()
+    expect(record?.lease).toMatchObject({ ownerProcess: { pid: 4242 }, handoffStage: null })
+    expect(host.ownsProviderSession(SESSION, result.ok ? result.fence : -1)).toBe(true)
+    expect(host.ownsProviderSession(SESSION, -1)).toBe(false)
   })
 
   it('refuses a payload the client fingerprinted wrong', async () => {
@@ -653,6 +654,7 @@ describe('restart', () => {
   async function reboot(
     probeOwner: (record: AgentSessionRecord) => Promise<AgentSessionOwnerProbe>
   ) {
+    await host.flushAllStreamedEvents()
     store = await AgentSessionRecordStore.open({ directory: join(root, 'store'), hostId: 'local' })
     host = new StructuredAgentSessionHost({
       store,
@@ -706,6 +708,8 @@ describe('restart', () => {
     ])
     const history = host.history({ sessionId: SESSION, direction: 'tail' })
     expect(history.ok && history.page.items).not.toHaveLength(0)
+    const fence = store.getRecord(SESSION)?.lease.runtimeFence ?? -1
+    expect(host.ownsProviderSession(SESSION, fence)).toBe(false)
     expect(acquire).not.toHaveBeenCalled()
     expect(listRecords).toHaveBeenCalledTimes(restoreReads)
   })

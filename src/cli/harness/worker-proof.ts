@@ -1,6 +1,4 @@
 import type { HarnessPulse } from '../../shared/harness/control'
-import type { HarnessManifest } from '../../shared/harness/manifest'
-import type { TaskRow } from './coordinator-binding'
 
 export type Attempt = {
   id: string
@@ -24,7 +22,21 @@ export type Observation = {
       mode?: { mode: string }
       launch?: { requested: Selection; effective: Selection | null }
     }
+    completionEvidence?: {
+      source: 'worker_report'
+      runId: string
+      taskId: string
+      dispatchId: string
+      messageId: string
+    }
     modelEvidence?: {
+      test?: {
+        command: string
+        exitCode: number
+        outputSha256: string
+        passed: number
+        failed: number
+      }
       source: 'codex_app_server'
       dispatchId: string
       agent: 'codex'
@@ -58,52 +70,7 @@ export function requireProof(value: unknown, reason: string): asserts value {
   }
 }
 
-export function checkTask(
-  row: TaskRow | undefined,
-  task: HarnessManifest['tasks'][number],
-  run: string,
-  attempt: Attempt,
-  deps: Attempt[],
-  pinnedResults: Map<string, string>,
-  checkpointed: boolean,
-  recovering: boolean
-): asserts row is TaskRow {
-  requireProof(
-    row?.run_id === run &&
-      row.spec === task.spec &&
-      row.task_title === `[${task.role}] ${task.id}` &&
-      JSON.stringify(JSON.parse(row.deps)) === JSON.stringify(deps.map((dep) => dep.taskId)),
-    'task_changed'
-  )
-  requireProof(!['blocked', 'failed'].includes(row.status), 'task_blocked_or_failed')
-  if (attempt.state === 'queued') {
-    requireProof(
-      (row.status === 'pending' || row.status === 'ready') &&
-        !row.dispatch_id &&
-        (!checkpointed || row.result == null),
-      'unexpected_dispatch'
-    )
-  } else if (attempt.state === 'succeeded') {
-    requireProof(row.status === 'completed', 'task_changed')
-    if (pinnedResults.has(row.id)) {
-      requireProof(row.result === pinnedResults.get(row.id), 'review_changed')
-    }
-  } else {
-    requireProof(
-      row.status === 'completed' ||
-        (row.status === 'dispatched' && row.dispatch_id === attempt.dispatchId),
-      'task_dispatch_changed'
-    )
-    if (recovering) {
-      requireProof(
-        deps.every((dep) => dep.state === 'succeeded'),
-        'dependency_unverified'
-      )
-    }
-  }
-}
-
-export function checkObservation(
+function checkIdentity(
   value: Observation,
   attempt: Attempt,
   run: string,
@@ -111,10 +78,11 @@ export function checkObservation(
   selector: string,
   agent: string
 ) {
-  const { worker, dispatch, projection, observation } = value
+  const { worker, dispatch, projection } = value
   const id = attempt.dispatchId
   requireProof(
-    dispatch?.id === id &&
+    !!id &&
+      dispatch?.id === id &&
       dispatch.runId === run &&
       dispatch.taskId === attempt.taskId &&
       worker?.dispatchId === id &&
@@ -128,6 +96,59 @@ export function checkObservation(
       projection.runId === run,
     'worker_identity'
   )
+}
+
+function matchesStructuredWorker({ worker, dispatch }: Observation, runtimeId?: string) {
+  return (
+    !!runtimeId &&
+    worker.runtimeEpoch === runtimeId &&
+    worker.startOptions.mode?.mode === 'structured' &&
+    worker.startOptions.agent === 'codex' &&
+    typeof dispatch.assigneeHandle === 'string' &&
+    !!dispatch.assigneeHandle &&
+    worker.agentTerminalHandle === dispatch.assigneeHandle
+  )
+}
+
+export function workerWait(
+  ...args: [...Parameters<typeof checkIdentity>, runtimeId: string | undefined]
+) {
+  const [value, attempt, run, workspace, selector, agent, runtimeId] = args
+  checkIdentity(value, attempt, run, workspace, selector, agent)
+  const { observation, worker, dispatch, projection } = value
+  if (
+    worker.state !== 'ready' ||
+    dispatch.status !== 'dispatched' ||
+    projection.outcome !== 'in_progress' ||
+    !observation?.exactWorker ||
+    observation.status !== 'live' ||
+    projection.liveness?.verdict !== 'live' ||
+    !matchesStructuredWorker(value, runtimeId) ||
+    !projection.attention?.requiresAction
+  ) {
+    return
+  }
+  const categories = projection.attention.categories
+  if (
+    Array.isArray(categories) &&
+    categories.length &&
+    categories.every((c) => c === 'approval' || c === 'input' || c === 'guidance')
+  ) {
+    return categories.includes('approval')
+      ? 'approval'
+      : categories.includes('input')
+        ? 'input'
+        : 'guidance'
+  }
+  return undefined
+}
+
+export function checkObservation(
+  ...args: [...Parameters<typeof checkIdentity>, runtimeId?: string]
+) {
+  const [value, attempt, run, workspace, selector, agent, runtimeId] = args
+  checkIdentity(value, attempt, run, workspace, selector, agent)
+  const { worker, dispatch, projection, observation } = value
   const categories = projection.attention?.categories
   requireProof(Array.isArray(categories), 'missing_observation')
   requireProof(
@@ -136,12 +157,47 @@ export function checkObservation(
     'human_input'
   )
   if (worker.state === 'succeeded') {
+    const structured = worker.startOptions.mode?.mode === 'structured' && agent === 'codex'
+    const proof = worker.completionEvidence
+    requireProof(
+      structured ||
+        agent !== 'codex' ||
+        (!proof && !dispatch.assigneeHandle?.startsWith('structworker_')),
+      'worker_identity'
+    )
+    if (structured) {
+      requireProof(
+        matchesStructuredWorker(value, runtimeId) &&
+          observation?.exactWorker === true &&
+          (observation.status === 'live' || observation.status === 'exited') &&
+          proof?.source === 'worker_report' &&
+          proof.runId === run &&
+          proof.taskId === attempt.taskId &&
+          proof.dispatchId === attempt.dispatchId &&
+          /^msg_[a-zA-Z0-9_-]{1,120}$/.test(proof.messageId),
+        'inconsistent_completion'
+      )
+    }
+    // A settled report outlives the fleet heartbeat. Never infer that the process is live.
+    const missing = projection.liveness?.reason === 'missing_status'
+    const heartbeat = missing ? 'unverifiable' : 'stale'
+    const heartbeatOnly =
+      structured &&
+      projection.liveness?.verdict === 'unverifiable' &&
+      (missing || projection.liveness.reason === 'stale_status') &&
+      projection.attention.requiresAction === missing &&
+      categories.includes(heartbeat) &&
+      categories.every((c) => c === heartbeat || c === 'root_completion')
     requireProof(
       worker.stage === 'settled' &&
         dispatch.status === 'completed' &&
         projection.outcome === 'succeeded' &&
-        projection.attention.requiresAction === false &&
-        categories.every((c) => c === 'root_completion'),
+        (heartbeatOnly ||
+          ((!structured ||
+            projection.liveness?.verdict === 'live' ||
+            projection.liveness?.verdict === 'exited') &&
+            projection.attention.requiresAction === false &&
+            categories.every((c) => c === 'root_completion'))),
       'inconsistent_completion'
     )
     return true
@@ -208,22 +264,15 @@ export class InitialWorkerStatus {
     await new Promise((resolve) => setTimeout(resolve, ms))
   }
 
-  check(...args: Parameters<typeof checkObservation>) {
+  check(...args: Parameters<typeof checkIdentity>) {
     const [value, attempt] = args
     if (this.attempt !== attempt) {
-      return checkObservation(...args)
+      return checkObservation(...args, this.runtimeId)
     }
 
     const { worker, dispatch, projection } = value
     const handle = dispatch?.assigneeHandle
-    const structured =
-      !!this.runtimeId &&
-      worker?.runtimeEpoch === this.runtimeId &&
-      worker.startOptions?.mode?.mode === 'structured' &&
-      worker.startOptions.agent === 'codex' &&
-      typeof handle === 'string' &&
-      !!handle &&
-      worker.agentTerminalHandle === handle
+    const structured = !!worker && !!dispatch && matchesStructuredWorker(value, this.runtimeId)
     if (this.waiting) {
       requireProof(structured && this.handle === handle, 'worker_identity')
       if (performance.now() >= this.until) {
@@ -231,7 +280,7 @@ export class InitialWorkerStatus {
       }
     }
     try {
-      const settled = checkObservation(...args)
+      const settled = checkObservation(...args, this.runtimeId)
       this.attempt = undefined
       return settled
     } catch (error) {
@@ -254,34 +303,4 @@ export class InitialWorkerStatus {
       return false
     }
   }
-}
-
-export type Launch = {
-  runId: string
-  taskId: string
-  dispatchId: string
-  state: string
-  workerOutcome?: string
-}
-
-export function confirmLaunch(
-  launch: Launch,
-  next: Attempt,
-  run: string,
-  attempts: Map<string, Attempt>
-) {
-  requireProof(
-    launch.runId === run &&
-      launch.taskId === next.taskId &&
-      /^ctx_[a-zA-Z0-9_-]+$/.test(launch.dispatchId) &&
-      ![...attempts.values()].some((item) => item.dispatchId === launch.dispatchId),
-    'launch_identity'
-  )
-  next.dispatchId = launch.dispatchId
-  requireProof(
-    launch.state === 'ready' &&
-      (launch.workerOutcome === undefined || launch.workerOutcome === 'succeeded'),
-    'launch_unconfirmed'
-  )
-  next.state = 'running'
 }

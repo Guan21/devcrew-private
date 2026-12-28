@@ -1,34 +1,26 @@
 import { pinCoordinator } from './coordinator-binding'
 import type { DesktopControl } from './connect'
-import { studioExecution, type ModelReceipt } from './studio-execution'
+import { studioExecution } from './studio-execution'
+import { StageEvidence, structuredCodex } from './stage-evidence'
 import { schedulingBudget } from './budget'
 import { assertAgentAllowedForBuildProfile } from '../../shared/corporate-build-profile'
-import { supervisionFailure, supervisionMessage } from './supervision-failure'
+import { stopSupervision } from './supervision-failure'
 import type { HarnessPulse } from '../../shared/harness/control'
 import type { HandlerContext } from '../dispatch'
 import { callOrchestrationMutation } from '../handlers/orchestration/mutation-request'
 import { isDevCliInvocation } from '../handlers/orchestration/runtime-compatibility'
 import { resolveCliBuildProfile } from '../packaged-build-profile'
-import { RuntimeClientError, type RuntimeRpcSuccess } from '../runtime/types'
+import type { RuntimeRpcSuccess } from '../runtime/types'
 import type { HarnessPlan, ExecutionTarget } from './plan'
-import {
-  verifyReport,
-  reviewDecision,
-  repairBatch,
-  type RepairBatch,
-  type Review,
-  type VerifiedReport,
-  type Inbox
-} from './repair'
+import { repairBatch, type RepairBatch, type VerifiedReport } from './repair'
 import { Checkpoint, type Mode } from './checkpoint'
+import { checkTask, confirmLaunch, type Launch } from './task-proof'
 import {
   type Attempt,
   type Observation,
   requireProof,
-  checkTask,
-  InitialWorkerStatus,
-  confirmLaunch,
-  type Launch
+  workerWait,
+  InitialWorkerStatus
 } from './worker-proof'
 
 type Staged = { tasks: { id: string; taskId: string | undefined }[] }
@@ -56,9 +48,8 @@ export async function supervise(
   const budget = schedulingBudget(plan.manifest, budgetMs)
   const { timeLeft } = budget
   const attempts = new Map<string, Attempt>()
-  const modelEvidence: ModelReceipt[] = []
-  const reviews: Review[] = []
-  const pinnedResults = new Map<string, string>()
+  const evidence = new StageEvidence()
+  const { reviews, pinnedResults } = evidence
   const tasks = new Map(plan.manifest.tasks.map((task) => [task.id, task]))
   const report = () => ({
     run,
@@ -66,7 +57,7 @@ export async function supervise(
     maxParallel,
     digest: plan.digest,
     executionDigest: target.executionDigest,
-    ...(target.studioDigest ? { studioDigest: target.studioDigest, modelEvidence } : {}),
+    ...evidence.report(target.studioDigest),
     ...budget.report(attempts, tasks),
     ...(plan.manifest.repair ? { reviews } : {}),
     tasks: [...attempts.values()]
@@ -77,11 +68,13 @@ export async function supervise(
     const { pinned, read, runtimeId, checkHistory, taskRows } = binding
     const { workspace } = pinned
     const studio = studioExecution(context, plan, target, binding)
+    const verify = evidence.verifier(plan, client, binding, studio, timeLeft, collect)
     const startup = new InitialWorkerStatus(runtimeId)
     requireProof(!studio || mode === 'status' || control?.approvedNode, 'approval_missing')
     async function check() {
       await binding.check()
       studio?.verify()
+      evidence.recheck(binding.path)
     }
     const checkpoint = target.checkpoint
       ? new Checkpoint(
@@ -127,6 +120,9 @@ export async function supervise(
       const rows = await taskRows(attempts)
       let active = 0
       let next: Attempt | undefined
+      let waiting:
+        | { attention: NonNullable<ReturnType<typeof workerWait>>; attentionTaskId: string }
+        | undefined
       for (const attempt of attempts.values()) {
         const task = tasks.get(attempt.id)!
         const row = rows.get(attempt.taskId)
@@ -149,33 +145,26 @@ export async function supervise(
             startup.timeout(attempt, timeLeft)
           )
         )
-        const settled = startup.check(observed, attempt, run, workspace, worktree, task.agent)
+        const identity = [observed, attempt, run, workspace, worktree, task.agent] as const
+        const attention =
+          control && row.status === 'dispatched' && workerWait(...identity, runtimeId)
+        if (attention) {
+          waiting ??= { attention, attentionTaskId: attempt.taskId }
+          active++
+          continue
+        }
+        const settled = startup.check(...identity)
         if (row.status === 'completed') {
           requireProof(settled, 'completion_unverified')
           const review = plan.manifest.repair && task.role === 'review'
-          if (studio) {
-            const proof = await studio.prove(attempt, observed, timeLeft)
-            requireProof(
-              !modelEvidence.some((item) => item.turnDigest === proof.turnDigest),
-              'reused_model_evidence'
-            )
-            modelEvidence.push(proof)
+          const structured = structuredCodex(observed)
+          if (structured && !recovering) {
+            operation = 'dispatch_history'
+            await checkHistory(attempts)
           }
-          if (recovering || review || studio) {
-            requireProof(typeof row.result === 'string', 'review_evidence')
+          if (recovering || review || studio || structured) {
             operation = 'inbox'
-            const inbox = read(
-              await client.call<Inbox>('orchestration.inbox', {
-                terminal: `run:${run}`,
-                limit: 100
-              })
-            )
-            const verified = verifyReport(run, attempt, observed, row.result, inbox)
-            if (review) {
-              reviews.push(reviewDecision(attempt, verified))
-            }
-            collect?.(verified)
-            pinnedResults.set(row.id, row.result)
+            await verify(task, attempt, row, observed)
           }
           attempt.state = 'succeeded'
         } else {
@@ -184,6 +173,17 @@ export async function supervise(
         }
       }
       timeLeft()
+      if (waiting) {
+        operation = 'dispatch_history'
+        await checkHistory(attempts)
+        await check()
+        return {
+          ...report(),
+          ...waiting,
+          status: mode === 'status' ? 'running' : 'paused',
+          reason: 'human_input'
+        }
+      }
       const allDone = [...attempts.values()].every((t) => t.state === 'succeeded')
       const needsRepair = allDone && reviews.at(-1)?.verdict === 'repair'
       if (recovering) {
@@ -208,7 +208,8 @@ export async function supervise(
           pinnedResults,
           needsRepair ? 'repair' : next?.id,
           active,
-          studio ? modelEvidence : undefined
+          studio || evidence.models.length ? evidence.models : undefined,
+          evidence.candidates
         )
         if (state) {
           return { ...report(), ...state }
@@ -234,7 +235,7 @@ export async function supervise(
         reason ||
         (pauseAfter && [...attempts.values()].filter((a) => a.dispatchId).length >= pauseAfter)
       if (atLimit && !active && (!allDone || needsRepair)) {
-        return { ...report(), status: 'paused', ...(reason ? { reason } : {}) }
+        return { ...report(), status: 'paused', next: next?.id, ...(reason ? { reason } : {}) }
       }
       if (allDone) {
         operation = 'binding'
@@ -256,6 +257,8 @@ export async function supervise(
         operation = 'binding'
         if (studio) {
           requireProof(control?.approvedNode === next.id, 'approval_changed')
+        }
+        if (studio || evidence.models.length) {
           await checkHistory(attempts)
         }
         await check()
@@ -286,14 +289,6 @@ export async function supervise(
       await new Promise((resolve) => setTimeout(resolve, Math.min(3000, timeLeft())))
     }
   } catch (error) {
-    const failure = supervisionFailure(error, operation)
-    const { gap } = failure
-    if (gap && control && gap !== 'control' && gap !== 'binding') {
-      await control.unverifiable(report(), gap).catch(() => undefined)
-    }
-    throw new RuntimeClientError('harness_supervision_paused', supervisionMessage(failure, run), {
-      ...report(),
-      ...failure
-    })
+    return stopSupervision(error, operation, run, report(), control)
   }
 }

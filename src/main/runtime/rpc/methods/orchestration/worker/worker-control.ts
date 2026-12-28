@@ -1,6 +1,5 @@
 import { z } from 'zod'
-import { codexWorkerUsage } from '../../../../../codex/codex-worker-usage'
-import { sessionIdFromStructuredWorkerIncarnation } from '../../../../structured-worker-identity'
+import { structuredWorkerReceipts } from './structured-worker-receipts'
 import { ORCHESTRATION_WORKER_READ_SOURCES } from '../../../../../../shared/orchestration-worker-output'
 import { contextOnlyAbandonWarning } from '../../../../orchestration/context-only-dispatch-release'
 import { OrchestrationError } from '../../../../orchestration/orchestration-error'
@@ -72,17 +71,19 @@ export const ORCHESTRATION_WORKER_CONTROL_METHODS: RpcMethod[] = [
       }
       const observation = await inspectWorkerTerminal(runtime, db, params.dispatch)
       const resource = db.getWorkerTerminalResourceByOwner(params.dispatch)
-      const sessionId = sessionIdFromStructuredWorkerIncarnation(dispatch.process_incarnation)
-      const modelEvidence =
-        sessionId &&
-        worker.runtime_epoch === runtime.getRuntimeId() &&
-        worker.state === 'succeeded' &&
-        dispatch.status === 'completed' &&
-        worker.agent_terminal_handle === dispatch.assignee_handle &&
-        codexWorkerUsage(sessionId)?.receipt(dispatch.id)
+      const receipts = worker.runtime_epoch
+        ? structuredWorkerReceipts(
+            db,
+            runtime.getRuntimeId(),
+            dispatch,
+            worker,
+            resource,
+            observation
+          )
+        : undefined
       return {
         dispatch: exposeDispatchContext(dispatch),
-        worker: { ...exposeWorker(worker), ...(modelEvidence ? { modelEvidence } : {}) },
+        worker: { ...exposeWorker(worker), ...receipts },
         // Why: the fleet verdict, so worker-show and worker-list cannot disagree.
         projection: projectFleetWorker(runtime, db, params.dispatch),
         terminal: observation.exact ? observation.terminal : null,

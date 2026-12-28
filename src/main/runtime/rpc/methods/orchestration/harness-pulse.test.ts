@@ -128,6 +128,10 @@ describe(method, () => {
     const deliver = vi.spyOn(harnessControl, 'pulse')
     try {
       expect(await send()).toMatchObject({ ok: true, result: { command: 'wait', seq: 1 } })
+      expect(harnessControl.snapshot(params.target)).toMatchObject({ runtimeId: 'runtime-1' })
+      expect(
+        await send({ params: { ...params, seq: 2, attentionSessionId: 'forged' } })
+      ).toMatchObject({ ok: false })
       expect(runtime.verifyOrchestrationCompatibilityCaller).toHaveBeenCalledWith(evidence, {
         currentRuntimeLaunchSufficient: true
       })

@@ -1,3 +1,5 @@
+import { lastLiveRun } from './live-run-link'
+import { LiveHarness } from './LiveHarness'
 import { useRef, useState } from 'react'
 import { ArrowLeft, ChevronRight, FileText, FolderOpen, Workflow } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -13,6 +15,8 @@ import StudioWorkspace from './StudioWorkspace'
 
 export default function HarnessStudio() {
   const close = useAppStore((s) => s.closeHarnessPage)
+  const [link] = useState(lastLiveRun)
+  const [returning, setReturning] = useState(false)
   const [draft, setDraft] = useState<Rehearsal>()
   const [session, setSession] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -41,7 +45,8 @@ export default function HarnessStudio() {
     }
   }
   function back() {
-    if (draft || session) {
+    if (draft || session || returning) {
+      setReturning(false)
       setSession(false)
       setDraft(undefined)
     } else {
@@ -54,14 +59,21 @@ export default function HarnessStudio() {
         <header className="flex flex-wrap items-center gap-3 border-b pb-4">
           <Button variant="ghost" size="sm" onClick={back}>
             <ArrowLeft />
-            {draft || session
+            {draft || session || returning
               ? translate('harness.studioHome', 'My workflows')
               : translate('harness.studioBack', 'Back')}
           </Button>
           <h1 className="mr-auto text-base font-semibold">Harness Studio</h1>
           <HarnessLauncher />
         </header>
-        {draft ? (
+        {returning && link ? (
+          <LiveHarness
+            target={link.target}
+            plan={link.plan}
+            returning={link}
+            connect={link.connect}
+          />
+        ) : draft ? (
           <StudioWorkspace initial={draft} />
         ) : session ? (
           <SessionDraft onDraft={(manifest) => setDraft(newRehearsal('session', manifest))} />
@@ -71,6 +83,16 @@ export default function HarnessStudio() {
               <h2 className="mr-auto font-medium">
                 {translate('harness.studioHome', 'My workflows')}
               </h2>
+              {link && window.api?.harnessControl && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setReturning(true)}
+                >
+                  {translate('harness.returnRun', 'Return to Run')} · {link.target.run}
+                </Button>
+              )}
               <input
                 ref={picker}
                 type="file"

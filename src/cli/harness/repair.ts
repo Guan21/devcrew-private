@@ -55,6 +55,10 @@ export function verifyReport(
   requireProof(
     sender &&
       attempt.dispatchId &&
+      (observation.worker.startOptions.mode?.mode !== 'structured' ||
+        observation.worker.startOptions.agent !== 'codex' ||
+        (observation.worker.completionEvidence?.messageId &&
+          observation.worker.completionEvidence.messageId === pointer.messageId)) &&
       pointer.provenance === 'worker_report' &&
       pointer.outcome === 'succeeded' &&
       pointer.reportedBy === sender &&

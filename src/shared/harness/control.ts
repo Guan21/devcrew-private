@@ -44,10 +44,34 @@ export const harnessPulseSchema = z
     seq: z.number().int().positive(),
     generation: z.number().int().nonnegative(),
     target,
-    studioNext: z
-      .string()
-      .regex(/^[A-Za-z][A-Za-z0-9_-]{0,47}$/)
+    waitUntil: z.number().int().positive().optional(),
+    next: task.shape.id.optional(),
+    pauseReason: z.enum(['start_limit', 'desktop_pause', 'human_input']).optional(),
+    attention: z.enum(['approval', 'input', 'guidance', 'human_input']).optional(),
+    attentionTaskId: task.shape.taskId.optional(),
+    testResult: z
+      .strictObject({
+        dispatchId: task.shape.dispatchId.unwrap(),
+        exitCode: z.number().int(),
+        passed: z.number().int().nonnegative(),
+        failed: z.number().int().nonnegative()
+      })
       .optional(),
+    modifiedFiles: z
+      .array(
+        z
+          .string()
+          .min(1)
+          .max(240)
+          .refine(
+            (path) =>
+              !/[\\:\p{Cc}]/u.test(path) &&
+              path.split('/').every((part) => !!part && part !== '.' && part !== '..')
+          )
+      )
+      .max(32)
+      .optional(),
+    studioNext: task.shape.id.optional(),
     phase: z.enum(['ready', 'running', 'resumable', 'completed', 'blocked', 'unverifiable']),
     gap: z
       .enum([
@@ -87,6 +111,15 @@ export const harnessPulseSchema = z
     maxUsdCents: z.number().int().positive().optional(),
     totalEstimatedUsdCents: z.number().int().nonnegative().optional()
   })
+  .refine((p) => !p.testResult || p.tasks.some((t) => t.dispatchId === p.testResult!.dispatchId))
+  .refine((p) => !p.studioNext || !p.next || p.studioNext === p.next)
+  .refine((p) => p.waitUntil === undefined || ['ready', 'resumable', 'blocked'].includes(p.phase))
+  .refine((p) =>
+    p.attention
+      ? p.phase === 'blocked' &&
+        p.tasks.some((t) => t.taskId === p.attentionTaskId && t.state === 'running' && t.dispatchId)
+      : p.attentionTaskId === undefined
+  )
   .refine((p) => (p.phase === 'resumable') === (p.resumeDigest !== undefined))
   .refine((p) =>
     p.target.studioDigest
@@ -117,6 +150,9 @@ export type HarnessView = Omit<
   HarnessPulse,
   'protocol' | 'from' | 'generation' | 'seq' | 'resumeDigest'
 > & {
+  runtimeId?: string
+  appVersion?: string
+  attentionSessionId?: string
   revision: string
   queued: HarnessAction | null
   history: { at: number; phase: HarnessPulse['phase']; completed: number; total: number }[]

@@ -1,8 +1,10 @@
+import { canonicalWorktreeIdentity } from '../../../../../shared/worktree/identity'
 import { harnessPulseSchema } from '../../../../../shared/harness/control'
 import { harnessAuthorityKey, harnessControl } from '../../../../harness/control'
 import { OrchestrationError } from '../../../orchestration/orchestration-error'
 import { defineMethod } from '../../core'
 import { resolveRunScope } from './runs/run-scope'
+import { structuredFleetStatusReader } from './worker/structured-fleet-status'
 import { supportsWorkerModelEvidence } from './worker/worker-model-evidence'
 
 function denied(): never {
@@ -44,6 +46,9 @@ export const HARNESS_PULSE_METHOD = defineMethod({
         denied()
       }
     }
+    const tree = params.attention
+      ? await runtime.showManagedWorktree(params.target.worktree)
+      : undefined
     const authority = runtime.verifyOrchestrationCompatibilityCaller(evidence, {
       currentRuntimeLaunchSufficient: true
     })
@@ -82,7 +87,38 @@ export const HARNESS_PULSE_METHOD = defineMethod({
       paneKey,
       processIncarnation
     )
-    const reply = harnessControl.pulse(params, authorityKey, studioPath)
+    const runtimeId = runtime.getRuntimeId()
+    const task = params.tasks.find((t) => t.taskId === params.attentionTaskId)
+    let attentionSessionId: string | undefined
+    if (
+      task?.dispatchId &&
+      tree?.hostId === 'local' &&
+      tree.isMainWorktree === false &&
+      tree.isBare === false &&
+      tree.identity?.executionHostId === 'local' &&
+      tree.identity.instanceId &&
+      tree.identity.key === canonicalWorktreeIdentity({ ...tree.identity, worktreeId: tree.id }) &&
+      `identity:${tree.identity.key}` === params.target.worktree
+    ) {
+      const rows = db.listWorkerTerminalResources({ dispatchIds: [task.dispatchId], limit: 1 })
+      const row = rows[0]
+      if (
+        row?.runId === run.id &&
+        row.taskId === task.taskId &&
+        row.dispatchId === task.dispatchId &&
+        row.worktreeId === tree.id &&
+        row.dispatchStatus === 'dispatched'
+      ) {
+        const status = structuredFleetStatusReader(rows, Date.now(), runtimeId)?.(row)
+        if (status?.pendingApproval || status?.pendingInput) {
+          attentionSessionId = status.sessionId
+        }
+      }
+    }
+    const reply = harnessControl.pulse(params, authorityKey, studioPath, {
+      runtimeId,
+      attentionSessionId
+    })
     return studioDigest ? { ...reply, studioDigest } : reply
   }
 })

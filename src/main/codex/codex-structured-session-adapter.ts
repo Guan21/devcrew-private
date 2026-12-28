@@ -201,7 +201,11 @@ export class CodexStructuredSessionAdapter implements StructuredAgentSessionAdap
     session.dispatchPending = true
     try {
       await this.turnCancellation.captureBaseline(session)
-      if (session.workerUsage && session.options.get('model') !== session.workerUsage.model) {
+      session.workerUsage?.checkTurnModel(session.options.get('model'))
+      if (
+        session.workerUsage?.model &&
+        session.options.get('model') !== session.workerUsage.model
+      ) {
         return { state: 'rejected', reason: 'The reviewed worker model changed.' }
       }
       return await dispatchCodexTurn(session, input, this.deps.requestTimeoutMs)
@@ -274,7 +278,7 @@ export class CodexStructuredSessionAdapter implements StructuredAgentSessionAdap
     if (!isCodexTurnOptionKey(input.key)) {
       throw new Error(`codex app-server has no thread option named ${input.key}`)
     }
-    if (this.session(input.sessionId).workerUsage) {
+    if (this.session(input.sessionId).workerUsage?.model) {
       throw new AgentSessionOptionRejectedError(
         new Error('Studio worker options are locked for the reviewed turn.')
       )

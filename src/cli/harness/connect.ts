@@ -6,6 +6,7 @@ import { previewBudget } from '../../shared/harness/preview'
 import type { HandlerContext } from '../dispatch'
 import { getRequiredStringFlag } from '../flags'
 import { RuntimeClientError } from '../runtime/types'
+import { connectionDeadline, decisionExpired, type WaitingPhase } from './connection-deadline'
 import { pinCoordinator } from './coordinator-binding'
 import { readHarnessPlan, type ExecutionTarget, type HarnessPlan } from './plan'
 import type { Mode } from './checkpoint'
@@ -13,13 +14,16 @@ import type { Attempt } from './worker-proof'
 import { studioExecution } from './studio-execution'
 import { Pause } from './worker-proof'
 
-type Progress = {
+type Progress = Pick<
+  HarnessPulse,
+  'attention' | 'attentionTaskId' | 'modifiedFiles' | 'testResult'
+> & {
   next?: string
   tasks: Attempt[]
   reviews?: HarnessPulse['reviews']
   budget?: { totalEstimatedUsdCents?: number }
 }
-type Report = Progress & { status: string; resumeDigest?: string }
+type Report = Progress & { status: string; reason?: string; resumeDigest?: string }
 export type DesktopControl = {
   approvedNode?: string
   verify: (runtimeId: string | undefined, pinned: { workspace: string; generation: number }) => void
@@ -32,34 +36,55 @@ type Execute = (
   control: DesktopControl
 ) => Promise<Report>
 
-const decisionTimeoutMs = 600_000
-type WaitingPhase = 'ready' | 'resumable' | 'blocked'
-
-function decisionExpired(phase: WaitingPhase): never {
-  const waitingFor = {
-    ready: 'desktop start approval',
-    resumable: 'desktop resume approval',
-    blocked: 'worker progress'
-  }[phase]
-  throw new RuntimeClientError(
-    'harness_control_unavailable',
-    `Timed out after 10 minutes waiting for ${waitingFor}. Active workers may continue. Check the Run, workers and checkpoint before reconnecting once from the same coordinator with the same Run and options. Do not repeat dispatches.`,
-    {
-      reason: phase === 'blocked' ? 'worker_wait_timeout' : 'desktop_approval_timeout',
-      phase,
-      timeoutMs: decisionTimeoutMs
-    }
-  )
+const failures = {
+  coordinator_disconnected: 'The coordinator lost contact with the local runtime.',
+  runtime_changed: 'The active runtime changed.',
+  binding_changed: 'The coordinator, Run generation or worktree changed.',
+  approval_invalidated: 'The approved session or execution binding changed.',
+  plan_changed: 'The execution plan changed or is unavailable.'
 }
 
-function unavailable(): never {
+function unavailable(reason?: keyof typeof failures): never {
   throw new RuntimeClientError(
     'harness_control_unavailable',
-    'Local coordinator or desktop approval unavailable. Check the Run and checkpoint before reconnecting. Active workers may continue.'
+    `${reason ? failures[reason] : 'Local coordinator or desktop approval unavailable.'} Check the Run and checkpoint before reconnecting. Active workers may continue.`,
+    reason ? { reason } : undefined
   )
 }
 
 export async function connectDesktop(
+  context: HandlerContext,
+  plan: HarnessPlan,
+  target: ExecutionTarget,
+  execute: Execute
+) {
+  try {
+    return await connect(context, plan, target, execute)
+  } catch (error) {
+    if (error instanceof Pause) {
+      if (error.message === 'runtime_changed') {
+        unavailable('runtime_changed')
+      }
+      if (['run_changed', 'binding_changed', 'workspace_changed'].includes(error.message)) {
+        unavailable('binding_changed')
+      }
+    }
+    if (error instanceof RuntimeClientError) {
+      if (error.code === 'harness_runtime_mismatch') {
+        unavailable('runtime_changed')
+      }
+      if (['runtime_timeout', 'runtime_unavailable'].includes(error.code)) {
+        unavailable('coordinator_disconnected')
+      }
+      if (error.code === 'consumer_fenced') {
+        unavailable('approval_invalidated')
+      }
+    }
+    throw error
+  }
+}
+
+async function connect(
   context: HandlerContext,
   plan: HarnessPlan,
   target: ExecutionTarget,
@@ -88,6 +113,18 @@ export async function connectDesktop(
   const binding = await pinCoordinator(client, target, from, () => 0)
   const studio = studioExecution(context, plan, target, binding)
   let seq = 0
+  let deadline = connectionDeadline()
+  let pauseReason: HarnessPulse['pauseReason']
+  function verifyPlan() {
+    try {
+      if (readHarnessPlan(cwd, file).digest === plan.digest) {
+        return
+      }
+    } catch {
+      // An unreadable proposal cannot retain an earlier approval.
+    }
+    unavailable('plan_changed')
+  }
   async function pulse(
     phase: HarnessPulse['phase'],
     report: Progress = { tasks: [] },
@@ -106,6 +143,19 @@ export async function connectDesktop(
         : {}),
       executionDigest,
       phase,
+      ...(['ready', 'resumable', 'blocked'].includes(phase) && { waitUntil: deadline.waitUntil }),
+      ...(phase === 'ready'
+        ? { next: plan.order[0] }
+        : phase === 'resumable'
+          ? { next: report.next, pauseReason }
+          : {}),
+      ...(phase === 'blocked' && {
+        attention: report.attention,
+        attentionTaskId: report.attentionTaskId,
+        pauseReason
+      }),
+      modifiedFiles: report.modifiedFiles,
+      testResult: report.testResult,
       resumeDigest,
       gap,
       tasks: gap
@@ -130,7 +180,7 @@ export async function connectDesktop(
       reply.data.seq !== seq ||
       reply.data.studioDigest !== target.studioDigest
     ) {
-      unavailable()
+      unavailable('approval_invalidated')
     }
     return reply.data.command
   }
@@ -139,15 +189,18 @@ export async function connectDesktop(
       await pulse('unverifiable', report, undefined, gap)
     },
     verify(runtimeId, pinned) {
+      if (runtimeId !== binding.runtimeId) {
+        unavailable('runtime_changed')
+      }
       if (
-        runtimeId !== binding.runtimeId ||
         pinned.workspace !== binding.pinned.workspace ||
         pinned.generation !== binding.pinned.generation
       ) {
-        unavailable()
+        unavailable('binding_changed')
       }
     },
     async pause(report) {
+      verifyPlan()
       const action = await pulse('running', report)
       if (action !== 'wait' && action !== 'pause') {
         unavailable()
@@ -156,7 +209,6 @@ export async function connectDesktop(
     }
   }
   let staged = existsSync(target.checkpoint)
-  let deadline = performance.now() + decisionTimeoutMs
   let waiting: WaitingPhase | undefined
   if (!staged) {
     const listing = binding.read(
@@ -169,7 +221,8 @@ export async function connectDesktop(
       unavailable()
     }
   }
-  while (performance.now() < deadline) {
+  while (!deadline.expired()) {
+    verifyPlan()
     if (studio && !staged) {
       await binding.taskRows(new Map())
       await binding.checkHistory(new Map())
@@ -184,6 +237,16 @@ export async function connectDesktop(
     const phase = !state ? 'ready' : state.status === 'running' ? 'blocked' : 'resumable'
     if (phase === 'resumable' && (state?.status !== 'resumable' || !state.resumeDigest)) {
       unavailable()
+    }
+    if (deadline.expired()) {
+      decisionExpired(waiting ?? phase)
+    }
+    if (waiting === 'blocked' && phase === 'resumable') {
+      // Worker progress and the next approval have separate, bounded clocks.
+      deadline = connectionDeadline()
+    }
+    if (waiting === 'resumable' && phase === 'blocked') {
+      unavailable('approval_invalidated')
     }
     const command = await pulse(phase, state, state?.resumeDigest)
     if (command === 'wait') {
@@ -207,12 +270,10 @@ export async function connectDesktop(
         throw new Pause('approval_missing')
       }
     }
-    if (performance.now() >= deadline) {
+    if (deadline.expired()) {
       decisionExpired(phase)
     }
-    if (readHarnessPlan(cwd, file).digest !== plan.digest) {
-      unavailable()
-    }
+    verifyPlan()
     const approved = new Map(flags)
     approved.set('approve', command === 'start' ? executionDigest : state!.resumeDigest!)
     const result = await execute(approved, command === 'start' ? 'supervise' : 'resume', control)
@@ -225,7 +286,13 @@ export async function connectDesktop(
     }
     staged = true
     waiting = undefined
-    deadline = performance.now() + decisionTimeoutMs
+    pauseReason =
+      result.reason === 'start_limit' ||
+      result.reason === 'desktop_pause' ||
+      result.reason === 'human_input'
+        ? result.reason
+        : undefined
+    deadline = connectionDeadline()
   }
   if (waiting) {
     decisionExpired(waiting)

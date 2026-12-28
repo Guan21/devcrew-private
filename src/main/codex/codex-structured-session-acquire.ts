@@ -108,7 +108,7 @@ export async function acquireCodexStructuredSession(input: {
       })
     acquisitions.assertCurrent(sessionId, attempt)
     if (
-      usage &&
+      usage?.model &&
       (launch.resumeThreadId ||
         launch.args.length !== 1 ||
         launch.args[0] !== 'app-server' ||
@@ -183,7 +183,12 @@ export async function acquireCodexStructuredSession(input: {
     acquisitions.assertCurrent(sessionId, attempt)
     const opened = await openCodexThread(connection, launch, deps.requestTimeoutMs, usage?.model)
     acquisitions.assertCurrent(sessionId, attempt)
-    usage?.open(opened.threadId, opened.model, opened.modelProvider)
+    usage?.open(
+      opened.threadId,
+      launch.resumeThreadId ? undefined : opened.model,
+      opened.modelProvider,
+      launch.cwd
+    )
     primaryThreadId = opened.threadId
     const restoreAdmission = translator?.restoreThread(opened.threadId, opened.thread ?? {})
     if (restoreAdmission && !restoreAdmission.accepted) {

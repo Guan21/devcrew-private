@@ -84,10 +84,26 @@ export async function printExecutionReport(context: HandlerContext, plan: Harnes
     invalid('Missing worker evidence.')
   }
   if (json) {
-    const studio = status.studioDigest
-      ? { studioDigest: status.studioDigest, modelEvidence: status.modelEvidence }
-      : {}
-    console.log(JSON.stringify({ ok: true, result: { ...report, receipts, ...studio } }, null, 2))
+    const { studioDigest } = status
+    const modelEvidence = status.modelEvidence?.map(({ test, ...model }) => ({
+      ...model,
+      ...(test && {
+        test: {
+          exitCode: test.exitCode,
+          passed: test.passed,
+          failed: test.failed,
+          outputSha256: test.outputSha256,
+          ...(details && { command: test.command })
+        }
+      })
+    }))
+    console.log(
+      JSON.stringify(
+        { ok: true, result: { ...report, receipts, studioDigest, modelEvidence } },
+        null,
+        2
+      )
+    )
     return
   }
   const lines = receipts.map(
@@ -96,9 +112,9 @@ export async function printExecutionReport(context: HandlerContext, plan: Harnes
   console.log(
     [
       reportMarkdown(report),
-      ...(status.studioDigest
+      ...(status.studioDigest || status.modelEvidence?.length
         ? [
-            `Studio binding SHA-256: ${status.studioDigest}`,
+            ...(status.studioDigest ? [`Studio binding SHA-256: ${status.studioDigest}`] : []),
             ...(status.modelEvidence ?? []).map(
               (e) =>
                 `- ${e.id} · ${e.dispatchId} · ${e.model} · ${e.outputTokens} output tokens · turn SHA-256 ${e.turnDigest}`

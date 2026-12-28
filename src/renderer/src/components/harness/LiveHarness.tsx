@@ -1,3 +1,6 @@
+import { useNow } from '@/hooks/use-now'
+import { LiveStage, waitLabel } from './LiveStage'
+import type { LiveRunLink } from './live-run-link'
 import { withTimeout } from '../../../../shared/promise-timeout-fallback'
 import { phaseLabels, taskLabels } from './execution-labels'
 import { useEffect, useRef, useState } from 'react'
@@ -9,7 +12,7 @@ import { LiveRunCanvas } from './canvas/LiveRunCanvas'
 import { ExecutionReportPanel } from './ExecutionReport'
 import type { DesktopPlan } from './desktop-plan'
 
-function matches(view: HarnessView | null, target: HarnessTarget) {
+function matches(view: Pick<HarnessView, 'target'> | null, target: HarnessTarget) {
   const other = view?.target
   return (
     !!other &&
@@ -26,13 +29,18 @@ function matches(view: HarnessView | null, target: HarnessTarget) {
 export function LiveHarness({
   target,
   plan,
-  onLock
+  onLock,
+  connect,
+  returning
 }: {
   target: HarnessTarget
+  connect?: string
+  returning?: LiveRunLink
   plan?: DesktopPlan
   onLock?: (locked: boolean) => void
 }) {
   const [view, setView] = useState<HarnessView | null>(null)
+  const [expired, setExpired] = useState<Pick<HarnessView, 'target' | 'phase'> | null>(null)
   const [busy, setBusy] = useState(false)
   const [declined, setDeclined] = useState(false)
   const requesting = useRef(false)
@@ -61,6 +69,7 @@ export function LiveHarness({
     }
     let closed = false
     let reading = false
+    let waiting: HarnessView | null = null
     async function poll() {
       if (reading || requesting.current) {
         return
@@ -72,7 +81,14 @@ export function LiveHarness({
       )
       const value = await withTimeout(pending, 5_000, null)
       if (!closed && generation === version.current) {
-        setView(matches(value, selected) ? value : null)
+        const fresh = matches(value, selected) ? value : null
+        if (fresh) {
+          setExpired(null)
+        } else if (waiting?.waitUntil && Date.now() >= waiting.waitUntil) {
+          setExpired({ target: waiting.target, phase: waiting.phase })
+        }
+        waiting = fresh
+        setView(fresh)
       }
       // Discard a late reply without stacking more reads on a stalled coordinator.
       await pending.catch(() => null)
@@ -94,16 +110,36 @@ export function LiveHarness({
     studioPbiDigest,
     studioModel
   ])
-  const current = matches(view, target) ? view : null
+  const selected =
+    matches(view, target) &&
+    (!returning ||
+      (view?.runtimeId === returning.runtimeId &&
+        view.executionDigest === returning.executionDigest))
+      ? view
+      : null
+  const now = useNow(1000, !!selected?.waitUntil)
+  const seconds =
+    selected?.waitUntil === undefined
+      ? undefined
+      : Math.max(0, Math.ceil((selected.waitUntil - now) / 1000))
+  const current = seconds === 0 ? null : selected
+  const timedOut =
+    seconds === 0 ? selected?.phase : matches(expired, target) ? expired?.phase : undefined
   // A lost connection must not unlock an execution whose outcome is unknown.
   useEffect(() => {
-    if (current && onLock) {
-      onLock(current.phase !== 'completed')
+    if (selected && onLock) {
+      onLock(selected.phase !== 'completed')
     }
-  }, [current, onLock])
+  }, [selected, onLock])
   async function submit(type: HarnessAction) {
     const api = window.api.harnessControl
-    if (!api || !current || requesting.current || current.queued) {
+    if (
+      !api ||
+      !current ||
+      requesting.current ||
+      current.queued ||
+      (current.waitUntil !== undefined && Date.now() >= current.waitUntil)
+    ) {
       return
     }
     requesting.current = true
@@ -133,7 +169,8 @@ export function LiveHarness({
       setBusy(false)
     }
   }
-  const needsAttention = current?.phase === 'unverifiable' && current.gap === 'attention'
+  const needsAttention =
+    !!current?.attention || (current?.phase === 'unverifiable' && current.gap === 'attention')
   const phases = phaseLabels()
   const states = taskLabels()
   const actions = {
@@ -159,14 +196,9 @@ export function LiveHarness({
           {!current
             ? translate('harness.liveUnavailable', 'No current coordinator update')
             : needsAttention
-              ? translate('harness.workerAttention', 'Worker needs attention · Scheduling paused')
+              ? waitLabel(current)
               : phases[current.phase]}
         </span>
-        {current?.studioNext && (
-          <code>
-            {current.studioNext} · {studioModel}
-          </code>
-        )}
         {action &&
           (!studioDigest ||
             action === 'pause' ||
@@ -194,16 +226,34 @@ export function LiveHarness({
           )}
         </p>
       )}
+      {timedOut && (
+        <p role="alert" className="text-xs">
+          {timedOut === 'ready'
+            ? translate('harness.startExpired', 'Start approval expired')
+            : timedOut === 'resumable'
+              ? translate('harness.resumeExpired', 'Resume approval expired')
+              : translate('harness.progressExpired', 'Worker progress wait expired')}
+        </p>
+      )}
       {!current && (
         <p className="text-xs text-muted-foreground">
           {translate(
-            'harness.liveOffline',
-            'Run the connection command once in a matching local desktop version. Previous results may be stale. Running workers can continue.'
+            'harness.reconnectGuide',
+            'Workers may still be running. Check the original coordinator, Run and checkpoint. Only after the previous connection ends, reconnect once with the same command.'
           )}
         </p>
       )}
+      {!current && connect && (studioDigest || returning) && (
+        <details className="text-xs">
+          <summary className="cursor-pointer">
+            {translate('harness.originalCommand', 'Original connection command')}
+          </summary>
+          <code className="block select-text break-all">{connect}</code>
+        </details>
+      )}
       {current && (
         <>
+          <LiveStage view={current} plan={plan} connect={connect} seconds={seconds} />
           {current.gap && (
             <p role="alert" className="text-xs text-destructive">
               {needsAttention
@@ -234,17 +284,16 @@ export function LiveHarness({
               )}
           </p>
           {current.tasks.length > 0 && (
-            <p className="text-xs text-muted-foreground">
-              {translate('harness.unverifiedChecks', 'Tests unverified · Acceptance pending')}
-            </p>
-          )}
-          {current.tasks.length > 0 && (
             <ol className="divide-y rounded-md border bg-background px-3">
               {current.tasks.map((task) => (
                 <li key={task.taskId} className="py-2 text-xs [overflow-wrap:anywhere]">
                   <div className="flex flex-wrap justify-between gap-2">
                     <strong>{task.id}</strong>
-                    <span>{states[task.state]}</span>
+                    <span>
+                      {current.attention && current.attentionTaskId === task.taskId
+                        ? waitLabel(current)
+                        : states[task.state]}
+                    </span>
                   </div>
                   <code className="select-text text-muted-foreground">
                     {task.taskId}

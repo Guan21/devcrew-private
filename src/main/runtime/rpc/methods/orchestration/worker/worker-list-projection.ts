@@ -5,6 +5,7 @@ import {
 } from '../../../../../../shared/orchestration-fleet-projection'
 import { resolveFleetWorkerOutcome } from '../../../../../../shared/orchestration-fleet-outcome-resolution'
 import type { WorkerTerminalListState } from '../../../../orchestration/worker-terminal-ownership'
+import { isStructuredWorkerHandle } from '../../../../structured-worker-identity'
 import { structuredFleetStatusReader } from './structured-fleet-status'
 import type { OrchestrationDb } from '../../../../orchestration/db'
 
@@ -16,6 +17,7 @@ export type WorkerListPageParams = {
 }
 
 export function projectWorkerFleet(args: {
+  runtimeId?: string
   rows: ReturnType<OrchestrationDb['listWorkerTerminalResources']>
   attentionFacts: ReturnType<OrchestrationDb['getWorkerAttentionFactsForDispatches']>
   statuses: Parameters<typeof projectOrchestrationFleet>[0]['statuses']
@@ -23,11 +25,15 @@ export function projectWorkerFleet(args: {
   now: number
   completeProjection?: boolean
 }) {
-  const readStructuredStatus = structuredFleetStatusReader(args.rows, args.now)
-  const statuses = [...args.statuses]
+  const readStructuredStatus = structuredFleetStatusReader(args.rows, args.now, args.runtimeId)
+  // A PTY hook cannot vouch for a native session whose host proof is missing.
+  const statuses = args.statuses.filter(
+    ({ binding }) =>
+      binding.kind !== 'unresolved' && !isStructuredWorkerHandle(binding.terminalHandle)
+  )
   const workers: FleetDurableWorker[] = args.rows.map((row) => {
     const status = readStructuredStatus?.(row)
-    if (status) {
+    if (status?.evidence) {
       statuses.push(status.evidence)
     }
     return {

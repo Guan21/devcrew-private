@@ -9,7 +9,7 @@ import {
   readSync,
   realpathSync
 } from 'node:fs'
-import { isAbsolute, join, parse, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { MAX_HARNESS_BYTES } from '../manifest'
 
 type Failure =
@@ -67,8 +67,7 @@ function directoryIdentity(path: string) {
   throw new StudioPreflightError('unsafe_worktree')
 }
 
-function verifyInput(path: string, expected: Buffer | undefined) {
-  const file = join(path, 'PBI.md')
+function verifyInput(file: string, expected: Buffer | undefined, maxBytes: number) {
   try {
     const before = lstatSync(file, { bigint: true, throwIfNoEntry: false })
     if (!before) {
@@ -82,7 +81,7 @@ function verifyInput(path: string, expected: Buffer | undefined) {
     ) {
       throw new StudioPreflightError('pbi_unverifiable')
     }
-    if (before.size > MAX_HARNESS_BYTES || (expected && BigInt(expected.length) !== before.size)) {
+    if (before.size > maxBytes || (expected && BigInt(expected.length) !== before.size)) {
       throw new StudioPreflightError('pbi_mismatch')
     }
     const fd = openSync(
@@ -130,9 +129,37 @@ function verifyInput(path: string, expected: Buffer | undefined) {
 }
 export function inspectStudioInput(path: string, input?: string) {
   const checkout = directoryIdentity(path)
-  const pbiDigest = verifyInput(path, input === undefined ? undefined : Buffer.from(input))
+  const pbiDigest = verifyInput(
+    join(path, 'PBI.md'),
+    input === undefined ? undefined : Buffer.from(input),
+    MAX_HARNESS_BYTES
+  )
   if (checkout !== directoryIdentity(path)) {
     throw new StudioPreflightError('unsafe_worktree')
   }
   return { checkout, pbiDigest }
+}
+
+export function candidateFileDigest(path: string, name: string) {
+  const segments = name.split('/')
+  if (
+    name.length > 240 ||
+    segments.some(
+      (segment) =>
+        !segment ||
+        /[<>:"\\|?*\p{Cc}\p{Cf}]/u.test(segment) ||
+        /[. ]$/.test(segment) ||
+        /^(?:\.git|con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(segment)
+    )
+  ) {
+    throw new StudioPreflightError('unsafe_worktree')
+  }
+  const file = join(path, ...segments)
+  const parent = dirname(file)
+  const identity = directoryIdentity(parent)
+  const digest = verifyInput(file, undefined, 2 * 1024 * 1024)
+  if (identity !== directoryIdentity(parent)) {
+    throw new StudioPreflightError('unsafe_worktree')
+  }
+  return digest
 }

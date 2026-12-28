@@ -283,3 +283,70 @@ it('retains an unverifiable report without allowing start, resume or pause', () 
   advance()
   expect(hub.snapshot(target)?.phase).toBe('unverifiable')
 })
+
+it('expires the native approval deadline even if the latest heartbeat is fresh', () => {
+  const { hub, pulse, approve, target } = setup()
+  const waitUntil = Date.now() + 2000
+  pulse({ seq: 2, waitUntil })
+  const view = hub.snapshot(target)!
+  expect(view.waitUntil).toBe(waitUntil)
+  expect(hub.queue({ ...approve, revision: view.revision }, () => true)?.queued).toBe('start')
+  expect(pulse({ seq: 3, waitUntil: Date.now() - 1 }).command).toBe('wait')
+  expect(hub.snapshot(target)).toBeNull()
+})
+it('invalidates a next-stage approval if the reviewed node changes', () => {
+  const { hub, pulse, approve, target } = setup()
+  const resume = { phase: 'resumable' as const, resumeDigest: 'a'.repeat(64), next: 'test' }
+  pulse({ seq: 2, ...resume })
+  const view = hub.snapshot(target)!
+  expect(
+    hub.queue({ ...approve, revision: view.revision, type: 'resume' }, () => true)?.queued
+  ).toBe('resume')
+  expect(pulse({ seq: 3, ...resume, next: 'review' }).command).toBe('wait')
+})
+it('does not silently grant a different coordinator the disconnected Run', () => {
+  const { pulse, advance } = setup()
+  advance()
+  expect(() => pulse({ sessionId: randomUUID() }, 'stranger')).toThrow()
+})
+it('requires a new decision after a gap in a running legacy connection', () => {
+  const { hub, pulse, approve, advance } = setup()
+  hub.queue(approve, () => true)
+  expect(pulse({ seq: 2 }).command).toBe('start')
+  expect(pulse({ seq: 3, phase: 'running' }).command).toBe('wait')
+  advance()
+  expect(pulse({ seq: 4, phase: 'running' }).command).toBe('pause')
+})
+
+it('only accepts attention and test results for the displayed dispatch, without granting control', () => {
+  const { input, hub, target, approve, pulse } = setup()
+  const blocked = {
+    phase: 'blocked' as const,
+    seq: 2,
+    tasks: [{ id: 'build', state: 'running' as const, taskId: 'task_1', dispatchId: 'ctx_1' }],
+    attention: 'approval' as const,
+    attentionTaskId: 'task_1',
+    modifiedFiles: ['src/orders.mjs']
+  }
+  const value = { ...input, ...blocked }
+  expect(harnessPulseSchema.safeParse(value).success).toBe(true)
+  for (const patch of [
+    { attentionTaskId: 'task_2' },
+    { attentionSessionId: 'other' },
+    { phase: 'ready' },
+    { modifiedFiles: ['../orders.mjs'] },
+    { testResult: { dispatchId: 'ctx_2', passed: 4, failed: 0, exitCode: 0 } }
+  ]) {
+    expect(harnessPulseSchema.safeParse({ ...value, ...patch }).success).toBe(false)
+  }
+  expect(pulse(blocked).command).toBe('wait')
+  const view = hub.snapshot(target)!
+  expect(view).toMatchObject({
+    attention: 'approval',
+    attentionTaskId: 'task_1',
+    modifiedFiles: ['src/orders.mjs']
+  })
+  for (const type of ['pause', 'start', 'resume'] as const) {
+    expect(hub.queue({ ...approve, revision: view.revision, type }, () => true)).toBeNull()
+  }
+})

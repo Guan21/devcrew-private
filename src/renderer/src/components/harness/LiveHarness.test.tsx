@@ -337,3 +337,112 @@ it('directs a human to the worker tab and never approves input from the live pan
   expect(action()).toBeNull()
   expect(request.mock.calls).toEqual([[{ type: 'status', target }]])
 })
+
+it('expires an unapproved decision locally and ignores delayed polls that still include it', async () => {
+  request.mockResolvedValue({
+    ...view,
+    waitUntil: Date.now() + 2000,
+    runtimeId: 'runtime_test',
+    appVersion: '1.4.197-beta.6'
+  })
+  await render()
+  expect(container.textContent).toContain('1.4.197-beta.6')
+  expect(container.textContent).toContain('runtime_test')
+  expect(container.textContent).toContain('0:02')
+  await tick()
+  expect(container.textContent).toContain('Start approval expired')
+  expect(action()).toBeNull()
+  expect(request.mock.calls.every(([input]) => input.type === 'status')).toBe(true)
+})
+
+it('explains approval renewal and limits the request to the selected task and revision', async () => {
+  const { plan, current } = await liveFixture()
+  request.mockResolvedValue({
+    ...current,
+    phase: 'resumable',
+    pauseReason: 'start_limit',
+    next: 'test',
+    maxStarts: 1,
+    tasks: [
+      current.tasks[0],
+      { id: 'test', taskId: 'task_test', state: 'queued' },
+      current.tasks[2]
+    ],
+    modifiedFiles: ['orders.mjs']
+  })
+  await renderPlan(plan, current.target)
+  expect(container.textContent).toContain('Next approval')
+  expect(container.textContent).toContain('orders.mjs')
+  expect(container.textContent).toContain(plan.manifest.tasks[1].spec)
+  expect(action()?.dataset.harnessAction).toBe('resume')
+})
+
+it('identifies a blocked task and removes its worker link when fresh status is unavailable', async () => {
+  const { plan, current } = await liveFixture()
+  const blocked = {
+    ...current,
+    phase: 'blocked',
+    attention: 'approval',
+    attentionTaskId: 'task_test',
+    attentionSessionId: 'worker-session',
+    runtimeId: 'runtime_test',
+    waitUntil: Date.now() + 20000
+  }
+  request
+    .mockResolvedValueOnce(blocked)
+    .mockResolvedValueOnce({ ...blocked, attentionTaskId: 'task_missing' })
+    .mockResolvedValue(null)
+  await renderPlan(plan, current.target)
+  expect(container.textContent).toContain('Waiting for command approval')
+  expect(container.textContent).toContain('ctx_test')
+  expect(container.querySelector('[data-harness-worker]')?.textContent).toContain('Open worker')
+  expect(action()).toBeNull()
+  await tick()
+  expect(container.querySelector('[data-harness-worker]')).toBeNull()
+  await tick()
+  expect(container.textContent).not.toContain('ctx_test')
+  expect(request.mock.calls.every(([input]) => input.type === 'status')).toBe(true)
+})
+
+it('keeps a nonzero test exit visible and never credits another dispatch', async () => {
+  const { plan, current } = await liveFixture()
+  const failed = {
+    ...current,
+    testResult: { dispatchId: 'ctx_test', exitCode: 1, passed: 3, failed: 1 }
+  }
+  request
+    .mockResolvedValueOnce(failed)
+    .mockResolvedValueOnce({
+      ...failed,
+      testResult: { ...failed.testResult, dispatchId: 'ctx_build' }
+    })
+  await renderPlan(plan, current.target)
+  expect(container.textContent).toContain('3 passed · 1 failed · Exit code 1')
+  await tick()
+  expect(container.textContent).not.toContain('Exit code 1')
+})
+it('cannot approve a different instance or changed execution from a worker return link', async () => {
+  const { plan, current } = await liveFixture()
+  const link = {
+    plan,
+    target: current.target,
+    executionDigest: current.executionDigest,
+    runtimeId: 'instance_one'
+  }
+  request
+    .mockResolvedValueOnce({ ...current, runtimeId: 'instance_two' })
+    .mockResolvedValueOnce({
+      ...current,
+      runtimeId: 'instance_one',
+      executionDigest: 'b'.repeat(64)
+    })
+    .mockResolvedValueOnce({ ...current, runtimeId: 'instance_one' })
+  await act(async () =>
+    root.render(<LiveHarness plan={plan} target={current.target} returning={link} />)
+  )
+  expect(action()).toBeNull()
+  await tick()
+  expect(action()).toBeNull()
+  await tick()
+  expect(action()?.dataset.harnessAction).toBe('pause')
+})

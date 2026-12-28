@@ -457,6 +457,7 @@ it('requires fresh approvals for each start allowance and preserves cumulative t
   expect(first).toMatchObject({
     status: 'paused',
     reason: 'start_limit',
+    next: 'test',
     budget: { startsUsed: 1, startsRemaining: 0, totalStarts: 1 }
   })
   const status = await cli('status', flags, f)
@@ -465,6 +466,7 @@ it('requires fresh approvals for each start allowance and preserves cumulative t
   expect(second).toMatchObject({
     status: 'paused',
     reason: 'start_limit',
+    next: 'verify',
     budget: { startsUsed: 1, totalStarts: 2 }
   })
   await expect(cli('resume', { ...flags, approve: status.resumeDigest }, f)).rejects.toThrow()

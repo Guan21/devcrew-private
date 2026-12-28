@@ -76,9 +76,7 @@ export class StructuredAgentSessionHost {
   })
   private readonly tasks = new StructuredAgentSessionTaskQueue()
   private readonly runtimeState: StructuredAgentSessionHostRuntimeState
-  private readonly reconcileLeases: (
-    sessionId: string
-  ) => Promise<SessionWire.AgentSessionWireRefusal | null>
+  private readonly reconcileLeases: ReturnType<typeof createRestartReconciler>
   private readonly handoffs: StructuredAgentSessionHostHandoff
   private readonly restore: ReturnType<typeof createStructuredAgentSessionHostRestore>
   private readonly holds: StructuredAgentSessionHolds
@@ -159,6 +157,11 @@ export class StructuredAgentSessionHost {
   private now = (): number => this.deps.now?.() ?? Date.now()
 
   hasSession = (sessionId: string): boolean => this.sessions.has(sessionId)
+  ownsProviderSession(sessionId: string, fence: number): boolean {
+    const session = this.sessions.get(sessionId)
+    return !!session?.hasProviderChild && session.fence === fence && !session.journal.isReadOnly
+  }
+
   isHeld = (sessionId: string): boolean => this.holds.isHeld(sessionId)
 
   /** A surface bound to this session and wants it live. The FIRST hold on a session with no
@@ -246,10 +249,7 @@ export class StructuredAgentSessionHost {
     })
   }
 
-  attach(
-    caller: StructuredAgentSessionCaller,
-    params: AgentSessionAttachParams
-  ): Promise<SessionWire.AgentSessionMutationResult<SessionWire.AgentSessionAttachResult>> {
+  attach(caller: StructuredAgentSessionCaller, params: AgentSessionAttachParams) {
     return attachStructuredAgentSession(this.attachContext(), caller.callerKey, params)
   }
 

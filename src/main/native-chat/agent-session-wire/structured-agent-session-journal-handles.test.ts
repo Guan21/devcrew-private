@@ -22,6 +22,7 @@ import {
 } from './structured-agent-session-eviction'
 import { tearDownStructuredAgentSessionHost } from './structured-agent-session-host-teardown'
 import type { StructuredAgentSessionHostSession } from './structured-agent-session-host-types'
+import { retryPendingStructuredAgentSessionSettlement } from './structured-agent-session-settlement-retry'
 
 const legacyImport = vi.hoisted(() => ({ throws: false }))
 
@@ -107,6 +108,30 @@ beforeEach(async () => {
 afterEach(async () => {
   await journals.closeAll()
   await rm(root, { recursive: true, force: true })
+})
+
+it('leaves the host-owned journal open when a pending settlement clears during retry', async () => {
+  const journal = await journals.open({ identity: IDENTITY, journalDir })
+  const close = vi.spyOn(journal, 'close')
+  const session = hostSession(journal)
+  const getRecord = vi
+    .fn()
+    .mockReturnValueOnce({ lease: { settlementRetryRequired: true, settlementRetryId: 'retry' } })
+    .mockReturnValue({ lease: { settlementRetryRequired: false } })
+  const deps = { store: { getRecord } } as unknown as Parameters<
+    typeof retryPendingStructuredAgentSessionSettlement
+  >[0]['deps']
+  await expect(
+    retryPendingStructuredAgentSessionSettlement({
+      deps,
+      sessions: new Map([[SESSION, session]]),
+      sessionId: SESSION,
+      params: session.params,
+      now: Date.now
+    })
+  ).resolves.toBe(true)
+  expect(getRecord).toHaveBeenCalledTimes(2)
+  expect(close).not.toHaveBeenCalled()
 })
 
 describe('site 6: recovery rehydration', () => {

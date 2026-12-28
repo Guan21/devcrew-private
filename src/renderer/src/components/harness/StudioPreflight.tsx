@@ -1,3 +1,4 @@
+import { CoordinatorGuide } from './CoordinatorGuide'
 import { useState } from 'react'
 import { StudioConnection } from './StudioConnection'
 import type { Review } from './StudioReview'
@@ -70,6 +71,7 @@ export function StudioPreflight({
             'Use a dedicated empty Run in the matching local coordinator terminal. Run the command in the export folder. The secondary worktree must already contain the exact reviewed PBI.md. This only checks the files and requested models. It cannot approve or start work.'
           )}
         </p>
+        <CoordinatorGuide />
         <code className="select-text break-all">{file}</code>
         {!isCoordinatorFile(file) ? (
           <p role="alert">

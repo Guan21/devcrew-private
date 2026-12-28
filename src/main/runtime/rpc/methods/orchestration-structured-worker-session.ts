@@ -88,8 +88,12 @@ export async function createStructuredWorkerSession(args: {
   onJournalActivity: (sessionId: string) => void
 }): Promise<{ identity: StructuredWorkerIdentity; host: StructuredAgentSessionHost }> {
   const sessionId = randomUUID()
-  if (args.requireModelEvidence && args.agent === 'codex' && args.options?.model) {
-    trackCodexWorkerUsage(sessionId, args.dispatchId, args.options.model)
+  if (args.agent === 'codex') {
+    trackCodexWorkerUsage(
+      sessionId,
+      args.dispatchId,
+      args.requireModelEvidence ? args.options?.model : undefined
+    )
   }
   // Registered BEFORE the session is created, because `attach` is what spawns the provider child
   // and the child's environment is read from this registry at spawn time. Registering afterwards

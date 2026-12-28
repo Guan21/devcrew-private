@@ -1,6 +1,8 @@
 import { mkdtempSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
+import type { HarnessPulse } from '../../shared/harness/control'
+import { RuntimeClientError } from '../runtime/types'
 import { connectDesktop } from './connect'
 import { executionTarget, readHarnessPlan } from './plan'
 import { fixture, root, target } from './supervise.test-support'
@@ -10,10 +12,13 @@ vi.mock('node:timers/promises', () => ({
   setTimeout: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 }))
 
-function connect(phase: 'ready' | 'resumable' | 'blocked', decision: () => string) {
+function connect(
+  phase: 'ready' | 'resumable' | 'blocked',
+  decision: (pulse: HarnessPulse) => string
+) {
   const f = fixture((pulse) => {
     expect(pulse.phase).toBe(phase)
-    return decision()
+    return decision(pulse)
   })
   const dir = mkdtempSync(join(root, 'timeout-'))
   const checkpoint = phase === 'ready' ? join(dir, 'new') : dir
@@ -76,4 +81,62 @@ it('keeps unexpected control replies separate from approval expiry', async () =>
     code: 'harness_control_unavailable',
     data: undefined
   })
+})
+
+it('publishes one bounded deadline without resetting it at each poll', async () => {
+  vi.useFakeTimers()
+  const deadline = Date.now() + 600_000
+  const seen: number[] = []
+  const { pending } = connect('ready', (pulse) => {
+    seen.push(pulse.waitUntil!)
+    return seen.length === 2 ? 'resume' : 'wait'
+  })
+  const rejected = expect(pending).rejects.toMatchObject({ code: 'harness_control_unavailable' })
+  await vi.advanceTimersByTimeAsync(1801)
+  await rejected
+  expect(seen).toEqual([deadline, deadline])
+})
+
+it.each([
+  ['runtime_unavailable', 'coordinator_disconnected'],
+  ['runtime_timeout', 'coordinator_disconnected'],
+  ['consumer_fenced', 'approval_invalidated'],
+  ['harness_runtime_mismatch', 'runtime_changed']
+])(
+  'distinguishes %s without retrying a launch or disclosing the runtime response',
+  async (code, reason) => {
+    const { pending, execute } = connect('ready', () => {
+      throw new RuntimeClientError(code, 'secret')
+    })
+    await expect(pending).rejects.toMatchObject({
+      code: 'harness_control_unavailable',
+      data: { reason },
+      message: expect.not.stringContaining('secret')
+    })
+    expect(execute).not.toHaveBeenCalled()
+  }
+)
+
+it('starts a fresh approval clock once the active dispatch settles', async () => {
+  vi.useFakeTimers()
+  const deadlines: number[] = []
+  const f = fixture((p) => {
+    deadlines.push(p.waitUntil!)
+    return p.phase === 'resumable' ? 'start' : 'wait'
+  })
+  const checkpoint = mkdtempSync(join(root, 'wait-'))
+  const plan = readHarnessPlan(root, target.file)
+  const flags = new Map(Object.entries({ ...target, checkpoint, digest: plan.digest }))
+  const context = { cwd: root, json: true, flags, client: f.client }
+  const execute = vi.fn(async () =>
+    deadlines.length
+      ? { status: 'resumable', next: 'test', resumeDigest: 'd'.repeat(64), tasks: [] }
+      : { status: 'running', tasks: [] }
+  )
+  const call = connectDesktop(context, plan, executionTarget(context, plan), execute)
+  const rejected = expect(call).rejects.toMatchObject({ code: 'harness_control_unavailable' })
+  await vi.advanceTimersByTimeAsync(1801)
+  await rejected
+  expect(deadlines[1] - deadlines[0]).toBe(1800)
+  expect(f.launches).toEqual([])
 })

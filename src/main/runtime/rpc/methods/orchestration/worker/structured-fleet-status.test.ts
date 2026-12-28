@@ -27,6 +27,7 @@ const location = {
 }
 const hostScope = { kind: 'local', hostId: 'local' } as const
 const runtime = {
+  getRuntimeId: () => 'runtime-1',
   getOrchestrationFleetAgentStatusSnapshot: () => []
 } as unknown as OrcaRuntimeService
 const turnId = 'turn-1'
@@ -38,6 +39,9 @@ function fixture() {
     claimStatus: 'live',
     runtimeKind: 'native',
     runtimeFence: 2,
+    ownerProcess: { hostId: 'local', pid: 42, spawnToken: 'test-token' },
+    reservedSpawnToken: 'test-token',
+    lastRenewedAt: now - 1,
     leaseDeadlineAt: now + 120000,
     provenHandleLinkId: 'active-link',
     handoffStage: null as string | null,
@@ -47,7 +51,11 @@ function fixture() {
     sessionId,
     provider: 'codex',
     providerHandleChain: [
-      { linkId: 'active-link', handle: { provider: 'codex', threadId: 'thread-1' } }
+      {
+        linkId: 'active-link',
+        mintedAtFence: 2,
+        handle: { provider: 'codex', threadId: 'thread-1' }
+      }
     ],
     lease,
     location: { ...location }
@@ -59,11 +67,17 @@ function fixture() {
     status: 'working',
     updatedAt: now,
     hostExecutionOwned: true,
+    providerSession: { key: 'session_id', id: 'thread-1' },
     latestPrompt: 'private text',
     model: 'not model evidence'
   }
   const turn: AgentJournalRenderItem = {
-    itemId: 'start',
+    itemId: agentJournalItemKey({
+      provider: 'legacy',
+      agent: 'codex',
+      sessionId,
+      recordId: `turn-lifecycle:${turnId}`
+    }),
     observedAt: now,
     revision: 1,
     sequence: 1,
@@ -84,6 +98,7 @@ function fixture() {
   const host = {
     deps: { store: { getRecord: () => record } },
     hasSession: () => true,
+    ownsProviderSession: (id: string, fence: number) => id === sessionId && fence === 2,
     liveSessionStatusSummaries: () => [summary],
     journalSnapshot: vi.fn(() => journal)
   }
@@ -96,6 +111,8 @@ function fixture() {
     pane_key: paneKey,
     worktree_id: location.workspaceId,
     process_incarnation: processIncarnation,
+    endpoint_id: 'runtime-1',
+    endpoint_incarnation: processIncarnation,
     ownership_state: 'owned',
     release_state: 'not_requested',
     host_scope: JSON.stringify(hostScope)
@@ -124,6 +141,7 @@ function fixture() {
   const list = () =>
     projectWorkerFleet({
       rows: db.listWorkerTerminalResources(),
+      runtimeId: 'runtime-1',
       attentionFacts: new Map(),
       statuses: [],
       limit: 10,
@@ -142,7 +160,10 @@ function fixture() {
     }
     summary.status = 'attention'
     journal.items.push({
-      itemId: 'prompt',
+      itemId: agentJournalItemKey({
+        provider: 'orca',
+        clientMessageId: 'codex-prompt:thread-1:request'
+      }),
       sequence: 2,
       revision: 1,
       observedAt: now,
@@ -211,6 +232,66 @@ describe('structured Codex fleet status', () => {
   })
   it.each([
     ['unavailable host', () => setStructuredAgentSessionHost(null)],
+    [
+      'previous runtime',
+      (f) => {
+        f.resource.endpoint_id = 'old-runtime'
+      }
+    ],
+    [
+      'wrong endpoint',
+      (f) => {
+        f.resource.endpoint_incarnation = 'old-incarnation'
+      }
+    ],
+    [
+      'no active host fence',
+      (f) => {
+        f.host.ownsProviderSession = () => false
+      }
+    ],
+    [
+      'wrong host process',
+      (f) => {
+        f.lease.ownerProcess.hostId = 'remote'
+      }
+    ],
+    [
+      'wrong spawn',
+      (f) => {
+        f.lease.ownerProcess.spawnToken = 'other'
+      }
+    ],
+    [
+      'stale provider link',
+      (f) => {
+        f.record.providerHandleChain[0].mintedAtFence = 1
+      }
+    ],
+    [
+      'another provider thread',
+      (f) => {
+        f.summary.providerSession.id = 'other'
+      }
+    ],
+    [
+      'unrelated lifecycle source',
+      (f) => {
+        f.turn.itemId = 'other'
+      }
+    ],
+    [
+      'idle with running row',
+      (f) => {
+        f.summary.status = 'idle'
+      }
+    ],
+    [
+      'not yet accepted',
+      (f) => {
+        f.row.workerStage = 'dispatch_input'
+      }
+    ],
     [
       'not owned',
       (f) => {
@@ -412,6 +493,27 @@ describe('structured Codex fleet status', () => {
       verdict: 'unverifiable',
       reason: 'stale_status',
       observedAt: old
+    })
+  })
+  it('does not renew a stale running turn with another thread’s journal traffic', () => {
+    const f = fixture()
+    f.turn.observedAt = now - AGENT_STATUS_STALE_AFTER_MS - 1
+    f.journal.items.push({
+      ...f.turn,
+      sequence: 2,
+      observedAt: now,
+      itemId: agentJournalItemKey({ provider: 'codex', threadId: 'other', turnId, ordinal: 1 }),
+      body: { kind: 'message', role: 'assistant', blocks: [] }
+    })
+    expect(f.list().liveness).toMatchObject({ verdict: 'unverifiable', reason: 'stale_status' })
+  })
+  it('keeps pending approval visible when the turn row is gone, without attesting liveness', () => {
+    const f = fixture()
+    f.prompt('approval')
+    f.journal.items.shift()
+    expect(f.list()).toMatchObject({
+      liveness: { verdict: 'unverifiable' },
+      attention: { requiresAction: true, categories: expect.arrayContaining(['approval']) }
     })
   })
 })

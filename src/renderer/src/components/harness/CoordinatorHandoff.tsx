@@ -1,3 +1,4 @@
+import { CoordinatorGuide } from './CoordinatorGuide'
 import { useState } from 'react'
 import { Copy } from 'lucide-react'
 import { toast } from 'sonner'
@@ -102,6 +103,7 @@ export function CoordinatorHandoff({
   return (
     <div className="space-y-3 text-sm">
       <p className="break-all font-mono">{file}</p>
+      <CoordinatorGuide />
       <p className="text-xs text-muted-foreground">
         {translate(
           'harness.instructions',
@@ -152,6 +154,7 @@ export function CoordinatorHandoff({
               />
               <LiveHarness
                 key={commands.connect}
+                connect={commands.connect}
                 plan={plan}
                 target={{
                   digest,

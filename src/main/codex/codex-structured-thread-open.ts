@@ -117,9 +117,7 @@ export async function openCodexThread(
       ? { historyMode: thread.historyMode }
       : {}),
     ...(model ? { model } : {}),
-    ...(workerModel && typeof result.modelProvider === 'string'
-      ? { modelProvider: result.modelProvider }
-      : {}),
+    ...(typeof result.modelProvider === 'string' ? { modelProvider: result.modelProvider } : {}),
     ...(effort ? { effort } : {})
   }
 }

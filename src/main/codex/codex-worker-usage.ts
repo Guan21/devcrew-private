@@ -1,3 +1,4 @@
+import { tapReceipt } from './codex-tap-receipt'
 import { parseAgentJournalItemKey } from '../../shared/agent-session-journal-item-key'
 import type { AgentJournalSubmission } from '../../shared/agent-session-journal-types'
 import { readCodexThreadId, readCodexTurnId } from './codex-structured-thread-facts'
@@ -13,18 +14,39 @@ export class CodexWorkerUsage {
   private outputTokens = 0
   private completed = false
   private invalid = false
+  private actualModel?: string
+  private cwd?: string
+  private test?: ReturnType<typeof tapReceipt>
+  private duplicateTest = false
 
   constructor(
     readonly dispatchId: string,
-    readonly model: string
+    readonly model: string | undefined
   ) {}
 
-  open(threadId: string, model: string | undefined, provider: string | undefined) {
-    if (this.threadId || provider !== 'openai' || model !== this.model) {
+  open(threadId: string, model: string | undefined, provider: string | undefined, cwd?: string) {
+    if (
+      this.threadId ||
+      provider !== 'openai' ||
+      !model ||
+      !/^[A-Za-z0-9._-]{1,128}$/.test(model) ||
+      (this.model && model !== this.model)
+    ) {
       this.invalid = true
+      if (!this.model) {
+        return
+      }
       throw new Error('Codex did not confirm the required worker model on a fresh thread.')
     }
     this.threadId = threadId
+    this.actualModel = model
+    this.cwd = cwd
+  }
+
+  checkTurnModel(override: string | undefined) {
+    if (override !== undefined && override !== this.actualModel) {
+      this.invalid = true
+    }
   }
 
   accept(dispatchId: string, submission: AgentJournalSubmission) {
@@ -46,6 +68,23 @@ export class CodexWorkerUsage {
   }
 
   observe(method: string, params: unknown) {
+    if (
+      method === 'item/completed' &&
+      !this.invalid &&
+      this.turnId &&
+      !this.completed &&
+      readCodexThreadId(params) === this.threadId &&
+      readCodexTurnId(params) === this.turnId
+    ) {
+      const result = tapReceipt((params as { item?: unknown }).item, this.cwd)
+      if (result) {
+        if (this.test) {
+          this.duplicateTest = true
+        }
+        this.test = result
+      }
+      return
+    }
     if (method === 'model/rerouted') {
       this.invalid = true
       return
@@ -96,6 +135,7 @@ export class CodexWorkerUsage {
     if (
       this.invalid ||
       !this.completed ||
+      !this.actualModel ||
       !this.turnId ||
       this.turnId !== this.acceptedTurn ||
       dispatchId !== this.dispatchId
@@ -106,14 +146,19 @@ export class CodexWorkerUsage {
       source: 'codex_app_server' as const,
       agent: 'codex' as const,
       dispatchId,
-      model: this.model,
+      model: this.actualModel,
+      ...(this.test && !this.duplicateTest ? { test: this.test } : {}),
       turnId: this.turnId,
       outputTokens: this.outputTokens
     }
   }
 }
 
-export function trackCodexWorkerUsage(sessionId: string, dispatchId: string, model: string) {
+export function trackCodexWorkerUsage(
+  sessionId: string,
+  dispatchId: string,
+  model: string | undefined
+) {
   if (sessions.has(sessionId)) {
     throw new Error('A worker must use a fresh session.')
   }

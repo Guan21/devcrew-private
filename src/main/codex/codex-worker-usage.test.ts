@@ -210,3 +210,78 @@ describe('structured Worker usage', () => {
     }
   )
 })
+
+const testCommand = 'node --test --test-reporter=tap orders.test.mjs'
+const tap =
+  'TAP version 13\nok 1 - AC1\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 1\n'
+const item = {
+  type: 'commandExecution',
+  id: 'c1',
+  cwd: process.cwd(),
+  command: testCommand,
+  status: 'completed',
+  exitCode: 0,
+  aggregatedOutput: tap
+}
+function passive(items: unknown[], sourceTurn = turnId) {
+  const usage = new CodexWorkerUsage(dispatch, undefined)
+  usage.open(threadId, model, 'openai', process.cwd())
+  usage.accept(dispatch, accepted())
+  usage.observe('turn/started', started)
+  for (const value of items) {
+    usage.observe('item/completed', { threadId, turnId: sourceTurn, item: value })
+  }
+  usage.observe('thread/tokenUsage/updated', total)
+  usage.observe('turn/completed', completed)
+  return usage.receipt(dispatch)
+}
+it('binds a fresh unpinned model and standalone Node TAP result to the accepted dispatch', () => {
+  const proof = passive([
+    {
+      ...item,
+      command: `"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "${
+        testCommand
+      }"`
+    }
+  ])
+  expect(proof).toMatchObject({
+    model,
+    dispatchId: dispatch,
+    outputTokens: 123,
+    test: {
+      command: testCommand,
+      exitCode: 0,
+      passed: 1,
+      failed: 0,
+      outputSha256: expect.stringMatching(/^[a-f0-9]{64}$/)
+    }
+  })
+  expect(JSON.stringify(proof)).not.toContain('AC1')
+})
+it('keeps nonzero TAP outcome separate from model success', () => {
+  expect(
+    passive([
+      {
+        ...item,
+        status: 'failed',
+        exitCode: 1,
+        aggregatedOutput: tap
+          .replace('ok 1', 'not ok 1')
+          .replace('pass 1', 'pass 0')
+          .replace('fail 0', 'fail 1')
+      }
+    ])?.test
+  ).toMatchObject({ exitCode: 1, passed: 0, failed: 1 })
+})
+it('rejects mixed identities, wrapped shell actions, duplicate commands, and incomplete output', () => {
+  for (const inputs of [
+    [item, item],
+    [{ ...item, cwd: 'elsewhere' }],
+    [{ ...item, command: `${testCommand}; echo fake` }],
+    [{ ...item, aggregatedOutput: 'ok' }],
+    [{ ...item, exitCode: null }]
+  ]) {
+    expect(passive(inputs)?.test).toBeUndefined()
+  }
+  expect(passive([item], 'another')?.test).toBeUndefined()
+})

@@ -1,3 +1,4 @@
+import { hasBoundTest } from './LiveStage'
 import { phaseLabels, taskLabels } from './execution-labels'
 import { rememberHarnessSnapshot } from './map-snapshots'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -32,7 +33,7 @@ function parse({ plan, view, receipt }: Props) {
   return null
 }
 
-function Summary({ report }: { report: ExecutionReport }) {
+function Summary({ report, liveTest }: { report: ExecutionReport; liveTest: boolean }) {
   const phases = phaseLabels()
   const states = taskLabels()
   const [saving, setSaving] = useState(false)
@@ -97,7 +98,9 @@ function Summary({ report }: { report: ExecutionReport }) {
           </p>
         )}
       </div>
-      <p>{translate('harness.unverifiedChecks', 'Tests unverified · Acceptance pending')}</p>
+      {!liveTest && (
+        <p>{translate('harness.unverifiedChecks', 'Tests unverified · Acceptance pending')}</p>
+      )}
       <ol className="divide-y">
         {report.tasks.map((t) => (
           <li key={t.id} className="flex flex-wrap items-center justify-between gap-1 py-1.5">
@@ -250,7 +253,13 @@ export function ExecutionReportPanel({ plan, view, receipt }: Props) {
             )}
           </p>
         )}
-        {data && <Summary key={view?.sessionId} report={data} />}
+        {data && (
+          <Summary
+            key={view?.sessionId}
+            report={data}
+            liveTest={!!view && hasBoundTest(view, plan)}
+          />
+        )}
       </div>
     </details>
   )

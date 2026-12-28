@@ -139,7 +139,8 @@ export class Checkpoint {
     results: Map<string, string>,
     next: string | undefined,
     active: number,
-    modelEvidence?: ModelReceipt[]
+    modelEvidence?: ModelReceipt[],
+    candidates?: ReadonlyMap<string, string>
   ) {
     if (active && mode === 'status') {
       return { status: 'running' }
@@ -156,6 +157,7 @@ export class Checkpoint {
       [...this.attempts.values()],
       [...results],
       ...(modelEvidence ? [modelEvidence] : []),
+      ...(candidates?.size ? [[...candidates]] : []),
       next
     ])
     if (mode === 'status') {

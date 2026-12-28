@@ -1,3 +1,4 @@
+import { agentSessionJournalCloseRetries } from '../agent-session-journal/journal-close-retry'
 import type { AgentSessionAttachParams } from './structured-agent-session-attach'
 import { attachJournal } from './structured-agent-session-attach'
 import type {
@@ -20,38 +21,33 @@ export async function retryPendingStructuredAgentSessionSettlement(input: {
   if (!record?.lease.settlementRetryRequired || !record.lease.settlementRetryId) {
     return true
   }
-  let journal = input.sessions.get(input.sessionId)?.journal
-  if (!journal) {
-    try {
-      journal = (
-        await attachJournal({
-          record,
-          params: input.params,
-          journalRoot: input.deps.journalRoot,
-          adapter: input.deps.adapter
-        })
-      ).journal
-    } catch (error) {
-      input.deps.onEventSinkError?.({ sessionId: input.sessionId, error })
-      return false
-    }
-  }
   const current = input.sessions.get(input.sessionId)
-  const retrySession =
-    current ??
-    ({
-      journal,
+  if (current) {
+    return retryLoadedStructuredAgentSessionSettlement({ ...input, session: current })
+  }
+  let opened
+  try {
+    opened = await attachJournal({
+      record,
       params: input.params,
+      journalRoot: input.deps.journalRoot,
+      adapter: input.deps.adapter
+    })
+  } catch (error) {
+    input.deps.onEventSinkError?.({ sessionId: input.sessionId, error })
+    return false
+  }
+  // This transient journal never enters the host session map, even on a stale-fence refusal.
+  try {
+    const session = input.sessions.get(input.sessionId) ?? {
+      journal: opened.journal,
       fence: record.lease.runtimeFence,
-      hasProviderChild: false,
       acquisitionGeneration: null
-    } as StructuredAgentSessionHostSession)
-  return retryLoadedStructuredAgentSessionSettlement({
-    deps: input.deps,
-    sessionId: input.sessionId,
-    session: retrySession,
-    now: input.now
-  })
+    }
+    return await retryLoadedStructuredAgentSessionSettlement({ ...input, session })
+  } finally {
+    await agentSessionJournalCloseRetries.closeOrRetain(opened.journal)
+  }
 }
 
 export async function retryLoadedStructuredAgentSessionSettlement(input: {

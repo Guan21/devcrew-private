@@ -87,6 +87,10 @@ export function StudioConnection({
       receipt: '',
       linux
     })
+  const connect = commands?.connect.replace(
+    ' --json',
+    ` --studio ${file} --expected-digest ${binding} --codex-model ${model} --json`
+  )
   return (
     <div className="space-y-2">
       {!locked && (
@@ -119,14 +123,10 @@ export function StudioConnection({
       {saved && commands && (
         <>
           {!locked && (
-            <code className="block select-text break-all rounded-md bg-muted p-3">
-              {commands.connect.replace(
-                ' --json',
-                ` --studio ${file} --expected-digest ${binding} --codex-model ${model} --json`
-              )}
-            </code>
+            <code className="block select-text break-all rounded-md bg-muted p-3">{connect}</code>
           )}
           <LiveHarness
+            connect={connect}
             target={{
               digest: saved.plan.digest,
               run,

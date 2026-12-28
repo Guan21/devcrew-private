@@ -1,3 +1,4 @@
+import type { DesktopControl } from './connect'
 import type { HarnessPulse } from '../../shared/harness/control'
 import { isOrchestrationRetryRequestId } from '../../shared/orchestration-retry-request-id'
 import { RuntimeClientError } from '../runtime/types'
@@ -61,7 +62,15 @@ export function supervisionFailure(error: unknown, operation: NonNullable<Harnes
       ? ('attention' as const)
       : error instanceof UnverifiableWorker
         ? error.gap
-        : reason === 'runtime_unverified'
+        : [
+              'runtime_unverified',
+              'task_blocked_or_failed',
+              'test_evidence',
+              'candidate_changed',
+              'candidate_unverifiable',
+              'model_evidence_changed',
+              'inconsistent_completion'
+            ].includes(reason)
           ? operation
           : undefined
   return {
@@ -78,4 +87,22 @@ export function supervisionMessage(failure: ReturnType<typeof supervisionFailure
       ? 'runtime mismatch, use a new agent terminal in the matching DevCrew Beta installation'
       : failure.reason
   return `Supervision stopped (${reason}). Inspect Run ${run} before recovery. Active workers may continue.`
+}
+
+export async function stopSupervision(
+  error: unknown,
+  operation: NonNullable<HarnessPulse['gap']>,
+  run: string,
+  report: Parameters<DesktopControl['unverifiable']>[0],
+  control?: DesktopControl
+): Promise<never> {
+  const failure = supervisionFailure(error, operation)
+  const { gap } = failure
+  if (gap && control && gap !== 'control' && gap !== 'binding') {
+    await control.unverifiable(report, gap).catch(() => undefined)
+  }
+  throw new RuntimeClientError('harness_supervision_paused', supervisionMessage(failure, run), {
+    ...report,
+    ...failure
+  })
 }

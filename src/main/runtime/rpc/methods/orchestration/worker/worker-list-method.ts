@@ -204,6 +204,7 @@ async function projectWorkerListPageWithFilteredSnapshot(
   )
   const statuses = runtime.getOrchestrationFleetAgentStatusSnapshot()
   const fleet = projectWorkerFleet({
+    runtimeId: runtime.getRuntimeId?.(),
     rows: pageRows,
     attentionFacts,
     statuses,

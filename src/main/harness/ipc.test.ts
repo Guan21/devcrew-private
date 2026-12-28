@@ -8,7 +8,12 @@ import { attachHarnessControl } from './ipc'
 const mocks = vi.hoisted(() => ({
   handlers: new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>(),
   windows: new Map<unknown, unknown>(),
-  app: { isPackaged: true, on: vi.fn(), removeListener: vi.fn() },
+  app: {
+    isPackaged: true,
+    getVersion: () => '1.4.197-beta.6',
+    on: vi.fn(),
+    removeListener: vi.fn()
+  },
   profile: vi.fn(() => 'personal'),
   prompt: vi.fn<(_: unknown, options: MessageBoxOptions) => Promise<{ response: number }>>(),
   snapshot: vi.fn(),
@@ -48,6 +53,7 @@ const revision = '9ed50faf-cc96-4cde-b9c3-9f6084e596d2'
 const start = { type: 'start', target, sessionId, revision }
 const status = { type: 'status', target }
 const view = {
+  appVersion: '1.4.197-beta.6',
   target,
   sessionId,
   revision,

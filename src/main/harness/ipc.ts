@@ -33,6 +33,7 @@ function scope(view: HarnessView) {
             : [])
         ]
       : []),
+    ...(!view.studioNext && view.next ? [`Next step: ${view.next}`] : []),
     `Execution SHA-256: ${view.executionDigest}`,
     `Up to ${view.maxStarts} starts, ${maxParallel} in parallel. Scheduling window: ${view.maxMinutes} min.`,
     ...(view.maxUsdCents === undefined
@@ -127,7 +128,7 @@ export function attachHarnessControl(
       const input = harnessRequestSchema.parse(args[0])
       const view = harnessControl.snapshot(input.target)
       if (!view || input.type === 'status') {
-        return view
+        return view && { ...view, appVersion: app.getVersion() }
       }
       const phase =
         input.type === 'start' ? 'ready' : input.type === 'resume' ? 'resumable' : 'running'
@@ -187,7 +188,8 @@ export function attachHarnessControl(
           owner.confirming = false
         }
       }
-      return harnessControl.queue(input, () => live(owner))
+      const queued = harnessControl.queue(input, () => live(owner))
+      return queued && { ...queued, appVersion: app.getVersion() }
     } catch {
       return null
     }

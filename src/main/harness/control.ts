@@ -9,7 +9,9 @@ import type {
   HarnessView
 } from '../../shared/harness/control'
 
+type HostInfo = Pick<HarnessView, 'runtimeId' | 'attentionSessionId'>
 type Entry = {
+  host?: HostInfo
   pulse: HarnessPulse
   authority: string
   revision: string
@@ -33,9 +35,8 @@ export function harnessAuthorityKey(
     .update(JSON.stringify([runtimeId, terminalHandle, paneKey, processIncarnation]))
     .digest('hex')
 }
-function sameSession(a: HarnessPulse, b: HarnessPulse) {
+function sameBinding(a: HarnessPulse, b: HarnessPulse) {
   return (
-    a.sessionId === b.sessionId &&
     a.from === b.from &&
     a.generation === b.generation &&
     isDeepStrictEqual(a.target, b.target) &&
@@ -67,7 +68,10 @@ export class HarnessControl {
     }
   }
   private live(entry: Entry) {
-    return this.now() - entry.seen < liveMs
+    return (
+      this.now() - entry.seen < liveMs &&
+      (entry.pulse.waitUntil === undefined || Date.now() < entry.pulse.waitUntil)
+    )
   }
   hasStudioSession(run: string) {
     return !!this.sessions.get(run)?.pulse.target.studioDigest
@@ -146,6 +150,14 @@ export class HarnessControl {
       ...(target.studioDigest ? { studioNext: entry.pulse.studioNext } : {}),
       phase,
       gap: entry.pulse.gap,
+      ...entry.host,
+      waitUntil: entry.pulse.waitUntil,
+      next: entry.pulse.next,
+      pauseReason: entry.pulse.pauseReason,
+      attention: entry.pulse.attention,
+      attentionTaskId: entry.pulse.attentionTaskId,
+      modifiedFiles: entry.pulse.modifiedFiles,
+      testResult: entry.pulse.testResult,
       sessionId,
       executionDigest,
       tasks,
@@ -179,7 +191,7 @@ export class HarnessControl {
     entry.revision = randomUUID()
     return this.snapshot(input.target)
   }
-  pulse(input: HarnessPulse, authority: string, studioPath?: string) {
+  pulse(input: HarnessPulse, authority: string, studioPath?: string, host?: HostInfo) {
     const { sessionId, seq, target, phase, tasks } = input
     const current = target.studioDigest && studioPath ? inspectStudioInput(studioPath) : undefined
     if (target.studioDigest && (!current || current.pbiDigest !== target.studioPbiDigest)) {
@@ -195,16 +207,12 @@ export class HarnessControl {
     const continuing = prior?.pulse.sessionId === sessionId
     if (
       !authority ||
-      (prior?.pulse.target.studioDigest &&
-        (!isDeepStrictEqual(prior.pulse.target, target) ||
+      (prior &&
+        (prior.authority !== authority ||
           prior.checkout !== current?.checkout ||
-          prior.pulse.generation !== input.generation ||
-          prior.authority !== authority ||
-          prior.pulse.executionDigest !== input.executionDigest)) ||
+          !sameBinding(prior.pulse, input))) ||
       (continuing
-        ? prior.authority !== authority ||
-          seq !== prior.pulse.seq + 1 ||
-          !sameSession(prior.pulse, input)
+        ? seq !== prior.pulse.seq + 1
         : seq !== 1 || (prior && this.live(prior)) || (!prior && this.sessions.size >= 64))
     ) {
       throw new Error('Harness session unavailable')
@@ -219,17 +227,12 @@ export class HarnessControl {
           revision: randomUUID(),
           history: []
         }
-    const changed =
-      !entry.history.length ||
-      entry.pulse.phase !== phase ||
-      entry.pulse.studioNext !== input.studioNext ||
-      entry.pulse.resumeDigest !== input.resumeDigest ||
-      !isDeepStrictEqual(entry.pulse.tasks, tasks) ||
-      entry.pulse.totalEstimatedUsdCents !== input.totalEstimatedUsdCents
+    // Only the heartbeat number may differ while a native decision is pending.
+    const changed = !entry.history.length || !isDeepStrictEqual({ ...entry.pulse, seq }, input)
     const pending = entry.pending
     entry.pending = undefined
     const fresh = this.live(entry)
-    if (target.studioDigest && !fresh) {
+    if (!fresh) {
       entry.lease = undefined
       entry.approvedNode = undefined
     }
@@ -274,6 +277,7 @@ export class HarnessControl {
       })
       entry.history = entry.history.slice(-32)
     }
+    entry.host = host
     entry.pulse = input
     entry.consuming = command === 'wait' ? undefined : command
     entry.seen = now
