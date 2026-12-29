@@ -1,0 +1,211 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { buildHarness } from '../../../../shared/harness/builder'
+import type { HarnessApprovalNotice } from '../../../../shared/harness/control'
+import { desktopPlan, type DesktopPlan } from './desktop-plan'
+import { LiveHarness } from './LiveHarness'
+import HarnessApprovals from './HarnessApprovals'
+
+let root: Root
+let host: HTMLDivElement
+let plan: DesktopPlan
+let notice: HarnessApprovalNotice
+let change: () => void
+const pending = vi.fn()
+const request = vi.fn()
+const requestRetry = vi.fn()
+const unsubscribe = vi.fn()
+const button = (name: string) =>
+  Array.from(host.querySelectorAll('button')).find((el) => el.textContent?.includes(name))
+const action = () => host.querySelector<HTMLButtonElement>('[data-harness-action]')
+async function changePending() {
+  await act(async () => {
+    change()
+  })
+}
+async function mount(inline = false) {
+  await act(async () =>
+    root.render(
+      <>
+        {inline && <LiveHarness target={notice.view.target} plan={plan} />}
+        <HarnessApprovals />
+      </>
+    )
+  )
+}
+async function waitForAction() {
+  await vi.waitFor(async () => {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(action()).toBeTruthy()
+  })
+}
+beforeEach(async () => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  vi.useFakeTimers()
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  plan = await desktopPlan(
+    JSON.stringify(
+      buildHarness({
+        agent: 'codex',
+        reviewer: 'codex',
+        goal: 'PBI-042',
+        acceptance: 'Clear stale orders'
+      })
+    )
+  )
+  notice = {
+    manifest: plan.content,
+    view: {
+      target: {
+        run: 'run_one',
+        digest: plan.digest,
+        worktree: 'identity:wt2:local:one',
+        maxParallel: 1
+      },
+      executionDigest: '1'.repeat(64),
+      runtimeId: 'runtime-one',
+      sessionId: 'session-one',
+      revision: 'rev-one',
+      phase: 'ready',
+      waitUntil: Date.now() + 60000,
+      next: 'implement',
+      tasks: [],
+      maxStarts: 1,
+      maxMinutes: 10,
+      history: [],
+      queued: null
+    }
+  }
+  pending.mockResolvedValue([notice])
+  request.mockResolvedValue(notice.view)
+  requestRetry.mockResolvedValue(true)
+  vi.stubGlobal('api', {
+    harnessControl: {
+      request,
+      pending,
+      requestRetry,
+      onPendingChange: (notify: () => void) => {
+        change = notify
+        return unsubscribe
+      }
+    }
+  })
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.resetAllMocks()
+})
+it('discovers without stealing focus and never submits until explicitly clicked', async () => {
+  const input = document.createElement('input')
+  document.body.append(input)
+  input.focus()
+  await mount()
+  await waitForAction()
+  expect(document.activeElement).toBe(input)
+  input.remove()
+  expect(host.textContent).toContain('PBI-042')
+  expect(host.textContent).toContain('identity:wt2:local:one')
+  expect(host.textContent).toContain('implement')
+  expect(request.mock.calls.every(([r]) => r.type === 'status')).toBe(true)
+  await act(async () => action()!.click())
+  expect(request.mock.calls.filter(([r]) => r.type === 'start')).toEqual([
+    [{ type: 'start', target: notice.view.target, sessionId: 'session-one', revision: 'rev-one' }]
+  ])
+  expect(requestRetry).not.toHaveBeenCalled()
+})
+it('keeps a repeated request collapsed and exposes new runs without auto approval', async () => {
+  await mount()
+  await waitForAction()
+  const toggle = host.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+  await act(async () => toggle.click())
+  await changePending()
+  expect(action()).toBeNull()
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  await act(async () => toggle.click())
+  await waitForAction()
+  await act(async () => toggle.click())
+  const other = {
+    ...notice,
+    view: {
+      ...notice.view,
+      sessionId: 'second',
+      revision: 'two',
+      target: { ...notice.view.target, run: 'run_two' }
+    }
+  }
+  pending.mockResolvedValue([notice, other])
+  await changePending()
+  await vi.waitFor(() => expect(button('run_two')).toBeTruthy())
+  request.mockResolvedValue(other.view)
+  await act(async () => button('run_two')!.click())
+  await waitForAction()
+  expect(host.textContent).toContain('run_two')
+  expect(request.mock.calls.every(([r]) => r.type === 'status')).toBe(true)
+})
+it('suppresses duplicate inline decisions and rejects mismatched live revisions', async () => {
+  await mount(true)
+  await waitForAction()
+  expect(host.querySelector('[data-harness-approvals]')).toBeNull()
+  request.mockResolvedValue({ ...notice.view, revision: 'superseded' })
+  await mount()
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(3000)
+  })
+  expect(action()).toBeNull()
+})
+it('rechecks a retry as a new request and never starts a worker on expiry', async () => {
+  const expired = {
+    ...notice,
+    view: { ...notice.view, waitUntil: Date.now() - 100 },
+    retryUntil: Date.now() + 4000
+  }
+  pending.mockResolvedValue([expired])
+  await mount()
+  await vi.waitFor(() => expect(button('Request more time')).toBeTruthy())
+  expect(action()).toBeNull()
+  await act(async () => button('Request more time')!.click())
+  expect(requestRetry).toHaveBeenCalledExactlyOnceWith({
+    target: expired.view.target,
+    sessionId: 'session-one',
+    revision: 'rev-one'
+  })
+  expect(request).not.toHaveBeenCalled()
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5100)
+  })
+  expect(button('Request more time')).toBeFalsy()
+})
+it('rejects mismatched manifests, clears disconnected actions and ignores late reads', async () => {
+  pending.mockResolvedValueOnce([
+    { ...notice, manifest: notice.manifest.replace('PBI-042', 'other') }
+  ])
+  await mount()
+  expect(action()).toBeNull()
+  await changePending()
+  await waitForAction()
+  const old = Promise.withResolvers<HarnessApprovalNotice[]>()
+  pending.mockReturnValueOnce(old.promise).mockRejectedValueOnce(new Error('private'))
+  await changePending()
+  await changePending()
+  await act(async () => old.resolve([notice]))
+  expect(action()).toBeNull()
+  expect(host.textContent).not.toContain('private')
+})
+it('does not query pending approvals from web or corporate builds', async () => {
+  vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'corporate')
+  await mount()
+  expect(pending).not.toHaveBeenCalled()
+  vi.stubGlobal('__ORCA_BUILD_PROFILE__', 'default')
+  vi.stubGlobal('__ORCA_WEB_CLIENT__', true)
+  await mount()
+  expect(pending).not.toHaveBeenCalled()
+})

@@ -1,3 +1,4 @@
+import { decisionKey, useInlineApproval } from './inline-approval'
 import { useNow } from '@/hooks/use-now'
 import { LiveStage, waitLabel } from './LiveStage'
 import { sameExecution, rememberLiveRun, type LiveRunLink } from './live-run-link'
@@ -31,10 +32,12 @@ export function LiveHarness({
   plan,
   onLock,
   connect,
-  returning
+  returning,
+  notice
 }: {
   target: HarnessTarget
   connect?: string
+  notice?: HarnessView
   returning?: LiveRunLink
   plan?: DesktopPlan
   onLock?: (locked: boolean) => void
@@ -118,6 +121,7 @@ export function LiveHarness({
   ])
   const selected =
     matches(view, target) &&
+    (!notice || (view && decisionKey(view) === decisionKey(notice))) &&
     (!returning ||
       (view?.runtimeId === returning.runtimeId &&
         view.executionDigest === returning.executionDigest))
@@ -131,6 +135,7 @@ export function LiveHarness({
   const current = seconds === 0 ? null : selected
   useEffect(() => {
     if (
+      !notice &&
       !returning &&
       current?.runtimeId &&
       current.executionDigest &&
@@ -145,7 +150,7 @@ export function LiveHarness({
         executionDigest: current.executionDigest
       })
     }
-  }, [current, plan, connect, returning])
+  }, [current, plan, connect, returning, notice])
   const timedOut =
     seconds === 0 ? selected?.phase : matches(expired, target) ? expired?.phase : undefined
   // A lost connection must not unlock an execution whose outcome is unknown.
@@ -216,6 +221,16 @@ export function LiveHarness({
         : current?.phase === 'resumable'
           ? 'resume'
           : null
+  const actionRef = useRef<HTMLButtonElement>(null)
+  useInlineApproval(
+    actionRef,
+    !notice && current && (action === 'start' || action === 'resume')
+      ? decisionKey(current)
+      : undefined
+  )
+  if (notice && !current) {
+    return null
+  }
   return (
     <section className="space-y-3 rounded-lg border bg-muted/30 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -235,6 +250,7 @@ export function LiveHarness({
             <Button
               type="button"
               size="sm"
+              ref={actionRef}
               data-harness-action={action}
               disabled={busy || !!current?.queued}
               onClick={() => void submit(action)}
@@ -313,8 +329,11 @@ export function LiveHarness({
           </p>
           {current.tasks.length > 0 && (
             <ol className="divide-y rounded-md border bg-background px-3">
-              {current.tasks.map((task) => (
-                <li key={task.taskId} className="py-2 text-xs [overflow-wrap:anywhere]">
+              {current.tasks.map((task, index) => (
+                <li
+                  key={`${task.taskId}:${index}`}
+                  className="py-2 text-xs [overflow-wrap:anywhere]"
+                >
                   <div className="flex flex-wrap justify-between gap-2">
                     <strong>{task.id}</strong>
                     <span>
@@ -331,13 +350,21 @@ export function LiveHarness({
               ))}
             </ol>
           )}
-          {!busy && plan && current.tasks.length > 0 && current.phase !== 'unverifiable' && (
-            <LiveRunCanvas
-              key={JSON.stringify([current.sessionId, current.executionDigest, current.target.run])}
-              plan={plan}
-              view={current}
-            />
-          )}
+          {!notice &&
+            !busy &&
+            plan &&
+            current.tasks.length > 0 &&
+            current.phase !== 'unverifiable' && (
+              <LiveRunCanvas
+                key={JSON.stringify([
+                  current.sessionId,
+                  current.executionDigest,
+                  current.target.run
+                ])}
+                plan={plan}
+                view={current}
+              />
+            )}
           <details>
             <summary className="cursor-pointer text-xs font-medium">
               {translate('harness.liveHistory', 'Session history and execution digest')}
@@ -362,7 +389,9 @@ export function LiveHarness({
               {current.executionDigest}
             </code>
           </details>
-          {plan && current.tasks.length > 0 && <ExecutionReportPanel plan={plan} view={current} />}
+          {!notice && plan && current.tasks.length > 0 && (
+            <ExecutionReportPanel plan={plan} view={current} />
+          )}
         </>
       )}
     </section>

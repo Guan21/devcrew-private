@@ -110,6 +110,9 @@ it.each([
     const { pending, execute } = connect('ready', () => {
       throw new RuntimeClientError(code, 'secret')
     })
+    if (code === 'consumer_fenced') {
+      await expect(pending).rejects.toThrow(/launch proof/)
+    }
     await expect(pending).rejects.toMatchObject({
       code: 'harness_control_unavailable',
       data: { reason },

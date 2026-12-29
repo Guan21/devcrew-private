@@ -14,7 +14,7 @@ export function decisionExpired(phase: WaitingPhase): never {
   }[phase]
   throw new RuntimeClientError(
     'harness_control_unavailable',
-    `Timed out after 10 minutes waiting for ${waitingFor}. Active workers may continue. Check the Run, workers and checkpoint before reconnecting once from the same coordinator with the same Run and options. Do not repeat dispatches.`,
+    `The 10-minute window for ${waitingFor} expired. Open DevCrew → Automations → Harness. A terminal command approval does not approve worker starts. Active workers may continue. Check the Run, workers and checkpoint before reconnecting once from the same coordinator with the same Run and options. Do not repeat dispatches.`,
     {
       reason: phase === 'blocked' ? 'worker_wait_timeout' : 'desktop_approval_timeout',
       phase,
@@ -26,11 +26,18 @@ export function decisionExpired(phase: WaitingPhase): never {
 export function connectionDeadline() {
   const monotonic = performance.now() + decisionTimeoutMs
   const waitUntil = Date.now() + decisionTimeoutMs
-  return { waitUntil, expired: () => performance.now() >= monotonic || Date.now() >= waitUntil }
+  const remaining = () => Math.min(monotonic - performance.now(), waitUntil - Date.now())
+  return { waitUntil, remaining, expired: () => remaining() <= 0 }
 }
 
 export type ConnectionProgress = {
-  operation: BindingOperation | 'orchestration.harnessPulse' | 'status' | 'resume' | 'supervise'
+  operation:
+    | 'status.get'
+    | BindingOperation
+    | 'orchestration.harnessPulse'
+    | 'status'
+    | 'resume'
+    | 'supervise'
   phase: HarnessPulse['phase'] | 'binding' | 'revalidate' | 'status'
   seq: number
   lastConfirmedPulse?: { phase: HarnessPulse['phase']; seq: number }
@@ -41,6 +48,8 @@ const failures = {
   runtime_changed: 'The active runtime changed.',
   binding_changed: 'The coordinator, Run generation or worktree changed.',
   approval_invalidated: 'The approved session or execution binding changed.',
+  missing_launch_proof:
+    'The runtime rejected coordinator access. Check the original DevCrew agent terminal and its launch proof. A shell or terminal ID alone cannot establish ownership. Do not transfer credentials.',
   plan_changed: 'The execution plan changed or is unavailable.'
 }
 
@@ -51,7 +60,9 @@ export function unavailable(
   throw new RuntimeClientError(
     'harness_control_unavailable',
     `${reason ? failures[reason] : 'Local coordinator or desktop approval unavailable.'} Check the Run and checkpoint before reconnecting. Active workers may continue.`,
-    reason ? { reason, ...details } : undefined
+    reason
+      ? { reason: reason === 'missing_launch_proof' ? 'approval_invalidated' : reason, ...details }
+      : undefined
   )
 }
 
@@ -72,7 +83,7 @@ export function connectionFailure(error: unknown, progress: ConnectionProgress):
       unavailable('coordinator_disconnected', { ...progress, runtimeCode: error.code })
     }
     if (error.code === 'consumer_fenced') {
-      unavailable('approval_invalidated')
+      unavailable('missing_launch_proof')
     }
   }
   throw error

@@ -45,6 +45,12 @@ export const harnessPulseSchema = z
     generation: z.number().int().nonnegative(),
     target,
     waitUntil: z.number().int().positive().optional(),
+    approvalPlan: z
+      .string()
+      .min(1)
+      .max(64 * 1024)
+      .optional(),
+    retryUntil: z.number().int().positive().optional(),
     next: task.shape.id.optional(),
     pauseReason: z.enum(['start_limit', 'desktop_pause', 'human_input']).optional(),
     attention: z.enum(['approval', 'input', 'guidance', 'human_input']).optional(),
@@ -111,6 +117,15 @@ export const harnessPulseSchema = z
     maxUsdCents: z.number().int().positive().optional(),
     totalEstimatedUsdCents: z.number().int().nonnegative().optional()
   })
+  .refine((p) => p.approvalPlan === undefined || p.seq === 1)
+  .refine(
+    (p) =>
+      p.retryUntil === undefined ||
+      ((p.phase === 'ready' || p.phase === 'resumable') &&
+        p.waitUntil !== undefined &&
+        p.retryUntil > p.waitUntil &&
+        p.retryUntil - p.waitUntil <= 120_000)
+  )
   .refine((p) => !p.testResult || p.tasks.some((t) => t.dispatchId === p.testResult!.dispatchId))
   .refine((p) => !p.studioNext || !p.next || p.studioNext === p.next)
   .refine((p) => p.waitUntil === undefined || ['ready', 'resumable', 'blocked'].includes(p.phase))
@@ -136,19 +151,22 @@ export const harnessRequestSchema = z.union([
   z.strictObject({ type: z.literal('status'), target }),
   z.strictObject({ type: action, target, sessionId: z.uuid(), revision: z.uuid() })
 ])
-export const harnessReplySchema = z.strictObject({
-  studioDigest: digest.optional(),
-  sessionId: z.uuid(),
-  seq: z.number().int().positive(),
-  command: z.enum(['start', 'resume', 'pause', 'wait'])
-})
+export const harnessReplySchema = z
+  .strictObject({
+    studioDigest: digest.optional(),
+    sessionId: z.uuid(),
+    seq: z.number().int().positive(),
+    command: z.enum(['start', 'resume', 'pause', 'wait']),
+    refresh: z.literal(true).optional()
+  })
+  .refine((reply) => !reply.refresh || reply.command === 'wait')
 export type HarnessPulse = z.infer<typeof harnessPulseSchema>
 export type HarnessRequest = z.infer<typeof harnessRequestSchema>
 export type HarnessTarget = HarnessPulse['target']
 export type HarnessAction = z.infer<typeof action>
 export type HarnessView = Omit<
   HarnessPulse,
-  'protocol' | 'from' | 'generation' | 'seq' | 'resumeDigest'
+  'protocol' | 'from' | 'generation' | 'seq' | 'resumeDigest' | 'approvalPlan' | 'retryUntil'
 > & {
   runtimeId?: string
   appVersion?: string
@@ -157,4 +175,20 @@ export type HarnessView = Omit<
   queued: HarnessAction | null
   history: { at: number; phase: HarnessPulse['phase']; completed: number; total: number }[]
 }
-export type HarnessControlApi = { request: (input: HarnessRequest) => Promise<HarnessView | null> }
+export const harnessRetrySchema = z.strictObject({
+  target,
+  sessionId: z.uuid(),
+  revision: z.uuid()
+})
+export const harnessDesktopQuerySchema = z.union([
+  z.strictObject({ type: z.literal('pending') }),
+  z.strictObject({ type: z.literal('requestRetry'), input: harnessRetrySchema })
+])
+export type HarnessRetryRequest = z.infer<typeof harnessRetrySchema>
+export type HarnessApprovalNotice = { view: HarnessView; manifest: string; retryUntil?: number }
+export type HarnessControlApi = {
+  request: (input: HarnessRequest) => Promise<HarnessView | null>
+  pending?: () => Promise<HarnessApprovalNotice[]>
+  onPendingChange?: (listener: () => void) => () => void
+  requestRetry?: (input: HarnessRetryRequest) => Promise<boolean>
+}

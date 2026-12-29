@@ -9,7 +9,12 @@ import {
   type WebFrameMain
 } from 'electron'
 import { getOrcaBuildProfile } from '../../shared/corporate-build-profile'
-import { harnessRequestSchema, type HarnessView } from '../../shared/harness/control'
+import {
+  harnessRequestSchema,
+  harnessDesktopQuerySchema,
+  type HarnessApprovalNotice,
+  type HarnessView
+} from '../../shared/harness/control'
 import { verifyProjectSourceWindowDocument } from '../github/project-source-window-document'
 import { harnessControl } from './control'
 
@@ -81,10 +86,18 @@ export function attachHarnessControl(
     }
     return true
   }
+  const notify = () => {
+    if (active && live(active)) {
+      // Route only an invalidation. Reading a plan requires a new owner check.
+      contents.send('harness:pending-changed')
+    }
+  }
+  const unsubscribe = harnessControl.onPendingChange(notify)
   const loaded = () => {
     retire()
     if (!disposed && !contents.isDestroyed()) {
       active = { frame: contents.mainFrame, abort: new AbortController(), confirming: false }
+      notify()
     }
   }
   // A canceled quit keeps the same document, but must not revive an earlier approval.
@@ -93,6 +106,7 @@ export function attachHarnessControl(
     retire()
     if (frame && !disposed && !contents.isDestroyed() && contents.mainFrame === frame) {
       active = { frame, abort: new AbortController(), confirming: false }
+      notify()
     }
   }
   const navigate = (
@@ -113,7 +127,7 @@ export function attachHarnessControl(
   const handle = async (
     event: IpcMainInvokeEvent,
     ...args: unknown[]
-  ): Promise<HarnessView | null> => {
+  ): Promise<HarnessView | HarnessApprovalNotice[] | boolean | null> => {
     try {
       const owner = active
       if (
@@ -124,6 +138,16 @@ export function attachHarnessControl(
         args.length !== 1
       ) {
         return null
+      }
+      const query = harnessDesktopQuerySchema.safeParse(args[0])
+      if (query.success) {
+        if (query.data.type === 'pending') {
+          return harnessControl.pending().map(({ view, ...rest }) => ({
+            ...rest,
+            view: { ...view, appVersion: app.getVersion() }
+          }))
+        }
+        return !owner.confirming && harnessControl.requestRetry(query.data.input, () => live(owner))
       }
       const input = harnessRequestSchema.parse(args[0])
       const view = harnessControl.snapshot(input.target)
@@ -199,6 +223,7 @@ export function attachHarnessControl(
       return
     }
     disposed = true
+    unsubscribe()
     retire()
     app.removeListener('before-quit', beforeQuit)
     ipcMain.removeHandler(channel)

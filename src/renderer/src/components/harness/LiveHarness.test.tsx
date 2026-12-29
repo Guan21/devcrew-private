@@ -274,6 +274,35 @@ it('locks the approved version, associates dispatches with their own nodes and h
   expect(container.textContent).not.toContain('ctx_test')
 })
 
+it('keeps every diagnostic row without duplicate keys when task IDs collide', async () => {
+  const { plan, current } = await liveFixture()
+  const [build, test, review] = current.tasks
+  const collision = { ...test, taskId: build.taskId }
+  const errors = vi.spyOn(console, 'error')
+  try {
+    request
+      .mockResolvedValueOnce({ ...current, tasks: [build, collision, collision, review] })
+      .mockResolvedValueOnce(current)
+    await renderPlan(plan, current.target)
+    const diagnostics = () =>
+      Array.from(container.querySelectorAll('li > code'), (row) => row.textContent)
+    expect(diagnostics()).toEqual([
+      'task_build · ctx_build',
+      'task_build · ctx_test',
+      'task_build · ctx_test',
+      'task_review'
+    ])
+    expect(container.querySelector('[role=tab]')).toBeNull()
+    expect(action()?.dataset.harnessAction).toBe('pause')
+    await tick()
+    expect(diagnostics()).toEqual(['task_build · ctx_build', 'task_test · ctx_test', 'task_review'])
+    expect(request.mock.calls.every(([input]) => input.type === 'status')).toBe(true)
+    expect(errors).not.toHaveBeenCalled()
+  } finally {
+    errors.mockRestore()
+  }
+})
+
 it('withdraws the canvas for an invalid dispatch, changed task ID, mismatched role or unknown status', async () => {
   const { plan, current } = await liveFixture()
   request.mockResolvedValueOnce(current)

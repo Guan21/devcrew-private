@@ -8,22 +8,14 @@ import type {
   HarnessTarget,
   HarnessView
 } from '../../shared/harness/control'
-
-type HostInfo = Pick<HarnessView, 'runtimeId' | 'attentionSessionId'>
-type Entry = {
-  host?: HostInfo
-  pulse: HarnessPulse
-  authority: string
-  revision: string
-  seen: number
-  pending?: { type: HarnessAction; valid: () => boolean }
-  lease?: () => boolean
-  approvedNode?: string
-  checkout?: string
-  consuming?: HarnessAction
-  history: HarnessView['history']
-}
-const liveMs = 12_000
+import {
+  ApprovalDiscovery,
+  checkApprovalPulse,
+  projectEntry,
+  liveMs,
+  type Entry,
+  type HostInfo
+} from './approval-discovery'
 const retainedMs = 2 * 60 * 60_000
 export function harnessAuthorityKey(
   runtimeId: string,
@@ -53,23 +45,29 @@ function allows(phase: HarnessPulse['phase'], action: HarnessAction) {
     (phase === 'running' && action === 'pause')
   )
 }
-
 // Only a local attested coordinator can publish. The desktop has no worker credentials.
 export class HarnessControl {
   private readonly sessions = new Map<string, Entry>()
+  private readonly discovery = new ApprovalDiscovery(this.sessions, () => this.now())
+  readonly pending = this.discovery.pending
+  readonly requestRetry = this.discovery.requestRetry
+  readonly onPendingChange = this.discovery.onPendingChange
   constructor(private readonly now = () => performance.now()) {}
   revoke() {
     for (const entry of this.sessions.values()) {
       entry.pending = undefined
+      entry.retry = undefined
       entry.lease = undefined
       entry.approvedNode = undefined
       entry.consuming = undefined
       entry.revision = randomUUID()
     }
+    this.discovery.changed()
   }
   private live(entry: Entry) {
     return (
       this.now() - entry.seen < liveMs &&
+      entry.pulse.retryUntil === undefined &&
       (entry.pulse.waitUntil === undefined || Date.now() < entry.pulse.waitUntil)
     )
   }
@@ -134,42 +132,7 @@ export class HarnessControl {
     ) {
       return null
     }
-    const {
-      phase,
-      sessionId,
-      executionDigest,
-      tasks,
-      reviews,
-      maxStarts,
-      maxMinutes,
-      maxUsdCents,
-      totalEstimatedUsdCents
-    } = entry.pulse
-    return structuredClone({
-      target,
-      ...(target.studioDigest ? { studioNext: entry.pulse.studioNext } : {}),
-      phase,
-      gap: entry.pulse.gap,
-      ...entry.host,
-      waitUntil: entry.pulse.waitUntil,
-      next: entry.pulse.next,
-      pauseReason: entry.pulse.pauseReason,
-      attention: entry.pulse.attention,
-      attentionTaskId: entry.pulse.attentionTaskId,
-      modifiedFiles: entry.pulse.modifiedFiles,
-      testResult: entry.pulse.testResult,
-      sessionId,
-      executionDigest,
-      tasks,
-      reviews,
-      maxStarts,
-      maxMinutes,
-      maxUsdCents,
-      totalEstimatedUsdCents,
-      revision: entry.revision,
-      queued: entry.pending?.type ?? entry.consuming ?? null,
-      history: entry.history
-    })
+    return projectEntry(entry)
   }
   queue(input: HarnessRequest, valid: () => boolean) {
     const entry = this.sessions.get(input.target.run)
@@ -189,9 +152,15 @@ export class HarnessControl {
     }
     entry.pending = { type: input.type, valid }
     entry.revision = randomUUID()
+    this.discovery.changed()
     return this.snapshot(input.target)
   }
-  pulse(input: HarnessPulse, authority: string, studioPath?: string, host?: HostInfo) {
+  pulse(
+    { approvalPlan, ...input }: HarnessPulse,
+    authority: string,
+    studioPath?: string,
+    host?: HostInfo
+  ) {
     const { sessionId, seq, target, phase, tasks } = input
     const current = target.studioDigest && studioPath ? inspectStudioInput(studioPath) : undefined
     if (target.studioDigest && (!current || current.pbiDigest !== target.studioPbiDigest)) {
@@ -213,14 +182,22 @@ export class HarnessControl {
           !sameBinding(prior.pulse, input))) ||
       (continuing
         ? seq !== prior.pulse.seq + 1
-        : seq !== 1 || (prior && this.live(prior)) || (!prior && this.sessions.size >= 64))
+        : seq !== 1 ||
+          (prior &&
+            (this.live(prior) ||
+              (prior.pulse.retryUntil &&
+                now - prior.seen < liveMs &&
+                Date.now() < prior.pulse.retryUntil))) ||
+          (!prior && this.sessions.size >= 64))
     ) {
       throw new Error('Harness session unavailable')
     }
+    checkApprovalPulse(input, approvalPlan, continuing ? prior : undefined, host, now)
     const entry: Entry = continuing
       ? prior
       : {
           pulse: input,
+          manifest: approvalPlan,
           authority,
           checkout: current?.checkout,
           seen: now,
@@ -231,12 +208,24 @@ export class HarnessControl {
     const changed = !entry.history.length || !isDeepStrictEqual({ ...entry.pulse, seq }, input)
     const pending = entry.pending
     entry.pending = undefined
+    const retry = entry.retry
+    entry.retry = undefined
     const fresh = this.live(entry)
     if (!fresh) {
       entry.lease = undefined
       entry.approvedNode = undefined
     }
     const revision = entry.revision
+    const refresh =
+      retry &&
+      !changed &&
+      input.retryUntil !== undefined &&
+      retry() &&
+      entry.revision === revision &&
+      Date.now() < input.retryUntil
+    if (refresh) {
+      entry.renewed = true
+    }
     let command: HarnessAction | 'wait' = 'wait'
     if (
       pending &&
@@ -265,7 +254,7 @@ export class HarnessControl {
       entry.lease = undefined
       entry.approvedNode = undefined
     }
-    if (!fresh || changed || pending) {
+    if ((!fresh && input.retryUntil === undefined) || changed || pending || retry) {
       entry.revision = randomUUID()
     }
     if (changed) {
@@ -277,12 +266,16 @@ export class HarnessControl {
       })
       entry.history = entry.history.slice(-32)
     }
+    const consuming = entry.consuming
     entry.host = host
     entry.pulse = input
     entry.consuming = command === 'wait' ? undefined : command
     entry.seen = now
     this.sessions.set(target.run, entry)
-    return { sessionId, seq, command }
+    if (entry.manifest && (entry.revision !== revision || consuming !== entry.consuming)) {
+      this.discovery.changed()
+    }
+    return { sessionId, seq, command, ...(refresh && { refresh: true as const }) }
   }
 }
 export const harnessControl = new HarnessControl()

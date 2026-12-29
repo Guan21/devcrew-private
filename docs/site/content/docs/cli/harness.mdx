@@ -122,11 +122,27 @@ It waits up to ten minutes for each decision. A new Run must be empty.
 For an existing checkpoint the coordinator first verifies the live Run
 and its previous worker receipts.
 
-Open the desktop panel for the same workflow, Run and worktree before starting
-the connection. Approving the CLI command only lets the coordinator connect.
-Review the separate desktop confirmation to authorize a start or resume.
+Open **Automations → Harness** for the same workflow, Run and worktree.
+Approving the terminal command lets the coordinator connect. Starting or
+resuming workers requires a separate native confirmation on the desktop.
+The CLI prints the Run and time remaining on stderr when approval is needed
+and about once a minute while waiting. With `--json`, stdout remains JSON.
 
-After ten minutes, `harness_control_unavailable` can include a timeout reason
+Each start or resume proposal expires after ten minutes. On a compatible
+desktop, a connected coordinator can offer two more minutes to request a
+fresh proposal, once per connection. The expired approval cannot start work.
+The coordinator checks the same runtime, coordinator, Run, worktree, files,
+checkpoint and dispatch history again. Review the new proposal and approve
+it separately. Older desktops and waits for worker progress have no grace
+period.
+
+If access is fenced, check whether the original DevCrew agent terminal still
+has valid launch proof and owns the Run. Do not copy credentials or rebind
+another terminal. For `coordinator_disconnected`, check `runtimeCode`,
+`operation`, `phase` and `lastConfirmedPulse` when present. A lost reply
+does not establish that the operation failed.
+
+When the wait ends, `harness_control_unavailable` can include a timeout reason
 in the JSON error data. `desktop_approval_timeout` means the start (`ready`)
 or resume (`resumable`) decision expired. `worker_wait_timeout` (`blocked`)
 means the coordinator was waiting for worker progress. Workers may still be

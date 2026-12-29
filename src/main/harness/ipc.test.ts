@@ -16,6 +16,10 @@ const mocks = vi.hoisted(() => ({
   },
   profile: vi.fn(() => 'personal'),
   prompt: vi.fn<(_: unknown, options: MessageBoxOptions) => Promise<{ response: number }>>(),
+  pending: vi.fn(),
+  requestRetry: vi.fn(),
+  onPendingChange: vi.fn(),
+  unsubscribe: vi.fn(),
   snapshot: vi.fn(),
   queue: vi.fn(),
   revoke: vi.fn()
@@ -39,7 +43,14 @@ vi.mock('electron', () => ({
 }))
 vi.mock('../../shared/corporate-build-profile', () => ({ getOrcaBuildProfile: mocks.profile }))
 vi.mock('./control', () => ({
-  harnessControl: { snapshot: mocks.snapshot, queue: mocks.queue, revoke: mocks.revoke }
+  harnessControl: {
+    snapshot: mocks.snapshot,
+    queue: mocks.queue,
+    revoke: mocks.revoke,
+    pending: mocks.pending,
+    requestRetry: mocks.requestRetry,
+    onPendingChange: mocks.onPendingChange
+  }
 }))
 
 const target = {
@@ -76,6 +87,7 @@ function fixture() {
     id: 3,
     session: {},
     mainFrame: frame,
+    send: vi.fn(),
     isDestroyed: () => false,
     isLoadingMainFrame: () => false
   })
@@ -98,6 +110,7 @@ function fixture() {
 beforeEach(() => {
   mocks.app.isPackaged = true
   mocks.profile.mockReturnValue('personal')
+  mocks.onPendingChange.mockReturnValue(mocks.unsubscribe)
   mocks.snapshot.mockReturnValue(view)
   mocks.prompt.mockResolvedValue({ response: 1 })
   mocks.queue.mockReturnValue({ ...view, queued: 'start' })
@@ -110,6 +123,48 @@ afterEach(() => {
   expect(mocks.handlers.size).toBe(0)
   mocks.windows.clear()
   vi.resetAllMocks()
+})
+
+it('notifies only the current document without sending a plan or approving anything', async () => {
+  const f = fixture()
+  const notify = mocks.onPendingChange.mock.calls[0]?.[0]
+  expect(notify).toBeTypeOf('function')
+  notify()
+  expect(f.contents.send).not.toHaveBeenCalled()
+  f.load()
+  f.contents.send.mockClear()
+  notify()
+  expect(f.contents.send).toHaveBeenCalledExactlyOnceWith('harness:pending-changed')
+  f.contents.emit('did-start-navigation', {}, '', false, true)
+  notify()
+  expect(f.contents.send).toHaveBeenCalledTimes(1)
+  f.window.emit('closed')
+  expect(mocks.unsubscribe).toHaveBeenCalledOnce()
+  expect(mocks.prompt).not.toHaveBeenCalled()
+  expect(mocks.queue).not.toHaveBeenCalled()
+})
+
+it('discovers approvals only from the verified owner and only renews the waiting window', async () => {
+  const f = fixture()
+  const pending = { type: 'pending' }
+  const retry = { type: 'requestRetry', input: { target, sessionId, revision } }
+  mocks.pending.mockReturnValue([{ view: { ...view, appVersion: undefined }, manifest: '{}' }])
+  mocks.requestRetry.mockReturnValue(true)
+  expect(await f.invoke(pending)).toBeNull()
+  f.load()
+  expect(await f.handle({ ...f.event, senderFrame: { ...f.frame } }, pending)).toBeNull()
+  expect(await f.invoke({ ...pending, target })).toBeNull()
+  expect(mocks.pending).not.toHaveBeenCalled()
+  expect(await f.invoke(pending)).toEqual([{ view, manifest: '{}' }])
+  expect(await f.invoke({ ...retry, input: { ...retry.input, approved: true } })).toBeNull()
+  expect(mocks.requestRetry).not.toHaveBeenCalled()
+  expect(await f.invoke(retry)).toBe(true)
+  const valid = mocks.requestRetry.mock.calls[0][1]
+  expect(valid()).toBe(true)
+  f.load()
+  expect(valid()).toBe(false)
+  expect(mocks.prompt).not.toHaveBeenCalled()
+  expect(mocks.queue).not.toHaveBeenCalled()
 })
 
 it('limits reads to the live packaged main frame and owning profile', async () => {
@@ -149,6 +204,12 @@ it.each(['development', 'corporate', 'web', 'session', 'profile'])(
       f.current.mockReturnValue(false)
     }
     expect(await f.invoke(start)).toBeNull()
+    expect(await f.invoke({ type: 'pending' })).toBeNull()
+    expect(
+      await f.invoke({ type: 'requestRetry', input: { sessionId, revision, target } })
+    ).toBeNull()
+    expect(mocks.pending).not.toHaveBeenCalled()
+    expect(mocks.requestRetry).not.toHaveBeenCalled()
     expect(mocks.prompt).not.toHaveBeenCalled()
     expect(mocks.queue).not.toHaveBeenCalled()
   }

@@ -6,14 +6,8 @@ import { previewBudget } from '../../shared/harness/preview'
 import type { HandlerContext } from '../dispatch'
 import { getRequiredStringFlag } from '../flags'
 import { RuntimeClientError } from '../runtime/types'
-import {
-  connectionDeadline,
-  decisionExpired,
-  connectionFailure,
-  unavailable,
-  type WaitingPhase,
-  type ConnectionProgress
-} from './connection-deadline'
+import { connectionFailure, unavailable, type ConnectionProgress } from './connection-deadline'
+import { DesktopApproval, desktopPlan, verifyEmptyRun } from './connection-approval'
 import { pinCoordinator } from './coordinator-binding'
 import { readHarnessPlan, type ExecutionTarget, type HarnessPlan } from './plan'
 import type { Mode } from './checkpoint'
@@ -99,7 +93,8 @@ async function connect(
     }
   )
   const studio = studioExecution(context, plan, target, binding)
-  let deadline = connectionDeadline()
+  const approvalPlan = await desktopPlan(client, binding, progress, plan)
+  const approval = new DesktopApproval(run, !!approvalPlan)
   let pauseReason: HarnessPulse['pauseReason']
   function verifyPlan() {
     try {
@@ -115,7 +110,8 @@ async function connect(
     phase: HarnessPulse['phase'],
     report: Progress = { tasks: [] },
     resumeDigest?: string,
-    gap?: HarnessPulse['gap']
+    gap?: HarnessPulse['gap'],
+    timing?: { waitUntil: number; retryUntil?: number }
   ) {
     progress.operation = 'orchestration.harnessPulse'
     progress.phase = phase
@@ -132,7 +128,8 @@ async function connect(
         : {}),
       executionDigest,
       phase,
-      ...(['ready', 'resumable', 'blocked'].includes(phase) && { waitUntil: deadline.waitUntil }),
+      ...(approvalPlan && seq === 1 && { approvalPlan }),
+      ...timing,
       ...(phase === 'ready'
         ? { next: plan.order[0] }
         : phase === 'resumable'
@@ -172,7 +169,10 @@ async function connect(
       unavailable('approval_invalidated')
     }
     progress.lastConfirmedPulse = { seq, phase }
-    return reply.data.command
+    if (reply.data.refresh && !timing?.retryUntil) {
+      unavailable('approval_invalidated')
+    }
+    return reply.data.refresh ? 'refresh' : reply.data.command
   }
   const control: DesktopControl = {
     async unverifiable(report, gap) {
@@ -199,7 +199,6 @@ async function connect(
     }
   }
   let staged = existsSync(target.checkpoint)
-  let waiting: WaitingPhase | undefined
   if (!staged) {
     progress.operation = 'orchestration.taskList'
     const listing = binding.read(
@@ -212,7 +211,7 @@ async function connect(
       unavailable()
     }
   }
-  while (!deadline.expired()) {
+  while (true) {
     verifyPlan()
     progress.phase = staged ? 'status' : 'binding'
     progress.operation = 'status'
@@ -231,19 +230,25 @@ async function connect(
     if (phase === 'resumable' && (state?.status !== 'resumable' || !state.resumeDigest)) {
       unavailable()
     }
-    if (deadline.expired()) {
-      decisionExpired(waiting ?? phase)
+    const timing = approval.inspect(phase, state)
+    const command = await pulse(phase, state, state?.resumeDigest, undefined, timing)
+    approval.accept(phase, command, timing.retryUntil)
+    if (command === 'refresh') {
+      progress.phase = 'revalidate'
+      if (!approvalPlan || (await desktopPlan(client, binding, progress, plan)) !== approvalPlan) {
+        unavailable('approval_invalidated')
+      }
+      if (!staged) {
+        await verifyEmptyRun(binding, target.checkpoint)
+      }
+      await binding.check()
+      studio?.verify()
+      verifyPlan()
+      const checked = staged ? await execute(flags, 'status', control) : undefined
+      approval.renew(phase, checked)
+      continue
     }
-    if (waiting === 'blocked' && phase === 'resumable') {
-      // Worker progress and the next approval have separate, bounded clocks.
-      deadline = connectionDeadline()
-    }
-    if (waiting === 'resumable' && phase === 'blocked') {
-      unavailable('approval_invalidated')
-    }
-    const command = await pulse(phase, state, state?.resumeDigest)
     if (command === 'wait') {
-      waiting = phase
       await delay(1800)
       continue
     }
@@ -264,9 +269,7 @@ async function connect(
         throw new Pause('approval_missing')
       }
     }
-    if (deadline.expired()) {
-      decisionExpired(phase)
-    }
+    approval.checkDeadline(phase)
     verifyPlan()
     const approved = new Map(flags)
     approved.set('approve', command === 'start' ? executionDigest : state!.resumeDigest!)
@@ -281,17 +284,12 @@ async function connect(
       unavailable()
     }
     staged = true
-    waiting = undefined
     pauseReason =
       result.reason === 'start_limit' ||
       result.reason === 'desktop_pause' ||
       result.reason === 'human_input'
         ? result.reason
         : undefined
-    deadline = connectionDeadline()
+    approval.reset()
   }
-  if (waiting) {
-    decisionExpired(waiting)
-  }
-  unavailable()
 }

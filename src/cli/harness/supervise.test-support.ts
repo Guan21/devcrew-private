@@ -1,3 +1,4 @@
+import type { TaskRow } from './coordinator-binding'
 import type { HarnessPulse } from '../../shared/harness/control'
 import { afterAll, afterEach, beforeEach, expect, vi } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync, realpathSync } from 'node:fs'
@@ -36,18 +37,8 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-type Row = {
-  id: string
-  run_id: string
-  task_title: string
-  spec: string
-  status: string
-  deps: string
-  result?: string
-  dispatch_id?: string
-}
 export function fixture(control?: (input: HarnessPulse) => string) {
-  const rows: Row[] = []
+  const rows: TaskRow[] = []
   const launches: string[] = []
   const messages: unknown[] = []
   const run = { id: target.run, legacy: 0, consumer_generation: 1 }
@@ -79,6 +70,9 @@ export function fixture(control?: (input: HarnessPulse) => string) {
   const call = vi.fn(async (method: string, p: Record<string, string>) => {
     let result
     switch (method) {
+      case 'status.get':
+        result = { runtimeId: 'runtime' }
+        break
       case 'orchestration.harnessPulse': {
         const pulse = p as unknown as HarnessPulse
         result = {
