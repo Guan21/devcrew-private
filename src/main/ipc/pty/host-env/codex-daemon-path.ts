@@ -4,6 +4,7 @@ import {
 } from '../../../../shared/codex-cli-options'
 import { win32 } from 'node:path'
 import { runProcess } from '../../../../shared/child-process/run-process'
+import type { CodexAccountSelectionTarget } from '../../../../shared/codex-selection-lane'
 import { getOrcaBuildProfile } from '../../../../shared/corporate-build-profile'
 import type { CodexManagedAccount } from '../../../../shared/managed-account-types'
 import { SETUP_AGENT_SEQUENCE_STARTUP_COMMAND_ENV as sequence } from '../../../../shared/setup-agent-sequencing'
@@ -20,7 +21,7 @@ type CodexTuiLaunch = {
     isNewSession?: boolean
   }
   selectedCodexHomePath: string | null
-  codexSelectionTarget: { runtime: string }
+  codexSelectionTarget: CodexAccountSelectionTarget
   deps: {
     getSettings?: () =>
       | {
