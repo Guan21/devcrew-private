@@ -25,6 +25,13 @@ type TaskList = { runId: string; legacyReadOnly: boolean; count: number; tasks: 
 type Binding = { run: { id: string; legacy: number; consumer_generation: number } | null }
 type GateList = { runId: string; count: number; gates: unknown[] }
 
+export type BindingOperation =
+  | 'orchestration.runCurrent'
+  | 'worktree.show'
+  | 'orchestration.gateList'
+  | 'orchestration.taskList'
+  | 'orchestration.workerList'
+
 export async function pinCoordinator(
   client: HandlerContext['client'],
   { run, worktree }: Pick<ExecutionTarget, 'run' | 'worktree'>,
@@ -33,8 +40,13 @@ export async function pinCoordinator(
   verifyExisting?: (
     runtimeId: string | undefined,
     pinned: { workspace: string; generation: number }
-  ) => void
+  ) => void,
+  onRead?: (operation: BindingOperation) => void
 ) {
+  function inspect<T>(method: BindingOperation, params: unknown) {
+    onRead?.(method)
+    return client.call<T>(method, params)
+  }
   let runtimeId: string | undefined
   function read<T>(response: RuntimeRpcSuccess<T>): T {
     const id = response._meta?.runtimeId
@@ -44,7 +56,7 @@ export async function pinCoordinator(
   }
   async function binding() {
     timeLeft()
-    const current = read(await client.call<Binding>('orchestration.runCurrent', { from })).run
+    const current = read(await inspect<Binding>('orchestration.runCurrent', { from })).run
     requireProof(
       current?.id === run &&
         current.legacy === 0 &&
@@ -52,7 +64,7 @@ export async function pinCoordinator(
       'run_changed'
     )
     const tree = read(
-      await client.call<{ worktree: RuntimeWorktreeRecord }>('worktree.show', { worktree })
+      await inspect<{ worktree: RuntimeWorktreeRecord }>('worktree.show', { worktree })
     ).worktree
     requireProof(
       tree?.id &&
@@ -65,7 +77,7 @@ export async function pinCoordinator(
         canonicalWorktreeIdentity({ ...tree.identity, worktreeId: tree.id }) === tree.identity.key,
       'workspace_changed'
     )
-    const gates = read(await client.call<GateList>('orchestration.gateList', { run }))
+    const gates = read(await inspect<GateList>('orchestration.gateList', { run }))
     requireProof(
       gates.runId === run &&
         gates.count === 0 &&
@@ -111,7 +123,7 @@ export async function pinCoordinator(
   }
 
   async function taskRows(attempts: Map<string, Attempt>) {
-    const list = read(await client.call<TaskList>('orchestration.taskList', { run }))
+    const list = read(await inspect<TaskList>('orchestration.taskList', { run }))
     requireProof(
       list.runId === run &&
         list.legacyReadOnly === false &&
@@ -123,7 +135,7 @@ export async function pinCoordinator(
   }
   async function checkHistory(attempts: Map<string, Attempt>) {
     const inventory = read(
-      await client.call<Inventory>('orchestration.workerList', { run, paginate: true, limit: 50 })
+      await inspect<Inventory>('orchestration.workerList', { run, paginate: true, limit: 50 })
     )
     verifyInventory(run, attempts, inventory)
   }

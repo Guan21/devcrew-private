@@ -1,3 +1,5 @@
+import { agentDetectionNotice } from '@/lib/agent-detection-notice'
+import type { LocalAgentDetectionIssue } from '@/store/slices/local-detected-agent-store-state'
 import { AlertTriangle, RefreshCw } from 'lucide-react'
 import type { AgentCatalogEntry } from '@/lib/agent-catalog'
 import { cn } from '@/lib/utils'
@@ -11,6 +13,7 @@ export function AgentDetectionCatalog({
   undetectedAgents,
   detectionPending,
   detectionFailed,
+  detectionIssue,
   isRefreshing,
   activeServerEnvironmentId,
   activeServerName,
@@ -23,6 +26,7 @@ export function AgentDetectionCatalog({
   undetectedAgents: AgentCatalogEntry[]
   detectionPending: boolean
   detectionFailed: boolean
+  detectionIssue?: LocalAgentDetectionIssue
   isRefreshing: boolean
   activeServerEnvironmentId: string | null
   activeServerName: string | null
@@ -33,18 +37,29 @@ export function AgentDetectionCatalog({
 }): React.JSX.Element {
   return (
     <>
-      {detectedAgents.length === 0 && !detectionPending && !detectionFailed && (
+      {detectedAgents.length === 0 && !detectionPending && !detectionFailed && !detectionIssue && (
         <div className="flex items-center justify-between gap-3 rounded-md border border-dashed border-border/50 px-3 py-3 text-sm text-muted-foreground">
           <span>
             {translate(
               'auto.components.settings.AgentsPane.noAgentsDetected',
-              'No agents detected. If one is installed, the probe may have timed out.'
+              'No agents detected on this host.'
             )}
           </span>
           <RefreshButton isRefreshing={isRefreshing} onRefresh={onRefresh} />
         </div>
       )}
 
+      {detectionIssue && !detectionFailed && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-2 text-xs text-muted-foreground"
+        >
+          <span>{agentDetectionNotice(detectionIssue)}</span>
+          {!detectedAgents.length && (
+            <RefreshButton isRefreshing={isRefreshing} onRefresh={onRefresh} />
+          )}
+        </div>
+      )}
       {detectedAgents.length > 0 && (
         <section className="space-y-3">
           <SettingsSubsectionHeader
@@ -99,7 +114,7 @@ export function AgentDetectionCatalog({
         </section>
       )}
 
-      {undetectedAgents.length > 0 && (
+      {!detectionFailed && !detectionIssue && undetectedAgents.length > 0 && (
         <section className="space-y-3">
           <SettingsSubsectionHeader
             title={
@@ -136,19 +151,20 @@ export function AgentDetectionCatalog({
       )}
 
       {detectionFailed && (
-        <div className="flex items-start justify-between gap-3 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+        <div
+          role="alert"
+          className="flex items-start justify-between gap-3 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+        >
           <span className="flex min-w-0 items-start gap-2">
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-            {translate(
-              'auto.components.settings.AgentsPane.remoteDetectionFailed',
-              'Couldn’t detect installed agents. Check the host connection and try again.'
-            )}
+            {agentDetectionNotice(detectionIssue)}
           </span>
           <Button
             type="button"
             variant="ghost"
             size="xs"
             onClick={onRefresh}
+            disabled={isRefreshing}
             className="h-6 shrink-0 gap-1.5 px-2 text-destructive hover:text-destructive"
           >
             <RefreshCw className="size-3" />

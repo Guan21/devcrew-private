@@ -203,38 +203,35 @@ function spawnShellAndReadPath(shell: string): Promise<HydrationResult> {
     const probe = shellPathProbe(shell)
     let finished = false
     let stdout = ''
-    let timer: ReturnType<typeof setTimeout> | null = null
 
-    const child = spawn(shell, probe.args, {
-      // Why: inherit current env so the shell sees the same baseline, then let
-      // it layer its own rc files on top. Do NOT forward stdio — some shells
-      // (oh-my-zsh setups, powerlevel10k) print a lot to stderr on startup,
-      // and we don't want that in Orca's console.
-      env: shellProbeEnv(),
-      stdio: ['ignore', 'pipe', 'ignore'],
-      detached: false,
-      windowsHide: true
-    })
-
-    const cleanup = (): void => {
-      if (timer) {
-        clearTimeout(timer)
-        timer = null
-      }
-      child.stdout.off('data', onStdoutData)
-      child.off('error', onError)
-      child.off('close', onClose)
+    const env = shellProbeEnv()
+    let child: ReturnType<typeof spawn>
+    try {
+      child = spawn(shell, probe.args, {
+        env,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        detached: false,
+        windowsHide: true
+      })
+    } catch {
+      // Windows can reject a Store executable before a child exists to emit 'error'.
+      resolve({ segments: [], ok: false, failureReason: 'spawn_error' })
+      return
     }
+
     const finish = (result: HydrationResult): void => {
       if (finished) {
         return
       }
       finished = true
-      cleanup()
+      clearTimeout(timer)
+      child.stdout?.off('data', onStdoutData)
+      child.off('error', onError)
+      child.off('close', onClose)
       resolve(result)
     }
 
-    timer = setTimeout(() => {
+    const timer = setTimeout(() => {
       // Why: slow rc files (corporate env setup, nvm eager init) can exceed
       // our budget. Kill the shell and fall back to process.env rather than
       // blocking the Agents pane indefinitely.
@@ -263,9 +260,9 @@ function spawnShellAndReadPath(shell: string): Promise<HydrationResult> {
       finish({ segments, ok: true, failureReason: 'none' })
     }
 
-    child.stdout.on('data', onStdoutData)
     child.on('error', onError)
     child.on('close', onClose)
+    child.stdout?.on('data', onStdoutData)
   })
 }
 

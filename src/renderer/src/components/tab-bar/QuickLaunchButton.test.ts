@@ -23,7 +23,14 @@ const {
   },
   openSettingsPageMock: vi.fn(),
   openSettingsTargetMock: vi.fn(),
-  useDetectedAgentsMock: vi.fn(() => ({ detectedIds: ['claude', 'codex', 'gemini'] }))
+  useDetectedAgentsMock: vi.fn<
+    () => {
+      detectedIds: string[] | null
+      detectionFailed?: boolean
+      detectionIssue?: string
+      isLoading?: boolean
+    }
+  >(() => ({ detectedIds: ['claude', 'codex', 'gemini'] }))
 }))
 
 vi.mock('@/hooks/useDetectedAgents', () => ({
@@ -133,6 +140,32 @@ afterEach(() => {
 })
 
 describe('QuickLaunchAgentMenuItems', () => {
+  it('distinguishes failed, pending, and successful empty scans', () => {
+    useDetectedAgentsMock.mockReturnValueOnce({
+      detectedIds: [],
+      detectionFailed: true,
+      detectionIssue: 'failed'
+    })
+    const failed = renderAgentMenuItems()
+    expect(failed).toContain('Agent detection failed')
+    expect(failed).not.toContain('No agents detected')
+    expect(failed).toContain('Retry')
+    useDetectedAgentsMock.mockReturnValueOnce({ detectedIds: null, isLoading: true })
+    expect(renderAgentMenuItems()).toContain('Detecting installed agents')
+    useDetectedAgentsMock.mockReturnValueOnce({ detectedIds: [] })
+    expect(renderAgentMenuItems()).toContain('No agents detected')
+  })
+  it('keeps enabled cached agents actionable but marks the failure', () => {
+    storeState.settings.disabledTuiAgents = ['claude']
+    useDetectedAgentsMock.mockReturnValueOnce({
+      detectedIds: ['claude', 'codex'],
+      detectionIssue: 'cached'
+    })
+    const html = renderAgentMenuItems()
+    expect(html).toContain('cached results')
+    expect(html).toContain('Launch Codex')
+    expect(html).not.toContain('Launch Claude')
+  })
   it('renders the new-agent shortcut next to the configured default agent only', () => {
     shortcutLabelMock.mockReturnValue('⌘⌥T')
 

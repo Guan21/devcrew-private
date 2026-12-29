@@ -1,3 +1,8 @@
+import type { LocalAgentDetectionIssue } from '@/store/slices/local-detected-agent-store-state'
+import {
+  getLocalAgentPreflightContext,
+  localPreflightContextKey
+} from '@/lib/local-preflight-context'
 import { useCallback, useEffect, useRef } from 'react'
 import { useAppStore } from '@/store'
 import type { TuiAgent } from '../../../shared/tui-agent'
@@ -6,7 +11,8 @@ export type UseDetectedAgentsResult = {
   /** Null while detection is in flight on first load. */
   detectedIds: TuiAgent[] | null
   isLoading: boolean
-  /** True when the first probe for this mounted remote target finished without a result. */
+  detectionIssue?: LocalAgentDetectionIssue
+  /** Initial probe failed and no usable inventory exists for this host. */
   detectionFailed: boolean
   isRefreshing: boolean
   /** Forces a re-detect on the target host (`preflight.refreshAgents` for
@@ -66,7 +72,17 @@ export function useDetectedAgents(
         ? target.environmentId
         : null
   const localWorktreeId = target?.kind === 'local' ? target.worktreeId : undefined
-  const localContextKey = target?.kind === 'local' ? target.contextKey : undefined
+  const localContextKey = useAppStore((s) =>
+    target?.kind === 'local'
+      ? (target.contextKey ??
+        localPreflightContextKey(
+          getLocalAgentPreflightContext(s, undefined, undefined, localWorktreeId)
+        ))
+      : undefined
+  )
+  const detectionIssue = useAppStore((s) =>
+    localContextKey ? s.localAgentDetectionIssueByContext?.[localContextKey] : undefined
+  )
   const remoteTargetKey =
     targetKind === 'ssh' && targetId
       ? `ssh:${targetId}`
@@ -117,11 +133,12 @@ export function useDetectedAgents(
       : s.isRefreshingAgents
   })
   const detectionFailed =
-    detectedIds === null &&
-    !isLoading &&
-    !isRefreshing &&
-    remoteTargetKey !== null &&
-    observedRemoteTargetKeysRef.current.has(remoteTargetKey)
+    detectionIssue === 'failed' ||
+    (detectedIds === null &&
+      !isLoading &&
+      !isRefreshing &&
+      remoteTargetKey !== null &&
+      observedRemoteTargetKeysRef.current.has(remoteTargetKey))
   // Why: refresh must hit the same host the list came from — refreshing the
   // local PATH while showing a remote server's agents is a silent no-op.
   const refresh = useCallback((): Promise<TuiAgent[]> => {
@@ -183,5 +200,5 @@ export function useDetectedAgents(
     localContextKey
   ])
 
-  return { detectedIds, isLoading, detectionFailed, isRefreshing, refresh }
+  return { detectedIds, isLoading, detectionFailed, detectionIssue, isRefreshing, refresh }
 }

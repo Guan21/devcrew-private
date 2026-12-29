@@ -1,5 +1,6 @@
+import { agentDetectionNotice } from '@/lib/agent-detection-notice'
 import React, { useCallback } from 'react'
-import { Loader2, Settings as SettingsIcon } from 'lucide-react'
+import { Loader2, RefreshCw, Settings as SettingsIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { DropdownMenuItem, DropdownMenuShortcut } from '@/components/ui/dropdown-menu'
 import { getAgentCatalog, AgentIcon } from '@/lib/agent-catalog'
@@ -111,7 +112,8 @@ function QuickLaunchAgentMenuItemsInner({
   // instead of the remote server's. Use the same ssh/runtime/local owner
   // resolution as the rest of the tab bar.
   const agentDetectionTarget = useAgentDetectionTargetForWorktree(worktreeId)
-  const { detectedIds } = useDetectedAgents(agentDetectionTarget)
+  const { detectedIds, detectionIssue, detectionFailed, isLoading, isRefreshing, refresh } =
+    useDetectedAgents(agentDetectionTarget)
   const defaultAgent = useAppStore((s) => s.settings?.defaultTuiAgent)
   const disabledAgents = useAppStore(
     (s) => s.settings?.disabledTuiAgents ?? DEFAULT_DISABLED_TUI_AGENTS
@@ -190,7 +192,18 @@ function QuickLaunchAgentMenuItemsInner({
 
   return (
     <>
-      {agents.length === 0 ? (
+      {detectionFailed || detectionIssue ? (
+        <DropdownMenuItem disabled className="max-w-64 text-xs text-muted-foreground">
+          {agentDetectionNotice(detectionIssue)}
+        </DropdownMenuItem>
+      ) : detectedIds === null ? (
+        <DropdownMenuItem disabled className="text-xs text-muted-foreground">
+          {translate(
+            'auto.components.settings.AgentsPane.d83834f5e6',
+            'Detecting installed agents…'
+          )}
+        </DropdownMenuItem>
+      ) : agents.length === 0 ? (
         <DropdownMenuItem
           disabled
           className="gap-2 rounded-[7px] px-2 py-1.5 text-[12px] leading-5 text-muted-foreground"
@@ -244,6 +257,26 @@ function QuickLaunchAgentMenuItemsInner({
           </DropdownMenuItem>
         )
       })}
+      {(detectionFailed || detectionIssue || detectedIds?.length === 0) && (
+        <DropdownMenuItem
+          disabled={isLoading || isRefreshing}
+          className="gap-2 text-xs"
+          onSelect={(event) => {
+            event.preventDefault()
+            void refresh()
+          }}
+        >
+          <RefreshCw
+            className={isRefreshing ? 'size-4 animate-spin' : 'size-4'}
+            aria-hidden="true"
+          />
+          {isRefreshing
+            ? translate('auto.components.settings.AgentsPane.c9b33eb5c0', 'Refreshing…')
+            : detectionFailed
+              ? translate('auto.components.settings.AgentsPane.retryDetection', 'Retry')
+              : translate('auto.components.settings.AgentsPane.0d9e293a02', 'Refresh')}
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem
         onSelect={openAgentSettings}
         className="gap-2 rounded-[7px] px-2 py-1.5 text-[12px] leading-5 font-medium text-muted-foreground"

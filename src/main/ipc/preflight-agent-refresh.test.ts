@@ -31,6 +31,7 @@ const {
 }))
 
 const runWslProcessMock = vi.hoisted(() => vi.fn())
+const invalidatePath = vi.hoisted(() => vi.fn())
 // Why the runner and not child_process: WSL agent detection goes through
 // runWslProcess now, so a child_process mock never sees it.
 vi.mock('../wsl/wsl-runner', () => ({ runWslProcess: runWslProcessMock }))
@@ -68,6 +69,7 @@ vi.mock('./command-path-resolver', () => ({
 }))
 
 vi.mock('../pty/windows-environment-path', () => ({
+  invalidatePersistedWindowsPathCache: invalidatePath,
   mergePersistedWindowsPathAsync: mergePersistedWindowsPathAsyncMock,
   mergePersistedWindowsPath: mergePersistedWindowsPathMock
 }))
@@ -96,6 +98,7 @@ describe('preflight', () => {
   const handlers: HandlerMap = {}
 
   beforeEach(() => {
+    invalidatePath.mockClear()
     runWslProcessMock.mockReset()
     resetPreflightMocks(
       {
@@ -115,6 +118,68 @@ describe('preflight', () => {
       handlers
     )
   })
+
+  it('checks inherited, persisted and supported install paths after a failed Windows probe', async () => {
+    Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' })
+    hydrateShellPathMock.mockRejectedValue(new Error('spawn EPERM'))
+    mergePersistedWindowsPathMock.mockImplementation((env: NodeJS.ProcessEnv) => {
+      env.PATH = `${env.PATH ?? env.Path ?? ''};C:\\Saved`
+    })
+    isCommandOnLocalPathMock.mockImplementation(
+      async (command: string, { env }) =>
+        (command === 'claude' && env.PATH.includes(process.env.PATH)) ||
+        (command === 'codex' && env.PATH.endsWith(';C:\\Saved'))
+    )
+    resolveCliCommandsMock.mockImplementation(
+      (commands: string[]) =>
+        new Map(
+          commands.map((command) => [
+            command,
+            command === 'opencode' ? '/mock/opencode.exe' : command
+          ])
+        )
+    )
+    registerPreflightHandlers()
+    const expected = expect.arrayContaining(['claude', 'codex', 'opencode'])
+    await expect(handlers['preflight:detectAgents']()).resolves.toEqual(expected)
+    expect(invalidatePath).not.toHaveBeenCalled()
+    await expect(handlers['preflight:refreshAgents']()).resolves.toMatchObject({
+      agents: expected,
+      shellHydrationOk: false,
+      pathFailureReason: 'spawn_error',
+      addedPathSegments: []
+    })
+    expect(invalidatePath).toHaveBeenCalledOnce()
+    expect(mergePathSegmentsMock).not.toHaveBeenCalled()
+  })
+
+  it.each(['spawn_error', 'timeout', 'empty_path'])(
+    'distinguishes empty results after %s from a verified empty Windows scan',
+    async (failureReason) => {
+      Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' })
+      isCommandOnLocalPathMock.mockResolvedValue(false)
+      hydrateShellPathMock.mockResolvedValue({ ok: false, failureReason, segments: [] })
+      registerPreflightHandlers()
+      await expect(handlers['preflight:detectAgents']()).rejects.toThrow('Windows shell PATH')
+      await expect(handlers['preflight:refreshAgents']()).resolves.toMatchObject({
+        agents: [],
+        shellHydrationOk: false,
+        pathFailureReason: failureReason
+      })
+      hydrateShellPathMock.mockResolvedValueOnce({
+        ok: true,
+        failureReason: 'none',
+        segments: ['C:\\Windows']
+      })
+      await expect(handlers['preflight:detectAgents']()).resolves.toEqual([])
+      hydrateShellPathMock.mockResolvedValueOnce({
+        ok: false,
+        failureReason: 'no_shell',
+        segments: []
+      })
+      await expect(handlers['preflight:detectAgents']()).resolves.toEqual([])
+    }
+  )
 
   afterEach(() => {
     Object.defineProperty(process, 'platform', {

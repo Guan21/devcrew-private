@@ -6,7 +6,14 @@ import { previewBudget } from '../../shared/harness/preview'
 import type { HandlerContext } from '../dispatch'
 import { getRequiredStringFlag } from '../flags'
 import { RuntimeClientError } from '../runtime/types'
-import { connectionDeadline, decisionExpired, type WaitingPhase } from './connection-deadline'
+import {
+  connectionDeadline,
+  decisionExpired,
+  connectionFailure,
+  unavailable,
+  type WaitingPhase,
+  type ConnectionProgress
+} from './connection-deadline'
 import { pinCoordinator } from './coordinator-binding'
 import { readHarnessPlan, type ExecutionTarget, type HarnessPlan } from './plan'
 import type { Mode } from './checkpoint'
@@ -36,51 +43,21 @@ type Execute = (
   control: DesktopControl
 ) => Promise<Report>
 
-const failures = {
-  coordinator_disconnected: 'The coordinator lost contact with the local runtime.',
-  runtime_changed: 'The active runtime changed.',
-  binding_changed: 'The coordinator, Run generation or worktree changed.',
-  approval_invalidated: 'The approved session or execution binding changed.',
-  plan_changed: 'The execution plan changed or is unavailable.'
-}
-
-function unavailable(reason?: keyof typeof failures): never {
-  throw new RuntimeClientError(
-    'harness_control_unavailable',
-    `${reason ? failures[reason] : 'Local coordinator or desktop approval unavailable.'} Check the Run and checkpoint before reconnecting. Active workers may continue.`,
-    reason ? { reason } : undefined
-  )
-}
-
 export async function connectDesktop(
   context: HandlerContext,
   plan: HarnessPlan,
   target: ExecutionTarget,
   execute: Execute
 ) {
+  const progress: ConnectionProgress = {
+    operation: 'orchestration.runCurrent',
+    phase: 'binding',
+    seq: 0
+  }
   try {
-    return await connect(context, plan, target, execute)
+    return await connect(context, plan, target, execute, progress)
   } catch (error) {
-    if (error instanceof Pause) {
-      if (error.message === 'runtime_changed') {
-        unavailable('runtime_changed')
-      }
-      if (['run_changed', 'binding_changed', 'workspace_changed'].includes(error.message)) {
-        unavailable('binding_changed')
-      }
-    }
-    if (error instanceof RuntimeClientError) {
-      if (error.code === 'harness_runtime_mismatch') {
-        unavailable('runtime_changed')
-      }
-      if (['runtime_timeout', 'runtime_unavailable'].includes(error.code)) {
-        unavailable('coordinator_disconnected')
-      }
-      if (error.code === 'consumer_fenced') {
-        unavailable('approval_invalidated')
-      }
-    }
-    throw error
+    connectionFailure(error, progress)
   }
 }
 
@@ -88,7 +65,8 @@ async function connect(
   context: HandlerContext,
   plan: HarnessPlan,
   target: ExecutionTarget,
-  execute: Execute
+  execute: Execute,
+  progress: ConnectionProgress
 ) {
   const { client, flags, cwd } = context
   const from = process.env.ORCA_TERMINAL_HANDLE
@@ -110,9 +88,17 @@ async function connect(
   const file = getRequiredStringFlag(flags, 'file')
   const sessionId = randomUUID()
   const limit = previewBudget(plan.manifest)
-  const binding = await pinCoordinator(client, target, from, () => 0)
+  const binding = await pinCoordinator(
+    client,
+    target,
+    from,
+    () => 0,
+    undefined,
+    (operation) => {
+      progress.operation = operation
+    }
+  )
   const studio = studioExecution(context, plan, target, binding)
-  let seq = 0
   let deadline = connectionDeadline()
   let pauseReason: HarnessPulse['pauseReason']
   function verifyPlan() {
@@ -131,10 +117,13 @@ async function connect(
     resumeDigest?: string,
     gap?: HarnessPulse['gap']
   ) {
+    progress.operation = 'orchestration.harnessPulse'
+    progress.phase = phase
+    const seq = ++progress.seq
     const params: HarnessPulse = {
       protocol: 1,
       sessionId,
-      seq: ++seq,
+      seq,
       from: from!,
       generation: binding.pinned.generation,
       target: { run, worktree, maxParallel, digest: plan.digest, ...studio?.target },
@@ -182,6 +171,7 @@ async function connect(
     ) {
       unavailable('approval_invalidated')
     }
+    progress.lastConfirmedPulse = { seq, phase }
     return reply.data.command
   }
   const control: DesktopControl = {
@@ -211,6 +201,7 @@ async function connect(
   let staged = existsSync(target.checkpoint)
   let waiting: WaitingPhase | undefined
   if (!staged) {
+    progress.operation = 'orchestration.taskList'
     const listing = binding.read(
       await client.call<{ runId: string; count: number; tasks: unknown[] }>(
         'orchestration.taskList',
@@ -223,6 +214,8 @@ async function connect(
   }
   while (!deadline.expired()) {
     verifyPlan()
+    progress.phase = staged ? 'status' : 'binding'
+    progress.operation = 'status'
     if (studio && !staged) {
       await binding.taskRows(new Map())
       await binding.checkHistory(new Map())
@@ -262,6 +255,7 @@ async function connect(
     ) {
       unavailable()
     }
+    progress.phase = 'revalidate'
     await binding.check()
     studio?.verify()
     if (studio) {
@@ -276,7 +270,9 @@ async function connect(
     verifyPlan()
     const approved = new Map(flags)
     approved.set('approve', command === 'start' ? executionDigest : state!.resumeDigest!)
-    const result = await execute(approved, command === 'start' ? 'supervise' : 'resume', control)
+    progress.operation = command === 'start' ? 'supervise' : 'resume'
+    progress.phase = 'running'
+    const result = await execute(approved, progress.operation, control)
     if (result.status === 'workers_succeeded') {
       await pulse('completed', result)
       return result

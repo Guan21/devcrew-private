@@ -106,5 +106,10 @@ export function useAgentDetectionTargetForWorktree(
   worktreeId: string | null
 ): AgentDetectionTarget | undefined {
   const key = useAppStore((s) => getAgentDetectionTargetKeyForWorktree(s, worktreeId))
-  return useMemo(() => parseAgentDetectionTargetKey(key), [key])
+  return useMemo(() => {
+    const target = parseAgentDetectionTargetKey(key)
+    return target?.kind === 'local' && worktreeId && !target.worktreeId
+      ? { ...target, worktreeId }
+      : target
+  }, [key, worktreeId])
 }

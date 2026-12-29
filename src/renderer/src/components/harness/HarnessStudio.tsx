@@ -1,6 +1,6 @@
-import { lastLiveRun } from './live-run-link'
+import { lastLiveRun, subscribeLiveRun, type LiveRunLink } from './live-run-link'
 import { LiveHarness } from './LiveHarness'
-import { useRef, useState } from 'react'
+import { useRef, useState, useSyncExternalStore } from 'react'
 import { ArrowLeft, ChevronRight, FileText, FolderOpen, Workflow } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { translate } from '@/i18n/i18n'
@@ -15,8 +15,8 @@ import StudioWorkspace from './StudioWorkspace'
 
 export default function HarnessStudio() {
   const close = useAppStore((s) => s.closeHarnessPage)
-  const [link] = useState(lastLiveRun)
-  const [returning, setReturning] = useState(false)
+  const link = useSyncExternalStore(subscribeLiveRun, lastLiveRun)
+  const [returning, setReturning] = useState<LiveRunLink>()
   const [draft, setDraft] = useState<Rehearsal>()
   const [session, setSession] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -46,7 +46,7 @@ export default function HarnessStudio() {
   }
   function back() {
     if (draft || session || returning) {
-      setReturning(false)
+      setReturning(undefined)
       setSession(false)
       setDraft(undefined)
     } else {
@@ -66,12 +66,12 @@ export default function HarnessStudio() {
           <h1 className="mr-auto text-base font-semibold">Harness Studio</h1>
           <HarnessLauncher />
         </header>
-        {returning && link ? (
+        {returning ? (
           <LiveHarness
-            target={link.target}
-            plan={link.plan}
-            returning={link}
-            connect={link.connect}
+            target={returning.target}
+            plan={returning.plan}
+            returning={returning}
+            connect={returning.connect}
           />
         ) : draft ? (
           <StudioWorkspace initial={draft} />
@@ -88,7 +88,7 @@ export default function HarnessStudio() {
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={() => setReturning(true)}
+                  onClick={() => setReturning(link)}
                 >
                   {translate('harness.returnRun', 'Return to Run')} · {link.target.run}
                 </Button>

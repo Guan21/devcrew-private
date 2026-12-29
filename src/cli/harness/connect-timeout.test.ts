@@ -14,12 +14,14 @@ vi.mock('node:timers/promises', () => ({
 
 function connect(
   phase: 'ready' | 'resumable' | 'blocked',
-  decision: (pulse: HarnessPulse) => string
+  decision: (pulse: HarnessPulse) => string,
+  beforeConnect?: (f: ReturnType<typeof fixture>) => void
 ) {
   const f = fixture((pulse) => {
     expect(pulse.phase).toBe(phase)
     return decision(pulse)
   })
+  beforeConnect?.(f)
   const dir = mkdtempSync(join(root, 'timeout-'))
   const checkpoint = phase === 'ready' ? join(dir, 'new') : dir
   const plan = readHarnessPlan(root, target.file)
@@ -139,4 +141,98 @@ it('starts a fresh approval clock once the active dispatch settles', async () =>
   await rejected
   expect(deadlines[1] - deadlines[0]).toBe(1800)
   expect(f.launches).toEqual([])
+})
+
+it.each(['ready', 'blocked', 'resumable'] as const)(
+  'distinguishes a lost %s pulse from its last confirmed reply',
+  async (phase) => {
+    vi.useFakeTimers()
+    const { pending, f } = connect(phase, (pulse) => {
+      if (pulse.seq === 1) {
+        return 'wait'
+      }
+      throw new RuntimeClientError('runtime_timeout', 'private details', {
+        seq: 999,
+        token: 'secret',
+        operation: 'fake'
+      })
+    })
+    const outcome = pending.catch((error: unknown) => error)
+    await vi.advanceTimersByTimeAsync(1801)
+    const error = await outcome
+    expect(error).toMatchObject({
+      code: 'harness_control_unavailable',
+      message: expect.not.stringContaining('private')
+    })
+    expect((error as RuntimeClientError).data).toEqual({
+      reason: 'coordinator_disconnected',
+      runtimeCode: 'runtime_timeout',
+      operation: 'orchestration.harnessPulse',
+      phase,
+      seq: 2,
+      lastConfirmedPulse: { phase, seq: 1 }
+    })
+    expect(
+      f.call.mock.calls.filter(([method]) => method === 'orchestration.harnessPulse')
+    ).toHaveLength(2)
+    expect(f.launches).toHaveLength(0)
+  }
+)
+
+it.each([
+  'orchestration.runCurrent',
+  'worktree.show',
+  'orchestration.gateList',
+  'orchestration.taskList'
+])('identifies a failed initial %s call before a heartbeat', async (operation) => {
+  const { pending, execute } = connect(
+    'ready',
+    () => 'start',
+    (f) => {
+      const original = f.call.getMockImplementation()!
+      f.call.mockImplementation(async (method, params) => {
+        if (method === operation) {
+          throw new RuntimeClientError('runtime_unavailable', 'private request', { data: 'secret' })
+        }
+        return original(method, params)
+      })
+    }
+  )
+  const error = await pending.catch((e: unknown) => e)
+  expect((error as RuntimeClientError).data).toEqual({
+    reason: 'coordinator_disconnected',
+    runtimeCode: 'runtime_unavailable',
+    operation,
+    phase: 'binding',
+    seq: 0
+  })
+  expect(execute).not.toHaveBeenCalled()
+})
+
+it('preserves the last confirmed pulse if revalidation fails after approval', async () => {
+  let reads = 0
+  const { pending, execute } = connect(
+    'ready',
+    () => 'start',
+    (f) => {
+      const original = f.call.getMockImplementation()!
+      f.call.mockImplementation(async (method, params) => {
+        if (method === 'worktree.show' && ++reads === 2) {
+          throw new RuntimeClientError('runtime_timeout', 'private request')
+        }
+        return original(method, params)
+      })
+    }
+  )
+  await expect(pending).rejects.toMatchObject({
+    data: {
+      reason: 'coordinator_disconnected',
+      runtimeCode: 'runtime_timeout',
+      operation: 'worktree.show',
+      phase: 'revalidate',
+      seq: 1,
+      lastConfirmedPulse: { phase: 'ready', seq: 1 }
+    }
+  })
+  expect(execute).not.toHaveBeenCalled()
 })

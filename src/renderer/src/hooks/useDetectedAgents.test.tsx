@@ -109,6 +109,27 @@ beforeEach(() => {
   } as unknown as Window['api']
 })
 
+it('publishes local refresh failure and recovery to both subscribers without crossing SSH targets', async () => {
+  useAppStore.getState().clearLocalDetectedAgents()
+  const local: UseDetectedAgentsResult[] = []
+  await renderProbe({ kind: 'local' }, (value) => local.push(value))
+  await renderProbe({ kind: 'local' })
+  refreshLocalAgents.mockRejectedValueOnce(new Error('spawn EPERM'))
+  await act(async () => {
+    await latestHookResult?.refresh()
+  })
+  expect(local.at(-1)?.detectionIssue).toBe('cached')
+  expect(latestHookResult?.detectionIssue).toBe('cached')
+  expect(latestHookResult?.detectedIds).toEqual(['codex'])
+  await renderProbe({ kind: 'ssh', connectionId: 'other' })
+  expect(latestHookResult?.detectionIssue).toBeUndefined()
+  await act(async () => {
+    await local.at(-1)?.refresh()
+  })
+  expect(local.at(-1)?.detectionIssue).toBeUndefined()
+  expect(local.at(-1)?.detectedIds).toEqual([])
+})
+
 describe('Floating Workspace authority', () => {
   it('advertises native Windows agents beside an active WSL project', async () => {
     const activeResult: { current: UseDetectedAgentsResult | null } = { current: null }

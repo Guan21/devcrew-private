@@ -1,15 +1,45 @@
 import type { CliStatusResult, RuntimeStatus } from '../../shared/runtime-types'
 import { runtimeHostConnectionState } from '../../shared/runtime-host-connection-state'
-import { findTransport } from '../../shared/runtime-bootstrap'
+import { isDeepStrictEqual } from 'node:util'
+import { findTransport, type RuntimeMetadata } from '../../shared/runtime-bootstrap'
 import { tryReadMetadata } from './metadata'
 import { sendRequest } from './transport'
 import {
   projectRemoteAppStatus,
   resolveDesktopWindowStatus
 } from '../../shared/cli-app-status-projection'
-import { RuntimeRpcFailureError, type RuntimeRpcSuccess } from './types'
+import { RuntimeClientError, RuntimeRpcFailureError, type RuntimeRpcSuccess } from './types'
 
 export { projectRemoteAppStatus, resolveDesktopWindowStatus }
+
+// A busy main process may miss the first probe. Never carry a retry across a restart.
+async function probeLocalStatus(userDataPath: string, metadata: RuntimeMetadata) {
+  try {
+    return await sendRequest<RuntimeStatus>(metadata, 'status.get', undefined, 1000)
+  } catch (error) {
+    if (
+      !(error instanceof RuntimeClientError) ||
+      error instanceof RuntimeRpcFailureError ||
+      error.code !== 'runtime_timeout' ||
+      !metadata.runtimeId ||
+      !Number.isSafeInteger(metadata.startedAt) ||
+      !isProcessRunning(metadata.pid) ||
+      !isDeepStrictEqual(tryReadMetadata(userDataPath), metadata)
+    ) {
+      throw error
+    }
+    const response = await sendRequest<RuntimeStatus>(metadata, 'status.get', undefined, 2500)
+    if (
+      !response.ok ||
+      response._meta?.runtimeId !== metadata.runtimeId ||
+      response.result.runtimeId !== metadata.runtimeId ||
+      !isDeepStrictEqual(tryReadMetadata(userDataPath), metadata)
+    ) {
+      throw error
+    }
+    return response
+  }
+}
 
 export async function getCliStatus(
   userDataPath: string
@@ -37,7 +67,7 @@ export async function getCliStatus(
   }
 
   try {
-    const response = await sendRequest<RuntimeStatus>(metadata, 'status.get', undefined, 1000)
+    const response = await probeLocalStatus(userDataPath, metadata)
     if (response.ok === false) {
       throw new RuntimeRpcFailureError(response)
     }

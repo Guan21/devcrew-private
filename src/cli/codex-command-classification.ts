@@ -1,31 +1,8 @@
-const CODEX_NON_INTERACTIVE_SUBCOMMANDS = new Set([
-  'exec',
-  'e',
-  'review',
-  'logout',
-  'mcp',
-  'plugin',
-  'mcp-server',
-  'app-server',
-  'remote-control',
-  'app',
-  'completion',
-  'update',
-  'doctor',
-  'sandbox',
-  'debug',
-  'execpolicy',
-  'apply',
-  'a',
-  'cloud',
-  'cloud-tasks',
-  'responses-api-proxy',
-  'stdio-to-uds',
-  'exec-server',
-  'features',
-  'help',
-  'version'
-])
+import {
+  CODEX_NON_INTERACTIVE_SUBCOMMANDS,
+  CODEX_GLOBAL_FLAGS_WITH_VALUES
+} from '../shared/codex-cli-options'
+
 const CODEX_NON_INTERACTIVE_CLOUD_SUBCOMMANDS = new Set([
   'exec',
   'status',
@@ -35,28 +12,6 @@ const CODEX_NON_INTERACTIVE_CLOUD_SUBCOMMANDS = new Set([
   'help'
 ])
 const CODEX_NON_INTERACTIVE_LOGIN_SUBCOMMANDS = new Set(['status', 'help'])
-const CODEX_GLOBAL_FLAGS_WITH_VALUES = new Set([
-  '--config',
-  '-c',
-  '--enable',
-  '--disable',
-  '--remote',
-  '--remote-auth-token-env',
-  '--image',
-  '-i',
-  '--model',
-  '-m',
-  '--local-provider',
-  '--profile',
-  '-p',
-  '--sandbox',
-  '-s',
-  '--cd',
-  '-C',
-  '--add-dir',
-  '--ask-for-approval',
-  '-a'
-])
 const CODEX_GLOBAL_BOOLEAN_FLAGS = new Set([
   '--oss',
   '--dangerously-bypass-approvals-and-sandbox',

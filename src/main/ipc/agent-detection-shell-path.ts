@@ -1,16 +1,24 @@
-import { hydrateShellPath, mergePathSegments } from '../startup/hydrate-shell-path'
-import { getPreflightWslTarget, type PreflightRuntimeContext } from './preflight-runtime-target'
+import {
+  hydrateShellPath,
+  mergePathSegments,
+  type HydrationResult
+} from '../startup/hydrate-shell-path'
+import { invalidatePersistedWindowsPathCache } from '../pty/windows-environment-path'
 
-export async function hydrateShellPathForAgentDetection(
-  context?: PreflightRuntimeContext
-): Promise<void> {
-  if (getPreflightWslTarget(context)) {
-    return
+export async function hydrateShellPathForAgentDetection(force = false) {
+  let hydration: HydrationResult
+  try {
+    hydration = force ? await hydrateShellPath({ force: true }) : await hydrateShellPath()
+  } catch (error) {
+    if (process.platform !== 'win32') {
+      throw error
+    }
+    hydration = { ok: false, segments: [], failureReason: 'spawn_error' }
   }
-  // Why: remote runtime servers may inherit a sparse daemon/SSH PATH even
-  // though the user's shell can run the agents.
-  const hydration = await hydrateShellPath()
-  if (hydration.ok) {
-    mergePathSegments(hydration.segments)
+  if (force && process.platform === 'win32') {
+    // The next local lookup merges the registry into its own environment.
+    invalidatePersistedWindowsPathCache()
   }
+  const added = hydration.ok ? mergePathSegments(hydration.segments) : []
+  return { hydration, added }
 }

@@ -5520,6 +5520,10 @@
           "codexSessionSourceTooltip": "DevCrew は分離されたホームで Codex を実行します。既存の Codex ホームを指定してセッション履歴をインポートします。空の場合、~/.codexを使用します。",
           "03e1a5081a": "{{value0}} 上",
           "25a41a9aad": "アクティブなサーバーにインストールされている Agent を再検出",
+          "cachedDetection": "更新に失敗したため、キャッシュを表示しています。シェルと PATH を確認して更新してください。",
+          "partialDetection": "シェルの検出に失敗しました。一部のエージェントが表示されない可能性があります。シェルを確認して更新してください。",
+          "localDetectionFailed": "エージェントの検出に失敗しました。シェルと PATH を確認して再試行してください。",
+          "noAgentsDetected": "このホストでエージェントが検出されませんでした。",
           "remoteDetectionFailed": "インストールされている Agent を検出できませんでした。ホストへの接続を確認して、もう一度お試しください。",
           "retryDetection": "再試行"
         },

@@ -5,6 +5,7 @@ type LocalAgentContextState = Pick<
   | 'detectedAgentIds'
   | 'isDetectingAgents'
   | 'isRefreshingAgents'
+  | 'localAgentDetectionIssueByContext'
   | 'localDetectedAgentIdsByContext'
   | 'isDetectingLocalAgentsByContext'
   | 'isRefreshingLocalAgentsByContext'
@@ -57,6 +58,7 @@ export function getLocalAgentContextEviction(args: {
     return null
   }
   const contextKeys = new Set([
+    ...Object.keys(args.state.localAgentDetectionIssueByContext),
     ...Object.keys(args.state.localDetectedAgentIdsByContext),
     ...Object.keys(args.state.isDetectingLocalAgentsByContext),
     ...Object.keys(args.state.isRefreshingLocalAgentsByContext),
@@ -101,6 +103,10 @@ export function getLocalAgentContextEviction(args: {
           }
         : {}),
       ...(clearRefreshing ? { isRefreshingAgents: false } : {}),
+      localAgentDetectionIssueByContext: removeLocalAgentContextEntries(
+        args.state.localAgentDetectionIssueByContext,
+        removedContextKeys
+      ),
       localDetectedAgentIdsByContext: removeLocalAgentContextEntries(
         args.state.localDetectedAgentIdsByContext,
         removedContextKeys

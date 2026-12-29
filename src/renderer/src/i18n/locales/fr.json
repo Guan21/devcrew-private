@@ -6237,6 +6237,9 @@
           "ed3e110e61": "détecté",
           "03e1a5081a": "sur {{value0}}",
           "25a41a9aad": "Redétecter les agents installés sur le serveur actif",
+          "cachedDetection": "Échec de l’actualisation. Résultats du cache affichés. Vérifiez le shell et le PATH, puis actualisez.",
+          "partialDetection": "Échec de la détection du shell. La liste des agents peut être incomplète. Vérifiez le shell, puis actualisez.",
+          "localDetectionFailed": "Échec de la détection des agents. Vérifiez le shell et le PATH, puis réessayez.",
           "remoteDetectionFailed": "Impossible de détecter les agents installés. Vérifiez la connexion à l'hôte puis réessayez.",
           "retryDetection": "Réessayer",
           "02e0143be5": "Installés",
@@ -6278,7 +6281,7 @@
           "codexSessionSourceInfo": "À propos de l'import de l'historique Codex",
           "codexSessionSourceTooltip": "DevCrew exécute Codex dans un home isolé. Pointez ceci vers votre home Codex existant pour en importer l'historique de sessions. Si vide, ~/.codex est utilisé.",
           "storedDefaultUndetected": "Enregistré par défaut, mais non détecté actuellement",
-          "noAgentsDetected": "Aucun agent détecté. Si un agent est installé, la détection a peut-être expiré."
+          "noAgentsDetected": "Aucun agent détecté sur cet hôte."
         },
         "AppIconSelector": {
           "d5a112dc9b": "Icône suivante",

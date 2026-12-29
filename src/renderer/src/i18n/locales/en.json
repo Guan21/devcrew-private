@@ -6557,6 +6557,9 @@
           "ed3e110e61": "detected",
           "03e1a5081a": "on {{value0}}",
           "25a41a9aad": "Re-detect agents installed on the active server",
+          "cachedDetection": "Refresh failed. Showing cached results. Check your shell and PATH, then refresh.",
+          "partialDetection": "Shell probe failed. Some agents may be missing. Check your shell and refresh.",
+          "localDetectionFailed": "Agent detection failed. Check your shell and PATH, then retry.",
           "remoteDetectionFailed": "Couldn’t detect installed agents. Check the host connection and try again.",
           "retryDetection": "Retry",
           "02e0143be5": "Installed",
@@ -6599,7 +6602,7 @@
           "codexSessionSourceInfo": "About importing Codex history",
           "codexSessionSourceTooltip": "DevCrew runs Codex in an isolated home. Point this at your existing Codex home to import that session history. Empty uses ~/.codex.",
           "storedDefaultUndetected": "Saved as your default, but not detected right now",
-          "noAgentsDetected": "No agents detected. If one is installed, the probe may have timed out.",
+          "noAgentsDetected": "No agents detected on this host.",
           "setupDocs": "Setup docs",
           "setupRequired": "Setup required"
         },

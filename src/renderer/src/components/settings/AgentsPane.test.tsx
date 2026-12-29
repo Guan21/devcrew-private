@@ -29,6 +29,7 @@ const detectedAgentsMock = vi.hoisted(() => ({
   detectedIds: ['claude'] as TuiAgent[] | null,
   isLoading: false,
   detectionFailed: false,
+  detectionIssue: undefined as string | undefined,
   refresh: vi.fn(),
   lastTarget: undefined as unknown
 }))
@@ -43,6 +44,7 @@ vi.mock('@/hooks/useDetectedAgents', () => ({
       detectedIds: detectedAgentsMock.detectedIds,
       isLoading: detectedAgentsMock.isLoading,
       detectionFailed: detectedAgentsMock.detectionFailed,
+      detectionIssue: detectedAgentsMock.detectionIssue,
       isRefreshing: false,
       refresh: detectedAgentsMock.refresh
     }
@@ -154,6 +156,7 @@ describe('AgentsPane', () => {
     detectedAgentsMock.detectedIds = ['claude']
     detectedAgentsMock.isLoading = false
     detectedAgentsMock.detectionFailed = false
+    detectedAgentsMock.detectionIssue = undefined
     detectedAgentsMock.refresh.mockReset()
     detectedAgentsMock.lastTarget = undefined
     agentRuntimeSettingMock.lastRefresh = null
@@ -209,6 +212,24 @@ describe('AgentsPane', () => {
     }
   })
 
+  it('avoids installation advice when the local probe failed', () => {
+    detectedAgentsMock.detectedIds = []
+    detectedAgentsMock.detectionIssue = 'failed'
+    detectedAgentsMock.detectionFailed = true
+    const markup = renderPane(getDefaultSettings('/tmp'))
+    expect(markup).toContain('Agent detection failed')
+    expect(markup).toContain('Retry')
+    expect(markup).not.toContain('No agents detected')
+    expect(markup).not.toContain('Available to install')
+  })
+  it('labels cached local agents and offers refresh', () => {
+    detectedAgentsMock.detectedIds = ['codex']
+    detectedAgentsMock.detectionIssue = 'cached'
+    const markup = renderPane(getDefaultSettings('/tmp'))
+    expect(markup).toContain('cached results')
+    expect(markup).toContain('Refresh')
+    expect(markup).not.toContain('Available to install')
+  })
   it('shows a retryable error when initial remote detection fails', () => {
     detectedAgentsMock.detectedIds = null
     detectedAgentsMock.isLoading = false

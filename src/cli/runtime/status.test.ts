@@ -1,12 +1,85 @@
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, afterAll, describe, expect, it, vi } from 'vitest'
 import { getRuntimeMetadataPath } from '../../shared/runtime-bootstrap'
 import type { RuntimeStatus } from '../../shared/runtime-types'
 import { RuntimeClient } from './client'
-import { projectRemoteAppStatus } from './status'
+import { getCliStatus, projectRemoteAppStatus } from './status'
+import * as transport from './transport'
+import { RuntimeClientError } from './types'
+
+describe('local status when the first read times out', () => {
+  const metadata = {
+    runtimeId: 'r5',
+    pid: process.pid,
+    startedAt: 100,
+    authToken: 'fixture',
+    transports: [{ kind: 'named-pipe', endpoint: 'local' }]
+  }
+  const directory = mkdtempSync(join(tmpdir(), 'cli-probe-'))
+  const file = getRuntimeMetadataPath(directory)
+  const timeout = new RuntimeClientError('runtime_timeout', 'fixture')
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+  afterAll(() => rmSync(directory, { recursive: true, force: true }))
+  it.each([
+    'stable',
+    'timeout',
+    'changed token',
+    'changed pid',
+    'changed endpoint',
+    'wrong response',
+    'missing metadata',
+    'runtime_unavailable'
+  ])('does not infer runtime identity from the local PID: %s', async (mode) => {
+    writeFileSync(file, JSON.stringify(metadata))
+    const send = vi
+      .spyOn(transport, 'sendRequest')
+      .mockImplementationOnce(async () => {
+        if (mode === 'changed token') {
+          writeFileSync(file, JSON.stringify({ ...metadata, authToken: 'changed' }))
+        }
+        if (mode === 'changed pid') {
+          writeFileSync(file, JSON.stringify({ ...metadata, pid: 1 }))
+        }
+        if (mode === 'changed endpoint') {
+          writeFileSync(
+            file,
+            JSON.stringify({ ...metadata, transports: [{ kind: 'named-pipe', endpoint: 'other' }] })
+          )
+        }
+        if (mode === 'missing metadata') {
+          rmSync(file)
+        }
+        if (mode === 'runtime_unavailable') {
+          throw new RuntimeClientError('runtime_unavailable', 'fixture')
+        }
+        throw timeout
+      })
+      .mockImplementation(async () => {
+        if (mode === 'timeout') {
+          throw timeout
+        }
+        return {
+          id: 'test',
+          ok: true as const,
+          _meta: { runtimeId: 'r5' },
+          result: { runtimeId: mode === 'wrong response' ? 'r6' : 'r5', graphStatus: 'ready' }
+        }
+      })
+    const response = await getCliStatus(directory)
+    expect(send).toHaveBeenCalledTimes(
+      ['stable', 'timeout', 'wrong response'].includes(mode) ? 2 : 1
+    )
+    expect(send.mock.calls.every((c) => c[1] === 'status.get')).toBe(true)
+    expect(response.result.runtime.reachable).toBe(mode === 'stable')
+    expect(response.result.runtime.runtimeId).toBe(mode === 'stable' ? 'r5' : null)
+    expect(JSON.stringify(response)).not.toContain('fixture')
+  })
+})
 
 const servers = new Set<ReturnType<typeof createServer>>()
 const sockets = new Set<Socket>()

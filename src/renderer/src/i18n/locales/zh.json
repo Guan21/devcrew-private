@@ -5586,6 +5586,10 @@
           "codexSessionSourceTooltip": "DevCrew 在隔离的主目录中运行 Codex。将此项指向您现有的 Codex 主目录以导入会话历史记录。留空则使用 ~/.codex。",
           "03e1a5081a": "on {{value0}}",
           "25a41a9aad": "重新检测活动服务器上安装的智能体",
+          "cachedDetection": "刷新失败，当前显示缓存结果。请检查终端 Shell 和 PATH 后刷新。",
+          "partialDetection": "Shell 探测失败，部分智能体可能未列出。请检查终端 Shell 后刷新。",
+          "localDetectionFailed": "智能体检测失败。请检查终端 Shell 和 PATH 后重试。",
+          "noAgentsDetected": "在此主机上未检测到智能体。",
           "remoteDetectionFailed": "无法检测已安装的智能体。请检查主机连接后重试。",
           "retryDetection": "Retry"
         },

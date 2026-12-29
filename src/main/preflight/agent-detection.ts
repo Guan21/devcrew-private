@@ -9,7 +9,6 @@ import type {
   PathSource,
   ShellHydrationFailureReason
 } from '../../shared/shell-path-hydration-types'
-import { hydrateShellPath, mergePathSegments } from '../startup/hydrate-shell-path'
 import { getAzureDevOpsAuthStatus } from '../azure-devops/client'
 import { getBitbucketAuthStatus } from '../bitbucket/client'
 import { getGiteaAuthStatus } from '../gitea/client'
@@ -179,8 +178,21 @@ export async function detectInstalledAgents(context?: PreflightRuntimeContext): 
 export async function detectInstalledAgentsWithShellPathHydration(
   context?: PreflightRuntimeContext
 ): Promise<string[]> {
-  await hydrateShellPathForAgentDetection(context)
-  return detectInstalledAgents(context)
+  if (getPreflightWslTarget(context)) {
+    return detectInstalledAgents(context)
+  }
+  const { hydration } = await hydrateShellPathForAgentDetection()
+  const agents = await detectInstalledAgents(context)
+  // A shell-less configuration (e.g. cmd) can have a genuinely empty native scan.
+  if (
+    process.platform === 'win32' &&
+    !agents.length &&
+    !hydration.ok &&
+    hydration.failureReason !== 'no_shell'
+  ) {
+    throw new Error(`Windows shell PATH probe failed: ${hydration.failureReason}`)
+  }
+  return agents
 }
 
 export type RefreshAgentsResult = {
@@ -226,8 +238,7 @@ export async function refreshShellPathAndDetectAgents(
     }
   }
 
-  const hydration = await hydrateShellPath({ force: true })
-  const added = hydration.ok ? mergePathSegments(hydration.segments) : []
+  const { hydration, added } = await hydrateShellPathForAgentDetection(true)
   const agents = await detectInstalledAgents(context)
   return {
     agents,

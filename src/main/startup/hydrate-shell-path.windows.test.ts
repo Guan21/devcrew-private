@@ -53,12 +53,88 @@ describe('Windows shell PATH hydration', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     vi.restoreAllMocks()
     if (originalPath === undefined) {
       delete process.env.PATH
     } else {
       process.env.PATH = originalPath
     }
+  })
+
+  it.each(['sync', 'async', 'no-pipe'])('recovers from a %s pwsh launch error', async (mode) => {
+    const error = Object.assign(new Error('spawn EPERM'), { code: 'EPERM' })
+    spawnMock.mockImplementationOnce(() => {
+      if (mode === 'sync') {
+        throw error
+      }
+      const child = createMockShellProcess()
+      if (mode === 'no-pipe') {
+        Object.assign(child, { stdout: null })
+      }
+      queueMicrotask(() => child.emit('error', error))
+      return child
+    })
+    spawnMock.mockImplementationOnce(() => {
+      const child = createMockShellProcess()
+      queueMicrotask(() => {
+        child.stdout.emit('data', Buffer.from('__ORCA_SHELL_PATH__C:\\npm__ORCA_SHELL_PATH__'))
+        child.emit('close', 0)
+      })
+      return child
+    })
+    configureWindowsShellPathHydration('pwsh.exe', null, 'powershell.exe')
+    const probe = hydrateShellPath()
+    await expect(probe).resolves.toEqual({ ok: true, segments: ['C:\\npm'], failureReason: 'none' })
+    expect(hydrateShellPath()).toBe(probe)
+    expect(spawnMock.mock.calls.map(([shell]) => shell)).toEqual(['pwsh.exe', 'powershell.exe'])
+  })
+
+  it('classifies failure of both shells and retries the preferred executable on refresh', async () => {
+    spawnMock.mockImplementation(() => {
+      throw new Error('spawn EPERM')
+    })
+    configureWindowsShellPathHydration('pwsh.exe', null, 'powershell.exe')
+    await expect(hydrateShellPath()).resolves.toMatchObject({
+      ok: false,
+      failureReason: 'spawn_error'
+    })
+    const child = createMockShellProcess()
+    spawnMock.mockReturnValueOnce(child)
+    const refreshed = hydrateShellPath({ force: true })
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(3))
+    child.stdout.emit('data', Buffer.from('__ORCA_SHELL_PATH__C:\\pwsh__ORCA_SHELL_PATH__'))
+    child.emit('close', 0)
+    await expect(refreshed).resolves.toMatchObject({ ok: true, segments: ['C:\\pwsh'] })
+    expect(spawnMock.mock.calls.map(([shell]) => shell)).toEqual([
+      'pwsh.exe',
+      'powershell.exe',
+      'pwsh.exe'
+    ])
+  })
+
+  it('does not invent a fallback for explicitly configured Windows PowerShell', async () => {
+    spawnMock.mockImplementation(() => {
+      throw new Error('spawn EPERM')
+    })
+    configureWindowsShellPathHydration('powershell.exe')
+    await expect(hydrateShellPath()).resolves.toMatchObject({
+      ok: false,
+      failureReason: 'spawn_error'
+    })
+    expect(spawnMock).toHaveBeenCalledOnce()
+  })
+
+  it('stops a stalled profile at the original budget without starting another probe', async () => {
+    vi.useFakeTimers()
+    const child = createMockShellProcess()
+    spawnMock.mockReturnValue(child)
+    configureWindowsShellPathHydration('pwsh.exe', null, 'powershell.exe')
+    const result = hydrateShellPath()
+    await vi.advanceTimersByTimeAsync(10_000)
+    await expect(result).resolves.toMatchObject({ ok: false, failureReason: 'timeout' })
+    expect(child.kill).toHaveBeenCalledOnce()
+    expect(spawnMock).toHaveBeenCalledOnce()
   })
 
   it('hydrates the default PowerShell profile PATH on Windows (#13328)', async () => {

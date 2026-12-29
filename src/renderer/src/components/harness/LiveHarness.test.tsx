@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { buildHarness } from '../../../../shared/harness/builder'
 import { desktopPlan, type DesktopPlan } from './desktop-plan'
 import { LiveHarness } from './LiveHarness'
+import { lastLiveRun, rememberLiveRun } from './live-run-link'
 import type { HarnessTarget, HarnessView } from '../../../../shared/harness/control'
 
 let root: Root
@@ -36,6 +37,7 @@ beforeEach(() => {
   root = createRoot(container)
 })
 afterEach(() => {
+  rememberLiveRun(undefined)
   act(() => root.unmount())
   vi.useRealTimers()
   vi.unstubAllGlobals()
@@ -190,6 +192,55 @@ async function liveFixture(repair = false) {
 async function renderPlan(plan: DesktopPlan, selected: HarnessTarget) {
   await act(async () => root.render(<LiveHarness target={selected} plan={plan} />))
 }
+
+it('can return after switching to the coordinator without retaining approval or stale worker data', async () => {
+  const { plan, current } = await liveFixture()
+  const waiting = {
+    ...current,
+    runtimeId: 'instance_one',
+    phase: 'ready',
+    tasks: [],
+    waitUntil: Date.now() + 60000
+  }
+  request.mockResolvedValueOnce(waiting).mockResolvedValueOnce(null)
+  await renderPlan(plan, current.target)
+  expect(action()?.dataset.harnessAction).toBe('start')
+  const link = lastLiveRun()
+  expect(link).toEqual({
+    target: current.target,
+    plan,
+    runtimeId: waiting.runtimeId,
+    executionDigest: waiting.executionDigest
+  })
+  await act(async () => root.render(null))
+  await act(async () =>
+    root.render(<LiveHarness plan={plan} target={current.target} returning={link} />)
+  )
+  expect(action()).toBeNull()
+  expect(request.mock.calls.every(([input]) => input.type === 'status')).toBe(true)
+})
+
+it('pins runtime and execution while polling the same target, including after a heartbeat gap', async () => {
+  const { plan, current } = await liveFixture()
+  const live = { ...current, runtimeId: 'instance_one' }
+  request
+    .mockResolvedValueOnce(live)
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce({ ...live, runtimeId: 'another' })
+    .mockResolvedValueOnce({ ...live, executionDigest: 'b'.repeat(64) })
+    .mockResolvedValueOnce(live)
+  await renderPlan(plan, current.target)
+  expect(action()?.dataset.harnessAction).toBe('pause')
+  await act(async () => vi.advanceTimersByTimeAsync(1500).then(() => {}))
+  expect(action()).toBeNull()
+  await act(async () => vi.advanceTimersByTimeAsync(1500).then(() => {}))
+  expect(action()).toBeNull()
+  await act(async () => vi.advanceTimersByTimeAsync(1500).then(() => {}))
+  expect(action()).toBeNull()
+  await act(async () => vi.advanceTimersByTimeAsync(1500).then(() => {}))
+  expect(action()?.dataset.harnessAction).toBe('pause')
+  expect(lastLiveRun()?.runtimeId).toBe('instance_one')
+})
 
 async function expectCanvas() {
   await vi.waitFor(async () => {

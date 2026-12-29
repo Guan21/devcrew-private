@@ -49,6 +49,75 @@ describe('local detected agent context lifecycle', () => {
     })
   })
 
+  it('distinguishes an initial failure from a completed, empty Windows scan', async () => {
+    const store = createTestStore([])
+    detectAgents.mockRejectedValueOnce(new Error('spawn EPERM'))
+    await store.getState().ensureDetectedAgents()
+    expect(store.getState().localAgentDetectionIssueByContext.host).toBe('failed')
+    detectAgents.mockResolvedValueOnce([])
+    await store.getState().ensureDetectedAgents()
+    expect(store.getState().localAgentDetectionIssueByContext).toEqual({})
+    expect(store.getState().localDetectedAgentIdsByContext.host).toEqual([])
+  })
+
+  it.each(['timeout', 'empty_path', 'spawn_error'])(
+    'keeps verified same-context cache on %s and clears it after a healthy empty refresh',
+    async (pathFailureReason) => {
+      const store = createTestStore([makeRepo('first'), makeRepo('second')])
+      await store.getState().ensureDetectedAgents()
+      store.setState({ activeRepoId: 'second' })
+      await store.getState().refreshDetectedAgents()
+      store.setState({ activeRepoId: 'first' })
+      refreshAgents.mockResolvedValueOnce({
+        agents: [],
+        pathFailureReason,
+        shellHydrationOk: false
+      })
+      await expect(store.getState().refreshDetectedAgents()).resolves.toEqual(['claude'])
+      expect(store.getState().localAgentDetectionIssueByContext).toEqual({
+        'first:windows-host': 'cached'
+      })
+      refreshAgents.mockResolvedValueOnce({
+        agents: [],
+        pathFailureReason: 'none',
+        shellHydrationOk: true
+      })
+      await expect(store.getState().refreshDetectedAgents()).resolves.toEqual([])
+      expect(store.getState().localAgentDetectionIssueByContext).toEqual({})
+      expect(store.getState().localDetectedAgentIdsByContext['second:windows-host']).toEqual([
+        'codex'
+      ])
+    }
+  )
+
+  it('marks an incomplete but nonempty PATH scan and evicts errors with their projects', async () => {
+    const store = createTestStore([makeRepo('first')])
+    refreshAgents.mockResolvedValueOnce({
+      agents: ['codex'],
+      pathFailureReason: 'spawn_error',
+      shellHydrationOk: false
+    })
+    await expect(store.getState().refreshDetectedAgents()).resolves.toEqual(['codex'])
+    expect(store.getState().localAgentDetectionIssueByContext['first:windows-host']).toBe('partial')
+    refreshAgents.mockRejectedValueOnce(new Error('runtime unavailable'))
+    await expect(store.getState().refreshDetectedAgents()).resolves.toEqual(['codex'])
+    expect(store.getState().localAgentDetectionIssueByContext['first:windows-host']).toBe('cached')
+    store.getState().clearLocalDetectedAgentContextsForProjects(['first'])
+    expect(store.getState().localAgentDetectionIssueByContext).toEqual({})
+  })
+
+  it('prevents a late detection failure overwriting a successful refresh', async () => {
+    const store = createTestStore([])
+    const deferred = Promise.withResolvers<string[]>()
+    detectAgents.mockReturnValueOnce(deferred.promise)
+    const pending = store.getState().ensureDetectedAgents()
+    await store.getState().refreshDetectedAgents()
+    deferred.reject(new Error('spawn EPERM'))
+    await pending
+    expect(store.getState().localAgentDetectionIssueByContext).toEqual({})
+    expect(store.getState().localDetectedAgentIdsByContext.host).toEqual(['codex'])
+  })
+
   it('deduplicates Floating-first callers without cached or settlement broadcast fanout', async () => {
     let resolveDetection: (agents: string[]) => void = () => {}
     detectAgents.mockReturnValueOnce(

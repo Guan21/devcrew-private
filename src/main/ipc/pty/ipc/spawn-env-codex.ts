@@ -5,6 +5,7 @@ import { isSafePtySessionId } from '../../../daemon/pty-session-id'
 import { isNativeWindowsLocalPtySpawn } from '../../../runtime/terminal-model-query-authority'
 import { stampWslOrchestrationCompatibilityHost } from '../../../pty/wsl-orca-env'
 import { ensureCodexStateDbBackfillRecoveryStarted } from '../../../codex/codex-state-db-backfill-recovery'
+import { prepareWindowsCodexTui } from '../host-env/codex-daemon-path'
 import { buildPtyHostEnv } from '../host-env/assembly'
 import {
   getCompatibleSelectedCodexHomePath,
@@ -102,6 +103,10 @@ export async function assemblePtyIpcSpawnCodexEnv(ctx: PtyIpcSpawnState): Promis
   }
   if (args.launchAgent === 'codex' && ctx.selectedCodexHomePath) {
     await ensureCodexStateDbBackfillRecoveryStarted(ctx.selectedCodexHomePath)
+    if (process.platform === 'win32') {
+      ctx.baseEnv = await prepareWindowsCodexTui(ctx, ctx.baseEnv)
+      ctx.env = ctx.baseEnv
+    }
   }
   ctx.spawnTiming.mark('codex_home')
   ctx.codexResumeHomeSelected = Boolean(

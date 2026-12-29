@@ -163,6 +163,7 @@ export function AgentsPane({
   const {
     detectedIds: detectedList,
     detectionFailed,
+    detectionIssue,
     isRefreshing,
     refresh: refreshTargetAgents
   } = useDetectedAgents(agentDetectionTarget)
@@ -286,6 +287,7 @@ export function AgentsPane({
         undetectedAgents={undetectedAgents}
         detectionPending={detectedIds === null}
         detectionFailed={detectionFailed}
+        detectionIssue={detectionIssue}
         isRefreshing={isRefreshing}
         activeServerEnvironmentId={activeServerEnvironmentId}
         activeServerName={activeServerName}

@@ -1,6 +1,6 @@
 import { useNow } from '@/hooks/use-now'
 import { LiveStage, waitLabel } from './LiveStage'
-import type { LiveRunLink } from './live-run-link'
+import { sameExecution, rememberLiveRun, type LiveRunLink } from './live-run-link'
 import { withTimeout } from '../../../../shared/promise-timeout-fallback'
 import { phaseLabels, taskLabels } from './execution-labels'
 import { useEffect, useRef, useState } from 'react'
@@ -70,6 +70,7 @@ export function LiveHarness({
     let closed = false
     let reading = false
     let waiting: HarnessView | null = null
+    let pin: Pick<HarnessView, 'runtimeId' | 'executionDigest'> | undefined = returning
     async function poll() {
       if (reading || requesting.current) {
         return
@@ -81,8 +82,12 @@ export function LiveHarness({
       )
       const value = await withTimeout(pending, 5_000, null)
       if (!closed && generation === version.current) {
-        const fresh = matches(value, selected) ? value : null
+        const fresh =
+          value && matches(value, selected) && (!pin || sameExecution(value, pin)) ? value : null
         if (fresh) {
+          if (!pin && fresh.runtimeId && fresh.executionDigest) {
+            pin = { runtimeId: fresh.runtimeId, executionDigest: fresh.executionDigest }
+          }
           setExpired(null)
         } else if (waiting?.waitUntil && Date.now() >= waiting.waitUntil) {
           setExpired({ target: waiting.target, phase: waiting.phase })
@@ -108,7 +113,8 @@ export function LiveHarness({
     studioDigest,
     studioReviewDigest,
     studioPbiDigest,
-    studioModel
+    studioModel,
+    returning
   ])
   const selected =
     matches(view, target) &&
@@ -123,6 +129,23 @@ export function LiveHarness({
       ? undefined
       : Math.max(0, Math.ceil((selected.waitUntil - now) / 1000))
   const current = seconds === 0 ? null : selected
+  useEffect(() => {
+    if (
+      !returning &&
+      current?.runtimeId &&
+      current.executionDigest &&
+      plan?.digest === current.target.digest &&
+      current.phase !== 'completed'
+    ) {
+      rememberLiveRun({
+        target: current.target,
+        plan,
+        connect,
+        runtimeId: current.runtimeId,
+        executionDigest: current.executionDigest
+      })
+    }
+  }, [current, plan, connect, returning])
   const timedOut =
     seconds === 0 ? selected?.phase : matches(expired, target) ? expired?.phase : undefined
   // A lost connection must not unlock an execution whose outcome is unknown.
@@ -156,7 +179,12 @@ export function LiveHarness({
       if (generation !== version.current) {
         return
       }
-      if (matches(result, target) && result?.sessionId === current.sessionId) {
+      if (
+        result &&
+        matches(result, target) &&
+        result.sessionId === current.sessionId &&
+        sameExecution(result, current)
+      ) {
         setView(result)
       } else {
         setDeclined(true)
