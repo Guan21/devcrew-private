@@ -144,6 +144,52 @@ it('skips SSH, WSL, reattach, system accounts, corporate and non-Windows', async
   expect(probe).not.toHaveBeenCalled()
 })
 
+it.each(['powershell', 'cmd'] as const)(
+  'preserves the verified fallback command on a %s cold restore with the previous PTY ID',
+  async (shell) => {
+    const providerSession = { key: 'session_id', id: 'original_session' } as const
+    const plan = buildAgentResumeStartupPlan({
+      agent: 'codex',
+      cmdOverrides: {},
+      platform: 'win32',
+      shell,
+      providerSession,
+      agentArgs: '--sandbox read-only --ask-for-approval on-request'
+    })!
+    const ctx = {
+      ...launch(plan.launchCommand),
+      args: {
+        launchAgent: 'codex',
+        sessionId: 'previous-pty',
+        resumeProviderSession: providerSession
+      },
+      codexResumeHomeSelected: true
+    }
+    await prepareWindowsCodexTui(ctx, undefined, 'win32')
+    await prepareWindowsCodexTui(ctx, undefined, 'win32')
+    expect(ctx.launchCommand).toBe(plan.launchCommand.replace('codex', 'codex --no-daemon'))
+    expect(ctx.args.sessionId).toBe('previous-pty')
+    expect(ctx.args.resumeProviderSession).toBe(providerSession)
+    expect(probe).toHaveBeenCalledOnce()
+  }
+)
+
+it('does not infer a verified cold restore from a PTY ID or raw resume text', async () => {
+  const ctx = {
+    ...launch('codex resume original_session'),
+    args: { launchAgent: 'codex', sessionId: 'previous-pty' },
+    codexResumeHomeSelected: false
+  }
+  await prepareWindowsCodexTui(ctx, undefined, 'win32')
+  expect(ctx.launchCommand).toBe('codex resume original_session')
+  await prepareWindowsCodexTui(
+    { ...ctx, launchCommand: undefined, codexResumeHomeSelected: true },
+    undefined,
+    'win32'
+  )
+  expect(probe).not.toHaveBeenCalled()
+})
+
 it('refuses an explicit daemon on overlength without modifying the requested arguments', async () => {
   const ctx = launch('codex --daemon resume original')
   await expect(prepareWindowsCodexTui(ctx, undefined, 'win32')).rejects.toThrow(/--daemon/)

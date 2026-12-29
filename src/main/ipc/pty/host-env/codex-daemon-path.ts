@@ -21,6 +21,7 @@ type CodexTuiLaunch = {
     isNewSession?: boolean
   }
   selectedCodexHomePath: string | null
+  codexResumeHomeSelected?: boolean
   codexSelectionTarget: CodexAccountSelectionTarget
   deps: {
     getSettings?: () =>
@@ -125,7 +126,8 @@ export async function prepareWindowsCodexTui(
     !home ||
     args.launchAgent !== 'codex' ||
     args.connectionId ||
-    (args.sessionId && !args.isNewSession) ||
+    // A deferred attach can cold-create the old PTY with a verified resume command.
+    (args.sessionId && !args.isNewSession && !ctx.codexResumeHomeSelected) ||
     ctx.codexSelectionTarget.runtime !== 'host' ||
     getOrcaBuildProfile() === 'corporate'
   ) {

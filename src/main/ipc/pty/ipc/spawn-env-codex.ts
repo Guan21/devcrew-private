@@ -101,6 +101,9 @@ export async function assemblePtyIpcSpawnCodexEnv(ctx: PtyIpcSpawnState): Promis
     })
     ctx.selectedCodexHomePath = resolution instanceof Promise ? await resolution : resolution
   }
+  ctx.codexResumeHomeSelected = Boolean(
+    codexResumeHome && codexHomePathsEqual(ctx.selectedCodexHomePath, codexResumeHome.codexHomePath)
+  )
   if (args.launchAgent === 'codex' && ctx.selectedCodexHomePath) {
     await ensureCodexStateDbBackfillRecoveryStarted(ctx.selectedCodexHomePath)
     if (process.platform === 'win32') {
@@ -109,9 +112,6 @@ export async function assemblePtyIpcSpawnCodexEnv(ctx: PtyIpcSpawnState): Promis
     }
   }
   ctx.spawnTiming.mark('codex_home')
-  ctx.codexResumeHomeSelected = Boolean(
-    codexResumeHome && codexHomePathsEqual(ctx.selectedCodexHomePath, codexResumeHome.codexHomePath)
-  )
   ctx.skipCodexHomeEnv =
     ctx.isDaemonHostSpawn &&
     shouldSkipCodexHomeEnvForWindowsShell(ctx.effectiveShellOverride, ctx.cwd) &&
