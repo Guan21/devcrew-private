@@ -258,11 +258,35 @@ it('binds a fresh unpinned model and standalone Node TAP result to the accepted 
   })
   expect(JSON.stringify(proof)).not.toContain('AC1')
 })
+const pwsh = '"C:\\Program Files\\PowerShell\\7\\pwsh.exe"'
+const singleQuoted = { ...item, command: `${pwsh} -Command '${testCommand}'` }
+it('recognizes the single-quoted PowerShell command emitted by Codex on Windows', () => {
+  const windows = { ...singleQuoted, aggregatedOutput: tap.replaceAll('\n', '\r\n') }
+  expect(passive([windows])?.test).toEqual(passive([{ ...windows, command: testCommand }])?.test)
+  expect(
+    passive([{ ...item, command: `${pwsh} -NoProfile -Command '${testCommand}'` }])?.test
+  ).toMatchObject({ command: testCommand, passed: 1, failed: 0, exitCode: 0 })
+})
+it('rejects conflicting evidence and non-standalone PowerShell command strings', () => {
+  expect(passive([item, singleQuoted])?.test).toBeUndefined()
+  expect(passive([singleQuoted], 'another')?.test).toBeUndefined()
+  for (const command of [
+    `${pwsh} -Command '${testCommand}"`,
+    `${pwsh} -Command "${testCommand}'`,
+    `${pwsh} -Command '${testCommand}; echo other'`,
+    `${singleQuoted.command} | Out-String`,
+    `${singleQuoted.command} 'extra'`,
+    `${pwsh} -Command '${testCommand}\nwhoami'`,
+    `${pwsh} -Command 'node --test --test-reporter=tap ../orders.test.mjs'`
+  ]) {
+    expect(passive([{ ...item, command }])?.test).toBeUndefined()
+  }
+})
 it('keeps nonzero TAP outcome separate from model success', () => {
   expect(
     passive([
       {
-        ...item,
+        ...singleQuoted,
         status: 'failed',
         exitCode: 1,
         aggregatedOutput: tap

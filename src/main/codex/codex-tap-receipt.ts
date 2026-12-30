@@ -6,8 +6,10 @@ const commandPattern = /^node --test --test-reporter=tap [a-zA-Z0-9_-][\w.-]*\.[
 function standaloneCommand(raw: string) {
   // The Windows app server names the shell even for a single command.
   const wrapped =
-    /^"[^"\r\n]*[\\/](?:powershell|pwsh)\.exe" (?:-NoProfile )?-Command "([^"\r\n]+)"$/i.exec(raw)
-  const command = wrapped?.[1] ?? raw
+    /^"[^"\r\n]*[\\/](?:powershell|pwsh)\.exe" (?:-NoProfile )?-Command (["'])([^"'\r\n]+)\1$/i.exec(
+      raw
+    )
+  const command = wrapped?.[2] ?? raw
   return commandPattern.test(command) ? command : undefined
 }
 
