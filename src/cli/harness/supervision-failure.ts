@@ -82,6 +82,9 @@ export function supervisionFailure(error: unknown, operation: NonNullable<Harnes
 }
 
 export function supervisionMessage(failure: ReturnType<typeof supervisionFailure>, run: string) {
+  if (failure.gap === 'dispatch_history' && failure.runtimeCode === 'runtime_unavailable') {
+    return `Supervision paused while reading dispatch history (runtime_unavailable). Verify Run ${run}, its coordinator and checkpoint before reconnecting. Active workers may continue. Do not repeat dispatches.`
+  }
   const reason =
     failure.runtimeCode === 'harness_runtime_mismatch'
       ? 'runtime mismatch, use a new agent terminal in the matching DevCrew Beta installation'

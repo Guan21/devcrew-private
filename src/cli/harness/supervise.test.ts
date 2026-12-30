@@ -228,6 +228,54 @@ it.each([1, 2, 3, 4, 5, 6])(
     expect(f.rows).toHaveLength(3)
   }
 )
+it.each(['transient', 'persistent'] as const)(
+  'handles a %s history read failure before Review without replaying workers',
+  async (failure) => {
+    let interrupted = 0
+    const f = fixture((p) => {
+      if (p.phase === 'ready') {
+        return 'start'
+      }
+      if (p.phase === 'running' && p.tasks[1]?.state === 'succeeded' && !interrupted) {
+        return 'pause'
+      }
+      return p.phase === 'resumable' ? 'resume' : 'wait'
+    })
+    const original = f.call.getMockImplementation()!
+    f.call.mockImplementation(async (method, params) => {
+      if (
+        method === 'orchestration.workerList' &&
+        f.launches.length === 2 &&
+        (failure === 'persistent' || !interrupted)
+      ) {
+        interrupted++
+        throw new RuntimeClientError('runtime_unavailable', 'private transport detail')
+      }
+      return original(method, params)
+    })
+    const flags = { ...target, checkpoint: checkpointFlags().checkpoint }
+    const { digest } = await cli('plan', flags, f)
+    const request = cli('connect', { ...flags, digest }, f)
+    if (failure === 'transient') {
+      await expect(request).resolves.toMatchObject({ status: 'workers_succeeded' })
+      expect(interrupted).toBe(1)
+      expect(f.launches).toEqual(['task_0', 'task_1', 'task_2'])
+    } else {
+      await expect(request).rejects.toMatchObject({
+        code: 'harness_supervision_paused',
+        message: expect.stringContaining('dispatch history'),
+        data: {
+          reason: 'runtime_unverified',
+          gap: 'dispatch_history',
+          runtimeCode: 'runtime_unavailable'
+        }
+      })
+      expect(interrupted).toBe(2)
+      expect(f.launches).toEqual(['task_0', 'task_1'])
+    }
+    expect(f.rows).toHaveLength(3)
+  }
+)
 it('retains only bounded fault fields for a lost desktop pulse', async () => {
   const f = fixture((p) => {
     if (p.phase === 'ready') {

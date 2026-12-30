@@ -20,6 +20,16 @@ export class RuntimeClientError extends Error {
   }
 }
 
+// Preserve the public transport code while distinguishing a confirmed identity change from a lost read.
+export class RuntimeIdentityChangedError extends RuntimeClientError {
+  constructor() {
+    super(
+      'runtime_unavailable',
+      'The DevCrew runtime changed while the request was in flight. Retry the command.'
+    )
+  }
+}
+
 export class RuntimeRpcFailureError extends RuntimeClientError {
   readonly response: RuntimeRpcFailure
 

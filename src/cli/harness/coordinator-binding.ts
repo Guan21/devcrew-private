@@ -4,6 +4,7 @@ import type { HandlerContext } from '../dispatch'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
   RuntimeClientError,
+  RuntimeIdentityChangedError,
   RuntimeRpcFailureError,
   type RuntimeRpcSuccess
 } from '../runtime/types'
@@ -43,9 +44,14 @@ export async function pinCoordinator(
   ) => void,
   onRead?: (operation: BindingOperation) => void
 ) {
-  function inspect<T>(method: BindingOperation, params: unknown) {
+  async function inspect<T>(method: BindingOperation, params: unknown) {
     onRead?.(method)
-    return client.call<T>(method, params)
+    try {
+      return await client.call<T>(method, params)
+    } catch (error) {
+      requireProof(!(error instanceof RuntimeIdentityChangedError), 'runtime_changed')
+      throw error
+    }
   }
   let runtimeId: string | undefined
   function read<T>(response: RuntimeRpcSuccess<T>): T {
@@ -90,9 +96,9 @@ export async function pinCoordinator(
 
   // One lost local read may be repeated only under an existing pin. Never retry a mutation.
   let retried = false
-  async function revalidate() {
+  async function readWithRecovery<T>(query: () => Promise<T>, beforeRepeat?: () => Promise<void>) {
     try {
-      return await binding()
+      return await query()
     } catch (error) {
       if (
         retried ||
@@ -106,13 +112,16 @@ export async function pinCoordinator(
       retried = true
       timeLeft()
       await delay(150)
-      return binding()
+      if (beforeRepeat) {
+        await beforeRepeat()
+      }
+      return query()
     }
   }
-  const { path, ...pinned } = verifyExisting ? await revalidate() : await binding()
+  const { path, ...pinned } = verifyExisting ? await readWithRecovery(binding) : await binding()
   verifyExisting?.(runtimeId, pinned)
   async function check() {
-    const current = await revalidate()
+    const current = await readWithRecovery(binding)
     requireProof(
       current.workspace === pinned.workspace &&
         current.generation === pinned.generation &&
@@ -135,7 +144,10 @@ export async function pinCoordinator(
   }
   async function checkHistory(attempts: Map<string, Attempt>) {
     const inventory = read(
-      await inspect<Inventory>('orchestration.workerList', { run, paginate: true, limit: 50 })
+      await readWithRecovery(
+        () => inspect<Inventory>('orchestration.workerList', { run, paginate: true, limit: 50 }),
+        check
+      )
     )
     verifyInventory(run, attempts, inventory)
   }

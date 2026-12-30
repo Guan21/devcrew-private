@@ -1,3 +1,8 @@
+import { randomUUID } from 'node:crypto'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { sendRequest } from '../runtime/transport'
 import { expect, it, vi } from 'vitest'
 import type { HandlerContext } from '../dispatch'
 import { RuntimeClientError, RuntimeRpcFailureError } from '../runtime/types'
@@ -28,6 +33,13 @@ async function setup(remote = false) {
       state.failAt = ''
       state.beforeRetry()
       throw state.error
+    }
+    if (method === 'orchestration.workerList') {
+      return {
+        ok: true,
+        _meta: { runtimeId: state.runtime },
+        result: { workers: [], page: { total: 0, hasMore: false, nextCursor: null } }
+      }
     }
     const result =
       method === methods[0]
@@ -108,11 +120,119 @@ it('does not retry remote, rejected, timed out or non-binding calls', async () =
     await expect(binding.check()).rejects.toBe(error)
     expect(call).toHaveBeenCalledTimes(1)
     call.mockClear()
+    state.failAt = 'orchestration.workerList'
+    await expect(binding.checkHistory(new Map())).rejects.toBe(error)
+    expect(call).toHaveBeenCalledTimes(1)
+    call.mockClear()
     state.failAt = 'orchestration.taskList'
     await expect(binding.taskRows(new Map())).rejects.toBe(error)
     expect(call).toHaveBeenCalledTimes(1)
   }
 })
+const history = 'orchestration.workerList'
+it('shares one lost read allowance across history and binding, rechecking the entire pin first', async () => {
+  const { binding, call, state } = await setup()
+  state.failAt = history
+  await binding.checkHistory(new Map())
+  expect(call.mock.calls.map(([name]) => name)).toEqual([history, ...methods, history])
+  state.failAt = methods[0]
+  await expect(binding.check()).rejects.toBe(state.error)
+})
+it.each(['runtime', 'generation', 'gates', 'workspace', 'timeout', 'disconnected'] as const)(
+  'withholds the second inventory query if revalidation fails for %s',
+  async (reason) => {
+    const { binding, call, state, time } = await setup()
+    state.failAt = history
+    state.beforeRetry = () => {
+      if (reason === 'gates') {
+        state.gates.push('decision')
+      } else if (reason === 'generation') {
+        state.generation++
+      } else if (reason === 'timeout') {
+        time.mockImplementation(() => {
+          throw new Error('timeout')
+        })
+      } else if (reason === 'disconnected') {
+        state.failAt = methods[1]
+      } else {
+        state[reason] = 'changed'
+      }
+    }
+    await expect(binding.checkHistory(new Map())).rejects.toThrow(
+      /^(runtime_changed|binding_changed|decision_gate|timeout|offline)$/
+    )
+    expect(call.mock.calls.filter(([name]) => name === history)).toHaveLength(1)
+    if (reason === 'disconnected') {
+      expect(call.mock.calls.map(([name]) => name)).toEqual([history, ...methods.slice(0, 2)])
+    }
+  }
+)
+it('still rejects an incomplete dispatch history after a transport interruption', async () => {
+  const { binding, state } = await setup()
+  state.failAt = history
+  await expect(
+    binding.checkHistory(
+      new Map([
+        [
+          'impl',
+          { id: 'impl', taskId: 'task_impl', dispatchId: 'ctx_impl', state: 'succeeded' } as const
+        ]
+      ])
+    )
+  ).rejects.toThrow('dispatch_history')
+})
+it.each(['disconnect', 'changed'] as const)(
+  'distinguishes a local %s during inventory transport before repeating a read',
+  async (mode) => {
+    const { binding, call } = await setup()
+    const windows = process.platform === 'win32'
+    const name = `h49-${randomUUID()}`
+    const endpoint = windows ? `\\\\.\\pipe\\${name}` : join(tmpdir(), name)
+    const server = createServer((socket) => {
+      socket.once('data', (data) => {
+        if (mode === 'disconnect') {
+          socket.end()
+          return
+        }
+        const { id } = JSON.parse(data.toString())
+        socket.end(
+          `${JSON.stringify({ id, ok: true, result: {}, _meta: { runtimeId: 'different' } })}\n`
+        )
+      })
+    })
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(endpoint, resolve)
+    })
+    try {
+      call.mockImplementationOnce(async (method) => {
+        await sendRequest(
+          {
+            runtimeId: 'rt',
+            pid: process.pid,
+            authToken: null,
+            startedAt: 1,
+            transports: [{ kind: windows ? 'named-pipe' : 'unix', endpoint }]
+          },
+          method,
+          {},
+          5000
+        )
+        throw new Error('unexpected transport success')
+      })
+      const check = binding.checkHistory(new Map())
+      if (mode === 'disconnect') {
+        await check
+        expect(call.mock.calls.map(([method]) => method)).toEqual([history, ...methods, history])
+      } else {
+        await expect(check).rejects.toThrow('runtime_changed')
+        expect(call).toHaveBeenCalledTimes(1)
+      }
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  }
+)
 it('does not retry the first unpinned lookup', async () => {
   const call = vi.fn().mockRejectedValue(unavailable())
   await expect(

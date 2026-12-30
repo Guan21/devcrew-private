@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { findTransport, type RuntimeMetadata } from '../../shared/runtime-bootstrap'
 import type { RuntimeOrchestrationEnvelope } from '../../shared/runtime-rpc-envelope'
 import { isKeepaliveFrame, RuntimeRpcEnvelopeSchema } from './envelope-schema'
-import { RuntimeClientError, type RuntimeRpcResponse } from './types'
+import { RuntimeClientError, RuntimeIdentityChangedError, type RuntimeRpcResponse } from './types'
 import { MAX_TIMER_DELAY_MS, isSafeTimerDelayMs } from '../../shared/timer-delay'
 
 export async function sendRequest<TResult>(
@@ -177,10 +177,7 @@ export async function sendRequest<TResult>(
         if (response._meta?.runtimeId && response._meta.runtimeId !== metadata.runtimeId) {
           finish({
             ok: false,
-            error: new RuntimeClientError(
-              'runtime_unavailable',
-              'The DevCrew runtime changed while the request was in flight. Retry the command.'
-            )
+            error: new RuntimeIdentityChangedError()
           })
           return
         }
