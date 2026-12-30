@@ -64,32 +64,67 @@ function usePending() {
     const query = api.pending
     let generation = 0
     let timer: ReturnType<typeof setTimeout> | undefined
+    let inFlight = 0
+    let queued = false
+    let stopped = false
+    let published: Approval[] = []
+    function publish(next: Approval[]) {
+      if (
+        published.length === next.length &&
+        next.every((item, index) => {
+          const previous = published[index]
+          return (
+            previous.key === item.key &&
+            previous.retryUntil === item.retryUntil &&
+            previous.manifest === item.manifest &&
+            previous.view.target.worktree === item.view.target.worktree
+          )
+        })
+      ) {
+        return
+      }
+      published = next
+      setItems(next)
+    }
     async function refresh() {
+      if (stopped) {
+        return
+      }
       clearTimeout(timer)
       const version = ++generation
-      const result = await withTimeout(
-        Promise.resolve()
-          .then(query)
-          .then((notices) => Promise.all(notices.map(verify))),
-        5000,
-        []
-      )
+      // An IPC timeout does not cancel the call. Reserve one replacement and coalesce further signals.
+      if (inFlight >= 2) {
+        queued = true
+        publish([])
+        return
+      }
+      inFlight++
+      const pending = Promise.resolve()
+        .then(query)
+        .then((notices) => Promise.all(notices.map(verify)))
+        .finally(() => {
+          inFlight--
+          if (queued && !stopped) {
+            queued = false
+            void refresh()
+          }
+        })
+      const result = await withTimeout(pending, 5000, [])
       if (version !== generation) {
         return
       }
       const next = result.filter((item): item is Approval => item !== null)
       const unique = next.filter(
         (item) =>
-          next.filter((other) => other.view.target.run === item.view.target.run).length === 1
+          next.filter((other) => item.view.target.run === other.view.target.run).length === 1
       )
-      setItems(unique)
-      if (result.length) {
-        timer = setTimeout(() => void refresh(), 2500)
-      }
+      publish(unique)
+      timer = setTimeout(() => void refresh(), unique.length ? 2500 : 15000)
     }
     const unsubscribe = api.onPendingChange(() => void refresh())
     void refresh()
     return () => {
+      stopped = true
       ++generation
       clearTimeout(timer)
       unsubscribe()

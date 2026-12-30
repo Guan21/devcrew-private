@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, Profiler } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { buildHarness } from '../../../../shared/harness/builder'
@@ -208,4 +208,95 @@ it('does not query pending approvals from web or corporate builds', async () => 
   vi.stubGlobal('__ORCA_WEB_CLIENT__', true)
   await mount()
   expect(pending).not.toHaveBeenCalled()
+})
+async function advance(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms)
+  })
+}
+
+it.each(['empty', 'rejected', 'timeout'])(
+  'recovers after an initial %s read even if the notification was lost',
+  async (failure) => {
+    const late = Promise.withResolvers<HarnessApprovalNotice[]>()
+    if (failure === 'timeout') {
+      pending.mockReturnValueOnce(late.promise)
+    } else if (failure === 'rejected') {
+      pending.mockRejectedValueOnce(new Error('disconnected'))
+    } else {
+      pending.mockResolvedValueOnce([])
+    }
+    await mount()
+    if (failure === 'timeout') {
+      await advance(5000)
+    }
+    await advance(14999)
+    expect(pending).toHaveBeenCalledTimes(1)
+    expect(action()).toBeNull()
+    await advance(1)
+    expect(pending).toHaveBeenCalledTimes(2)
+    await waitForAction()
+    await act(async () => late.resolve([]))
+    expect(action()).toBeTruthy()
+    expect(request.mock.calls.every(([input]) => input.type === 'status')).toBe(true)
+    expect(requestRetry).not.toHaveBeenCalled()
+  }
+)
+
+it('coalesces event bursts behind slow reads, discards their stale replies and stops on unmount', async () => {
+  const first = Promise.withResolvers<HarnessApprovalNotice[]>()
+  const second = Promise.withResolvers<HarnessApprovalNotice[]>()
+  pending.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+  await mount()
+  await changePending()
+  await act(async () => {
+    for (let i = 0; i < 50; i++) {
+      change()
+    }
+  })
+  expect(pending.mock.calls.length).toBeLessThanOrEqual(2)
+  await act(async () => first.resolve([]))
+  await act(async () => second.resolve([]))
+  await waitForAction()
+  expect(pending).toHaveBeenCalledTimes(3)
+  await act(async () => root.render(null))
+  expect(unsubscribe).toHaveBeenCalledOnce()
+  await advance(60000)
+  expect(pending).toHaveBeenCalledTimes(3)
+})
+
+it('refreshes immediately when a notice interrupts the idle interval', async () => {
+  pending.mockResolvedValueOnce([])
+  await mount()
+  await advance(1000)
+  await changePending()
+  await waitForAction()
+  expect(pending).toHaveBeenCalledTimes(2)
+})
+
+it('does not re-render an idle queue or stack calls for two hung IPC reads', async () => {
+  const rendered = vi.fn()
+  pending.mockResolvedValue([])
+  await act(async () =>
+    root.render(
+      <Profiler id="queue" onRender={rendered}>
+        <HarnessApprovals />
+      </Profiler>
+    )
+  )
+  const initial = rendered.mock.calls.length
+  await advance(45000)
+  expect(pending).toHaveBeenCalledTimes(4)
+  expect(rendered).toHaveBeenCalledTimes(initial)
+  const first = Promise.withResolvers<HarnessApprovalNotice[]>()
+  const second = Promise.withResolvers<HarnessApprovalNotice[]>()
+  pending.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+  await changePending()
+  await advance(90000)
+  expect(pending).toHaveBeenCalledTimes(6)
+  await act(async () => first.resolve([notice]))
+  expect(pending).toHaveBeenCalledTimes(7)
+  await act(async () => second.resolve([notice]))
+  expect(action()).toBeNull()
+  expect(request).not.toHaveBeenCalled()
 })

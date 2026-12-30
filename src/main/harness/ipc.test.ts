@@ -125,6 +125,56 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 
+it('waits for the packaged main frame to stop loading before announcing its approvals', async () => {
+  const f = fixture()
+  let loading = true
+  f.contents.isLoadingMainFrame = () => loading
+  mocks.pending.mockReturnValue([])
+  f.load()
+  mocks.onPendingChange.mock.calls[0][0]()
+  expect(await f.invoke({ type: 'pending' })).toBeNull()
+  expect(mocks.pending).not.toHaveBeenCalled()
+  expect(f.contents.send).not.toHaveBeenCalled()
+  loading = false
+  f.contents.emit('did-stop-loading')
+  expect(f.contents.send).toHaveBeenCalledExactlyOnceWith('harness:pending-changed')
+  expect(await f.invoke({ type: 'pending' })).toEqual([])
+  expect(await f.invoke(status)).toEqual(view)
+  expect(mocks.revoke).not.toHaveBeenCalled()
+  expect(mocks.prompt).not.toHaveBeenCalled()
+  expect(mocks.queue).not.toHaveBeenCalled()
+})
+
+it.each(['navigation', 'crash', 'replacement', 'quit', 'wrong document', 'context loss'])(
+  'does not activate a delayed document after %s',
+  async (reason) => {
+    const f = fixture()
+    f.contents.isLoadingMainFrame = () => true
+    f.load()
+    if (reason === 'navigation') {
+      f.contents.emit('did-start-navigation', {}, '', false, true)
+    } else if (reason === 'crash') {
+      f.contents.emit('render-process-gone')
+    } else if (reason === 'replacement') {
+      f.contents.mainFrame = { ...f.frame }
+      f.event.senderFrame = f.contents.mainFrame
+    } else if (reason === 'quit') {
+      mocks.app.on.mock.calls.find(([name]) => name === 'before-quit')![1]()
+    } else if (reason === 'wrong document') {
+      f.frame.url = 'https://example.org/web-index.html'
+    } else {
+      f.current.mockReturnValue(false)
+    }
+    f.contents.isLoadingMainFrame = () => false
+    f.contents.emit('did-stop-loading')
+    expect(await f.invoke(status)).toBeNull()
+    expect(f.contents.send).not.toHaveBeenCalled()
+    expect(mocks.snapshot).not.toHaveBeenCalled()
+    expect(mocks.prompt).not.toHaveBeenCalled()
+    expect(mocks.queue).not.toHaveBeenCalled()
+  }
+)
+
 it('notifies only the current document without sending a plan or approving anything', async () => {
   const f = fixture()
   const notify = mocks.onPendingChange.mock.calls[0]?.[0]

@@ -67,8 +67,10 @@ export function attachHarnessControl(
           : 'development'
   }
   let active: Owner | undefined
+  let loadingFrame: WebFrameMain | undefined
   let disposed = false
   const retire = () => {
+    loadingFrame = undefined
     const prior = active
     active = undefined
     if (prior) {
@@ -93,11 +95,23 @@ export function attachHarnessControl(
     }
   }
   const unsubscribe = harnessControl.onPendingChange(notify)
+  const activateLoadedFrame = () => {
+    const frame = loadingFrame
+    if (!frame || disposed || contents.isDestroyed() || contents.isLoadingMainFrame()) {
+      return
+    }
+    loadingFrame = undefined
+    if (frame === contents.mainFrame && !isQuitting() && currentContext()) {
+      active = { frame, abort: new AbortController(), confirming: false }
+      notify()
+    }
+  }
   const loaded = () => {
     retire()
-    if (!disposed && !contents.isDestroyed()) {
-      active = { frame: contents.mainFrame, abort: new AbortController(), confirming: false }
-      notify()
+    if (!disposed && !contents.isDestroyed() && !isQuitting() && currentContext()) {
+      // Electron can still report a loading main frame during did-finish-load.
+      loadingFrame = contents.mainFrame
+      activateLoadedFrame()
     }
   }
   // A canceled quit keeps the same document, but must not revive an earlier approval.
@@ -228,6 +242,7 @@ export function attachHarnessControl(
     app.removeListener('before-quit', beforeQuit)
     ipcMain.removeHandler(channel)
     contents.removeListener('did-finish-load', loaded)
+    contents.removeListener('did-stop-loading', activateLoadedFrame)
     contents.removeListener('did-start-navigation', navigate)
     contents.removeListener('did-navigate-in-page', recheck)
     contents.removeListener('render-process-gone', retire)
@@ -241,6 +256,7 @@ export function attachHarnessControl(
   app.on('before-quit', beforeQuit)
   detachPrevious = dispose
   contents.on('did-finish-load', loaded)
+  contents.on('did-stop-loading', activateLoadedFrame)
   contents.on('did-start-navigation', navigate)
   contents.on('did-navigate-in-page', recheck)
   contents.on('render-process-gone', retire)
