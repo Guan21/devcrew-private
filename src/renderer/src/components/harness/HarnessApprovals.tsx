@@ -10,8 +10,10 @@ import { withTimeout } from '../../../../shared/promise-timeout-fallback'
 import { desktopPlan, type DesktopPlan } from './desktop-plan'
 import { decisionKey, useInlineApprovals } from './inline-approval'
 import { LiveHarness } from './LiveHarness'
+import { waitLabel } from './LiveStage'
+import { reportFromView } from '../../../../shared/harness/report'
 
-type Approval = HarnessApprovalNotice & { plan: DesktopPlan; key: string }
+type Approval = HarnessApprovalNotice & { plan: DesktopPlan; key: string; node: string }
 
 async function verify(notice: HarnessApprovalNotice): Promise<Approval | null> {
   try {
@@ -26,7 +28,7 @@ async function verify(notice: HarnessApprovalNotice): Promise<Approval | null> {
       !waitUntil ||
       queued !== null ||
       !target.worktree.startsWith('identity:wt2:local:') ||
-      (phase !== 'ready' && phase !== 'resumable')
+      (phase !== 'ready' && phase !== 'resumable' && phase !== 'blocked')
     ) {
       return null
     }
@@ -39,7 +41,34 @@ async function verify(notice: HarnessApprovalNotice): Promise<Approval | null> {
       return null
     }
     const plan = await desktopPlan(manifest)
-    const next = view.studioNext ?? view.next
+    // Blocked pulses identify the running dispatch, never a proposed next launch.
+    let next = view.studioNext ?? view.next
+    if (phase === 'blocked') {
+      if (
+        retryUntil !== undefined ||
+        view.next !== undefined ||
+        view.studioNext !== undefined ||
+        waitUntil > now + 600000 ||
+        !Number.isSafeInteger(waitUntil) ||
+        !view.attentionSessionId?.trim() ||
+        (view.attention !== 'approval' && view.attention !== 'input')
+      ) {
+        return null
+      }
+      const task = reportFromView(plan, view).tasks.find(
+        (row) => row.taskId === view.attentionTaskId
+      )
+      if (task?.state !== 'running' || !task.dispatchId || task.agent !== 'codex') {
+        return null
+      }
+      next = task.id
+    } else if (
+      view.attention !== undefined ||
+      view.attentionTaskId !== undefined ||
+      view.attentionSessionId !== undefined
+    ) {
+      return null
+    }
     if (
       plan.digest !== target.digest ||
       !next ||
@@ -48,7 +77,7 @@ async function verify(notice: HarnessApprovalNotice): Promise<Approval | null> {
     ) {
       return null
     }
-    return { ...notice, plan, key: decisionKey(view) + (retryUntil ? 'retry' : 'live') }
+    return { ...notice, plan, node: next, key: decisionKey(view) + (retryUntil ? 'retry' : 'live') }
   } catch {
     return null
   }
@@ -195,11 +224,12 @@ function ApprovalQueue() {
   const open = visible.some((entry) => !collapsed.includes(entry.key))
   const seconds = Math.max(0, Math.ceil(((item.retryUntil ?? item.view.waitUntil!) - now) / 1000))
   const { view, plan } = item
-  const toggleLabel = translate(
-    'harness.pendingApprovals',
-    'Harness · {{count}} pending approvals',
-    { count: visible.length }
-  )
+  const toggleLabel =
+    view.phase === 'blocked'
+      ? waitLabel(view)
+      : translate('harness.pendingApprovals', 'Harness · {{count}} pending approvals', {
+          count: visible.length
+        })
   return (
     <aside
       data-harness-approvals=""
@@ -241,7 +271,7 @@ function ApprovalQueue() {
             </div>
           )}
           <p className="font-medium">
-            {plan.manifest.name} · {view.studioNext ?? view.next}
+            {plan.manifest.name} · {item.node}
           </p>
           <code className="block select-text text-xs text-muted-foreground">
             {view.target.run} · {view.target.worktree}
@@ -250,12 +280,14 @@ function ApprovalQueue() {
             <Retry key={item.key} item={item} />
           ) : (
             <>
-              <p className="text-xs">
-                {translate(
-                  'harness.desktopApprovalHelp',
-                  'The terminal connected the coordinator. Review the stage here, then confirm in the native dialog to start work.'
-                )}
-              </p>
+              {view.phase !== 'blocked' && (
+                <p className="text-xs">
+                  {translate(
+                    'harness.desktopApprovalHelp',
+                    'The terminal connected the coordinator. Review the stage here, then confirm in the native dialog to start work.'
+                  )}
+                </p>
+              )}
               <LiveHarness key={item.key} target={view.target} plan={plan} notice={view} />
             </>
           )}

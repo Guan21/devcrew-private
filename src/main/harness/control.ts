@@ -205,7 +205,10 @@ export class HarnessControl {
           history: []
         }
     // Only the heartbeat number may differ while a native decision is pending.
-    const changed = !entry.history.length || !isDeepStrictEqual({ ...entry.pulse, seq }, input)
+    const changed =
+      !entry.history.length ||
+      entry.host?.attentionSessionId !== host?.attentionSessionId ||
+      !isDeepStrictEqual({ ...entry.pulse, seq }, input)
     const pending = entry.pending
     entry.pending = undefined
     const retry = entry.retry

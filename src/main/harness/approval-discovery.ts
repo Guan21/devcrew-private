@@ -7,7 +7,8 @@ import type {
   HarnessRetryRequest,
   HarnessView
 } from '../../shared/harness/control'
-import { parseHarness } from '../../shared/harness/manifest'
+import { harnessPulseSchema } from '../../shared/harness/control'
+import { parseHarness, type HarnessManifest } from '../../shared/harness/manifest'
 import { previewBudget } from '../../shared/harness/preview'
 export type HostInfo = Pick<HarnessView, 'runtimeId' | 'attentionSessionId'>
 export type Entry = {
@@ -69,6 +70,46 @@ export function projectEntry(entry: Entry): HarnessView {
 }
 function approvalPhase({ phase }: HarnessPulse) {
   return phase === 'ready' || phase === 'resumable'
+}
+
+function workerNotice({ host, pulse, manifest }: Entry) {
+  if (
+    pulse.phase !== 'blocked' ||
+    !manifest ||
+    !host?.runtimeId?.trim() ||
+    !host.attentionSessionId?.trim() ||
+    (pulse.attention !== 'approval' && pulse.attention !== 'input') ||
+    pulse.retryUntil !== undefined ||
+    pulse.next !== undefined ||
+    pulse.studioNext !== undefined ||
+    !pulse.waitUntil ||
+    pulse.waitUntil > Date.now() + 600_000 ||
+    !harnessPulseSchema.safeParse(pulse).success
+  ) {
+    return false
+  }
+  const { tasks, attentionTaskId } = pulse
+  const issued = tasks.filter((task) => task.dispatchId)
+  const active = tasks.find((task) => task.taskId === attentionTaskId)
+  if (
+    !active ||
+    active.state !== 'running' ||
+    !active.dispatchId ||
+    new Set(tasks.map((task) => task.taskId)).size !== tasks.length ||
+    new Set(tasks.map((task) => task.id)).size !== tasks.length ||
+    new Set(issued.map((task) => task.dispatchId)).size !== issued.length ||
+    tasks.some(
+      (task) =>
+        task.state === 'starting' ||
+        (task.state === 'queued' ? !!task.dispatchId : !task.dispatchId)
+    ) ||
+    tasks.filter((task) => task.state === 'running').length > pulse.target.maxParallel
+  ) {
+    return false
+  }
+  // The canonical manifest was parsed and digest-checked when this session was opened.
+  const plan: HarnessManifest = JSON.parse(manifest)
+  return plan.tasks.some((task) => task.id === active.id && task.agent === 'codex')
 }
 
 function invalid(): never {
@@ -144,7 +185,7 @@ export function checkApprovalPulse(
   } else if (
     prior?.manifest &&
     previous?.phase === input.phase &&
-    approvalPhase(input) &&
+    (approvalPhase(input) || input.phase === 'blocked') &&
     previous.waitUntil !== waitUntil
   ) {
     invalid()
@@ -180,7 +221,6 @@ export class ApprovalDiscovery {
     return (
       entry.manifest &&
       entry.host?.runtimeId &&
-      approvalPhase(entry.pulse) &&
       !entry.pending &&
       !entry.consuming &&
       !entry.retry &&
@@ -188,7 +228,8 @@ export class ApprovalDiscovery {
       waitUntil !== undefined &&
       (retryUntil === undefined
         ? Date.now() < waitUntil
-        : !entry.renewed && Date.now() >= waitUntil && Date.now() < retryUntil)
+        : !entry.renewed && Date.now() >= waitUntil && Date.now() < retryUntil) &&
+      (approvalPhase(entry.pulse) || workerNotice(entry))
     )
   }
 
@@ -211,6 +252,7 @@ export class ApprovalDiscovery {
     const entry = this.sessions.get(input.target.run)
     if (
       !entry?.pulse.retryUntil ||
+      !approvalPhase(entry.pulse) ||
       !valid() ||
       !this.visible(entry) ||
       entry.revision !== input.revision ||

@@ -300,3 +300,94 @@ it('does not re-render an idle queue or stack calls for two hung IPC reads', asy
   expect(action()).toBeNull()
   expect(request).not.toHaveBeenCalled()
 })
+function waitingWorker(attention: 'approval' | 'input'): HarnessApprovalNotice {
+  return {
+    ...notice,
+    view: {
+      ...notice.view,
+      phase: 'blocked',
+      next: undefined,
+      revision: 'revision-wait',
+      attention,
+      attentionTaskId: 'task_impl',
+      attentionSessionId: 'worker-session',
+      tasks: [
+        { id: 'implement', taskId: 'task_impl', state: 'running', dispatchId: 'ctx_impl' },
+        { id: 'test', taskId: 'task_test', state: 'queued' },
+        { id: 'review', taskId: 'task_review', state: 'queued' }
+      ]
+    }
+  }
+}
+
+it.each(['approval', 'input'] as const)(
+  'replaces start with a bound worker %s request without launch actions',
+  async (attention) => {
+    await mount()
+    await waitForAction()
+    const waiting = waitingWorker(attention)
+    pending.mockResolvedValue([waiting])
+    request.mockResolvedValue(waiting.view)
+    await changePending()
+    await vi.waitFor(() => expect(button('Open worker')).toBeTruthy())
+    expect(host.textContent).toContain(
+      attention === 'approval' ? 'Waiting for command approval' : 'Waiting for your input'
+    )
+    expect(host.textContent).toContain('ctx_impl')
+    expect(host.textContent).not.toContain('confirm in the native dialog')
+    expect(action()).toBeNull()
+    expect(button('Request more time')).toBeFalsy()
+    expect(request.mock.calls.every(([input]) => input.type === 'status')).toBe(true)
+    expect(requestRetry).not.toHaveBeenCalled()
+    await advance(61000)
+    expect(button('Open worker')).toBeFalsy()
+  }
+)
+
+it('rejects invalid task, dispatch, request, deadline and session bindings before display', async () => {
+  const waiting = waitingWorker('approval')
+  const { view } = waiting
+  const [running, test, review] = view.tasks
+  const invalid = [
+    { attention: undefined },
+    { attention: 'guidance' },
+    { attention: 'human_input' },
+    { attentionTaskId: 'task_test' },
+    { attentionSessionId: undefined },
+    { next: 'test' },
+    { studioNext: 'test' },
+    { queued: 'start' },
+    { gap: 'attention' },
+    { runtimeId: '' },
+    { waitUntil: Date.now() - 100 },
+    { waitUntil: Date.now() + 700000 },
+    { tasks: [{ ...running, dispatchId: undefined }, test, review] },
+    { tasks: [{ ...running, state: 'succeeded' }, test, review] },
+    { tasks: [{ ...running, id: 'unknown' }, test, review] },
+    { tasks: [running, { ...test, taskId: 'task_impl' }, review] },
+    { tasks: [running, { ...test, dispatchId: 'ctx_impl', state: 'running' }, review] }
+  ]
+  pending.mockResolvedValue([
+    ...invalid.map((patch) => ({ ...waiting, view: { ...view, ...patch } })),
+    { ...waiting, view: { ...view, waitUntil: Date.now() - 100 }, retryUntil: Date.now() + 30000 },
+    waiting
+  ])
+  request.mockResolvedValue(view)
+  await mount()
+  // The queue suppresses duplicate runs. Only the valid notice may reach the queue.
+  await vi.waitFor(() => expect(button('Open worker')).toBeTruthy())
+  expect(action()).toBeNull()
+  expect(requestRetry).not.toHaveBeenCalled()
+})
+
+it('withdraws the worker link if the bound session changes without a revision update', async () => {
+  const waiting = waitingWorker('approval')
+  pending.mockResolvedValue([waiting])
+  request.mockResolvedValue(waiting.view)
+  await mount()
+  await vi.waitFor(() => expect(button('Open worker')).toBeTruthy())
+  request.mockResolvedValue({ ...waiting.view, attentionSessionId: 'replacement' })
+  await advance(1600)
+  expect(button('Open worker')).toBeFalsy()
+  expect(action()).toBeNull()
+})

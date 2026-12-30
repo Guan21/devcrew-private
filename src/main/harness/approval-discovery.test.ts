@@ -26,7 +26,12 @@ function setup(phase: 'ready' | 'resumable' = 'ready') {
   const waitUntil = Date.now() + 1000
   const retryUntil = waitUntil + 120_000
   const sessionId = randomUUID()
-  const pulse = (seq: number, patch: Partial<HarnessPulse> = {}, runtimeId = 'runtime') =>
+  const pulse = (
+    seq: number,
+    patch: Partial<HarnessPulse> = {},
+    runtimeId = 'runtime',
+    attentionSessionId?: string
+  ) =>
     hub.pulse(
       {
         protocol: 1,
@@ -48,12 +53,115 @@ function setup(phase: 'ready' | 'resumable' = 'ready') {
       },
       'authority',
       undefined,
-      { runtimeId }
+      { runtimeId, attentionSessionId }
     )
   const request = () => ({ sessionId, target, revision: hub.pending()[0].view.revision })
   return { hub, pulse, request, target, waitUntil, retryUntil }
 }
 afterEach(() => vi.useRealTimers())
+
+const running = {
+  id: 'make',
+  taskId: 'task_implement',
+  state: 'running' as const,
+  dispatchId: 'ctx_implement'
+}
+const queued = { id: 'review', taskId: 'task_review', state: 'queued' as const }
+const blocked = {
+  phase: 'blocked',
+  next: undefined,
+  pauseReason: 'human_input',
+  attention: 'approval',
+  attentionTaskId: running.taskId,
+  tasks: [running, queued]
+} satisfies Partial<HarnessPulse>
+
+it.each(['approval', 'input'] as const)(
+  'shows a current host-confirmed Worker %s without granting any control',
+  (attention) => {
+    const { hub, pulse, target, request, retryUntil, waitUntil } = setup()
+    pulse(1)
+    const listener = vi.fn()
+    hub.onPendingChange(listener)
+    const status = { ...blocked, attention }
+    const heartbeat = (seq: number) => pulse(seq, status, 'runtime', 'worker-session')
+    expect(heartbeat(2).command).toBe('wait')
+    expect(hub.pending()).toEqual([{ view: hub.snapshot(target), manifest: approvalPlan }])
+    const notice = hub.pending()[0]
+    expect(notice.view).toMatchObject({
+      phase: 'blocked',
+      attention,
+      attentionSessionId: 'worker-session',
+      queued: null,
+      waitUntil
+    })
+    const retry = request()
+    for (const type of ['start', 'resume', 'pause'] as const) {
+      expect(hub.queue({ ...retry, type }, () => true)).toBeNull()
+    }
+    expect(hub.requestRetry(retry, () => true)).toBe(false)
+    expect(heartbeat(3)).toEqual({ sessionId: retry.sessionId, seq: 3, command: 'wait' })
+    expect(listener).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(1000)
+    expect(hub.pending()).toEqual([])
+    expect(hub.requestRetry(retry, () => true)).toBe(false)
+    expect(() => pulse(4, { ...status, retryUntil }, 'runtime', 'worker-session')).toThrow()
+    expect(() =>
+      pulse(4, { ...status, waitUntil: waitUntil + 60_000 }, 'runtime', 'worker-session')
+    ).toThrow()
+  }
+)
+
+it('withdraws the Worker notice when pending input loses host confirmation or the heartbeat goes stale', () => {
+  const { hub, pulse } = setup()
+  const status = { ...blocked, waitUntil: Date.now() + 600_000 }
+  pulse(1, status, 'runtime', 'worker-session')
+  expect(hub.pending()).toHaveLength(1)
+  pulse(2, status)
+  expect(hub.pending()).toEqual([])
+  pulse(3, status, 'runtime', 'worker-session')
+  expect(hub.pending()).toHaveLength(1)
+  vi.advanceTimersByTime(12_000)
+  expect(hub.pending()).toEqual([])
+})
+
+it('hides unbound, stale or inconsistent Worker notices', () => {
+  const patches: Partial<HarnessPulse>[] = [
+    { approvalPlan: undefined },
+    { attention: undefined },
+    { attention: 'guidance' },
+    { attention: 'human_input' },
+    { attentionTaskId: 'task_other' },
+    { attentionTaskId: undefined },
+    { next: 'review' },
+    { waitUntil: undefined },
+    { waitUntil: 1 },
+    { waitUntil: Date.now() + 3_600_000 },
+    { tasks: [{ ...running, state: 'succeeded' }] },
+    { tasks: [{ ...running, dispatchId: undefined }] },
+    { tasks: [{ ...running, id: 'unknown' }] },
+    { tasks: [{ ...running, dispatchId: 'invalid' }] },
+    { tasks: [running, { ...queued, id: running.id }] },
+    { tasks: [running, { ...queued, taskId: running.taskId }] },
+    { tasks: [running, { ...queued, state: 'succeeded', dispatchId: running.dispatchId }] },
+    { tasks: [running, { ...queued, state: 'running', dispatchId: 'ctx_review' }] },
+    { tasks: [running, { ...queued, state: 'unverifiable' }] }
+  ]
+  for (const patch of patches) {
+    const { hub, pulse } = setup()
+    pulse(1, { ...blocked, ...patch }, 'runtime', 'worker-session')
+    expect(hub.pending(), JSON.stringify(patch)).toEqual([])
+  }
+  for (const [runtime, session] of [
+    ['', 'worker-session'],
+    ['runtime', ' '],
+    ['runtime', '']
+  ]) {
+    const { hub, pulse } = setup()
+    pulse(1, blocked, runtime, session)
+    expect(hub.pending()).toEqual([])
+  }
+})
 
 it('discovers local canonical proposals, keeping plan transfer and heartbeats out of revisions', () => {
   const { hub, pulse, target, request } = setup()

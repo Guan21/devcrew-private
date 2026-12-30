@@ -1,4 +1,5 @@
-import type { HarnessPulse } from '../../shared/harness/control'
+import { z } from 'zod'
+import { harnessPulseSchema, type HarnessPulse } from '../../shared/harness/control'
 import type { BindingOperation } from './coordinator-binding'
 import { Pause } from './worker-proof'
 import { RuntimeClientError } from '../runtime/types'
@@ -6,7 +7,52 @@ import { RuntimeClientError } from '../runtime/types'
 const decisionTimeoutMs = 600_000
 export type WaitingPhase = 'ready' | 'resumable' | 'blocked'
 
-export function decisionExpired(phase: WaitingPhase): never {
+const fields = harnessPulseSchema.shape
+const waitingWorker = z.object({
+  run: fields.target.shape.run,
+  status: z.literal('running'),
+  reason: z.literal('human_input'),
+  attention: fields.attention.unwrap(),
+  attentionTaskId: fields.attentionTaskId.unwrap(),
+  tasks: fields.tasks
+})
+
+// Display only the selected live dispatch. Status reports also carry private execution evidence.
+export function workerWaitDetails(run: string, state: unknown) {
+  const parsed = waitingWorker.safeParse(state)
+  if (!parsed.success || parsed.data.run !== run) {
+    return
+  }
+  const { attention, attentionTaskId, tasks } = parsed.data
+  const matching = tasks.filter((task) => task.taskId === attentionTaskId)
+  const task = matching[0]
+  if (
+    matching.length !== 1 ||
+    task.state !== 'running' ||
+    !task.dispatchId ||
+    tasks.some((other) => other !== task && other.dispatchId === task.dispatchId)
+  ) {
+    return
+  }
+  return { attention, node: task.id, taskId: task.taskId, dispatchId: task.dispatchId }
+}
+
+export function workerWaitMessage(wait: ReturnType<typeof workerWaitDetails>) {
+  if (!wait) {
+    return 'Waiting for worker progress. Check DevCrew > Automations > Harness.'
+  }
+  const need = wait.attention === 'human_input' ? 'input' : wait.attention
+  return `Worker ${wait.node} (Task ${wait.taskId}, Dispatch ${wait.dispatchId}) needs ${need}. In DevCrew > Automations > Harness, choose Open worker if available, or find the same Worker in its worktree. Review the request there.`
+}
+
+export function decisionExpired(phase: WaitingPhase, run?: string, state?: unknown): never {
+  const lastWorkerWait = phase === 'blocked' && run ? workerWaitDetails(run, state) : undefined
+  const action =
+    phase === 'blocked'
+      ? lastWorkerWait
+        ? `At the last check, ${workerWaitMessage(lastWorkerWait)}`
+        : 'Inspect Worker progress in DevCrew > Automations > Harness.'
+      : 'Open DevCrew → Automations → Harness. A terminal command approval does not approve worker starts.'
   const waitingFor = {
     ready: 'desktop start approval',
     resumable: 'desktop resume approval',
@@ -14,11 +60,13 @@ export function decisionExpired(phase: WaitingPhase): never {
   }[phase]
   throw new RuntimeClientError(
     'harness_control_unavailable',
-    `The 10-minute window for ${waitingFor} expired. Open DevCrew → Automations → Harness. A terminal command approval does not approve worker starts. Active workers may continue. Check the Run, workers and checkpoint before reconnecting once from the same coordinator with the same Run and options. Do not repeat dispatches.`,
+    `The 10-minute window for ${waitingFor} expired. ${action} Active workers may continue. Check the Run, workers and checkpoint before reconnecting once from the same coordinator with the same Run and options. Do not repeat dispatches.`,
     {
       reason: phase === 'blocked' ? 'worker_wait_timeout' : 'desktop_approval_timeout',
       phase,
-      timeoutMs: decisionTimeoutMs
+      timeoutMs: decisionTimeoutMs,
+      ...(phase === 'blocked' && run && { run }),
+      ...(lastWorkerWait && { lastWorkerWait })
     }
   )
 }

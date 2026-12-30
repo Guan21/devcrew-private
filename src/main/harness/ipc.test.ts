@@ -89,7 +89,7 @@ function fixture() {
     mainFrame: frame,
     send: vi.fn(),
     isDestroyed: () => false,
-    isLoadingMainFrame: () => false
+    isLoadingMainFrame: (): boolean => false
   })
   const window = Object.assign(new EventEmitter(), {
     id: 4,

@@ -8,6 +8,8 @@ import { harnessControl } from '../../../../harness/control'
 import { OrcaRuntimeService } from '../../../orca-runtime'
 import { OrcaRuntimeRpcServer } from '../../../runtime-rpc'
 import { ALL_RPC_METHODS } from '..'
+import { mintFleetAgentStatusEvidence } from '../../../../../shared/orchestration-fleet-agent-status-evidence'
+import * as structured from './worker/structured-fleet-status'
 
 const method = 'orchestration.harnessPulse'
 function fixture() {
@@ -79,6 +81,87 @@ function fixture() {
 }
 
 describe(method, () => {
+  it('only links a current verified worker request and invalidates the prior notification', async () => {
+    const { send, params, runtime, db } = fixture()
+    const task = { id: 'implement', taskId: 'task_one', dispatchId: 'ctx_one', state: 'running' }
+    const row = {
+      ...task,
+      worktreeId: 'local-qa',
+      runId: params.target.run,
+      dispatchStatus: 'dispatched',
+      workerState: 'ready',
+      workerStage: 'input_accepted',
+      resource: { host_scope: null }
+    }
+    Object.assign(runtime, {
+      showManagedWorktree: async () => ({
+        id: row.worktreeId,
+        hostId: 'local',
+        isMainWorktree: false,
+        isBare: false,
+        identity: { key: 'wt2:local:qa', instanceId: 'qa', executionHostId: 'local' }
+      })
+    })
+    Object.assign(db, { listWorkerTerminalResources: () => [row] })
+    const evidence = mintFleetAgentStatusEvidence(
+      {
+        state: 'blocked',
+        agentType: 'codex',
+        prompt: '',
+        connectionId: null,
+        worktreeId: row.worktreeId,
+        paneKey: 'pane',
+        receivedAt: Date.now(),
+        evidenceObservedAt: Date.now(),
+        stateStartedAt: Date.now()
+      },
+      {
+        kind: 'worker',
+        dispatchId: row.dispatchId,
+        terminalHandle: 'terminal',
+        paneKey: 'pane',
+        processIncarnation: 'process'
+      }
+    )
+    const status = { sessionId: 'session-1', pendingInput: false, pendingApproval: true, evidence }
+    const reader = vi.spyOn(structured, 'structuredFleetStatusReader').mockReturnValue(() => status)
+    const waitUntil = Date.now() + 60000
+    const poll = async (seq: number, attention = 'approval') => {
+      expect(
+        await send({
+          params: {
+            ...params,
+            phase: 'blocked',
+            tasks: [task],
+            attentionTaskId: task.taskId,
+            attention,
+            seq,
+            waitUntil
+          }
+        })
+      ).toMatchObject({ ok: true, result: { command: 'wait' } })
+      return harnessControl.snapshot(params.target)!
+    }
+    try {
+      const initial = await poll(1)
+      expect(initial.attentionSessionId).toBe('session-1')
+      expect((await poll(2)).revision).toBe(initial.revision)
+      status.sessionId = 'session-2'
+      const moved = await poll(3)
+      expect(moved.revision).not.toBe(initial.revision)
+      expect(moved.attentionSessionId).toBe('session-2')
+      expect((await poll(4, 'input')).attentionSessionId).toBeUndefined()
+      status.pendingApproval = false
+      status.pendingInput = true
+      expect((await poll(5, 'input')).attentionSessionId).toBe('session-2')
+      evidence.clock.at = 1
+      expect((await poll(6, 'input')).attentionSessionId).toBeUndefined()
+      reader.mockReturnValue(() => ({ ...status, evidence: undefined }))
+      expect((await poll(7, 'input')).attentionSessionId).toBeUndefined()
+    } finally {
+      reader.mockRestore()
+    }
+  })
   it('verifies CLI evidence against a live process launch hash on every poll', async () => {
     const { request, db, evidence, params } = fixture()
     const runtime = new OrcaRuntimeService()

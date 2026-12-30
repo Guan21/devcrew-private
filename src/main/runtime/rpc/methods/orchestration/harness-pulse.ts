@@ -1,3 +1,4 @@
+import { projectLiveness } from '../../../../../shared/orchestration-fleet-worker-projection'
 import { canonicalWorktreeIdentity } from '../../../../../shared/worktree/identity'
 import { harnessPulseSchema } from '../../../../../shared/harness/control'
 import { harnessAuthorityKey, harnessControl } from '../../../../harness/control'
@@ -109,8 +110,31 @@ export const HARNESS_PULSE_METHOD = defineMethod({
         row.worktreeId === tree.id &&
         row.dispatchStatus === 'dispatched'
       ) {
-        const status = structuredFleetStatusReader(rows, Date.now(), runtimeId)?.(row)
-        if (status?.pendingApproval || status?.pendingInput) {
+        const now = Date.now()
+        const status = structuredFleetStatusReader(rows, now, runtimeId)?.(row)
+        const requested = status?.pendingApproval
+          ? 'approval'
+          : status?.pendingInput
+            ? 'input'
+            : undefined
+        if (
+          requested &&
+          requested === params.attention &&
+          status?.evidence &&
+          projectLiveness(
+            {
+              ...row,
+              resource: row.resource
+                ? {
+                    hostScope: row.resource.host_scope,
+                    releaseState: row.resource.release_state
+                  }
+                : null
+            },
+            status.evidence,
+            now
+          ).verdict === 'live'
+        ) {
           attentionSessionId = status.sessionId
         }
       }

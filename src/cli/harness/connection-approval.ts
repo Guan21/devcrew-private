@@ -10,6 +10,8 @@ import {
   connectionDeadline,
   decisionExpired,
   unavailable,
+  workerWaitDetails,
+  workerWaitMessage,
   type ConnectionProgress,
   type WaitingPhase
 } from './connection-deadline'
@@ -56,6 +58,7 @@ export class DesktopApproval {
   private firstAfterRefresh = false
   private last?: { phase: WaitingPhase; state: unknown }
   private notice = ''
+  private readonly workerNotices = new Set<string>()
   constructor(
     private readonly run: string,
     private readonly supported: boolean
@@ -85,7 +88,11 @@ export class DesktopApproval {
         this.deadline.remaining() <= -grace ||
         Date.now() < waitUntil
       ) {
-        decisionExpired(this.last?.phase ?? phase)
+        decisionExpired(
+          this.last?.phase ?? phase,
+          this.run,
+          phase === 'blocked' ? state : undefined
+        )
       }
       if (!isDeepStrictEqual(this.last, proposal)) {
         unavailable('approval_invalidated')
@@ -114,7 +121,7 @@ export class DesktopApproval {
     } else if (command === 'refresh') {
       unavailable('approval_invalidated')
     }
-    if (command === 'wait' && phase !== 'blocked') {
+    if (command === 'wait') {
       this.notify(phase, !!retryUntil)
     }
   }
@@ -143,11 +150,24 @@ export class DesktopApproval {
       return
     }
     const notice = `${expired ? 'retry' : phase}-${Math.ceil(seconds / 60)}`
-    if (this.notice === notice) {
+    if (this.notice !== notice) {
+      this.notice = notice
+      this.workerNotices.clear()
+    } else if (phase !== 'blocked') {
       return
     }
-    this.notice = notice
     const remaining = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+    if (phase === 'blocked') {
+      const action = workerWaitMessage(workerWaitDetails(this.run, this.last?.state))
+      if (this.workerNotices.has(action) || this.workerNotices.size >= 4) {
+        return
+      }
+      this.workerNotices.add(action)
+      console.error(
+        `DevCrew ${this.run} - ${action} ${remaining} remaining. After the wait expires, check the Run and checkpoint before reconnecting. Do not repeat dispatches.`
+      )
+      return
+    }
     const action = expired
       ? 'Approval expired. Request a fresh decision in the desktop.'
       : phase === 'ready'

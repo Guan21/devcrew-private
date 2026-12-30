@@ -11,7 +11,17 @@ export function decisionKey(view: HarnessView) {
     view.phase,
     view.waitUntil,
     view.next,
-    view.studioNext
+    view.studioNext,
+    ...(view.phase === 'blocked'
+      ? [
+          view.attention,
+          view.attentionTaskId,
+          view.attentionSessionId,
+          view.tasks
+            .filter((task) => task.taskId === view.attentionTaskId)
+            .map((task) => [task.id, task.state, task.dispatchId])
+        ]
+      : [])
   ])
 }
 
