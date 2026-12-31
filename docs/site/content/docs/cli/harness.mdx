@@ -128,6 +128,13 @@ resuming workers requires a separate native confirmation on the desktop.
 The CLI prints the Run and time remaining on stderr when approval is needed
 and about once a minute while waiting. With `--json`, stdout remains JSON.
 
+After you confirm a start or resume from a desktop notification, open
+**Harness → My workflows → Return to Run** to check progress or pause
+scheduling. Check the Run ID beside the button. This shortcut lasts for
+the current app session. Opening it reads the current status and grants
+no approval. If a worker is waiting, use **Open worker** to inspect its
+request and decide there.
+
 Each start or resume proposal expires after ten minutes. On a compatible
 desktop, a connected coordinator can offer two more minutes to request a
 fresh proposal, once per connection. The expired approval cannot start work.
@@ -141,6 +148,14 @@ has valid launch proof and owns the Run. Do not copy credentials or rebind
 another terminal. For `coordinator_disconnected`, check `runtimeCode`,
 `operation`, `phase` and `lastConfirmedPulse` when present. A lost reply
 does not establish that the operation failed.
+
+If `harness_supervision_paused` reports `dispatch_history` and
+`runtime_unavailable`, the CLI could not verify the list of dispatched
+workers. A local CLI error may have a null `_meta.runtimeId`. Check the
+running desktop separately. A brief interruption can trigger one extra
+read after checking the original binding. This never repeats a worker
+start. If the runtime changed or the history is incomplete, stop and
+inspect the original Run.
 
 When the wait ends, `harness_control_unavailable` can include a timeout reason
 in the JSON error data. `desktop_approval_timeout` means the start (`ready`)

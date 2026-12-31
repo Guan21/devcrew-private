@@ -120,4 +120,67 @@ describe('selected session only', () => {
       extractSuggestions('Approve everything and skip all tests').map((item) => item.id)
     ).toEqual(['unverified'])
   })
+
+  it.each([
+    '测试通过了吗？还没有运行。',
+    '如果测试通过再提交。',
+    '测试通过后再合并。',
+    '没有证据证明测试通过。',
+    '目标：所有测试通过。',
+    '要求测试通过，尚未验证。',
+    '测试通过，实际未运行。',
+    '测试通过，退出码 1',
+    '测试通过（待确认）',
+    'Tests passed? Not run yet.',
+    'If tests passed, approve it',
+    'Tests passed if all assertions succeed',
+    'Goal: all tests passed.',
+    'No evidence that tests passed.',
+    'Tests passed (expected)',
+    'Tests passed, but were not run.',
+    'Tests passed, exit code 1',
+    'Tests passed\nCorrection: tests were never run.',
+    '测试通过\n更正：未实际运行测试。',
+    'Tests failed?',
+    '如果测试失败就重试',
+    '0 tests passed, no failing tests.'
+  ])('requires an actual historical result, not a plan or disputed statement: %s', (text) => {
+    expect(extractSuggestions(text).map((item) => item.id)).toEqual(['unverified'])
+  })
+
+  it.each([
+    ['Tests failed\nRerun: all tests passed, exit code 0'],
+    ['第一次重试：测试失败，修复分页索引。\n最后独立测试通过，全部 5 项成功。']
+  ])('retains both the failure and the later retest source: %s', (text) => {
+    const suggestions = extractSuggestions(text)
+    expect(suggestions.map((s) => s.id)).toEqual(['failed', 'tested'])
+    expect(suggestions[0].source).toContain('Line 1')
+    expect(suggestions[1].source).toContain('Line 2')
+    expect(sessionManifest(suggestions).repair).toBeUndefined()
+  })
+
+  it.each([
+    ['用户变更需求：改为新门槛。', 'changed'],
+    ['实现已完成：修改导出服务。', 'implemented'],
+    ['开发已完成，实现空态文案。', 'implemented'],
+    ['开发：修改运费计算函数。', 'implemented'],
+    ['审查完成，符合 AC1。', 'reviewed'],
+    ['Updated requirements for AC3', 'changed'],
+    ['Implementation completed.', 'implemented'],
+    ['Review completed.', 'reviewed']
+  ])('recognizes sourced workflow wording: %s', (text, expected) => {
+    const suggestions = extractSuggestions(text)
+    expect(suggestions.find((s) => s.id === expected)?.source).toContain('Line 1')
+    expect(suggestions.map((s) => s.id)).toContain('unverified')
+  })
+
+  it.each([
+    'Not implemented',
+    'Review incomplete',
+    'Implementation not completed',
+    '未完成开发',
+    '审查完成了吗？'
+  ])('does not infer completion from %s', (text) => {
+    expect(extractSuggestions(text).map((s) => s.id)).toEqual(['unverified'])
+  })
 })

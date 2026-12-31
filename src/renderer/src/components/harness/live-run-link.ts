@@ -17,11 +17,33 @@ export function subscribeLiveRun(listener: () => void) {
     listeners.delete(listener)
   }
 }
+export function matchesTarget(view: Pick<HarnessView, 'target'> | null, target: HarnessTarget) {
+  const other = view?.target
+  return (
+    !!other &&
+    other.digest === target.digest &&
+    other.run === target.run &&
+    other.worktree === target.worktree &&
+    other.maxParallel === target.maxParallel &&
+    other.studioDigest === target.studioDigest &&
+    other.studioReviewDigest === target.studioReviewDigest &&
+    other.studioPbiDigest === target.studioPbiDigest &&
+    other.studioModel === target.studioModel
+  )
+}
+
 export function sameExecution(
   value: Pick<HarnessView, 'runtimeId' | 'executionDigest'>,
   pin: Pick<HarnessView, 'runtimeId' | 'executionDigest'>
 ) {
   return value.runtimeId === pin.runtimeId && value.executionDigest === pin.executionDigest
+}
+
+export function rememberView(view: HarnessView, plan?: DesktopPlan, connect?: string) {
+  const { target, runtimeId, executionDigest } = view
+  if (runtimeId && executionDigest && plan?.digest === target.digest) {
+    rememberLiveRun({ target, plan, connect, runtimeId, executionDigest })
+  }
 }
 
 export function rememberLiveRun(value: LiveRunLink | undefined) {
@@ -32,11 +54,7 @@ export function rememberLiveRun(value: LiveRunLink | undefined) {
       sameExecution(value, link) &&
       value.plan === link.plan &&
       value.connect === link.connect &&
-      value.target.run === link.target.run &&
-      value.target.worktree === link.target.worktree &&
-      value.target.digest === link.target.digest &&
-      value.target.maxParallel === link.target.maxParallel &&
-      value.target.studioDigest === link.target.studioDigest)
+      matchesTarget(value, link.target))
   ) {
     return
   }

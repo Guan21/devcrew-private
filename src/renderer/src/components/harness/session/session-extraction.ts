@@ -10,6 +10,57 @@ type Suggestion = {
   change: string
 }
 
+function uncertain(line: string) {
+  return /[?？]|如果|假如|若|是否|未确认|待确认|目标|计划|要求|期望|预计|预期|可能|尚未|还没|没有证据|无证据|并未|未完成|不要|未实现|未通过|未验证|通过后|失败后|通过再|通过才|通过则|尚无|不确定|\b(?:if|unless|whether|should|would|could|might|maybe|when|until|once|goal|target|expect(?:ed)?|plan(?:ned)?|pending|assuming|unconfirmed|unverified|not|never|no evidence|without evidence)\b/i.test(
+    line
+  )
+}
+
+function testResults(lines: string[]) {
+  let failure = -1
+  let tested = -1
+  for (const [index, raw] of lines.entries()) {
+    const line = raw.replace(
+      /\b(?:0|no)\s+(?:tests?\s+(?:passed|failed)|failing tests?)\b|(?:未发现|没有|未)测试(?:通过|失败)/gi,
+      ''
+    )
+    if (
+      /未(?:实际)?(?:运行|执行|进行)(?:任何)?测试|测试未(?:运行|执行)|\b(?:no tests? (?:were )?run|tests? (?:were )?(?:not|never) (?:run|executed))\b/i.test(
+        line
+      )
+    ) {
+      tested = -1
+      continue
+    }
+    if (uncertain(line)) {
+      continue
+    }
+    if (/\b(?:tests? failed|failing tests?)\b|测试失败|テスト失敗/i.test(line)) {
+      if (failure === -1) {
+        failure = index
+      }
+      tested = -1
+      continue
+    }
+    if (
+      /(?:退出码|exit(?: code)?)\s*[:=：]?\s*-?[1-9]|未(?:实际)?(?:运行|执行)|没有(?:运行|执行)|\b(?:didn't|weren't|wasn't)\b/i.test(
+        line
+      )
+    ) {
+      continue
+    }
+    // Require a result statement. A prompt or an arbitrary mention is not a test report.
+    if (
+      /^\s*(?:[-*#]\s*)?(?:AC[- ]?\d+\s*[:：]\s*)?(?:(?:rerun|retest|result|复测|重测|结果)\s*[:：]\s*)?(?:(?:(?:all|\d+|unit|integration|independent|automated)\s+){0,3}tests? passed\b|(?:最后|最终)?(?:所有|全部)?(?:独立|单元|集成|自动化)?测试(?:全部)?通过(?=$|[\s，。；：、,.!:！;])|テスト成功)/i.test(
+        line
+      )
+    ) {
+      tested = index
+    }
+  }
+  return { failure, tested }
+}
+
 // Only fixed prompts, line numbers and normalized criterion numbers may leave the extractor.
 export function extractSuggestions(text: string): Suggestion[] {
   const lines = text.split(/\r\n?|\n/).map((line) => sanitizeCrashReportString(line, line.length))
@@ -38,8 +89,12 @@ export function extractSuggestions(text: string): Suggestion[] {
   suggest(
     'changed',
     'requirements',
-    lines.findIndex((s) =>
-      /requirements? (changed|updated)|scope change|需求变更|需求调整|仕様変更/i.test(s)
+    lines.findIndex(
+      (s) =>
+        !uncertain(s) &&
+        /requirements? (changed|updated)|(?:updated|changed) requirements?|scope change|需求变更|变更需求|需求调整|调整需求|仕様変更/i.test(
+          s
+        )
     ),
     translate('harness.session.changed', 'Requirements change'),
     translate(
@@ -50,7 +105,13 @@ export function extractSuggestions(text: string): Suggestion[] {
   suggest(
     'implemented',
     'develop',
-    lines.findIndex((s) => /implemented|patch applied|完成开发|已实现|実装完了/i.test(s)),
+    lines.findIndex(
+      (s) =>
+        !uncertain(s) &&
+        /\bimplemented\b|implementation completed?|patch applied|完成开发|已实现|(?:实现|开发)已?完成|^开发[:：]\s*修改|実装完了/i.test(
+          s
+        )
+    ),
     translate('harness.session.implemented', 'Implementation mentioned'),
     translate(
       'harness.session.record',
@@ -78,17 +139,7 @@ export function extractSuggestions(text: string): Suggestion[] {
       'Test a query with no matches after a successful search. Verify that stale results clear and the empty state appears.'
     )
   )
-  // Preserve line numbers while excluding zero counts and negated outcomes.
-  const results = lines.map((s) =>
-    s.replace(
-      /\b(?:0|no)\s+(?:tests?\s+(?:passed|failed)|failing tests?)\b|(?:未发现|没有|未)测试(?:通过|失败)/gi,
-      ''
-    )
-  )
-  const failure = results.findIndex((s) =>
-    /\b(?:tests? failed|failing tests?)\b|测试失败|テスト失敗/i.test(s)
-  )
-  const tested = results.findIndex((s) => /\btests? passed\b|测试通过|テスト成功/i.test(s))
+  const { failure, tested } = testResults(lines)
   if (failure !== -1) {
     suggest(
       'failed',
@@ -100,7 +151,8 @@ export function extractSuggestions(text: string): Suggestion[] {
         'Reproduce the failing case and retain the failure before retesting the new candidate.'
       )
     )
-  } else if (tested !== -1) {
+  }
+  if (tested !== -1) {
     suggest(
       'tested',
       'test',
@@ -111,7 +163,7 @@ export function extractSuggestions(text: string): Suggestion[] {
         'Repeat the tests on the new candidate. Record the command, exit code and observed results for each criterion.'
       )
     )
-  } else {
+  } else if (failure === -1) {
     suggestions.push({
       id: 'unverified',
       taskId: 'test',
@@ -128,8 +180,12 @@ export function extractSuggestions(text: string): Suggestion[] {
   suggest(
     'reviewed',
     'review',
-    lines.findIndex((s) =>
-      /reviewed candidate|review complete|完成评审|复核完成|レビュー完了/i.test(s)
+    lines.findIndex(
+      (s) =>
+        !uncertain(s) &&
+        /reviewed candidate|review completed?|完成评审|(?:复核|评审|审查)已?完成|レビュー完了/i.test(
+          s
+        )
     ),
     translate('harness.session.reviewed', 'Past review mentioned'),
     translate(

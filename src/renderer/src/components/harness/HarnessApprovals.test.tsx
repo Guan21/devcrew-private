@@ -6,6 +6,7 @@ import { buildHarness } from '../../../../shared/harness/builder'
 import type { HarnessApprovalNotice } from '../../../../shared/harness/control'
 import { desktopPlan, type DesktopPlan } from './desktop-plan'
 import { LiveHarness } from './LiveHarness'
+import { lastLiveRun, rememberLiveRun } from './live-run-link'
 import HarnessApprovals from './HarnessApprovals'
 
 let root: Root
@@ -99,6 +100,7 @@ beforeEach(async () => {
 })
 afterEach(() => {
   act(() => root.unmount())
+  rememberLiveRun(undefined)
   host.remove()
   vi.useRealTimers()
   vi.unstubAllGlobals()
@@ -121,6 +123,76 @@ it('discovers without stealing focus and never submits until explicitly clicked'
     [{ type: 'start', target: notice.view.target, sessionId: 'session-one', revision: 'rev-one' }]
   ])
   expect(requestRetry).not.toHaveBeenCalled()
+})
+it.each(['start', 'resume'] as const)(
+  'lets the user return to a run after confirming %s from a global notice',
+  async (type) => {
+    if (type === 'resume') {
+      notice.view.phase = 'resumable'
+      notice.view.next = 'test'
+    }
+    await mount()
+    await waitForAction()
+    expect(lastLiveRun()).toBeUndefined()
+    request.mockResolvedValueOnce({ ...notice.view, revision: 'queued', queued: type })
+    await act(async () => action()!.click())
+    pending.mockResolvedValue([])
+    await changePending()
+    expect(action()).toBeNull()
+    const link = lastLiveRun()
+    expect(link).toEqual({
+      target: notice.view.target,
+      plan,
+      runtimeId: 'runtime-one',
+      executionDigest: notice.view.executionDigest
+    })
+    request.mockResolvedValue({
+      ...notice.view,
+      phase: 'running',
+      revision: 'new',
+      next: undefined,
+      waitUntil: undefined
+    })
+    await act(async () =>
+      root.render(<LiveHarness target={link!.target} plan={link!.plan} returning={link} />)
+    )
+    expect(action()?.dataset.harnessAction).toBe('pause')
+    expect(request.mock.calls.filter(([input]) => input.type !== 'status')).toHaveLength(1)
+  }
+)
+it.each(['cancel', 'other runtime', 'not queued', 'other session', 'other execution'] as const)(
+  'does not retain a global request after %s',
+  async (reason) => {
+    await mount()
+    await waitForAction()
+    const accepted = { ...notice.view, queued: 'start', revision: 'new' }
+    const reply = {
+      cancel: null,
+      'other runtime': { ...accepted, runtimeId: 'foreign' },
+      'not queued': { ...accepted, queued: null },
+      'other session': { ...accepted, sessionId: 'different' },
+      'other execution': { ...accepted, executionDigest: 'b'.repeat(64) }
+    }[reason]
+    request.mockResolvedValueOnce(reply)
+    await act(async () => action()!.click())
+    expect(lastLiveRun()).toBeUndefined()
+  }
+)
+it('does not overwrite a different run selected while a confirmation was open', async () => {
+  await mount()
+  await waitForAction()
+  const another = {
+    target: { ...notice.view.target, run: 'run_second' },
+    plan,
+    runtimeId: 'runtime-two',
+    executionDigest: 'c'.repeat(64)
+  }
+  request.mockImplementationOnce(async () => {
+    rememberLiveRun(another)
+    return { ...notice.view, revision: 'new', queued: 'start' }
+  })
+  await act(async () => action()!.click())
+  expect(lastLiveRun()).toBe(another)
 })
 it('keeps a repeated request collapsed and exposes new runs without auto approval', async () => {
   await mount()

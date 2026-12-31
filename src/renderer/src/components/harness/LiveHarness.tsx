@@ -1,7 +1,13 @@
 import { decisionKey, useInlineApproval } from './inline-approval'
 import { useNow } from '@/hooks/use-now'
 import { LiveStage, waitLabel } from './LiveStage'
-import { sameExecution, rememberLiveRun, type LiveRunLink } from './live-run-link'
+import {
+  lastLiveRun,
+  matchesTarget,
+  sameExecution,
+  rememberView,
+  type LiveRunLink
+} from './live-run-link'
 import { withTimeout } from '../../../../shared/promise-timeout-fallback'
 import { phaseLabels, taskLabels } from './execution-labels'
 import { useEffect, useRef, useState } from 'react'
@@ -13,20 +19,6 @@ import { LiveRunCanvas } from './canvas/LiveRunCanvas'
 import { ExecutionReportPanel } from './ExecutionReport'
 import type { DesktopPlan } from './desktop-plan'
 
-function matches(view: Pick<HarnessView, 'target'> | null, target: HarnessTarget) {
-  const other = view?.target
-  return (
-    !!other &&
-    other.digest === target.digest &&
-    other.run === target.run &&
-    other.worktree === target.worktree &&
-    other.maxParallel === target.maxParallel &&
-    other.studioDigest === target.studioDigest &&
-    other.studioReviewDigest === target.studioReviewDigest &&
-    other.studioPbiDigest === target.studioPbiDigest &&
-    other.studioModel === target.studioModel
-  )
-}
 export function LiveHarness({
   target,
   plan,
@@ -86,7 +78,9 @@ export function LiveHarness({
       const value = await withTimeout(pending, 5_000, null)
       if (!closed && generation === version.current) {
         const fresh =
-          value && matches(value, selected) && (!pin || sameExecution(value, pin)) ? value : null
+          value && matchesTarget(value, selected) && (!pin || sameExecution(value, pin))
+            ? value
+            : null
         if (fresh) {
           if (!pin && fresh.runtimeId && fresh.executionDigest) {
             pin = { runtimeId: fresh.runtimeId, executionDigest: fresh.executionDigest }
@@ -120,7 +114,7 @@ export function LiveHarness({
     returning
   ])
   const selected =
-    matches(view, target) &&
+    matchesTarget(view, target) &&
     (!notice || (view && decisionKey(view) === decisionKey(notice))) &&
     (!returning ||
       (view?.runtimeId === returning.runtimeId &&
@@ -134,25 +128,12 @@ export function LiveHarness({
       : Math.max(0, Math.ceil((selected.waitUntil - now) / 1000))
   const current = seconds === 0 ? null : selected
   useEffect(() => {
-    if (
-      !notice &&
-      !returning &&
-      current?.runtimeId &&
-      current.executionDigest &&
-      plan?.digest === current.target.digest &&
-      current.phase !== 'completed'
-    ) {
-      rememberLiveRun({
-        target: current.target,
-        plan,
-        connect,
-        runtimeId: current.runtimeId,
-        executionDigest: current.executionDigest
-      })
+    if (!notice && !returning && current && current.phase !== 'completed') {
+      rememberView(current, plan, connect)
     }
   }, [current, plan, connect, returning, notice])
   const timedOut =
-    seconds === 0 ? selected?.phase : matches(expired, target) ? expired?.phase : undefined
+    seconds === 0 ? selected?.phase : matchesTarget(expired, target) ? expired?.phase : undefined
   // A lost connection must not unlock an execution whose outcome is unknown.
   useEffect(() => {
     if (selected && onLock) {
@@ -171,6 +152,7 @@ export function LiveHarness({
       return
     }
     requesting.current = true
+    const priorLink = lastLiveRun()
     const generation = ++version.current
     setBusy(true)
     setDeclined(false)
@@ -186,10 +168,20 @@ export function LiveHarness({
       }
       if (
         result &&
-        matches(result, target) &&
+        matchesTarget(result, target) &&
         result.sessionId === current.sessionId &&
         sameExecution(result, current)
       ) {
+        // A confirmed global action removes its card before the next running pulse.
+        if (
+          notice &&
+          (type === 'start' || type === 'resume') &&
+          result.queued === type &&
+          result.phase === current.phase &&
+          lastLiveRun() === priorLink
+        ) {
+          rememberView(result, plan, connect)
+        }
         setView(result)
       } else {
         setDeclined(true)

@@ -1,5 +1,20 @@
 # Harness Studio · Windows acceptance for #49
 
+## Candidate results · 2026-12-31 JST
+
+The historical checks below describe different builds. Record the commit and archive digest with each new result. The Windows release number alone does not identify a candidate.
+
+| Check                              | Result                       | Evidence and limits                                                                                                                                                                                                                                                                                                                                                                   |
+| ---------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| r7.4 personal, three Codex workers | PASS                         | Build `89ee41a53`. The original order fixture had a stale-result branch. Implement removed one line. Test ran `node --test --test-reporter=tap orders.test.mjs` once, returned zero and passed AC1–AC4. Its full output matched the runtime digest. Review checked a separate set of inputs. The coordinator reported success with three distinct dispatches and model turns.         |
+| r7.4 negative control              | PASS for scheduling          | On a fresh copy, the AC3 defect produced one failure and three passes, with exit code 1. The candidate stayed unchanged. The runtime recorded a failed test task and never dispatched Review. Separate GUI confirmation is outstanding.                                                                                                                                               |
+| r7.4 recovery                      | PASS for dispatch continuity | After a worker wait expired, the original Test worker finished. A history read failed during recovery. Rechecking the same binding and six checkpoint files allowed a new, manually approved connection to dispatch only Review. All three workers later completed. The last supervisor had already timed out. The worker link and pause control still need interactive verification. |
+| r7.5 read recovery                 | PASS in isolated tests       | Build `299cad8c3`. Windows named-pipe tests exercised a dropped reply, a prolonged interruption, changed runtime, generation drift and partial history. Only the single dropped reply recovered. No live Run was used to induce the transport failure.                                                                                                                                |
+| Studio approval invalidation       | PASS in isolated tests       | The packaged CLI refused changes to PBI bytes, manifest, target identity, requested model, AC mapping, rule version and Run generation before entering the executor. Native confirmation was outside this test.                                                                                                                                                                       |
+| Session drafts                     | PASS for synthetic inputs    | Five synthetic excerpts produced reviewable seven-stage drafts after editing the test plan. The checks used scripted selection of suggestions. Human edit counts, preparation time and model-assisted review remain unverified.                                                                                                                                                       |
+
+The three-worker exercise used the authenticated v1 connection. It does not certify the seven-stage Studio path, a terminal-free start, corporate desktop execution or human acceptance. Keep those outcomes separate from test success.
+
 ## H01 baseline · 2026-12-28 JST
 
 Windows 10 x64 build 19045. These checks identify the starting installation. The installation predates the Studio changes.
@@ -75,7 +90,7 @@ node node_modules/vitest/vitest.mjs run --config config/vitest.config.ts src/mai
 node node_modules/vitest/vitest.mjs run --config config/vitest.config.ts src/main/runtime/rpc/methods/orchestration/harness-pulse.test.ts --maxWorkers=1 --no-file-parallelism
 ```
 
-## Studio candidate · local verification
+## Studio candidate · historical verification on 2026-12-28
 
 The branch starts at `47cec1c26`. The installed Beta described above has no Studio code. Use a separate profile and the dedicated development worktree for this candidate.
 
@@ -101,15 +116,15 @@ The branch starts at `47cec1c26`. The installed Beta described above has no Stud
 - Saving reusable steps stores only the v1 workflow in the existing personal store after confirmation. Instructions remain part of that workflow. Remove any pasted PBI or sensitive data from custom instructions first. Load a compatible template and choose **Use with a new PBI** to create a new mapping. Old templates have no inferred coverage.
 - Local layout coordinates persist on this device. The PBI and the test plan are separate from the saved personal template. Leave the page only after exporting changes you want to keep.
 
-### H05 decision before a real start
+## H05 · Starting a reviewed version
 
-The current [control target](../src/shared/harness/control.ts) carries the manifest digest, Run, worktree and parallelism. It cannot attest to the exact PBI, policy version, model or staged contents. Keep Studio in rehearsal mode. Do not hand a Studio export to the legacy launcher as if it were execution authority.
+Use the [reviewed Studio connection](site/content/docs/cli/harness.mdx#connect-the-reviewed-studio-version) with a packaged personal desktop and an authenticated local coordinator. Keep the rehearsal export and the execution manifest in separate files. Use the binding returned by [preflight](../src/cli/harness/studio-preflight.ts) for the current Run, generation, worktree and model. A saved manifest or an imported report cannot authorize a start. Changed inputs require another review and fresh approval. Keep rehearsal available when a required capability is missing.
 
-A proposed follow-up would extend the authenticated terminal path with an independently checked input receipt. The execution host must bind the reviewed manifest, exact PBI bytes, rule version, model, target and current Run generation. It must verify the dedicated secondary worktree and refuse to overwrite different contents. Recheck before dispatch and after reconnect. Require renewed review on changes. Preserve the native confirmation and the existing corporate restrictions. Do not infer approval from a quota or a successful process exit. Missing capability on either side leaves the workflow in rehearsal mode.
+When a coordinator reports an unavailable runtime, inspect the error reason, gap and runtime code. A null runtime ID on a local CLI error does not prove that the app restarted or that a worker exited. Inspect the original Run, live workers and checkpoint before reconnecting. Never recreate a Run or repeat a dispatch to compensate for an absent reply.
 
 A terminal-free coordinator would need separate approval and design. A preliminary engineering estimate is 2–3 days for a trust and lifecycle design, 5–8 days for startup, revocation and binding, and 3–5 days for failure and installation tests. This estimate excludes model access, corporate approvals and signing. No new launch service or permission was added here.
 
-## H07 Windows trial · NOT_RUN
+## H07 Windows trial · remaining release checks
 
 Record candidate commit, package hash, profile, Windows version, scenario, expected and observed results, timestamps, sanitized evidence and PASS / FAIL / NOT_RUN separately per environment. Preserve failures. Keep hidden Electron checks separate from installed desktop results. Run native focus and file-picker checks only on an isolated display.
 
